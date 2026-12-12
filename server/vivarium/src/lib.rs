@@ -2057,6 +2057,9 @@ pub struct MoveCall {
     pub own: Option<Weighed>,
     /// Each present who did not weigh it, why, and its spouse.
     pub unheard: Vec<(BodyId, Unheard, Option<BodyId>)>,
+    /// Weighed alone at no fire (`go_alone`): the caller's own weighing
+    /// in `own`, nobody heard it.
+    pub alone: bool,
 }
 
 /// A goal held over several days (D56, amended 24 November 2026), for
@@ -3941,6 +3944,7 @@ pub fn run_watched(
                     unheard,
                     from,
                     own,
+                    alone,
                     ..
                 } => {
                     let spouse = |b: BodyId| world.body(b).and_then(sim::Body::spouse);
@@ -3960,6 +3964,7 @@ pub fn run_watched(
                             .iter()
                             .map(|&(b, why)| (b, why, spouse(b)))
                             .collect(),
+                        alone: *alone,
                     });
                 }
                 News::MoveFelt {

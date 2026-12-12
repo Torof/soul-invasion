@@ -3756,7 +3756,8 @@ pub struct Moving {
     /// How much worse its recent days must be than its usual days of the
     /// season, in per mille of a day of need, for the vivarium to count a
     /// body pushed: a measure only since lot D1 of the moves (11 December
-    /// 2026), the push a frame of every weighing, never a gate.
+    /// 2026), never a gate; since food per mouth (12 December 2026) no
+    /// frame either: what pushed is the world « I stay ».
     pub push_permille: u32,
     /// What its recent days keep from one day to the next, per mille: a
     /// short memory.
@@ -3804,34 +3805,67 @@ pub struct Moving {
     /// Larson 1979, Dunbar and Spoors 1995). 0: no circle.
     #[serde(default = "Moving::default_circle_size")]
     pub circle_size: u32,
-    /// What a circle's count keeps of itself each dawn apart, per mille
-    /// (a dawn it lived something with the other, nothing fades; kin
-    /// never fade).
+    /// What a circle's counts (its recent hours and the help seen, food
+    /// per mouth and belonging, 12 December 2026) keep of themselves each
+    /// dawn apart, per mille (a dawn it lived something with the other,
+    /// nothing fades; Roberts and Dunbar 2011); kin never fall below the
+    /// most they held.
     #[serde(default = "Moving::default_circle_keep_permille")]
     pub circle_keep_permille: u32,
-    /// The points of a night lying within `circle_near_tiles` of another.
+    /// The hours of a night lying within `circle_near_tiles` of another:
+    /// its waking hour (food per mouth and belonging, 12 December 2026;
+    /// before, ten).
     #[serde(default = "Moving::default_circle_near_points")]
     pub circle_near_points: u32,
     /// The tiles within which two lying are near.
     #[serde(default = "Moving::default_circle_near_tiles")]
     pub circle_near_tiles: u32,
-    /// The points of a day walked in one group (D56).
+    /// The hours of a day walked in one group (D56).
     #[serde(default = "Moving::default_circle_walk_points")]
     pub circle_walk_points: u32,
-    /// The points of a dawn's fire shared.
+    /// The hours of an evening's talk heard at the fire.
     #[serde(default = "Moving::default_circle_fire_points")]
     pub circle_fire_points: u32,
-    /// What a layer of closeness of the notebook weighs a journée, in per
-    /// mille of a day of need (the groups held in minds, lot 1; decision
-    /// 1 of the whisper audit, 12 December 2026: a layer each time the
-    /// hours shared double past `friend_points`, no ceiling). 0: the
-    /// learnt ties weigh nothing. Réglé (decision 3): see `needs.ron`.
-    #[serde(default = "Moving::default_tie_permille")]
-    pub tie_permille: u32,
-    /// The hours shared that make a first layer of closeness, a casual
-    /// friend (Hall 2019, about 50 hours), each point an hour.
+    /// The hours shared at which a tie is half its strength: the
+    /// strength of a tie is `h / (h + friend_points)` over the hours `h`
+    /// held in memory (Hall 2019: about 50 hours make a casual friend;
+    /// food per mouth and belonging, 12 December 2026), each count a
+    /// thousandth of an hour.
     #[serde(default = "Moving::default_friend_points")]
     pub friend_points: u32,
+    /// How many talk together in one conversation: an hour heard at the
+    /// fire, walked or lying awake among more is shared, each other
+    /// getting `(talk_size - 1) / others` of it (Dunbar, Duncan and
+    /// Nettle 1995: a conversation holds about four). 0: never shared.
+    #[serde(default = "Moving::default_talk_size")]
+    pub talk_size: u32,
+    /// The tiles within which a night lying is « against » another: an
+    /// act of help seen, slept against (B's refuge, under a metre).
+    #[serde(default = "Moving::default_help_near_tiles")]
+    pub help_near_tiles: u32,
+    /// The acts of help seen that make half a refuge: the refuge of a
+    /// person is `a / (a + help_half)` over the acts `a` held (a season
+    /// of nights against makes half of one, Hazan and Zeifman 1994).
+    #[serde(default = "Moving::default_help_half")]
+    pub help_half: u32,
+    /// What the intimate need weighs a journée at its emptiest, in per
+    /// mille of a day of need, times the sociability: a refuge near.
+    /// RÉGLÉ (B's share of a day, 500 / 330 / 170).
+    #[serde(default = "Moving::default_intimate_permille")]
+    pub intimate_permille: u32,
+    /// What the relational need weighs a journée at its emptiest, in per
+    /// mille, times the sociability: one's own near. RÉGLÉ (B).
+    #[serde(default = "Moving::default_relational_permille")]
+    pub relational_permille: u32,
+    /// What the night's safety weighs a journée at its emptiest, in per
+    /// mille, times the sociability: those held as « us » sleeping near.
+    /// RÉGLÉ (B's « nous », D's collective as the safety).
+    #[serde(default = "Moving::default_collective_permille")]
+    pub collective_permille: u32,
+    /// The ties that fill the relational need whole (the union law's
+    /// scale: Dunbar and Spoors 1995, the sympathy group of about 15).
+    #[serde(default = "Moving::default_relational_scale")]
+    pub relational_scale: u32,
 }
 
 impl Default for Moving {
@@ -3854,8 +3888,14 @@ impl Default for Moving {
             circle_near_tiles: 0,
             circle_walk_points: 0,
             circle_fire_points: 0,
-            tie_permille: 0,
             friend_points: Self::default_friend_points(),
+            talk_size: 0,
+            help_near_tiles: 0,
+            help_half: Self::default_help_half(),
+            intimate_permille: 0,
+            relational_permille: 0,
+            collective_permille: 0,
+            relational_scale: Self::default_relational_scale(),
         }
     }
 }
@@ -3881,8 +3921,14 @@ impl Moving {
             circle_near_tiles: Self::default_circle_near_tiles(),
             circle_walk_points: Self::default_circle_walk_points(),
             circle_fire_points: Self::default_circle_fire_points(),
-            tie_permille: Self::default_tie_permille(),
             friend_points: Self::default_friend_points(),
+            talk_size: Self::default_talk_size(),
+            help_near_tiles: Self::default_help_near_tiles(),
+            help_half: Self::default_help_half(),
+            intimate_permille: Self::default_intimate_permille(),
+            relational_permille: Self::default_relational_permille(),
+            collective_permille: Self::default_collective_permille(),
+            relational_scale: Self::default_relational_scale(),
         }
     }
 
@@ -3911,7 +3957,7 @@ impl Moving {
     }
 
     fn default_circle_near_points() -> u32 {
-        10
+        1
     }
 
     fn default_circle_near_tiles() -> u32 {
@@ -3926,8 +3972,32 @@ impl Moving {
         1
     }
 
-    fn default_tie_permille() -> u32 {
-        100
+    fn default_talk_size() -> u32 {
+        4
+    }
+
+    fn default_help_near_tiles() -> u32 {
+        1
+    }
+
+    fn default_help_half() -> u32 {
+        16
+    }
+
+    fn default_intimate_permille() -> u32 {
+        500
+    }
+
+    fn default_relational_permille() -> u32 {
+        330
+    }
+
+    fn default_collective_permille() -> u32 {
+        170
+    }
+
+    fn default_relational_scale() -> u32 {
+        15
     }
 
     fn default_friend_points() -> u32 {
@@ -3951,10 +4021,12 @@ impl Moving {
                 "moving: stay_keep_permille at most 1000, loss_percent 100 to 1000",
             ));
         }
-        if self.circle_keep_permille > 1000 || self.circle_size > 1000 || self.tie_permille > 10_000
+        if self.circle_keep_permille > 1000
+            || self.circle_size > 1000
+            || self.intimate_permille + self.relational_permille + self.collective_permille > 3000
         {
             return Err(ContentError::Needs(
-                "moving: circle_keep_permille and circle_size at most 1000, tie_permille 10000",
+                "moving: circle_keep_permille and circle_size at most 1000, the three needs 3000",
             ));
         }
         Ok(())
@@ -4109,21 +4181,30 @@ impl Company {
     pub fn lacking_hundredths(&self, sociable: u8, others: u64) -> u64 {
         let s = u64::from(sociable.min(100));
         let need = u64::from(self.alone_permille) * s / 100;
-        // Enough, in hundredths of a body.
-        let (lo, hi) = (
-            u64::from(self.enough_loner) * 100,
-            u64::from(self.enough_sociable) * 100,
-        );
-        let enough = if hi >= lo {
-            lo + (hi - lo) * s / 100
-        } else {
-            lo - (lo - hi) * s / 100
-        };
+        let enough = self.enough_hundredths(sociable);
         if enough == 0 {
             return 0;
         }
         let short = enough.saturating_sub(others);
         need * short / enough
+    }
+
+    /// How many others are enough at night for a body of `sociable`, in
+    /// hundredths of a body: `enough_loner` for the least sociable to
+    /// `enough_sociable` for the most, in a straight line between (D53;
+    /// food per mouth and belonging: the scale of the night's safety).
+    #[must_use]
+    pub fn enough_hundredths(&self, sociable: u8) -> u64 {
+        let s = u64::from(sociable.min(100));
+        let (lo, hi) = (
+            u64::from(self.enough_loner) * 100,
+            u64::from(self.enough_sociable) * 100,
+        );
+        if hi >= lo {
+            lo + (hi - lo) * s / 100
+        } else {
+            lo - (lo - hi) * s / 100
+        }
     }
 
     fn validate(&self) -> Result<(), ContentError> {

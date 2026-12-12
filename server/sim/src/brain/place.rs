@@ -168,7 +168,9 @@ pub(super) struct Fears {
 pub(super) struct Frame {
     /// The journées it expects to stay, discounted, in thousandths.
     stay: i64,
-    /// The push it feels, a journée.
+    /// The push it feels, a journée: a measure only since food per mouth
+    /// (12 December 2026), folded into the world « I stay », whose food
+    /// per mouth is weighed as it will be ([`super::stay_share`]).
     pub(super) push: i64,
     /// What the place lived holds it to a journée there less here.
     pub(super) attach: i64,
@@ -195,9 +197,7 @@ impl Frame {
     /// per mille of a day of need over its stay.
     pub(super) fn worth(&self, delta: i64) -> i64 {
         let v = |x: i64| if x >= 0 { x } else { x * self.loss / 100 };
-        let go = delta - self.push + self.attach;
-        let stay = -self.push;
-        (v(go) - v(stay)).saturating_mul(self.stay) / 1000 + self.once
+        v(delta + self.attach).saturating_mul(self.stay) / 1000 + self.once
     }
 
     /// What its ties weigh over its stay, `per_day` what they weigh a

@@ -917,12 +917,13 @@
     // push_permille:     100 — the push (its recent days worse than its
     //                    usual days of the season: longer walks for the
     //                    same harvest, longer walks to drink, hungrier or
-    //                    thirstier nights) is felt by everyone and frames
-    //                    every weighing of a move (below); a body is
+    //                    thirstier nights) is felt by everyone; a body is
     //                    counted pushed by the vivarium from a tenth of a
     //                    day of need: a measure only since lot D1 (11
     //                    December 2026; before, a gate a move was called
-    //                    behind);
+    //                    behind); since food per mouth (12 December 2026)
+    //                    it frames no weighing: what pushed is the world
+    //                    « I stay », a mouth's share at home as heard;
     // recent_keep_permille: 700 — its recent days fade fast (a day weighs
     //                    half after two days);
     // usual_keep_permille:  950 — its usual days of a season fade only on
@@ -978,44 +979,64 @@
     //                    stays before at each change of campement (a
     //                    founder expects a season).
     // The notebook of one's own (lot D2 of the moves, law 4, 11 December
-    // 2026; the groups held in minds, lot 1, 12 December 2026; the
-    // « nothing read from a register » lot, 12 December 2026): each keeps
-    // the people it lived with the most lately, one weight per person,
-    // counted in hours shared; in a move each weighs once, near a place
-    // less and less with the distance at its reach, a loss twice a gain
-    // (loss_percent). Kin are known by what was lived (one's wedding, a
-    // birth lived or seen, being told at the talk), never read in the
-    // world; they never fade, but weigh only the hours lived with them
-    // (Roberts and Dunbar 2011: kin ties survive apart, friendships do
-    // not). The safety of the nights (company) is one account of a world,
-    // by how many will sleep near it.
+    // 2026; the groups held in minds, lot 1; food per mouth and
+    // belonging, 12 December 2026): each keeps the people it lived with
+    // the most lately, counted in recent hours awake within earshot, and
+    // the help seen from each (who fed it hungry, slept against it, found
+    // it). Kin are known by what was lived, never read in the world; they
+    // never fall below the most they held (Roberts and Dunbar 2011: kin
+    // ties survive apart, friendships do not). A move weighs four lacks
+    // in one weighing, each filled by the union of its inputs,
+    // 1 - Π(1 - input × near ÷ scale), never a sum, a loss twice a gain
+    // (loss_percent): the intimate need by the refuge of each (the help
+    // seen) and a child's figure (D69); the relational by the strength of
+    // each tie; the collective, the night's safety, by those held « us »
+    // (an hour or more held); and the care of one's children, their own
+    // needs at one's care. The three needs are weighed by the sociability
+    // (the attachment of a child to its figure whole whatever it is).
     // circle_size:        40 — the heaviest others that count, kin beside
     //                    (a limit of memory: the layers of 5, 15 and 40
     //                    people one knows, Dunbar 1995, Hill and Dunbar
-    //                    2003, Hamilton et al. 2007; before, 12, the
-    //                    « sympathy group », so the fire's layer did not
-    //                    fit); twice as many are kept;
-    // circle_keep_permille: 958 — a count keeps that much at each dawn
-    //                    spent apart (half in a season of sixteen such
-    //                    journées); a dawn lived together fades nothing,
-    //                    and kin never fade;
-    // circle_near_points: 10 — a night lying within circle_near_tiles (4)
-    //                    of another: about ten hours shared;
+    //                    2003, Hamilton et al. 2007); twice as many kept;
+    // circle_keep_permille: 958 — the recent hours and the help keep that
+    //                    much at each dawn spent apart (half in a season
+    //                    of sixteen such journées; Roberts and Dunbar
+    //                    2011: emotional closeness falls within months
+    //                    without contact, friends' faster than kin's; the
+    //                    reference is the field, never a run; study A:
+    //                    slow enough that a distant friend, a famine's
+    //                    refuge, is not lost); a dawn lived together fades
+    //                    nothing, and kin hold their highest;
+    // circle_near_points:  1 — a night lying within circle_near_tiles (4)
+    //                    of another: its waking hour (the synthesis § 6:
+    //                    the hours awake within earshot, a night side by
+    //                    side counting for its waking hour, not ten);
     // circle_walk_points:  5 — a day walked in one group: about five hours;
     // circle_fire_points:  1 — an evening's talk heard (within earshot,
-    //                    trials.imitate_tiles), about an hour (the talk
-    //                    weighs little, or the circle of a camp of 25
-    //                    would be chosen by the people's numbers: audit B);
-    // friend_points:      50 — the hours at which a tie is one tie_permille
-    //                    (Hall 2019: about 50 hours make a casual friend,
-    //                    90 a friend, 200 a close one); a tie grows as the
-    //                    log of the hours, ever more slowly, never capped:
-    //                    one tie at 50 h, about 1.5 at 90 h, 2.3 at 200 h;
-    // tie_permille:     100 — RÉGLÉ (decision 3, 12 December 2026): a tie
-    //                    at friend_points hours weighs a tenth of a day of
-    //                    need, set on lot 0's notebooks (a median of 10.5
-    //                    whole ties), so a notebook weighs about a day of
-    //                    need, the bound of D2 (company.alone_permille).
+    //                    trials.imitate_tiles): about an hour;
+    // talk_size:           4 — an hour among more than four is shared, each
+    //                    of n others getting 3/n of it (Dunbar, Duncan and
+    //                    Nettle 1995: a conversation holds about four);
+    // friend_points:      50 — the hours at which a tie is half its whole
+    //                    strength, h / (h + 50) (Hall 2019: about 50 hours
+    //                    make a casual friend, 90 a friend, 200 a close
+    //                    one; the project lead's curve towards 100 %);
+    // help_near_tiles:     1 — a night lying against another (one tile):
+    //                    an act of help seen (B, « refuge »);
+    // help_half:          16 — the acts of help at which one is half a
+    //                    refuge (a season of nights against it);
+    // intimate_permille: 500 — RÉGLÉ (study B, 12 December 2026, from
+    //                    attachment theory, Hazan and Shaver 1987, Bowlby
+    //                    1969): the intimate need whole, half a day of need
+    //                    a journée;
+    // relational_permille: 330 — RÉGLÉ (study B): the ties that saturate;
+    // collective_permille: 170 — RÉGLÉ (study B): the night's safety among
+    //                    « us »; the three together about a day of need, D's
+    //                    third of a day each in order of magnitude
+    //                    (company.alone_permille);
+    // relational_scale:   15 — the ties that fill the relational need: one
+    //                    of whole strength fills a fifteenth of it (the
+    //                    layer of 15, Dunbar 1995; study B).
     moving: (
         surprise_permille: 250,
         push_permille: 100,
@@ -1029,12 +1050,18 @@
         stay_keep_permille: 667,
         circle_size: 40,
         circle_keep_permille: 958,
-        circle_near_points: 10,
+        circle_near_points: 1,
         circle_near_tiles: 4,
         circle_walk_points: 5,
         circle_fire_points: 1,
         friend_points: 50,
-        tie_permille: 100,
+        talk_size: 4,
+        help_near_tiles: 1,
+        help_half: 16,
+        intimate_permille: 500,
+        relational_permille: 330,
+        collective_permille: 170,
+        relational_scale: 15,
     ),
     // The family when a move is called at the fire (D56, amended 24
     // November 2026; the project lead: "un poids de la famille à part de
@@ -1044,9 +1071,10 @@
     // and however many others are around. Its company still counts its
     // spouse as `company.spouse_counts`: a sociable body feels both.
     // Since the groups held in minds, lot 1 (12 December 2026), a move
-    // weighs each person once, in its notebook (moving.tie_permille, the
-    // care for its child and the attachment by the curve): these two weigh
-    // a night apart only (D61).
+    // weighs each person once, in its notebook (since food per mouth and
+    // belonging, 12 December 2026, the four lacks of moving: the care of
+    // its children, the intimate need with the attachment by the curve):
+    // these two weigh a night apart only (D61).
     // spouse_permille:  250 — leaving its spouse behind costs a quarter of
     //                         a day of need a day;
     // child_permille:   100 — and each of its children too young to weigh

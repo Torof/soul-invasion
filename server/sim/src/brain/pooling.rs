@@ -1680,6 +1680,8 @@ impl Brains {
         match (handed, camp) {
             (Some(giver), _) => {
                 mind.dependence.fed_by(dep, need, giver, kj);
+                // Fed by a hand: an act of help seen (B's « secours »).
+                mind.helped.push(giver);
                 if let Some(giver) = self.minds.get_mut(&giver) {
                     giver.dependence.gave_to(dep, body, kj);
                 }
@@ -1702,6 +1704,7 @@ impl Brains {
                     .flatten();
                 match server {
                     Some(server) => {
+                        mind.helped.push(server);
                         mind.dependence.fed_by_hearth(own);
                         mind.dependence.fed_by(dep, need, server, kj - own);
                         if let Some(server) = self.minds.get_mut(&server) {

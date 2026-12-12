@@ -25,7 +25,7 @@
 //! campement or a tribe: places, people seen, ties that weigh.
 
 use super::place::falls;
-use super::{Mind, child_care, far, within};
+use super::{Mind, far, within};
 use crate::content::Content;
 use crate::{Body, BodyId, Pos, World};
 
@@ -73,39 +73,109 @@ pub(super) struct Worlds<'a> {
     pub(super) alive: &'a dyn Fn(BodyId) -> bool,
 }
 
+/// The fills of a mind's needs in one world, per mille: how much of each
+/// need those near fill (food per mouth and belonging, 12 December 2026).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(super) struct Fills {
+    /// The intimate need: a refuge near.
+    pub(super) intimate: i64,
+    /// The relational need: one's own near.
+    pub(super) relational: i64,
+    /// The collective need, the night's safety: those held « us » near.
+    pub(super) collective: i64,
+}
+
 /// What a mind's ties weigh going rather than staying (lot 1; the groups
-/// held in minds, lot 1), in per mille of a day of need, a journée.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// held in minds, lot 1; food per mouth and belonging), in per mille of a
+/// day of need, a journée.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(super) struct Ties {
     /// All of them, account by account, a loss weighing
-    /// `moving.loss_percent` of a gain: the safety of the nights and each
-    /// person of its notebook.
+    /// `moving.loss_percent` of a gain: the four lacks (the food of its
+    /// children apart: [`Ties::care_going`]).
     pub(super) per_day: i64,
-    /// The safety of the nights, going rather than staying, unweighed.
+    /// The night's safety (the collective need), going rather than
+    /// staying, unweighed.
     pub(super) safety: i64,
     /// Of `per_day`, the safety as weighed.
     pub(super) safety_held: i64,
-    /// Its notebook, going rather than staying, unweighed: each person
-    /// once, where it will live.
+    /// The intimate and relational needs and the care, going rather than
+    /// staying, unweighed: its own.
     pub(super) mine: i64,
-    /// Those near it going, it among them: the heads the food there is
-    /// shared among, as it knows them (O14).
+    /// Those near it going, it among them: the mouths the food there is
+    /// shared among, as it knows them (the hosts among them).
     pub(super) heads: u64,
+    /// Of `heads`, those too young to gather (`pooling.fed_until_years`,
+    /// their age as seen).
+    pub(super) young: u64,
+    /// Those near its home staying, it among them: the mouths at home.
+    pub(super) heads_home: u64,
+    /// Of `heads_home`, those too young to gather.
+    pub(super) young_home: u64,
+    /// Its care for its children who eat where it eats (with it in both
+    /// worlds), per mille summed: their food is weighed with its own.
+    pub(super) care_going: u64,
+    /// Its fills staying and going (the vivarium's measure).
+    pub(super) here: Fills,
+    /// Its fills going.
+    pub(super) there: Fills,
+    /// Each lack going rather than staying, weighed: intimate,
+    /// relational, collective, care (its children's figure and safety).
+    pub(super) held: [i64; 4],
+}
+
+/// One union: `1 - Π(1 - x)`, the inputs `x` in millionths, kept as the
+/// product of what stays empty (B, D: each one fills a part of what is
+/// still empty; the next fills only what remains).
+#[derive(Clone, Copy)]
+struct Union(i128);
+
+impl Union {
+    const WHOLE: i128 = 1_000_000;
+
+    fn new() -> Self {
+        Self(Self::WHOLE)
+    }
+
+    /// One more input, in millionths (negative: one who pushes away).
+    fn add(&mut self, x: i128) {
+        let left = (Self::WHOLE - x.min(Self::WHOLE)).max(0);
+        self.0 = self.0 * left / Self::WHOLE;
+    }
+
+    /// What is filled, per mille.
+    fn fill(self) -> i64 {
+        i64::try_from((Self::WHOLE - self.0) / 1000).unwrap_or(0)
+    }
 }
 
 /// What `body`'s ties weigh going rather than staying, in the worlds `w`:
 /// the one weighing of a move's ties, at the fire, at nightfall and in a
-/// home trial's judge (the groups held in minds, lot 1, 12 December 2026).
-/// Two accounts, in one currency with the land's: **the safety of the
-/// nights** (D53's company, once, a place's account: what it lacks with
-/// those who will sleep near it, `company.lacking_hundredths`, each other
-/// near by the slope), and **each person of its notebook once**, its
-/// weight ([`Mind::tie_of`]) by how near it lives to the place less to
-/// home. Each account a gain once, a loss `moving.loss_percent`, against
-/// the world it stays in. One with it in both worlds weighs nothing either
-/// way; one whose place it never knew, nothing. Nothing is read from the
+/// home trial's judge (food per mouth and belonging, 12 December 2026;
+/// the synthesis § 5 and 6). **Four lacks**, each filled by the union law
+/// `1 - Π(1 - input × near ÷ scale)`, never a sum: the **intimate** need
+/// by the refuge of each (the help seen from it) and the attachment to
+/// its figure (D69), at the scale of one; the **relational** by the
+/// strength of each tie (its recent hours, Hall's curve), at
+/// `moving.relational_scale`; the **collective**, the night's safety, by
+/// those it holds « us » ([`super::circle::Close::us`]), at the company's
+/// enough (D53, 2 to 6 by the sociability); and the **care**, its
+/// children's own needs at its care by the curve (their figure near,
+/// their safety; their food with its own, [`Ties::care_going`]). Each
+/// need weighs `moving.*_permille` at its emptiest times the sociability
+/// (réglé, B), the intimate raised by its alarm as a child's attachment
+/// is (D69: `dependence.alarm_percent`; B: fear seeks the refuge). Each
+/// account a gain once, a loss `moving.loss_percent`, against the world
+/// it stays in. One with it in both worlds weighs nothing either way;
+/// one whose place it never knew, nothing. Nothing is read from the
 /// world: who lives where, alive or not, is its notebook, what it saw at
 /// the fire, and the words said there.
+#[allow(
+    clippy::too_many_lines,
+    clippy::similar_names,
+    clippy::many_single_char_names,
+    reason = "the four lacks read in one pass over its own, each here and there"
+)]
 pub(super) fn ties(
     world: &World,
     rules: &Content,
@@ -113,27 +183,38 @@ pub(super) fn ties(
     w: &Worlds,
 ) -> Ties {
     let id = body.id();
+    let m = &rules.needs.moving;
     let chain = i32::try_from(rules.needs.camps.chain_tiles).unwrap_or(i32::MAX);
     let reach = mind.reach_tiles(rules);
-    let loss = i64::from(rules.needs.moving.loss_percent.max(100));
+    let loss = i64::from(m.loss_percent.max(100));
     let v = |x: i64| if x >= 0 { x } else { x * loss / 100 };
     let lives =
         |b: BodyId| (w.lives)(b).or_else(|| mind.close(b).and_then(|c| c.at).map(Lives::At));
-    // The safety: each other near, in thousandths of a body; and the
-    // heads near the place within a campement's chain, for the food
-    // there (O14, lot 2's).
-    let (mut here, mut there, mut heads) = (0i64, 0i64, 1u64);
-    let mut count = |l: Lives| {
-        here += l.near(w.from, reach);
-        there += l.near(w.to, reach);
-        heads += u64::from(match l {
-            Lives::With => true,
-            Lives::At(q) => within(q, w.to, chain),
-        });
+    let young_days = i64::from(rules.needs.pooling.fed_until_years)
+        * i64::from(world.calendar().days_per_age_year().max(1));
+    let young = |born: i64| world.today() - born < young_days;
+    // The mouths near each home, it among them (the hosts as mouths).
+    let (mut heads, mut heads_home, mut young_to, mut young_home) = (1u64, 1u64, 0u64, 0u64);
+    let mut mouth = |l: Lives, born: i64| {
+        let (to, home) = match l {
+            Lives::With => (true, true),
+            Lives::At(q) => (within(q, w.to, chain), within(q, w.from, chain)),
+        };
+        let y = u64::from(young(born));
+        heads += u64::from(to);
+        young_to += y * u64::from(to);
+        heads_home += u64::from(home);
+        young_home += y * u64::from(home);
+    };
+    let born_of = |b: BodyId| {
+        mind.close(b)
+            .map(|c| c.born)
+            .or_else(|| world.body(b).map(Body::born_day))
+            .unwrap_or(0)
     };
     for &b in w.seen.iter().filter(|&&b| b != id && (w.alive)(b)) {
         if let Some(l) = lives(b) {
-            count(l);
+            mouth(l, born_of(b));
         }
     }
     for c in mind
@@ -141,48 +222,156 @@ pub(super) fn ties(
         .filter(|c| c.who != id && !w.seen.contains(&c.who) && (w.alive)(c.who))
     {
         if let Some(l) = lives(c.who) {
-            count(l);
+            mouth(l, c.born);
         }
     }
-    let company = &rules.needs.company;
-    let lack = |others: i64| {
-        let hundredths = u64::try_from(others / 10).unwrap_or(0);
-        i64::try_from(company.lacking_hundredths(mind.sociable, hundredths)).unwrap_or(i64::MAX)
+    // The enough of the night's safety, in hundredths of a body.
+    let enough = i128::from(rules.needs.company.enough_hundredths(mind.sociable).max(1));
+    let scale = i128::from(m.relational_scale.max(1));
+    let (mut i_here, mut i_there) = (Union::new(), Union::new());
+    let (mut r_here, mut r_there) = (Union::new(), Union::new());
+    let (mut c_here, mut c_there) = (Union::new(), Union::new());
+    let figure = super::figure_permille(world, rules, (body, mind));
+    let near = |l: Lives| {
+        (
+            i128::from(l.near(w.from, reach)),
+            i128::from(l.near(w.to, reach)),
+        )
     };
-    let safety = lack(here) - lack(there);
-    // Each person of its notebook once, where it will live.
-    let mut persons = 0;
-    let mut held = 0;
-    let mut person = |weight: i64, l: Lives| {
-        let d = weight * (l.near(w.to, reach) - l.near(w.from, reach)) / 1000;
-        persons += d;
-        held += v(d);
-    };
+    let mut children: Vec<(Lives, u64)> = Vec::new();
+    let mut seen_us: Vec<Lives> = Vec::new();
     for c in mind
         .circle(rules)
         .filter(|c| c.who != id && (w.alive)(c.who))
     {
-        if let Some(l) = lives(c.who) {
-            person(mind.tie_of(world, rules, body, c), l);
+        let Some(l) = lives(c.who) else {
+            continue;
+        };
+        let (h, t) = near(l);
+        let mut refuge = i128::from(c.refuge(rules));
+        if mind.figure == Some(c.who) {
+            refuge = refuge.max(i128::from(figure));
         }
+        i_here.add(refuge * h);
+        i_there.add(refuge * t);
+        let s = i128::from(c.strength(rules));
+        r_here.add(s * h / scale);
+        r_there.add(s * t / scale);
+        if c.us() {
+            seen_us.push(l);
+        }
+        if c.child {
+            let days = u64::try_from(world.today() - c.born).unwrap_or(0);
+            let age = days * 1000 / u64::from(world.calendar().days_per_age_year().max(1));
+            let care = super::care_permille(rules, mind, age);
+            if care > 0 {
+                children.push((l, care));
+            }
+        }
+    }
+    for &l in &seen_us {
+        let (h, t) = near(l);
+        c_here.add(h * 100_000 / enough);
+        c_there.add(t * 100_000 / enough);
+    }
+    let here = Fills {
+        intimate: i_here.fill(),
+        relational: r_here.fill(),
+        collective: c_here.fill(),
+    };
+    let there = Fills {
+        intimate: i_there.fill(),
+        relational: r_there.fill(),
+        collective: c_there.fill(),
+    };
+    let social = i64::from(mind.sociable.min(100));
+    let alarm =
+        i64::try_from(super::alarm_permille(world, rules, (body, mind), false)).unwrap_or(0);
+    let raise = 100 + i64::from(rules.needs.dependence.alarm_percent) * alarm / 1000;
+    let weigh = |permille: u32, fill: i64| i64::from(permille) * fill / 1000 * social / 100;
+    // The attachment of a child to its figure is a law of the brain (D69,
+    // the project lead, 8 December 2026), not of its nature: by the curve
+    // at its age, its intimate need is whole whatever its sociability.
+    let attached = social.max(figure / 10);
+    let intimate = |fill: i64| i64::from(m.intimate_permille) * fill / 1000 * attached / 100;
+    let d_intimate = (intimate(there.intimate) - intimate(here.intimate)) * raise / 100;
+    let d_relational = weigh(m.relational_permille, there.relational)
+        - weigh(m.relational_permille, here.relational);
+    let d_collective = weigh(m.collective_permille, there.collective)
+        - weigh(m.collective_permille, here.collective);
+    // The care: each child's own needs where it lives in each world, at
+    // its care: its figure near (it, or its other parent as the mind knows
+    // it: its spouse), the safety of those it holds « us » near the child
+    // (it among them where it lives); its food with its own when it eats
+    // where it does.
+    let spouse = body
+        .spouse()
+        .and_then(|s| lives(s).filter(|_| (w.alive)(s)));
+    let place = |l: Lives, going: bool| match l {
+        Lives::With => {
+            if going {
+                w.to
+            } else {
+                w.from
+            }
+        }
+        Lives::At(q) => q,
+    };
+    let mut care_going = 0u64;
+    let mut d_care = 0i64;
+    for &(l, care) in &children {
+        if l == Lives::With {
+            care_going += care;
+        }
+        let mut needs = [0i64; 2];
+        for (k, going) in [(0, false), (1, true)] {
+            let at = place(l, going);
+            let me = if going { w.to } else { w.from };
+            let mine = i128::from(falls_at(me, at, reach));
+            let other = spouse.map_or(0, |s| i128::from(falls_at(place(s, going), at, reach)));
+            let mut figure = Union::new();
+            figure.add(mine * 1000);
+            figure.add(other * 1000);
+            let mut safe = Union::new();
+            safe.add(mine * 100_000 / enough);
+            for &u in &seen_us {
+                let n = i128::from(falls_at(place(u, going), at, reach));
+                safe.add(n * 100_000 / enough);
+            }
+            needs[k] = i64::from(m.intimate_permille) * figure.fill() / 1000
+                + i64::from(m.collective_permille) * safe.fill() / 1000;
+        }
+        d_care += v((needs[1] - needs[0]) * i64::try_from(care).unwrap_or(0) / 1000);
     }
     // A child of its own it knows of and never saw lives with its mother
-    // (the projection audit, Fenush: never « at its home »).
+    // (the projection audit, Fenush: never « at its home »): its needs
+    // are hers to fill; it eats where she does.
     for &(mother, _) in &mind.expecting {
-        if let Some(l) = lives(mother).filter(|_| mother != id && (w.alive)(mother)) {
-            let born = i64::from(rules.needs.moving.tie_permille)
-                + i64::try_from(child_care(rules, mind, 0)).unwrap_or(i64::MAX);
-            person(born, l);
+        if mother != id && (w.alive)(mother) && lives(mother) == Some(Lives::With) {
+            care_going += super::care_permille(rules, mind, 0);
         }
     }
-    let safety_held = v(safety);
+    let held = [v(d_intimate), v(d_relational), v(d_collective), d_care];
     Ties {
-        per_day: held + safety_held,
-        safety,
-        safety_held,
-        mine: persons,
+        per_day: held.iter().sum(),
+        safety: d_collective,
+        safety_held: held[2],
+        mine: d_intimate + d_relational + d_care,
         heads,
+        young: young_to,
+        heads_home,
+        young_home,
+        care_going,
+        here,
+        there,
+        held,
     }
+}
+
+/// How near one living at `q` is to `p`, per mille, at `reach` ([`falls`]).
+fn falls_at(q: Pos, p: Pos, reach: u64) -> u64 {
+    let d = u64::try_from(far(q, p).isqrt()).unwrap_or(u64::MAX);
+    falls(d, reach)
 }
 
 /// Where `mind` last saw `b` live, as it believes: by its notebook, else
@@ -237,4 +426,36 @@ pub(super) fn one(
     (w.lives)(who).or(c.at.map(Lives::At)).map_or(0, |l| {
         mind.tie_of(world, rules, body, c) * (l.near(w.to, reach) - l.near(w.from, reach)) / 1000
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Union;
+
+    #[test]
+    fn the_union_law_saturates() {
+        // Food per mouth and belonging (12 December 2026, B and D): a need
+        // is filled by the union of its inputs, 1 - Π(1 - x), never their
+        // sum: each more fills less, the whole never passed.
+        let filled = |inputs: &[i128]| {
+            let mut u = Union::new();
+            for &x in inputs {
+                u.add(x);
+            }
+            u.fill()
+        };
+        assert_eq!(filled(&[]), 0);
+        assert_eq!(filled(&[500_000]), 500);
+        assert_eq!(filled(&[500_000, 500_000]), 750);
+        assert_eq!(filled(&[500_000; 3]), 875);
+        assert_eq!(filled(&[1_000_000, 500_000]), 1000, "whole, no more");
+        assert_eq!(filled(&[2_000_000]), 1000);
+        let mut last = 0;
+        let mut step = i64::MAX;
+        for n in 1..=20 {
+            let now = filled(&vec![100_000; n]);
+            assert!(now > last && now - last <= step && now < 1000, "{n}: {now}");
+            (step, last) = (now - last, now);
+        }
+    }
 }

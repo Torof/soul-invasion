@@ -1479,6 +1479,8 @@ pub(super) fn turn(
                     }
                 }
                 found(rules, mind, who, at, day, Found::Alive { lives });
+                // The found saw it come (B's « secours »: who found me).
+                mind.found.push(who);
                 tell(news, SearchStep::FoundAlive);
                 return end(mind);
             }

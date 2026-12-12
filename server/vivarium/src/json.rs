@@ -224,8 +224,8 @@ impl Report {
                         .map(|(body, own)| {
                             let own: Vec<Value> = own
                                 .iter()
-                                .map(|(who, count, kin, tie)| {
-                                    json!([who.0, count, u8::from(*kin), tie])
+                                .map(|(who, count, kin, tie, help)| {
+                                    json!([who.0, count, u8::from(*kin), tie, help])
                                 })
                                 .collect();
                             json!([body.0, own])
@@ -477,6 +477,7 @@ impl Report {
                         "to": pos(c.to),
                         "tiles": (i64::from(c.to.x - c.camp.x).pow(2) + i64::from(c.to.y - c.camp.y).pow(2)).isqrt(),
                         "gain_permille": c.gain,
+                        "alone": c.alone,
                         "weighed": c.weighed.iter().map(|(w, spouse)| json!({
                             "body": id(w.body),
                             "spouse": spouse.map(id),
@@ -495,6 +496,10 @@ impl Report {
                             "safety_permille": w.safety,
                             "mine_permille": w.mine,
                             "food_share_permille": w.food_share,
+                            "stay_share_permille": w.stay_share,
+                            "fills_here": w.fills_here,
+                            "fills_there": w.fills_there,
+                            "lacks_permille": w.lacks,
                             "belief": w.belief.is_some(),
                             "with": w.with.map(id),
                         })).collect::<Vec<_>>(),
@@ -509,6 +514,10 @@ impl Report {
                             "safety_permille": w.safety,
                             "mine_permille": w.mine,
                             "food_share_permille": w.food_share,
+                            "stay_share_permille": w.stay_share,
+                            "fills_here": w.fills_here,
+                            "fills_there": w.fills_there,
+                            "lacks_permille": w.lacks,
                             "belief": w.belief.is_some(),
                             "with": w.with.map(id),
                         })),
