@@ -467,6 +467,17 @@ class Form(unittest.TestCase):
 
 
 class Reading(unittest.TestCase):
+    def test_a_named_run_says_its_people_by_their_names(self):
+        # D72 (#567): the people have names; the pages say them, and a run without names keeps « personne N ».
+        reading.use_names({"people": [{"id": 14, "name": "Mama"}, {"id": 15, "name": "person 15"}]})
+        try:
+            self.assertEqual(reading.person_fr(14), "Mama")
+            self.assertEqual(reading.person_fr(15), "personne 15")
+            self.assertIn(">Mama</a>", reading.link_people("personne 14 est partie"))
+        finally:
+            reading.use_names(None)
+        self.assertEqual(reading.person_fr(14), "personne 14")
+
     def setUp(self):
         self.d = fixture()
 

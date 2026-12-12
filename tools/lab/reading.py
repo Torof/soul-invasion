@@ -11,6 +11,7 @@ from a fixed list: a kind the lab does not know is shown by its key, so a
 future way (a tent, keeping water, fire) appears by itself.
 """
 
+import contextvars
 import html
 import json
 import math
@@ -135,10 +136,25 @@ def cause_fr(key):
     return CAUSE_FR.get(key, key)
 
 
+# The names of the people of the run being read (D72, #567), per request.
+_NAMES = contextvars.ContextVar("names", default=None)
+
+
+def use_names(d):
+    """Read the people's names of a run's data, so that every `personne N` of the
+    page it builds says the person's name (the runs before D72 have none)."""
+    names = {}
+    for p in (d or {}).get("people", []):
+        n = p.get("name")
+        if isinstance(p.get("id"), int) and n and not str(n).startswith("person "):
+            names[p["id"]] = str(n)
+    _NAMES.set(names)
+
+
 def person_fr(name_or_id):
-    """`person 14` → `personne 14`; an id alone → `personne N`."""
+    """`person 14` → `personne 14`; an id alone → its name when the run gives one, else `personne N`."""
     if isinstance(name_or_id, int):
-        return f"personne {name_or_id}"
+        return (_NAMES.get() or {}).get(name_or_id) or f"personne {name_or_id}"
     return str(name_or_id).replace("person ", "personne ")
 
 
