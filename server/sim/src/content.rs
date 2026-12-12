@@ -1554,12 +1554,6 @@ impl Pooling {
 /// November, read no more since the weighing chooses, are gone).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Trips {
-    /// Home nearer than this, in game minutes of walking at its pace
-    /// (a game minute a 1,440th of the game day), a body does not choose:
-    /// it goes home, even after nightfall (the project lead, 25 November
-    /// 2026: nobody sleeps out half an hour from the hearth).
-    #[serde(default)]
-    pub choice_beyond_minutes: u32,
     /// The start kit's lived returns (step 3 of the core refound, 7
     /// December 2026): by how many game minutes a founder's last walks
     /// home overran what it expected, the oldest first; its margin is read
@@ -2335,17 +2329,11 @@ impl Trips {
     #[must_use]
     pub fn placeholders() -> Self {
         Self {
-            choice_beyond_minutes: 30,
             lived_overruns_minutes: vec![0, 1, 2, 3, 4, 6, 10, 15],
         }
     }
 
     fn validate(&self) -> Result<(), ContentError> {
-        if self.choice_beyond_minutes > 1440 {
-            return Err(ContentError::Needs(
-                "trips: choice_beyond_minutes at most 1440",
-            ));
-        }
         if self.lived_overruns_minutes.iter().any(|&m| m > 1440) {
             return Err(ContentError::Needs(
                 "trips: lived_overruns_minutes at most 1440 each",
@@ -3810,6 +3798,40 @@ pub struct Moving {
     /// each change of campement, per mille: a faded mean.
     #[serde(default = "Moving::default_stay_keep_permille")]
     pub stay_keep_permille: u32,
+    /// The circle of one's own (lot D2, law 4): how many of the people
+    /// one lived with the most lately count in a move's weighing, kin
+    /// beside them (a limit of memory: the « sympathy group », Buys and
+    /// Larson 1979, Dunbar and Spoors 1995). 0: no circle.
+    #[serde(default = "Moving::default_circle_size")]
+    pub circle_size: u32,
+    /// What a circle's count keeps of itself each dawn apart, per mille
+    /// (a dawn it lived something with the other, nothing fades; kin
+    /// never fade).
+    #[serde(default = "Moving::default_circle_keep_permille")]
+    pub circle_keep_permille: u32,
+    /// The points of a night lying within `circle_near_tiles` of another.
+    #[serde(default = "Moving::default_circle_near_points")]
+    pub circle_near_points: u32,
+    /// The tiles within which two lying are near.
+    #[serde(default = "Moving::default_circle_near_tiles")]
+    pub circle_near_tiles: u32,
+    /// The points of a day walked in one group (D56).
+    #[serde(default = "Moving::default_circle_walk_points")]
+    pub circle_walk_points: u32,
+    /// The points of a dawn's fire shared.
+    #[serde(default = "Moving::default_circle_fire_points")]
+    pub circle_fire_points: u32,
+    /// What a layer of closeness of the notebook weighs a journée, in per
+    /// mille of a day of need (the groups held in minds, lot 1; decision
+    /// 1 of the whisper audit, 12 December 2026: a layer each time the
+    /// hours shared double past `friend_points`, no ceiling). 0: the
+    /// learnt ties weigh nothing. Réglé (decision 3): see `needs.ron`.
+    #[serde(default = "Moving::default_tie_permille")]
+    pub tie_permille: u32,
+    /// The hours shared that make a first layer of closeness, a casual
+    /// friend (Hall 2019, about 50 hours), each point an hour.
+    #[serde(default = "Moving::default_friend_points")]
+    pub friend_points: u32,
 }
 
 impl Default for Moving {
@@ -3826,6 +3848,14 @@ impl Default for Moving {
             place_attach_permille: 0,
             known_days: 0,
             stay_keep_permille: 0,
+            circle_size: 0,
+            circle_keep_permille: 0,
+            circle_near_points: 0,
+            circle_near_tiles: 0,
+            circle_walk_points: 0,
+            circle_fire_points: 0,
+            tie_permille: 0,
+            friend_points: Self::default_friend_points(),
         }
     }
 }
@@ -3845,6 +3875,14 @@ impl Moving {
             place_attach_permille: Self::default_place_attach_permille(),
             known_days: Self::default_known_days(),
             stay_keep_permille: Self::default_stay_keep_permille(),
+            circle_size: Self::default_circle_size(),
+            circle_keep_permille: Self::default_circle_keep_permille(),
+            circle_near_points: Self::default_circle_near_points(),
+            circle_near_tiles: Self::default_circle_near_tiles(),
+            circle_walk_points: Self::default_circle_walk_points(),
+            circle_fire_points: Self::default_circle_fire_points(),
+            tie_permille: Self::default_tie_permille(),
+            friend_points: Self::default_friend_points(),
         }
     }
 
@@ -3864,6 +3902,38 @@ impl Moving {
         667
     }
 
+    fn default_circle_size() -> u32 {
+        40
+    }
+
+    fn default_circle_keep_permille() -> u32 {
+        958
+    }
+
+    fn default_circle_near_points() -> u32 {
+        10
+    }
+
+    fn default_circle_near_tiles() -> u32 {
+        4
+    }
+
+    fn default_circle_walk_points() -> u32 {
+        5
+    }
+
+    fn default_circle_fire_points() -> u32 {
+        1
+    }
+
+    fn default_tie_permille() -> u32 {
+        100
+    }
+
+    fn default_friend_points() -> u32 {
+        50
+    }
+
     /// Whether anybody can be surprised, and so move home.
     #[must_use]
     pub fn on(&self) -> bool {
@@ -3879,6 +3949,12 @@ impl Moving {
         if self.stay_keep_permille > 1000 || self.loss_percent < 100 || self.loss_percent > 1000 {
             return Err(ContentError::Needs(
                 "moving: stay_keep_permille at most 1000, loss_percent 100 to 1000",
+            ));
+        }
+        if self.circle_keep_permille > 1000 || self.circle_size > 1000 || self.tie_permille > 10_000
+        {
+            return Err(ContentError::Needs(
+                "moving: circle_keep_permille and circle_size at most 1000, tie_permille 10000",
             ));
         }
         Ok(())

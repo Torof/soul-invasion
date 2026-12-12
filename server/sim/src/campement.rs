@@ -6,6 +6,13 @@
 //! there (D55's `at_fire`); the number serves the world (the hearth, the
 //! reserve, the weddings, the contagion) and the vivarium's measures.
 //!
+//! **Provisional: the fake fire, until the real fire, one hearth per
+//! family and sharing by giving** (D64, D58; the project lead, 12 December
+//! 2026: « le feu actuel est juste un faux feu »). Since the « nothing read
+//! from a register » lot the talk is heard within earshot (`brain::ears`),
+//! not by campement; the number keys only the reserve and the camp nights
+//! of the trials. Nothing new is to be built on it nor to read it.
+//!
 //! - **The chain**: two homes within `chain_tiles` of each other (a straight
 //!   line, in tiles) are of one campement, from one to the next. Recomputed
 //!   only when a home moves, on a grid of cells `chain_tiles` wide: each

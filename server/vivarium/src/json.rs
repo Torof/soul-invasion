@@ -211,6 +211,32 @@ fn layout_lines(value: &Value, depth: usize, out: &mut String) {
 }
 
 impl Report {
+    /// Each mind's own at each season's end (12 December 2026): one item a
+    /// season, its minds as `[body, [[who, count, kin, tie], ...]]` (the
+    /// tie a journée since lot 1 of the groups held in minds).
+    fn circles_json(&self) -> Value {
+        Value::Array(
+            self.circles
+                .iter()
+                .map(|(day, minds)| {
+                    let minds: Vec<Value> = minds
+                        .iter()
+                        .map(|(body, own)| {
+                            let own: Vec<Value> = own
+                                .iter()
+                                .map(|(who, count, kin, tie)| {
+                                    json!([who.0, count, u8::from(*kin), tie])
+                                })
+                                .collect();
+                            json!([body.0, own])
+                        })
+                        .collect();
+                    json!({"day": day, "minds": minds})
+                })
+                .collect(),
+        )
+    }
+
     /// The settlements at each year's end (24 November 2026), the largest
     /// first.
     fn settlements_json(&self) -> Value {
@@ -375,6 +401,7 @@ impl Report {
                 "reach_tiles": f.reach,
                 "fear_permille": f.fear,
                 "water_permille": f.water,
+                "mine_permille": f.mine,
             })).collect::<Vec<_>>(),
             "surprised": m.surprised.iter().map(|&(day, body, tribe, gain, stayers, gathered, spouse)| json!({
                 "day": day,
@@ -391,6 +418,7 @@ impl Report {
                 "dawns": dawns,
                 "pushed": pushed,
             })).collect::<Vec<_>>(),
+            "days": m.days,
             "go_see": m.go_see.iter().map(|&(day, body, tribe, from)| json!({
                 "day": day,
                 "body": id(body),
@@ -464,7 +492,11 @@ impl Report {
                             "push_permille": w.push,
                             "cost_permille": w.cost,
                             "ties_permille": w.ties,
+                            "safety_permille": w.safety,
+                            "mine_permille": w.mine,
+                            "food_share_permille": w.food_share,
                             "belief": w.belief.is_some(),
+                            "with": w.with.map(id),
                         })).collect::<Vec<_>>(),
                         "caller_weighed": c.own.map(|w| json!({
                             "balance_permille": w.balance,
@@ -474,7 +506,11 @@ impl Report {
                             "push_permille": w.push,
                             "cost_permille": w.cost,
                             "ties_permille": w.ties,
+                            "safety_permille": w.safety,
+                            "mine_permille": w.mine,
+                            "food_share_permille": w.food_share,
                             "belief": w.belief.is_some(),
+                            "with": w.with.map(id),
                         })),
                         "unheard": c.unheard.iter().map(|(b, why, spouse)| json!({
                             "body": id(*b),
@@ -738,6 +774,9 @@ impl Report {
             out.push_str(",\n  \"well\": ");
             layout(&self.well.json(), 1, &mut out);
         }
+        // --- the circles (12 December 2026): last ---
+        out.push_str(",\n  \"circles\": ");
+        layout_lines(&self.circles_json(), 1, &mut out);
         // --- trust counted (9 December 2026): last, with --count-trust ---
         if self.trust.on {
             out.push_str(",\n  \"trust\": ");

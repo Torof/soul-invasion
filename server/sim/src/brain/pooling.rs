@@ -760,6 +760,24 @@ pub(super) fn known_share_kj(
         .unwrap_or(0)
 }
 
+/// Its share of its hearth's reserve as it last saw it (D58, lot 1 of the
+/// moves): what the reserve held divided by the circle it saw at it, in
+/// kilojoules; `None` when it never saw it at a dawn.
+pub(super) fn seen_share_kj(mind: &Mind) -> Option<u64> {
+    mind.hearth_seen
+        .and_then(|seen| seen.eaters.map(|e| seen.kj / e.max(1)))
+}
+
+/// A test's mind saw its hearth's reserve hold `kj`, alone at its fire.
+#[cfg(test)]
+pub(super) fn saw_reserve(mind: &mut Mind, kj: u64) {
+    mind.hearth_seen = Some(HearthSeen {
+        kj,
+        eaters: Some(1),
+        at: 0,
+    });
+}
+
 /// Who hands `body` its share at its hearth's pot (D69, amended 3
 /// December 2026): its person by its count ([`super::dependence::Count::person`],
 /// the one that fed it most directly lately), alive, awake and within
@@ -996,7 +1014,7 @@ pub(super) fn feed_young(
     if short && fat_left_percent(rules, body) < u64::from(pooling.giver_starving_fat_percent) {
         return None;
     }
-    let gives = |young: &Body| !short || cares_enough(world, rules, (body, mind.care), young);
+    let gives = |young: &Body| !short || cares_enough(rules, (body, mind), young);
     let camp = camp_of(reserves, mind.ways.home);
     let Some((young, at)) = hungry_young_seen(world, rules, reserves, (id, here, camp), gives)
     else {
@@ -1084,18 +1102,13 @@ fn short_giver(rules: &Content, body: &Body) -> bool {
         || fat_left_percent(rules, body) < u64::from(rules.needs.pooling.giver_short_fat_percent)
 }
 
-/// Whether `young` is `body`'s own to go without for: its child, or its
-/// child's child, read through the young's parents still in the world
-/// (a dead parent's line is not read).
-fn own_young(world: &World, body: &Body, young: &Body) -> bool {
-    let me = Some(body.id());
-    let parents = [young.mother(), young.father()];
-    parents.contains(&me)
-        || parents
-            .into_iter()
-            .flatten()
-            .filter_map(|p| world.body(p))
-            .any(|p| p.mother() == me || p.father() == me)
+/// Whether `young` is its own to go without for, as `mind` knows it (H6,
+/// the whisper audit, 12 December 2026: kin known by what was lived or
+/// told, [`super::circle::Kinship`]; before, read through the world's
+/// parents): its child, or its child's child.
+fn own_young(mind: &Mind, young: &Body) -> bool {
+    use super::circle::Kinship;
+    mind.knows_kin(young.id(), Kinship::Child) || mind.knows_kin(young.id(), Kinship::Grandchild)
 }
 
 /// **The giver's care** (D58, amended 26 November 2026; the project
@@ -1113,14 +1126,14 @@ fn own_young(world: &World, body: &Body, young: &Body) -> bool {
 /// more. Under `giver_kin_only_fat_percent`, its own only; under
 /// `giver_starving_fat_percent` it is never asked ([`feed_young`] has it
 /// eat first).
-fn cares_enough(world: &World, rules: &Content, (body, care): (&Body, u8), young: &Body) -> bool {
+fn cares_enough(rules: &Content, (body, mind): (&Body, &Mind), young: &Body) -> bool {
     let pooling = &rules.needs.pooling;
-    let own = own_young(world, body, young);
+    let own = own_young(mind, young);
     let left = fat_left_percent(rules, body);
     if !own && left < u64::from(pooling.giver_kin_only_fat_percent) {
         return false;
     }
-    let care = u64::from(care);
+    let care = u64::from(mind.care);
     let care = if own {
         (care * u64::from(pooling.own_care_percent) / 100).min(100)
     } else {
@@ -1490,6 +1503,11 @@ impl Brains {
     /// its own seen hungry, as many days of their need as it stores for
     /// itself, less the reserve; or, the greater, its care for the young's
     /// uncovered coming days. Who lay down at no hearth saw nothing.
+    ///
+    /// **Provisional: the fake fire, until the real fire, one hearth per
+    /// family and sharing by giving** (D58, D64; the project lead, 12
+    /// December 2026). Its hearths and dependants are read from the
+    /// campement and the world; nothing new is to be built on them.
     pub(super) fn see_hearths(
         &mut self,
         world: &World,
@@ -1629,6 +1647,14 @@ impl Brains {
     /// whole, never split among those who filled it (D69, step 2, amended
     /// 3 December 2026: the pot is the hearth's, not a person's); else it
     /// fed itself.
+    /// What `body` ate at its hearth's reserve today (lot 1 of the moves):
+    /// what its nightfall reads its reserve's fall for, not its hunger.
+    fn ate_at_hearth(&mut self, body: BodyId, kj: u64) {
+        if let Some(mind) = self.minds.get_mut(&body) {
+            mind.hearth_ate_kj += kj;
+        }
+    }
+
     fn count_meal(
         &mut self,
         world: &World,
@@ -1755,6 +1781,7 @@ impl Brains {
                     let reserve = reserve_of(&self.reserves, *item);
                     self.count_meal(world, rules, (*body, *item), reserve, u64::from(*energy_kj));
                     if let Some(camp) = reserve {
+                        self.ate_at_hearth(*body, u64::from(*energy_kj));
                         self.news.push(News::AteAtHearth {
                             body: *body,
                             camp,
@@ -2450,7 +2477,7 @@ mod tests {
         });
         // The fires are seen by all who live by them (N1); the world knows
         // its foods from its content.
-        brains.know_hearths();
+        brains.know_hearths(&world, &rules);
         world.take_content(&rules);
         let turn = |world: &World, brains: &mut Brains, here: Pos| {
             let mind = brains.minds.get_mut(&id).unwrap();
@@ -3040,11 +3067,18 @@ mod tests {
         let bodies = [(at, 50), (Pos::new(6, 5), 5), (Pos::new(40, 40), 25)];
         let (mut world, mut brains, ids) = field(&rules, &bodies);
         let (grown, child, parent) = (ids[0], ids[1], ids[2]);
+        // Known as it lived it (H6, 12 December 2026: never read in the
+        // world): its child borne, its grandchild told by its child.
+        let knower = brains.minds.get_mut(&grown).unwrap();
         match kin {
-            1 => world.set_parents(child, Some(grown), None),
+            1 => {
+                world.set_parents(child, Some(grown), None);
+                knower.learn_kin(child, super::super::circle::Kinship::Child, 0);
+            }
             2 => {
                 world.set_parents(parent, Some(grown), None);
                 world.set_parents(child, Some(parent), None);
+                knower.learn_kin(child, super::super::circle::Kinship::Grandchild, 0);
             }
             _ => {}
         }

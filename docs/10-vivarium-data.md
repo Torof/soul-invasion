@@ -325,8 +325,8 @@ clock, the only field no seed decides.
 | `records[].will` | The body's will when it was judged | 0 to 100 |
 | `hearth[].tribe` | The nights of a tribe's hearths the run logged as they were held (D55, amended 7 December 2026: the well keeps none), the last `hearth_seasons` of each camp (D09), a camp with no night for a cycle dropped: the tribe | `"A"` or `"B"` |
 | `hearth[].nights[].day` | A night: the day that closed with it | day |
-| `hearth[].nights[].camp` | The camp: the middle of the place (16 tiles) where the circle gathered (D55, amended 24 November 2026) | `[x, y]` |
-| `hearth[].nights[].present` | How many lay down | count |
+| `hearth[].nights[].camp` | Where the first of the gathering lay (since 12 December 2026, F1: a gathering is those whom no voice links to any other, each hearing only those within `trials.imitate_tiles`; before, the middle of the place where the circle gathered, D55, amended 24 November 2026) | `[x, y]` |
+| `hearth[].nights[].present` | How many lay down within that gathering | count |
 | `hearth[].nights[].told[].record` | A record told | integer |
 | `hearth[].nights[].told[].by` | Its teller | integer |
 | `hearth[].nights[].told[].what.*` | The record as it was when told, with the keys of `records[]` (a thing told that nobody kept leaves the well the next turn) | object |
@@ -410,9 +410,12 @@ clock, the only field no seed decides.
 | `move_calls[].weighed[].doubt` | Its doubt of the tale (D67, 3 December 2026), a hundred less `trust`, 0 when it knows the place itself | 0 to 100 |
 | `move_calls[].weighed[].doubted` | How it took the tale: `off` (no doubt in the content), `own` (its own notes of the place, or it called), `moot` (the tale's truth does not decide: the place itself, its beliefs of it counted, would be worth the move even if no better than home, or not even if as told), `accepted` (decided on what it believed: the place believed worth it, its company and family still weighing), `verify` (goes to see first: a day there, then weighs it again at the next fire, a call with `kept_from` its caller), `refused` (decided on what it believed: the place believed so little it is not worth it, refused without going) | string |
 | `move_calls[].weighed[].sick` | Its illness showed as it weighed the tale (its own signs, felt; not while it incubates): its urgency counted its fever (N9, 3 December 2026) | bool |
-| `move_calls[].weighed[].gain_permille`, `.push_permille`, `.cost_permille`, `.ties_permille` | Lot D1 (11 December 2026): the gain a journée it believed there (its own notes at the low end of what they tell, else the tale times its trust), the push it felt at its last nightfall, the departure's cost once (the walk by its map and a journée of settling, unweighed), its ties a journée (company, family, attachment there less here) | per mille of a day of need |
+| `move_calls[].weighed[].gain_permille`, `.push_permille`, `.cost_permille`, `.ties_permille` | Lot D1 (11 December 2026): the gain a journée it believed there (its own notes at the low end of what they tell, else the tale times its trust), the push it felt at its last nightfall, the departure's cost once (the walk by its map and a journée of settling, unweighed), its ties a journée (company, family, attachment there less here; since lot 1 of the groups held in minds, 12 December 2026, account by account, a loss weighing `moving.loss_percent` of a gain: the safety of the nights and each person of its notebook once) | per mille of a day of need |
 | `move_calls[].weighed[].belief` | Lot D1: the fear of a belief weighed the most of its reasons to go; if it went, its move is that belief's trial (D59, `learning.acting.called`) | bool |
 | `move_calls[].kept_from` | A listener back from a day at the place telling what it found (D67, a check): who first called it; `null` otherwise. Lot D1: no call is kept for a spouse any more | integer |
+| `move_calls[].weighed[].safety_permille` | Lot 1 of the groups held in minds (12 December 2026): of `ties_permille`, the safety of the nights as weighed, a journée (D53's company, once, by how many will sleep near it, a loss weighing `moving.loss_percent`). Also in `caller_weighed` | per mille of a day of need |
+| `move_calls[].weighed[].mine_permille`, `.food_share_permille` | Lot D2 (11 December 2026): of `ties_permille`, the share of its own (its circle near the place less near home, a journée, by its sociability, a day of need at most; since lot 1 of the groups held in minds, its notebook near the place less near home, each person once by its weight, unweighed); its share of the food there among the hands raised and those it knows live there, per mille (O14: 1000 while it knows a plant bearing there for each). Also in `caller_weighed` | per mille of a day of need; per mille |
+| `move_calls[].weighed[].with` | Lot 1 of the moves (11 December 2026): to whom it said « je viens si tu viens » at the fire (its hand follows that one's: those who heard count it with that one in both worlds), `null` if it said it to nobody. Also in `caller_weighed` | body id |
 | `move_calls[].caller_weighed` | How the one who proposed weighed its own going, trusting itself (lot D1 of the moves, 11 December 2026: a hand among the others, weighed in the same rounds; before, only when its spouse said no): `balance_permille`, `joined`, `worth_permille`, `gain_permille`, `push_permille`, `cost_permille`, `ties_permille`, `belief`, as `weighed[]`; `null` for a check told back | |
 | `move_calls[].unheard[]` | Each present grown who did not weigh it: `body`, `spouse`, `why` (`before`: its day was said before (it went with an earlier proposal, or told a check); `trial`: under a trial; `child`: under sixteen). Lot D1: `spouse_away` and `child_away` are gone (no call is kept for one away) | |
 | `move_calls[].caller_weighed.balance_permille`, `.joined` | The caller's own balance and whether it went (above) | |
@@ -420,8 +423,10 @@ clock, the only field no seed decides.
 | `moving.felt[]` | Each move felt at nightfall, then proposed at the dawn's fire (amended 24 November 2026: a move is a consequence; lot D1, 11 December 2026: the best place it lived whose worth alone is above nothing, pushed or not), in order | list |
 | `moving.felt[].day`, `.body`, `.tribe` | The day, who, its tribe | |
 | `moving.felt[].gain_permille`, `.push_permille`, `.surprise_permille` | The new home's grade less the old one's, season against season; how much worse its recent days were than its usual days of the season; its greatest surprise there | per mille of a day of need |
+| `moving.felt[].mine_permille` | Lot D2 (11 December 2026): when the proposal is « where my own live » (its circle elsewhere), the share of its own near the place less near home, a journée; 0 for a place its notes make best | per mille of a day of need |
 | `moving.felt[].worth_permille`, `.cost_permille`, `.fear_permille`, `.water_permille` | Lot D1 (11 December 2026): the place's worth alone to it (as `move_calls[].weighed[].worth_permille`), the departure's cost once (the walk by its map and a journée of settling), the fear of its beliefs here less there, what the walks to water cost a journée at home less there (its grade's own measure) | per mille of a day of need |
 | `moving.felt[].tiles`, `.reach_tiles` | The walk there by the way its map knows (its routes, else the straight line times its learnt detour); its reach, the faded mean distance of its gatherings (the scale its place lived and its fears fall by) | tiles |
+| `moving.days[]` | Lot 1 of the moves (11 December 2026): each grown body's day as its push felt it, at each dawn: `[day, body, gathered, tiles, push]`, the journée, who, the food it gathered (per mille of a day of need), the tiles it walked less its walks to drink, and its push that nightfall against the first days of its stay (per mille of a day of need) | list of 5 integers |
 | `moving.surprised[]` | Each surprise lived: a day gathering at a grove away from home that gave clearly more than the present who stayed near home and gathered that day, in order; or, for a day that ended away from any fire (out on a trip, amended 25 November 2026), more than its own usual days of the season (`stayers` 0, never told) | list |
 | `moving.surprised[].day`, `.body`, `.tribe`, `.stayers` | The day it was told, who, its tribe, how many stayers it was compared with (0: none stayed near home that day, it was compared with its own usual days of the season, amended 25 November 2026) | |
 | `moving.surprised[].gain_permille`, `.stayers_gathered_permille` | How much more it gathered there; the stayers' mean that day, or its own usual day's when `stayers` is 0 | per mille of a day of need |
@@ -1134,7 +1139,7 @@ clock, the only field no seed decides.
 | `fatigue.periods[].tried.*.kept` | The trials judged in the period, by way: those kept | count |
 | `fatigue.periods[].tried.*.back` | Those given back | count |
 | `fatigue.periods[].copied.*` | The copies in the period, by way | count |
-| `fire_presence` | Who is at the evening fire (D55), its own block, last (2 December 2026, the study of the tradition: before it the circles were read only through their proxies). Counted at each dawn from the brain's own circles (`News::Company`, its `at_fire`), for each living body past infancy | |
+| `fire_presence` | Who is at the evening fire (D55), its own block, last (2 December 2026, the study of the tradition: before it the circles were read only through their proxies). Counted at each dawn from the brain's own circles (`News::Company`, its `at_fire`), for each living body past infancy. Since 12 December 2026 (F1) `present` means it heard someone at the talk, wherever it lay (within `trials.imitate_tiles` of another); `at_camp` still reads its home | |
 | `fire_presence.nights` | The dawns that told a night | count |
 | `fire_presence.by_age.*` | By age band at that dawn: `under_8` (past infancy), `8_12`, `12_16`, `grown` | |
 | `fire_presence.by_age.*.dawns` | Its dawns | dawns |
@@ -1353,6 +1358,22 @@ plants read).
 | `well[].figures.judged/gather`, `judged/gather_here`, `judged/whole` | Since the start: places ranked at the gathering choice (`place_to_gather`) by what they are worth to the mind wherever it stands (what it saw bearing, its belief of the kind's hour, its arms' room); the same with where it stands and how it weighs a trip now; places weighed whole (walks, barred, worth) | count |
 | `well[].figures.judged/read`, `judged/read_place` | Since the start: places read standing at them (`read_place`) by every input it reads of each plant (its hour believed, spent, left alone, a mate at it, grams left, barred from where it stands); the same, what bars it aside | count |
 | `well[].figures.judged/*/again`, `judged/*/same` | Of those, the judgements of a place the mind had judged before; of them, those on the same inputs as its last judgement of it | count |
+
+## The circles
+
+`circles`, near the end of the file, before `trust` (lot 0 of the groups held in minds, 12
+December 2026; the projection audit `lot-5/demenagements/audit-projection`, § 8, the project
+lead: « je suis d'accord avec absolument tout »): each mind's own (lot D2's circle,
+`sim::brain::Brains::circles_held`) at each season's end, as the mind keeps them: its kin first,
+then the heaviest, at most twice `moving.circle_size` others. A reading of the minds, the run the
+same to the bit.
+
+| Key | Meaning | Unit |
+|---|---|---|
+| `circles[]` | One a season's end, the first season's first, one a line | list of objects |
+| `circles[].day` | Journées elapsed by then | journées |
+| `circles[].minds[]` | Each mind, by id: `[body, own]` | list of pairs |
+| `circles[].minds[][1][]` | Each of its own, `[who, count, kin, tie]`: whom; the life shared in points, about hours (nights near, walks, the evening talk heard); since the « nothing read from a register » lot (12 December 2026) faded only at the dawns spent apart, never for kin; 1 for kin the mind knows by what it lived (its wedding, a birth lived or seen, being told at the talk; spouse, parent, child, brother or sister), else 0; since lot 1 of the groups held in minds (12 December 2026), what the notebook weighs it a journée (`Mind::tie_of`: the learnt tie, the care for its child and the attachment to its figure by the curve) | list of quadruples; the tie in per mille of a day of need |
 
 ## Trust counted (`--count-trust`)
 

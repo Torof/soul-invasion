@@ -25,9 +25,9 @@ pub(super) struct Whose {
     /// it saw it laid: kept while the thing lies there, and at most the
     /// content's `hands.laid_days` journées.
     seen: BTreeMap<ItemId, (BodyId, u64)>,
-    /// The fires where a hearth's food lies, as it knows them: the tiles of
-    /// the reserves and the campements' fires, food within a tile of one
-    /// being that hearth's.
+    /// The fires where a hearth's food lies, as it knows them (A6, 12
+    /// December 2026): each one it saw, awake within its sight; food within
+    /// a tile of one being that hearth's.
     hearths: Vec<Pos>,
 }
 
@@ -108,7 +108,7 @@ impl Brains {
                 }
             }
         }
-        self.know_hearths();
+        self.know_hearths(world, rules);
         if dawn {
             let span = u64::from(rules.needs.hands.laid_days)
                 .saturating_mul(world.calendar().ticks_per_day());
@@ -124,14 +124,35 @@ impl Brains {
         }
     }
 
-    /// The fires where a hearth's food lies, given to every mind whose
-    /// knowledge of them is not these: a fire is seen by all who live by
-    /// it, and the food lying at it is seen there.
-    pub(super) fn know_hearths(&mut self) {
+    /// The fires where a hearth's food lies, as each mind saw them (A6,
+    /// 12 December 2026: a hearth enters its list when it sees it, awake
+    /// within its sight; before, every hearth of the world for everyone).
+    /// A fire gone (the fake fire moved or its food eaten) leaves every
+    /// list: what is there no more is no hearth to respect.
+    pub(super) fn know_hearths(&mut self, world: &World, rules: &Content) {
         let fires = self.reserves.fires();
-        for mind in self.minds.values_mut() {
-            if mind.whose.hearths != fires {
-                mind.whose.hearths.clone_from(&fires);
+        let most = rules
+            .movement
+            .sight_tiles
+            .values()
+            .copied()
+            .max()
+            .map_or(0, |t| i32::try_from(t).unwrap_or(i32::MAX));
+        for (&id, mind) in &mut self.minds {
+            mind.whose.hearths.retain(|f| fires.contains(f));
+            let Some(body) = world.body(id).filter(|b| !b.condition().asleep) else {
+                continue;
+            };
+            let here = body.pos();
+            let mut sight = None;
+            for &f in &fires {
+                if mind.whose.hearths.contains(&f) || !super::within(f, here, most) {
+                    continue;
+                }
+                let s = *sight.get_or_insert_with(|| super::sight_at(world, rules, here));
+                if super::within(f, here, s) {
+                    mind.whose.hearths.push(f);
+                }
             }
         }
     }

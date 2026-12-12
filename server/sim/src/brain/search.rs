@@ -723,14 +723,11 @@ impl Brains {
     /// back after nights away is known to stay out that long (the
     /// longest kept, bounded, faded after `usual_seasons`); one whose
     /// home is elsewhere says so: it lives there.
-    fn sit_with_kin(&mut self, world: &World, rules: &Content, (camp, present): (&Pos, &[BodyId])) {
+    fn sit_with_kin(&mut self, world: &World, rules: &Content, present: &[BodyId]) {
         let Some(search) = &rules.needs.search else {
             return;
         };
         let (side, day) = (place_side(rules), today_u32(world));
-        let camps = &self.reserves.camps;
-        let reach = rules.needs.camps.chain_tiles;
-        let fire_of = |home: Pos| camps.fire_by_chain(home, reach).unwrap_or(home);
         let season = world.calendar().days_per_cycle() / 4;
         // Who sits with whom.
         let mut ties: Vec<(BodyId, BodyId, Tie)> = Vec::new();
@@ -739,12 +736,12 @@ impl Brains {
                 continue;
             };
             for k in [body.mother(), body.father()].into_iter().flatten() {
-                if present.contains(&k) {
+                if self.ears.hears(p, k) {
                     ties.push((p, k, Tie::Parent));
                     ties.push((k, p, Tie::Child));
                 }
             }
-            if let Some(k) = body.spouse().filter(|k| present.contains(k)) {
+            if let Some(k) = body.spouse().filter(|k| self.ears.hears(p, *k)) {
                 ties.push((p, k, Tie::Spouse));
             }
         }
@@ -758,12 +755,15 @@ impl Brains {
                 .and_then(|plan| plan.place)
                 .map(|key| place_centre(key, side));
             let their_home = theirs.ways.home;
+            // Where it sat with it: where the kin lay to talk.
+            let sat = self.ears.at(k).unwrap_or(kin.pos());
             let Some(mind) = self.minds.get_mut(&p) else {
                 continue;
             };
-            // At another campement's fire (D64), by the chain: a bed
-            // moved at dawn is still of the campement it lay by.
-            let elsewhere = fire_of(mind.ways.home) != fire_of(their_home);
+            // The home it says is its own, out of a voice's reach of its
+            // own home (F5, 12 December 2026: what was said and the
+            // distance it knows; before, the campements' chain).
+            let elsewhere = lives_apart(rules, mind.ways.home, their_home);
             let seen = mind.kin.entry(k).or_insert(KinSeen {
                 tie,
                 day,
@@ -771,7 +771,7 @@ impl Brains {
                 going,
                 settled: false,
                 fire_day: day,
-                fire: *camp,
+                fire: sat,
                 usual: 0,
                 usual_day: day,
                 lives: None,
@@ -788,7 +788,7 @@ impl Brains {
             }
             seen.alive_again(k, &mut mind.absences);
             (seen.tie, seen.day, seen.at, seen.going) = (tie, day, kin.pos(), going);
-            (seen.settled, seen.quiet, seen.fire_day, seen.fire) = (false, false, day, *camp);
+            (seen.settled, seen.quiet, seen.fire_day, seen.fire) = (false, false, day, sat);
             seen.lives = elsewhere.then_some((their_home, day));
         }
     }
@@ -808,6 +808,10 @@ impl Brains {
         let now = world.tick().0;
         let most = usize::try_from(search.told_per_fire).unwrap_or(usize::MAX);
         for &teller in present {
+            // Nobody within earshot: its findings wait (F1).
+            if self.ears.of(teller).is_empty() {
+                continue;
+            }
             let Some(mind) = self.minds.get_mut(&teller) else {
                 continue;
             };
@@ -815,7 +819,10 @@ impl Brains {
             let told: Vec<Finding> = mind.findings.drain(..count).collect();
             for finding in told {
                 for &listener in present {
-                    let Some(mind) = self.minds.get_mut(&listener).filter(|_| listener != teller)
+                    let Some(mind) = self
+                        .minds
+                        .get_mut(&listener)
+                        .filter(|_| self.ears.hears(listener, teller))
                     else {
                         continue;
                     };
@@ -876,7 +883,7 @@ impl Brains {
             let sight = sight_at(world, rules, here);
             for (&k, seen) in &mut mind.kin {
                 let nights = day.saturating_sub(seen.day);
-                if present.contains(&k) || nights == 0 {
+                if self.ears.hears(p, k) || nights == 0 {
                     continue;
                 }
                 // Known to live elsewhere, not missed for `lives_seasons`;
@@ -1021,7 +1028,7 @@ impl Brains {
         &mut self,
         world: &World,
         rules: &Content,
-        (camp, present): (Pos, &[BodyId]),
+        present: &[BodyId],
         (who, missed): (BodyId, &[(Tie, BodyId)]),
         young: &[BodyId],
     ) -> Result<(BodyId, BodyId), Stayed> {
@@ -1041,9 +1048,11 @@ impl Brains {
             return Err(Stayed::AdultKnows);
         }
         let said = young.iter().find_map(|&child| {
-            let seen = self.minds.get(&child)?.kin.get(&who)?;
+            let mind = self.minds.get(&child)?;
+            let seen = mind.kin.get(&who)?;
             let to = seen.searched_at();
-            (!within(to, camp, HOME_TILES)).then_some((child, to))
+            // Out of its own home's reach (F1: no camp's fire).
+            (!within(to, mind.ways.home, HOME_TILES)).then_some((child, to))
         });
         let Some((child, to)) = said else {
             return Err(Stayed::Camp);
@@ -1051,7 +1060,9 @@ impl Brains {
         let free: Vec<BodyId> = present
             .iter()
             .copied()
-            .filter(|&p| grown(self, p) && self.stays(world, rules, p).is_none())
+            .filter(|&p| {
+                grown(self, p) && self.stays(world, rules, p).is_none() && self.ears.hears(p, child)
+            })
             .collect();
         if free.is_empty() {
             return Err(Stayed::Young);
@@ -1114,20 +1125,25 @@ impl Brains {
         }
         let started = Instant::now();
         let (day, now) = (today_u32(world), world.tick().0);
-        for (camp, present) in circles {
-            // The women it sees nursing at this fire, where they live (9
-            // December 2026).
+        for (_, present) in circles {
+            // The women it sees nursing within a voice's reach tonight,
+            // where they lay (9 December 2026; F1: no fire's key).
             let nurses: Vec<(BodyId, Pos)> = present
                 .iter()
                 .filter(|&&p| world.body(p).is_some_and(|b| nursing(world, rules, b)))
-                .map(|&p| (p, *camp))
+                .filter_map(|&p| Some((p, self.ears.at(p)?)))
                 .collect();
             for p in present {
+                let seen: Vec<(BodyId, Pos)> = nurses
+                    .iter()
+                    .copied()
+                    .filter(|&(n, _)| n == *p || self.ears.hears(*p, n))
+                    .collect();
                 if let Some(mind) = self.minds.get_mut(p) {
-                    mind.nurses.clone_from(&nurses);
+                    mind.nurses = seen;
                 }
             }
-            self.sit_with_kin(world, rules, (camp, present));
+            self.sit_with_kin(world, rules, present);
             self.came_back(world, present);
             self.tell_findings(world, rules, present);
             self.tell_tales(world, present);
@@ -1173,6 +1189,7 @@ impl Brains {
                 for &(tie, p) in &by {
                     let (care, hunger) = moved(self, p);
                     let stays = self.stays(world, rules, p);
+                    let home = self.minds.get(&p).map(|m| m.ways.home);
                     let Some(seen) = self.minds.get_mut(&p).and_then(|m| m.kin.get_mut(&who))
                     else {
                         continue;
@@ -1183,7 +1200,10 @@ impl Brains {
                     if stays == Some(Stayed::Young) {
                         young.push(p);
                     }
-                    let stays = stays.or(within(to, *camp, HOME_TILES).then_some(Stayed::Camp));
+                    // Searched at its own home (F1: no camp's fire).
+                    let stays = stays.or(home
+                        .is_some_and(|h| within(to, h, HOME_TILES))
+                        .then_some(Stayed::Camp));
                     if stays.is_some() {
                         why = why.or(stays);
                         continue;
@@ -1212,7 +1232,7 @@ impl Brains {
                     });
                 }
                 if !gone && !young.is_empty() {
-                    match self.child_tells(world, rules, (*camp, present), (who, &by), &young) {
+                    match self.child_tells(world, rules, present, (who, &by), &young) {
                         Ok((helper, child)) => {
                             gone = true;
                             let seen = self.minds.get(&child).and_then(|m| m.kin.get(&who));
@@ -1299,11 +1319,6 @@ impl KinSeen {
         self.out = 0;
     }
 
-    /// Whether it is known to live at another hearth than the mind's.
-    pub(super) fn lives_elsewhere(&self) -> bool {
-        self.lives.is_some()
-    }
-
     /// Where it is searched (amended 8 December 2026): where it is known
     /// to live, when at another hearth; else the place it said it was
     /// going to; else where it was last seen.
@@ -1320,26 +1335,18 @@ impl KinSeen {
         (self.out > 0).then(|| day.saturating_sub(self.day).max(1))
     }
 
+    /// Where the mind believes it lives (lot 1 of the moves): where it
+    /// is known to live, if not at the mind's own hearth, else the fire
+    /// they last sat at together.
+    pub(super) fn lives_where(&self) -> Pos {
+        self.lives.map_or(self.fire, |(home, _)| home)
+    }
+
     /// Where it is known to live, if not at the mind's own hearth, and
     /// since when.
     #[cfg(test)]
     pub(super) fn lives(&self) -> Option<(Pos, u32)> {
         self.lives
-    }
-
-    /// Whether it lives at the campement of the fire `fire`, as the mind
-    /// knows it (C4 of the inventory of whispers, 6 December 2026): the
-    /// two last sat at that fire, and it did not say there, nor was it
-    /// found or told since, that it lives at another campement's
-    /// (`fire_of`: the fire of the campement a home spot is of by the
-    /// chain, if any; a spot beyond every home says nothing). One that moved
-    /// away while the mind was out is still believed there until the
-    /// mind learns it.
-    pub(super) fn lives_at(&self, fire: Pos, fire_of: impl Fn(Pos) -> Option<Pos>) -> bool {
-        self.fire == fire
-            && self
-                .lives
-                .is_none_or(|(home, _)| fire_of(home).is_none_or(|f| f == fire))
     }
 }
 
@@ -1422,7 +1429,7 @@ pub(super) fn turn(
     (id, body, here): (BodyId, &Body, Pos),
     mind: &mut Mind,
     night: bool,
-    (news, camps): (&mut Vec<News>, &crate::campement::Campements),
+    news: &mut Vec<News>,
 ) -> Turn {
     let Some(mut search) = mind.search else {
         return Turn::Go;
@@ -1460,11 +1467,9 @@ pub(super) fn turn(
     if search.stage == Stage::Going {
         match search.seen.take() {
             Some(Sight::Alive(at, home)) => {
-                // Another hearth than its own (D64: another campement's
-                // fire): it lives there.
-                let reach = rules.needs.camps.chain_tiles;
-                let fire = |h: Pos| camps.fire_by_chain(h, reach).unwrap_or(h);
-                let lives = (fire(home) != fire(mind.ways.home)).then_some(home);
+                // A home out of a voice's reach of its own (F5): it lives
+                // there.
+                let lives = lives_apart(rules, mind.ways.home, home).then_some(home);
                 let day = today_u32(world);
                 if let Some(seen) = mind.kin.get_mut(&who) {
                     seen.alive_again(who, &mut mind.absences);
@@ -1692,4 +1697,13 @@ fn own_child_moved(
     let child = world.body(who)?;
     (child.mother() == Some(p) || child.father() == Some(p))
         .then(|| super::child_weight(world, rules, mind, child) / 10)
+}
+
+/// Whether a home `theirs` stands out of a voice's reach of `mine`
+/// (`trials.imitate_tiles`): living there, one is not at its evening talk
+/// (F5, 12 December 2026: the distance the mind knows, never the
+/// campements' chain).
+pub(super) fn lives_apart(rules: &Content, mine: Pos, theirs: Pos) -> bool {
+    let reach = i32::try_from(rules.needs.trials.imitate_tiles).unwrap_or(i32::MAX);
+    (mine.x - theirs.x).abs() > reach || (mine.y - theirs.y).abs() > reach
 }

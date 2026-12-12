@@ -184,8 +184,11 @@
     // lead: « c'est la loi de l'attachement… une loi du cerveau, donc ça
     // va »), a curve like the pace, both ways: whole to five (the child
     // protests at any parting, Bowlby 1969), 60 % at eight, 30 % at
-    // eleven, a floor of 10 % from fourteen (it turns to its peers, and
-    // never quite goes: a grown one goes back to see its parents).
+    // eleven, 10 % at fourteen, nothing from sixteen (it turns to its
+    // peers; amended 12 December 2026, the groups held in minds, lot 1:
+    // the floor of 10 % for life is gone, a grown one and its parents are
+    // tied by what they live, in each one's notebook below, and the
+    // parent's innate care for its child stops on the same curve).
     ages: (
         need_by_age: [(0, 30), (2, 40), (14, 90), (18, 100), (55, 100), (56, 85)],
         woman_percent: 85,
@@ -194,7 +197,7 @@
         nursing_percent: 125,
         weaned_years: 2,
         young_pace_by_age: [(2, 65), (4, 75), (7, 85), (11, 95), (15, 100)],
-        attachment_by_age: [(5, 100), (8, 60), (11, 30), (14, 10)],
+        attachment_by_age: [(5, 100), (8, 60), (11, 30), (14, 10), (16, 0)],
         slow_over_years: 55,
         slow_pace_percent: 70,
         carrying_pace_percent: 75,
@@ -250,6 +253,9 @@
         conceive_full_percent: 95,
         together_nights: 6,
         wed_at_hearth: true,
+        // RÉGLÉ (decision 3, 12 December 2026): second_wife was set on a
+        //   run (« the reference run had 16 fertile women for 8 men », K2),
+        //   an outcome, not a field figure. Unchanged in this lot.
         // second_wife: true — a woman of a hearth left unwed once its
         //   unmarried have wed becomes the second wife of a married man
         //   of that hearth, the nearest in age, one wife at most before
@@ -319,6 +325,10 @@
     // young, 0.75 for the infants, so that the deaths an age-year stay the
     // old curve's (100 in the first year, 50 to four, 10 to thirty-nine, 20
     // to fifty-four, 50 to fifty-nine).
+    // RÉGLÉ (decision 3, 12 December 2026): the rates below were
+    // calibrated so that the deaths an age-year stay the old curve's (M1),
+    // an outcome; the base rates cited above are the field's, this
+    // calibration is not. Unchanged in this lot.
     illness: (
         gut_by_age: [(0, 500), (4, 500), (5, 200)],
         chest_by_age: [(0, 500), (4, 500), (5, 200)],
@@ -739,6 +749,9 @@
     // listened_milli: 500 — half a point when another joins its call at
     //                  the fire (its will and its confidence in
     //                  gathering) or copies a way it told (its will);
+    // RÉGLÉ (decision 3, 12 December 2026): activities were read on the
+    // five-year try of 23 November 2026, an output of the game taken as a
+    // rule (M3). Unchanged in this lot.
     // activities:      the confidences held, each with how often a day of
     //                  it succeeds, read on the five-year try of 23
     //                  November 2026: explore 75 % (a look out that found
@@ -914,7 +927,11 @@
     //                    half after two days);
     // usual_keep_permille:  950 — its usual days of a season fade only on
     //                    days of that season, as the notes do (half after
-    //                    two weeks of that season);
+    //                    two weeks of that season); since lot 1 of the
+    //                    moves (11 December 2026) the push weighs the
+    //                    recent days against the first days of the stay
+    //                    (the arrival, below), no longer the usual days:
+    //                    these serve the surprise only;
     // A listener goes to see a surprise told at the fire when what it
     //                    believes a day there gives beyond home (the gain
     //                    told × its credit) passes the walk there and back
@@ -953,10 +970,52 @@
     //                    grow (and fade, as the notes do); around it too,
     //                    less and less with the distance at one's reach;
     // known_days:          4 — a gain read in one's notes of a place lived
-    //                    n journées is taken times n / (n + 4);
+    //                    n journées is taken times n / (n + 4); and
+    //                    since lot 1 of the moves, the first days of a
+    //                    stay lived at its campement are its arrival, what
+    //                    the push weighs its recent days against;
     // stay_keep_permille: 667 — one's usual stay keeps two thirds of the
     //                    stays before at each change of campement (a
     //                    founder expects a season).
+    // The notebook of one's own (lot D2 of the moves, law 4, 11 December
+    // 2026; the groups held in minds, lot 1, 12 December 2026; the
+    // « nothing read from a register » lot, 12 December 2026): each keeps
+    // the people it lived with the most lately, one weight per person,
+    // counted in hours shared; in a move each weighs once, near a place
+    // less and less with the distance at its reach, a loss twice a gain
+    // (loss_percent). Kin are known by what was lived (one's wedding, a
+    // birth lived or seen, being told at the talk), never read in the
+    // world; they never fade, but weigh only the hours lived with them
+    // (Roberts and Dunbar 2011: kin ties survive apart, friendships do
+    // not). The safety of the nights (company) is one account of a world,
+    // by how many will sleep near it.
+    // circle_size:        40 — the heaviest others that count, kin beside
+    //                    (a limit of memory: the layers of 5, 15 and 40
+    //                    people one knows, Dunbar 1995, Hill and Dunbar
+    //                    2003, Hamilton et al. 2007; before, 12, the
+    //                    « sympathy group », so the fire's layer did not
+    //                    fit); twice as many are kept;
+    // circle_keep_permille: 958 — a count keeps that much at each dawn
+    //                    spent apart (half in a season of sixteen such
+    //                    journées); a dawn lived together fades nothing,
+    //                    and kin never fade;
+    // circle_near_points: 10 — a night lying within circle_near_tiles (4)
+    //                    of another: about ten hours shared;
+    // circle_walk_points:  5 — a day walked in one group: about five hours;
+    // circle_fire_points:  1 — an evening's talk heard (within earshot,
+    //                    trials.imitate_tiles), about an hour (the talk
+    //                    weighs little, or the circle of a camp of 25
+    //                    would be chosen by the people's numbers: audit B);
+    // friend_points:      50 — the hours at which a tie is one tie_permille
+    //                    (Hall 2019: about 50 hours make a casual friend,
+    //                    90 a friend, 200 a close one); a tie grows as the
+    //                    log of the hours, ever more slowly, never capped:
+    //                    one tie at 50 h, about 1.5 at 90 h, 2.3 at 200 h;
+    // tie_permille:     100 — RÉGLÉ (decision 3, 12 December 2026): a tie
+    //                    at friend_points hours weighs a tenth of a day of
+    //                    need, set on lot 0's notebooks (a median of 10.5
+    //                    whole ties), so a notebook weighs about a day of
+    //                    need, the bound of D2 (company.alone_permille).
     moving: (
         surprise_permille: 250,
         push_permille: 100,
@@ -968,6 +1027,14 @@
         place_attach_permille: 50,
         known_days: 4,
         stay_keep_permille: 667,
+        circle_size: 40,
+        circle_keep_permille: 958,
+        circle_near_points: 10,
+        circle_near_tiles: 4,
+        circle_walk_points: 5,
+        circle_fire_points: 1,
+        friend_points: 50,
+        tie_permille: 100,
     ),
     // The family when a move is called at the fire (D56, amended 24
     // November 2026; the project lead: "un poids de la famille à part de
@@ -976,6 +1043,10 @@
     // stands, costs it a share of a day of need, whatever its sociability
     // and however many others are around. Its company still counts its
     // spouse as `company.spouse_counts`: a sociable body feels both.
+    // Since the groups held in minds, lot 1 (12 December 2026), a move
+    // weighs each person once, in its notebook (moving.tie_permille, the
+    // care for its child and the attachment by the curve): these two weigh
+    // a night apart only (D61).
     // spouse_permille:  250 — leaving its spouse behind costs a quarter of
     //                         a day of need a day;
     // child_permille:   100 — and each of its children too young to weigh
@@ -1033,6 +1104,11 @@
     //                        the seed and its id, fixed for life;
     // own_care_percent: 200 — for its own children, twice its care, at most
     //                        the whole of their need;
+    // RÉGLÉ (decision 3 of the whisper audit, 12 December 2026: set for an
+    // outcome seen in runs, not from a law nor a field figure): the share
+    // « due » to the hearth from each gathering (`pooling.rs`, `for_hearth`,
+    // on the young's real need over care_days), « decided in the build…
+    // the young would have starved » (H2). Unchanged in this lot.
     // care_days:         2 — the young's need weighed against the reserve:
     //                        their next two days.
     // The hunger bar (the project lead, 25 November 2026: "Avoir faim et
@@ -1582,16 +1658,10 @@
     // dark, as before. The value is a D30 placeholder (6 December 2026:
     // the chances by will of 25 November, read no more since the
     // weighing chooses, are gone).
-    // choice_beyond_minutes: 30 — home nearer than half an hour of walking
-    //                        at its pace (game minutes, a 1,440th of the
-    //                        game day), a body does not choose: it goes
-    //                        home, even after nightfall, and never lies
-    //                        down out there, unless stopped (water, rock,
-    //                        no way) or exhausted. The project lead, 25
-    //                        November 2026: nobody sleeps out 30 m from
-    //                        the hearth; "s'il sait être pas trop loin du
-    //                        camp en termes de temps, il décide de rentrer
-    //                        même après la tombée de la nuit".
+    // No walk of no choice around home (J5 removed, 12 December 2026,
+    // the whisper audit; the project lead on 7 December: « c'est une
+    // règle écrite… soufflé »): a short walk home wins by itself in the
+    // trip's weighing.
     // lived_overruns_minutes: [0, 1, 2, 3, 4, 6, 10, 15] — the start
     //                        kit's past (7 December 2026): by how many
     //                        game minutes a founder's last eight walks
@@ -1603,7 +1673,6 @@
     //                        estimate of a walk's time falls short by a few
     //                        minutes, sometimes by a quarter of an hour.
     trips: Some((
-        choice_beyond_minutes: 30,
         lived_overruns_minutes: [0, 1, 2, 3, 4, 6, 10, 15],
     )),
     // The tiredness from effort (D61; the project lead, 30 November and 1
@@ -2190,6 +2259,9 @@
     // mourns it, a spouse is free again, it misses it no more. Told at
     // the fire, the facts only: who lived one tells it, those who hear it
     // count it. D30 placeholders:
+    //   RÉGLÉ (decision 3, 12 December 2026): `starting` was set « to hope
+    //               about eight nights », an outcome (M2), not a past
+    //               drawn from a prehistory. Unchanged in this lot.
     //   starting:   what a founder of 16 and over remembers having lived
     //               before the world began, each count drawn for it
     //               between half and one and a half of it: returns 24
