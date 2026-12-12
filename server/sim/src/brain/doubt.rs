@@ -565,7 +565,11 @@ impl Brains {
             // the caller is here and has not spoken: those living there
             // already count as gone.
             let mut listeners = vec![id];
-            if c.caller != id && present.contains(&c.caller) && !said.contains_key(&c.caller) {
+            if c.caller != id
+                && present.contains(&c.caller)
+                && self.ears.hears(id, c.caller)
+                && !said.contains_key(&c.caller)
+            {
                 listeners.push(c.caller);
             }
             let there = |b: BodyId| {

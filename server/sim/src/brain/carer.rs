@@ -166,6 +166,9 @@ fn stays_in_camp(
         return fed;
     }
     let grown = u64::from(rules.needs.life.mate_years.0) * 1000;
+    // The grown ones it sees there (E4, 12 December 2026: within its
+    // sight, never read on everybody).
+    let sight = sight_at(world, rules, here);
     world.bodies().iter().any(|b| {
         b.id() != id
             && b.id() != carer
@@ -173,6 +176,7 @@ fn stays_in_camp(
             && b.condition().vitality.points() > 0
             && world.age_milli(b) >= grown
             && within(camp, b.pos(), HOME_TILES)
+            && within(here, b.pos(), sight)
             && !b.is_walking()
     })
 }

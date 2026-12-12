@@ -325,8 +325,8 @@ clock, the only field no seed decides.
 | `records[].will` | The body's will when it was judged | 0 to 100 |
 | `hearth[].tribe` | The nights of a tribe's hearths the run logged as they were held (D55, amended 7 December 2026: the well keeps none), the last `hearth_seasons` of each camp (D09), a camp with no night for a cycle dropped: the tribe | `"A"` or `"B"` |
 | `hearth[].nights[].day` | A night: the day that closed with it | day |
-| `hearth[].nights[].camp` | The camp: the middle of the place (16 tiles) where the circle gathered (D55, amended 24 November 2026) | `[x, y]` |
-| `hearth[].nights[].present` | How many lay down | count |
+| `hearth[].nights[].camp` | Where the first of the gathering lay (since 12 December 2026, F1: a gathering is those whom no voice links to any other, each hearing only those within `trials.imitate_tiles`; before, the middle of the place where the circle gathered, D55, amended 24 November 2026) | `[x, y]` |
+| `hearth[].nights[].present` | How many lay down within that gathering | count |
 | `hearth[].nights[].told[].record` | A record told | integer |
 | `hearth[].nights[].told[].by` | Its teller | integer |
 | `hearth[].nights[].told[].what.*` | The record as it was when told, with the keys of `records[]` (a thing told that nobody kept leaves the well the next turn) | object |
@@ -1139,7 +1139,7 @@ clock, the only field no seed decides.
 | `fatigue.periods[].tried.*.kept` | The trials judged in the period, by way: those kept | count |
 | `fatigue.periods[].tried.*.back` | Those given back | count |
 | `fatigue.periods[].copied.*` | The copies in the period, by way | count |
-| `fire_presence` | Who is at the evening fire (D55), its own block, last (2 December 2026, the study of the tradition: before it the circles were read only through their proxies). Counted at each dawn from the brain's own circles (`News::Company`, its `at_fire`), for each living body past infancy | |
+| `fire_presence` | Who is at the evening fire (D55), its own block, last (2 December 2026, the study of the tradition: before it the circles were read only through their proxies). Counted at each dawn from the brain's own circles (`News::Company`, its `at_fire`), for each living body past infancy. Since 12 December 2026 (F1) `present` means it heard someone at the talk, wherever it lay (within `trials.imitate_tiles` of another); `at_camp` still reads its home | |
 | `fire_presence.nights` | The dawns that told a night | count |
 | `fire_presence.by_age.*` | By age band at that dawn: `under_8` (past infancy), `8_12`, `12_16`, `grown` | |
 | `fire_presence.by_age.*.dawns` | Its dawns | dawns |
@@ -1373,7 +1373,7 @@ same to the bit.
 | `circles[]` | One a season's end, the first season's first, one a line | list of objects |
 | `circles[].day` | Journées elapsed by then | journées |
 | `circles[].minds[]` | Each mind, by id: `[body, own]` | list of pairs |
-| `circles[].minds[][1][]` | Each of its own, `[who, count, kin, tie]`: whom; the life shared lately in points (nights near, walks, fires), faded each dawn but kin's; 1 for kin (spouse, parent, child, brother or sister), else 0; since lot 1 of the groups held in minds (12 December 2026), what the notebook weighs it a journée (`Mind::tie_of`: the learnt tie, the care for its child and the attachment to its figure by the curve) | list of quadruples; the tie in per mille of a day of need |
+| `circles[].minds[][1][]` | Each of its own, `[who, count, kin, tie]`: whom; the life shared in points, about hours (nights near, walks, the evening talk heard); since the « nothing read from a register » lot (12 December 2026) faded only at the dawns spent apart, never for kin; 1 for kin the mind knows by what it lived (its wedding, a birth lived or seen, being told at the talk; spouse, parent, child, brother or sister), else 0; since lot 1 of the groups held in minds (12 December 2026), what the notebook weighs it a journée (`Mind::tie_of`: the learnt tie, the care for its child and the attachment to its figure by the curve) | list of quadruples; the tie in per mille of a day of need |
 
 ## Trust counted (`--count-trust`)
 

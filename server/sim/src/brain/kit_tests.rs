@@ -104,6 +104,7 @@ fn a_death_at_the_home_left_is_believed_alive_until_told_at_a_fire_or_seen() {
         assert!(!brains.deaths.believed_alive(&world, knower, friend));
         if told {
             // Told at a fire where both sit.
+            brains.sit_among_ids(&[joiner, knower]);
             brains.deaths_told(&world, &rules, &[joiner, knower]);
         } else {
             // It walks by and sees the body.
@@ -134,7 +135,96 @@ fn a_fire_with_nobody_who_knows_tells_nothing() {
     world.die(friend, Death::Dehydrated, &rules, &mut events);
     brains.search_events(&events, &rules);
     brains.ties_deaths(&events, &world, &rules);
+    brains.sit_among_ids(&[joiner, other]);
     brains.deaths_told(&world, &rules, &[joiner, other]);
     assert!(brains.deaths.believed_alive(&world, joiner, friend));
     assert_eq!(brains.deaths_learnt().len(), 0);
+}
+
+#[test]
+fn a_sister_or_a_figure_dead_away_is_believed_alive_where_last_seen_until_seen_or_told() {
+    // D5 and E4 (the whisper audit, 12 December 2026): one held in its
+    // notebook, its sister here, or its figure, dies away: believed alive
+    // until it sees the body or is told by one within earshot.
+    let (mut world, rules, ids) = camp(4);
+    let (me, sister, knower, deaf) = (ids[0], ids[1], ids[2], ids[3]);
+    let mut brains = Brains::new(7);
+    for &id in &ids {
+        brains.adopt_at(&world, &rules, id, CAMP);
+    }
+    let mind = brains.minds.get_mut(&me).unwrap();
+    mind.learn_kin(sister, super::circle::Kinship::Sibling, 0);
+    mind.figure = Some(sister);
+    mind.figure_seen = Some(CAMP);
+    world.teleport(sister, Pos::new(200, 40), &rules, &mut Vec::new());
+    world.teleport(knower, Pos::new(198, 40), &rules, &mut Vec::new());
+    let mut events = Vec::new();
+    world.die(sister, Death::Dehydrated, &rules, &mut events);
+    brains.search_events(&events, &rules);
+    brains.ties_deaths(&events, &world, &rules);
+    assert!(brains.deaths.believed_alive(&world, me, sister));
+    // Its figure still, believed where it last saw her.
+    let mind = brains.mind(me).unwrap();
+    assert_eq!((mind.figure, mind.figure_seen), (Some(sister), Some(CAMP)));
+    // One out of its earshot tells it nothing.
+    world.teleport(knower, CAMP, &rules, &mut Vec::new());
+    brains.sit_among(&[(CAMP, vec![me]), (Pos::new(100, 100), vec![knower, deaf])]);
+    brains.deaths_told(&world, &rules, &[me, knower, deaf]);
+    assert!(brains.deaths.believed_alive(&world, me, sister));
+    // Told within earshot: learnt, and the figure let go.
+    brains.sit_among_ids(&[me, knower]);
+    brains.deaths_told(&world, &rules, &[me, knower]);
+    assert!(!brains.deaths.believed_alive(&world, me, sister));
+    assert_eq!(brains.mind(me).unwrap().figure, None);
+}
+
+#[test]
+fn a_hearth_is_unknown_until_seen() {
+    // A6 (12 December 2026): no mind is given every hearth of the world.
+    let (mut world, rules, ids) = camp(2);
+    let (near, far_one) = (ids[0], ids[1]);
+    let mut brains = Brains::new(7);
+    for &id in &ids {
+        brains.adopt_at(&world, &rules, id, CAMP);
+    }
+    world.teleport(far_one, Pos::new(40, 190), &rules, &mut Vec::new());
+    // The fake fire's campement at its home (D64, provisional).
+    brains.sync_camps(&world, &rules);
+    brains.know_hearths(&world, &rules);
+    assert!(brains.mind(near).unwrap().whose.at_hearth(CAMP));
+    assert!(!brains.mind(far_one).unwrap().whose.at_hearth(CAMP));
+}
+
+#[test]
+fn kin_are_known_by_a_birth_lived_and_by_being_told_within_earshot() {
+    // D6 (12 December 2026): the mother knows her newborn borne; its
+    // elder sister, told by her mother at the talk, knows it her sister;
+    // nobody reads the world's parents.
+    let (mut world, rules, ids) = camp(3);
+    let (mother, elder, stranger) = (ids[0], ids[1], ids[2]);
+    let mut brains = Brains::new(7);
+    for &id in &ids {
+        brains.adopt_at(&world, &rules, id, CAMP);
+    }
+    world.set_parents(elder, Some(mother), None);
+    brains
+        .minds
+        .get_mut(&mother)
+        .unwrap()
+        .learn_kin(elder, super::circle::Kinship::Child, 0);
+    let born = world.spawn_body(CAMP);
+    world.set_parents(born, Some(mother), None);
+    brains.adopt_born(&world, &rules, born, mother);
+    let m = brains.mind(mother).unwrap();
+    assert!(m.knows_kin(born, super::circle::Kinship::Child));
+    // The elder, not told yet, knows nothing of it, nor of her mother.
+    assert_eq!(brains.mind(elder).unwrap().known_kin, vec![]);
+    brains.sit_among_ids(&[mother, elder]);
+    brains.kin_told(&world);
+    let e = brains.mind(elder).unwrap();
+    assert!(e.knows_kin(mother, super::circle::Kinship::Parent));
+    assert!(e.knows_kin(born, super::circle::Kinship::Sibling));
+    // Kin, but weighing only what was lived: nothing yet.
+    assert_eq!(e.close(born).map(|c| (c.kin, c.weight)), Some((true, 0)));
+    assert_eq!(brains.mind(stranger).unwrap().known_kin, vec![]);
 }

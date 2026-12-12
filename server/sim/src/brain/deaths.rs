@@ -174,15 +174,17 @@ impl Brains {
                     self.saw_own_dead(world, rules, (id, dead));
                     continue;
                 }
+                // Who holds it (D5, E4, 12 December 2026: never read in the
+                // world): one of its notebook (a spouse, a parent, a sister,
+                // a friend), its figure, the mother of its child to come,
+                // or one who left with it. It believes it alive until it
+                // sees the body or is told.
                 let mind = &self.minds[&id];
-                let child_of = |c: &crate::Body| c.mother() == Some(id) || c.father() == Some(id);
                 let tied = mind.joined_left.contains(&dead)
-                    || b.spouse() == Some(dead)
-                    || world.fallen(dead).is_some_and(child_of)
-                    || world
-                        .bodies()
-                        .iter()
-                        .any(|c| c.mother() == Some(dead) && child_of(c));
+                    || mind.close(dead).is_some()
+                    || mind.figure == Some(dead)
+                    || mind.expecting.iter().any(|e| e.0 == dead)
+                    || mind.known_kin.iter().any(|k| k.0 == dead);
                 if tied {
                     self.deaths.unheard.push((id, dead, now));
                 }
@@ -239,11 +241,11 @@ impl Brains {
             .filter(|(id, ..)| present.contains(id))
             .collect();
         for (id, dead, died) in waiting {
-            let knower = self
-                .deaths
-                .known
-                .get(&dead)
-                .is_some_and(|k| present.iter().any(|t| *t != id && k.contains(t)));
+            let knower = self.deaths.known.get(&dead).is_some_and(|k| {
+                present
+                    .iter()
+                    .any(|t| self.ears.hears(id, *t) && k.contains(t))
+            });
             if !knower {
                 continue;
             }
@@ -255,8 +257,12 @@ impl Brains {
             // A spouse or a kin told grieves, or is widowed, at the next
             // turn (D49, D59).
             self.told_dead.push((id, dead));
+            // Who heard it said learns it too (F1): those within earshot
+            // of the one told, and the teller.
             for &p in present {
-                self.deaths.knows(dead, p);
+                if p == id || self.ears.hears(p, id) {
+                    self.deaths.knows(dead, p);
+                }
             }
         }
         self.deaths.keep_waited();

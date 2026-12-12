@@ -1554,12 +1554,6 @@ impl Pooling {
 /// November, read no more since the weighing chooses, are gone).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Trips {
-    /// Home nearer than this, in game minutes of walking at its pace
-    /// (a game minute a 1,440th of the game day), a body does not choose:
-    /// it goes home, even after nightfall (the project lead, 25 November
-    /// 2026: nobody sleeps out half an hour from the hearth).
-    #[serde(default)]
-    pub choice_beyond_minutes: u32,
     /// The start kit's lived returns (step 3 of the core refound, 7
     /// December 2026): by how many game minutes a founder's last walks
     /// home overran what it expected, the oldest first; its margin is read
@@ -2335,17 +2329,11 @@ impl Trips {
     #[must_use]
     pub fn placeholders() -> Self {
         Self {
-            choice_beyond_minutes: 30,
             lived_overruns_minutes: vec![0, 1, 2, 3, 4, 6, 10, 15],
         }
     }
 
     fn validate(&self) -> Result<(), ContentError> {
-        if self.choice_beyond_minutes > 1440 {
-            return Err(ContentError::Needs(
-                "trips: choice_beyond_minutes at most 1440",
-            ));
-        }
         if self.lived_overruns_minutes.iter().any(|&m| m > 1440) {
             return Err(ContentError::Needs(
                 "trips: lived_overruns_minutes at most 1440 each",
@@ -3816,7 +3804,8 @@ pub struct Moving {
     /// Larson 1979, Dunbar and Spoors 1995). 0: no circle.
     #[serde(default = "Moving::default_circle_size")]
     pub circle_size: u32,
-    /// What a circle's count keeps of itself each dawn, per mille (kin
+    /// What a circle's count keeps of itself each dawn apart, per mille
+    /// (a dawn it lived something with the other, nothing fades; kin
     /// never fade).
     #[serde(default = "Moving::default_circle_keep_permille")]
     pub circle_keep_permille: u32,
@@ -3832,12 +3821,17 @@ pub struct Moving {
     /// The points of a dawn's fire shared.
     #[serde(default = "Moving::default_circle_fire_points")]
     pub circle_fire_points: u32,
-    /// What a whole tie of the notebook weighs a journée, in per mille of
-    /// a day of need (the groups held in minds, lot 1, 12 December 2026):
-    /// kin at once, another by the life shared up to a season of nights
-    /// lying near. 0: the learnt ties weigh nothing.
+    /// What a layer of closeness of the notebook weighs a journée, in per
+    /// mille of a day of need (the groups held in minds, lot 1; decision
+    /// 1 of the whisper audit, 12 December 2026: a layer each time the
+    /// hours shared double past `friend_points`, no ceiling). 0: the
+    /// learnt ties weigh nothing. Réglé (decision 3): see `needs.ron`.
     #[serde(default = "Moving::default_tie_permille")]
     pub tie_permille: u32,
+    /// The hours shared that make a first layer of closeness, a casual
+    /// friend (Hall 2019, about 50 hours), each point an hour.
+    #[serde(default = "Moving::default_friend_points")]
+    pub friend_points: u32,
 }
 
 impl Default for Moving {
@@ -3861,6 +3855,7 @@ impl Default for Moving {
             circle_walk_points: 0,
             circle_fire_points: 0,
             tie_permille: 0,
+            friend_points: Self::default_friend_points(),
         }
     }
 }
@@ -3887,6 +3882,7 @@ impl Moving {
             circle_walk_points: Self::default_circle_walk_points(),
             circle_fire_points: Self::default_circle_fire_points(),
             tie_permille: Self::default_tie_permille(),
+            friend_points: Self::default_friend_points(),
         }
     }
 
@@ -3932,6 +3928,10 @@ impl Moving {
 
     fn default_tie_permille() -> u32 {
         100
+    }
+
+    fn default_friend_points() -> u32 {
+        50
     }
 
     /// Whether anybody can be surprised, and so move home.
