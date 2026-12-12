@@ -140,7 +140,7 @@ impl Mind {
 /// one of its own is one of its own; who lies with it closest and whom it
 /// raises weigh more by the ties of the family and of attachment (#536,
 /// D69), not twice. The memory still ranks by the whole count.
-fn whole(rules: &Content) -> u64 {
+pub(super) fn whole(rules: &Content) -> u64 {
     let m = &rules.needs.moving;
     let fade = 1000 - u64::from(m.circle_keep_permille.min(999));
     (u64::from(m.circle_fire_points.max(1)) * 1000 / fade).max(1)
@@ -148,12 +148,13 @@ fn whole(rules: &Content) -> u64 {
 
 /// The share of its own near `here` and near `there`, in per mille of its
 /// circle, each where `at` says it lives (lot D2): each counted by its
-/// count up to [`whole`], near a place by [`falls`] at the mind's `reach`.
-/// (0, 0) for an empty circle.
+/// count up to [`whole`], near a place by [`falls`] at the mind's `reach`;
+/// `None`, with it in both worlds (lot 1 of the moves: one who comes if
+/// it comes, or keeps to it), near both. (0, 0) for an empty circle.
 pub(super) fn shares<'a>(
     rules: &Content,
     circle: impl Iterator<Item = &'a Close>,
-    at: &dyn Fn(&Close) -> Pos,
+    at: &dyn Fn(&Close) -> Option<Pos>,
     (here, there): (Pos, Pos),
     reach: u64,
 ) -> (i64, i64) {
@@ -164,9 +165,13 @@ pub(super) fn shares<'a>(
         if w == 0 {
             continue;
         }
-        let p = at(c);
-        let d = |q: Pos| u64::try_from(far(p, q).isqrt()).unwrap_or(u64::MAX);
         all += w;
+        let Some(p) = at(c) else {
+            at_home += w * 1000;
+            at_place += w * 1000;
+            continue;
+        };
+        let d = |q: Pos| u64::try_from(far(p, q).isqrt()).unwrap_or(u64::MAX);
         at_home += w * falls(d(here), reach);
         at_place += w * falls(d(there), reach);
     }
@@ -204,13 +209,25 @@ mod tests {
             c(4, 23, 1000),
             c(5, 0, 1000),
         ];
-        let (here, there) = shares(&rules, circle.iter(), &|c| c.at, (at(0), at(1000)), 100);
+        let (here, there) = shares(
+            &rules,
+            circle.iter(),
+            &|c| Some(c.at),
+            (at(0), at(1000)),
+            100,
+        );
         assert_eq!((here, there), (750, 250));
         // At a reach from where they live, a place keeps 368 of them.
-        let (_, near) = shares(&rules, circle[..1].iter(), &|c| c.at, (at(0), at(100)), 100);
+        let (_, near) = shares(
+            &rules,
+            circle[..1].iter(),
+            &|c| Some(c.at),
+            (at(0), at(100)),
+            100,
+        );
         assert!((360..=375).contains(&near), "{near}");
         assert_eq!(
-            shares(&rules, [].iter(), &|c| c.at, (at(0), at(1)), 100),
+            shares(&rules, [].iter(), &|c| Some(c.at), (at(0), at(1)), 100),
             (0, 0)
         );
     }

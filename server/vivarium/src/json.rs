@@ -392,6 +392,7 @@ impl Report {
                 "dawns": dawns,
                 "pushed": pushed,
             })).collect::<Vec<_>>(),
+            "days": m.days,
             "go_see": m.go_see.iter().map(|&(day, body, tribe, from)| json!({
                 "day": day,
                 "body": id(body),
@@ -468,6 +469,7 @@ impl Report {
                             "mine_permille": w.mine,
                             "food_share_permille": w.food_share,
                             "belief": w.belief.is_some(),
+                            "with": w.with.map(id),
                         })).collect::<Vec<_>>(),
                         "caller_weighed": c.own.map(|w| json!({
                             "balance_permille": w.balance,
@@ -480,6 +482,7 @@ impl Report {
                             "mine_permille": w.mine,
                             "food_share_permille": w.food_share,
                             "belief": w.belief.is_some(),
+                            "with": w.with.map(id),
                         })),
                         "unheard": c.unheard.iter().map(|(b, why, spouse)| json!({
                             "body": id(*b),

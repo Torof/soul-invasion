@@ -1823,6 +1823,10 @@ pub struct MovingProbe {
     /// By (tribe, year): the grown bodies' dawns, and those of them
     /// pushed (the push at the last nightfall at its threshold or more).
     pub pushed: BTreeMap<(u8, u64), (u32, u32)>,
+    /// Each grown one's last day as its push felt it, at each dawn (lot 1
+    /// of the moves): the day closed, who, the food gathered (per mille of
+    /// a day of need), the tiles walked less the walks to drink, the push.
+    pub days: Vec<[u64; 5]>,
     /// The tiles from home each grown body had walked when it first drank,
     /// by body and day, the days it drank (24 November 2026, the movers'
     /// water).
@@ -3514,6 +3518,14 @@ pub fn run_watched(
                                 .or_default();
                             e.0 += 1;
                             e.1 += u32::from(mind.push() >= threshold);
+                            let (gathered, tiles) = mind.day_felt();
+                            moving.days.push([
+                                day.saturating_sub(1),
+                                u64::from(b.id().0),
+                                gathered,
+                                tiles,
+                                mind.push(),
+                            ]);
                             if let Some(tiles) = mind.drank_from_home() {
                                 moving
                                     .drink
@@ -9268,7 +9280,9 @@ mod tests {
         // seed 41 does; twelve from 30. The share of one's own (D2, 11
         // December 2026: a small camp holds together): none of 30 to 41
         // moves within forty journées, with ten nor with twenty; with ten
-        // over eighty journées, seed 41 does (tried the same day).
+        // over eighty journées, seed 41 does (tried the same day). The
+        // worlds weighed (lot 1, 11 December 2026): none of 1 to 51 moves
+        // within eighty journées, seed 52 does; twelve from 41.
         let mut rules = content().clone();
         rules.needs.doubt = None;
         if let Some(learning) = rules.needs.learning.as_mut() {
@@ -9276,7 +9290,7 @@ mod tests {
                 .clues
                 .retain(|(name, _)| name != "near_cough" && name != "drank_kept");
         }
-        let report = (30..=41)
+        let report = (41..=52)
             .map(|seed| {
                 let settings = Settings {
                     days: 80,

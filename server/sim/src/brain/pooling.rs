@@ -760,6 +760,24 @@ pub(super) fn known_share_kj(
         .unwrap_or(0)
 }
 
+/// Its share of its hearth's reserve as it last saw it (D58, lot 1 of the
+/// moves): what the reserve held divided by the circle it saw at it, in
+/// kilojoules; `None` when it never saw it at a dawn.
+pub(super) fn seen_share_kj(mind: &Mind) -> Option<u64> {
+    mind.hearth_seen
+        .and_then(|seen| seen.eaters.map(|e| seen.kj / e.max(1)))
+}
+
+/// A test's mind saw its hearth's reserve hold `kj`, alone at its fire.
+#[cfg(test)]
+pub(super) fn saw_reserve(mind: &mut Mind, kj: u64) {
+    mind.hearth_seen = Some(HearthSeen {
+        kj,
+        eaters: Some(1),
+        at: 0,
+    });
+}
+
 /// Who hands `body` its share at its hearth's pot (D69, amended 3
 /// December 2026): its person by its count ([`super::dependence::Count::person`],
 /// the one that fed it most directly lately), alive, awake and within
@@ -1629,6 +1647,14 @@ impl Brains {
     /// whole, never split among those who filled it (D69, step 2, amended
     /// 3 December 2026: the pot is the hearth's, not a person's); else it
     /// fed itself.
+    /// What `body` ate at its hearth's reserve today (lot 1 of the moves):
+    /// what its nightfall reads its reserve's fall for, not its hunger.
+    fn ate_at_hearth(&mut self, body: BodyId, kj: u64) {
+        if let Some(mind) = self.minds.get_mut(&body) {
+            mind.hearth_ate_kj += kj;
+        }
+    }
+
     fn count_meal(
         &mut self,
         world: &World,
@@ -1755,6 +1781,7 @@ impl Brains {
                     let reserve = reserve_of(&self.reserves, *item);
                     self.count_meal(world, rules, (*body, *item), reserve, u64::from(*energy_kj));
                     if let Some(camp) = reserve {
+                        self.ate_at_hearth(*body, u64::from(*energy_kj));
                         self.news.push(News::AteAtHearth {
                             body: *body,
                             camp,

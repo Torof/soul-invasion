@@ -914,7 +914,11 @@
     //                    half after two days);
     // usual_keep_permille:  950 — its usual days of a season fade only on
     //                    days of that season, as the notes do (half after
-    //                    two weeks of that season);
+    //                    two weeks of that season); since lot 1 of the
+    //                    moves (11 December 2026) the push weighs the
+    //                    recent days against the first days of the stay
+    //                    (the arrival, below), no longer the usual days:
+    //                    these serve the surprise only;
     // A listener goes to see a surprise told at the fire when what it
     //                    believes a day there gives beyond home (the gain
     //                    told × its credit) passes the walk there and back
@@ -953,7 +957,10 @@
     //                    grow (and fade, as the notes do); around it too,
     //                    less and less with the distance at one's reach;
     // known_days:          4 — a gain read in one's notes of a place lived
-    //                    n journées is taken times n / (n + 4);
+    //                    n journées is taken times n / (n + 4); and
+    //                    since lot 1 of the moves, the first days of a
+    //                    stay lived at its campement are its arrival, what
+    //                    the push weighs its recent days against;
     // stay_keep_permille: 667 — one's usual stay keeps two thirds of the
     //                    stays before at each change of campement (a
     //                    founder expects a season).

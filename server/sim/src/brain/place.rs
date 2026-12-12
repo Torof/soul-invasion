@@ -63,10 +63,15 @@ impl Stay {
     /// At nightfall on `today`: a home farther than `chain` tiles from
     /// where this stay began is a new campement (D64): the stay ends,
     /// folded into its usual stay at `keep` per mille, a founder's prior a
-    /// season (`season` journées).
-    pub(super) fn night(&mut self, home: Pos, today: u32, (chain, keep, season): (u32, u32, u32)) {
+    /// season (`season` journées). Whether a new stay began.
+    pub(super) fn night(
+        &mut self,
+        home: Pos,
+        today: u32,
+        (chain, keep, season): (u32, u32, u32),
+    ) -> bool {
         if far(home, self.at) <= i64::from(chain).pow(2) {
-            return;
+            return false;
         }
         let lived = u64::from(today.saturating_sub(self.since)) * 1000;
         let prior = self.usual.unwrap_or(u64::from(season) * 1000);
@@ -74,6 +79,7 @@ impl Stay {
         self.usual = Some((prior * keep + lived * (1000 - keep)) / 1000);
         self.at = home;
         self.since = today;
+        true
     }
 
     /// The journées it expects to stay at a new campement on `today`: its

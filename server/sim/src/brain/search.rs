@@ -1320,26 +1320,18 @@ impl KinSeen {
         (self.out > 0).then(|| day.saturating_sub(self.day).max(1))
     }
 
+    /// Where the mind believes it lives (lot 1 of the moves): where it
+    /// is known to live, if not at the mind's own hearth, else the fire
+    /// they last sat at together.
+    pub(super) fn lives_where(&self) -> Pos {
+        self.lives.map_or(self.fire, |(home, _)| home)
+    }
+
     /// Where it is known to live, if not at the mind's own hearth, and
     /// since when.
     #[cfg(test)]
     pub(super) fn lives(&self) -> Option<(Pos, u32)> {
         self.lives
-    }
-
-    /// Whether it lives at the campement of the fire `fire`, as the mind
-    /// knows it (C4 of the inventory of whispers, 6 December 2026): the
-    /// two last sat at that fire, and it did not say there, nor was it
-    /// found or told since, that it lives at another campement's
-    /// (`fire_of`: the fire of the campement a home spot is of by the
-    /// chain, if any; a spot beyond every home says nothing). One that moved
-    /// away while the mind was out is still believed there until the
-    /// mind learns it.
-    pub(super) fn lives_at(&self, fire: Pos, fire_of: impl Fn(Pos) -> Option<Pos>) -> bool {
-        self.fire == fire
-            && self
-                .lives
-                .is_none_or(|(home, _)| fire_of(home).is_none_or(|f| f == fire))
     }
 }
 
