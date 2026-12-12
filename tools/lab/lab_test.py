@@ -467,6 +467,17 @@ class Form(unittest.TestCase):
 
 
 class Reading(unittest.TestCase):
+    def test_the_lessons_and_copies_are_read_with_the_names(self):
+        # Since D72 the sim's lines say « Mama (14) »: the lessons told at the fire are still counted.
+        d = {"people": [{"id": 1, "lines": [
+            {"tick": 1, "day": 3, "what": "at the fire, Duku (1) says its sets its home at (2, 3) did it good; Nenaku (2), Raka (14) and Kanene (23) believed it"},
+            {"tick": 2, "day": 4, "what": "at the fire, person 5 says its does nothing with its hands did it no good; person 6 believed it"},
+            {"tick": 3, "day": 5, "what": "Raka (14) copies Duku (1), losing a step: does nothing with its hands"}]}]}
+        copies, lessons = reading.life_lines(d)
+        self.assertEqual([(le["teller"], le["believers"], le["good"]) for le in lessons], [(1, [2, 14, 23], True), (5, [6], False)])
+        self.assertEqual([(c["who"], c["from"], c["loss"]) for c in copies], [(14, 1, True)])
+        self.assertIn('data-person="14"', reading.link_people("Raka (14) est partie"))
+
     def test_a_named_run_says_its_people_by_their_names(self):
         # D72 (#567): the people have names; the pages say them, and a run without names keeps « personne N ».
         reading.use_names({"people": [{"id": 14, "name": "Mama"}, {"id": 15, "name": "person 15"}]})

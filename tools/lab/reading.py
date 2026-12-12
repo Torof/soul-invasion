@@ -1817,7 +1817,9 @@ def person_link(pid, label=None):
 
 def link_people(text_html):
     """Every `personne N` of an escaped text made a link to its card."""
-    return re.sub(r"personne (\d+)", lambda m: person_link(int(m.group(1))), text_html)
+    text_html = re.sub(r"personne (\d+)", lambda m: person_link(int(m.group(1))), text_html)
+    # Since the names (D72), the sim's lines say « Mama (14) »: the name made a link to its card.
+    return re.sub(r"(?<![\w>])([A-ZÀ-Ý][\w’'-]*) \((\d+)\)", lambda m: person_link(int(m.group(2)), m.group(1)), text_html)
 
 
 def by_tribe(d):
@@ -2019,6 +2021,15 @@ def people_table_v2(d):
 
 # --- the lines of the people, read once: copies and lessons at the fire --------------------
 
+# A person in the sim's lines: « person 14 » before the names (D72), « Mama (14) » since.
+WHO = r"(?:person (\d+)|[^\s,;()][^,;()]*? \((\d+)\))"
+
+
+def who_id(m, group):
+    """The id of the person matched by `WHO` whose first group is `group`."""
+    return int(m.group(group) or m.group(group + 1))
+
+
 def life_lines(d):
     """The copies and the lessons told at the fire, from `people[].lines` (each said once)."""
     seen, copies, lessons = set(), [], []
@@ -2029,15 +2040,15 @@ def life_lines(d):
                 continue
             seen.add(key)
             what = ln.get("what") or ""
-            m = re.fullmatch(r"person (\d+) copies person (\d+)(, losing a step)?: (.+)", what)
+            m = re.fullmatch(rf"{WHO} copies {WHO}(, losing a step)?: (.+)", what)
             if m:
-                copies.append({"day": ln.get("day"), "who": int(m.group(1)), "from": int(m.group(2)), "loss": bool(m.group(3)),
-                               "way": way_line_fr(m.group(4))})
+                copies.append({"day": ln.get("day"), "who": who_id(m, 1), "from": who_id(m, 3), "loss": bool(m.group(5)),
+                               "way": way_line_fr(m.group(6))})
                 continue
-            m = re.fullmatch(r"at the fire, person (\d+) says its (.+) did it (good|no good); (.+) believed it", what)
+            m = re.fullmatch(rf"at the fire, {WHO} says its (.+) did it (good|no good); (.+) believed it", what)
             if m:
-                lessons.append({"day": ln.get("day"), "teller": int(m.group(1)), "way": way_line_fr(m.group(2)), "good": m.group(3) == "good",
-                                "believers": [int(x) for x in re.findall(r"person (\d+)", m.group(4))]})
+                lessons.append({"day": ln.get("day"), "teller": who_id(m, 1), "way": way_line_fr(m.group(3)), "good": m.group(4) == "good",
+                                "believers": [int(a or b) for a, b in re.findall(WHO, m.group(5))]})
     return copies, lessons
 
 
