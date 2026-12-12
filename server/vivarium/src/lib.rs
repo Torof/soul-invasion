@@ -2421,6 +2421,11 @@ pub struct Report {
     /// Trust read at each season's end, with `--count-trust`
     /// ([`trust::TrustProbe`], 9 December 2026).
     pub trust: trust::TrustProbe,
+    /// Each mind's own read at each season's end (lot 0 of the groups
+    /// held in minds, 12 December 2026): the journée, then each mind with
+    /// who, the count of the life shared and kin
+    /// ([`sim::brain::Brains::circles_held`]).
+    pub circles: Vec<(u64, sim::brain::CirclesHeld)>,
     /// The objective slot (D60).
     pub objectives: objectives::ObjectivesProbe,
     /// The goals held, in the order set (D56, amended 24 November 2026).
@@ -3260,6 +3265,7 @@ pub fn run_watched(
     let mut well_probe = well::WellProbe::new(settings.count_well);
     // Trust, lot 0 (9 December 2026): read at each season's end.
     let mut trust_probe = trust::TrustProbe::new(settings.count_trust);
+    let mut circles = Vec::new();
     let ticks_per_season = ticks_per_day * (days_per_cycle / 4).max(1);
     // The brain's look at food and the person-journées at the last year's
     // line: that year's share, told on the next (lesson 2 bis, 7 December
@@ -3401,6 +3407,7 @@ pub fn run_watched(
             let season = u32::try_from(tick / ticks_per_season).unwrap_or(u32::MAX);
             well_probe.season_ended((&world, &brains), (tick / ticks_per_day, alive), season);
             trust_probe.season_ended((&world, &brains, content), tick / ticks_per_day);
+            circles.push((tick / ticks_per_day, brains.circles_held()));
         }
         // The age-year whose ticks are elapsing, from 1 (D57's measures).
         let age_year = (tick - 1) / ticks_per_age_year + 1;
@@ -4577,6 +4584,7 @@ pub fn run_watched(
         inventory,
         well: well_probe,
         trust: trust_probe,
+        circles,
         objectives: objectives_probe,
         water: water_probe,
         learnt: learnt_json(&brains, &world),

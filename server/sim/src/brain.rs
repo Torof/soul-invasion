@@ -146,6 +146,7 @@ pub use carte::{
     Barred as ObstacleBarred, Carte, Fade, Kind as LandmarkKind, Learnt, Size as CarteSize,
 };
 pub use causes::{Cause, CountStep, Counted, Counts, Felt, Tally};
+pub use circle::{CirclesHeld, OwnHeld};
 pub use cost::{
     AGES, ARRIVED_DOING, CORNER_ENDS, CORNER_PLANTS_MAX, Cost, LOOKS, PIECES, Parts, Wake,
     age_group,

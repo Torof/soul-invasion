@@ -1358,6 +1358,22 @@ plants read).
 | `well[].figures.judged/read`, `judged/read_place` | Since the start: places read standing at them (`read_place`) by every input it reads of each plant (its hour believed, spent, left alone, a mate at it, grams left, barred from where it stands); the same, what bars it aside | count |
 | `well[].figures.judged/*/again`, `judged/*/same` | Of those, the judgements of a place the mind had judged before; of them, those on the same inputs as its last judgement of it | count |
 
+## The circles
+
+`circles`, near the end of the file, before `trust` (lot 0 of the groups held in minds, 12
+December 2026; the projection audit `lot-5/demenagements/audit-projection`, § 8, the project
+lead: « je suis d'accord avec absolument tout »): each mind's own (lot D2's circle,
+`sim::brain::Brains::circles_held`) at each season's end, as the mind keeps them: its kin first,
+then the heaviest, at most twice `moving.circle_size` others. A reading of the minds, the run the
+same to the bit.
+
+| Key | Meaning | Unit |
+|---|---|---|
+| `circles[]` | One a season's end, the first season's first, one a line | list of objects |
+| `circles[].day` | Journées elapsed by then | journées |
+| `circles[].minds[]` | Each mind, by id: `[body, own]` | list of pairs |
+| `circles[].minds[][1][]` | Each of its own, `[who, count, kin]`: whom; the life shared lately in points (nights near, walks, fires), faded each dawn but kin's; 1 for kin (spouse, parent, child, brother or sister), else 0 | list of triples |
+
 ## Trust counted (`--count-trust`)
 
 `trust`, last in the file and only with `--count-trust` (trust's lot 0, 9 December 2026; the

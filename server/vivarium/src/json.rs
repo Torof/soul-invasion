@@ -211,6 +211,29 @@ fn layout_lines(value: &Value, depth: usize, out: &mut String) {
 }
 
 impl Report {
+    /// Each mind's own at each season's end (12 December 2026): one item a
+    /// season, its minds as `[body, [[who, count, kin], ...]]`.
+    fn circles_json(&self) -> Value {
+        Value::Array(
+            self.circles
+                .iter()
+                .map(|(day, minds)| {
+                    let minds: Vec<Value> = minds
+                        .iter()
+                        .map(|(body, own)| {
+                            let own: Vec<Value> = own
+                                .iter()
+                                .map(|(who, count, kin)| json!([who.0, count, u8::from(*kin)]))
+                                .collect();
+                            json!([body.0, own])
+                        })
+                        .collect();
+                    json!({"day": day, "minds": minds})
+                })
+                .collect(),
+        )
+    }
+
     /// The settlements at each year's end (24 November 2026), the largest
     /// first.
     fn settlements_json(&self) -> Value {
@@ -746,6 +769,9 @@ impl Report {
             out.push_str(",\n  \"well\": ");
             layout(&self.well.json(), 1, &mut out);
         }
+        // --- the circles (12 December 2026): last ---
+        out.push_str(",\n  \"circles\": ");
+        layout_lines(&self.circles_json(), 1, &mut out);
         // --- trust counted (9 December 2026): last, with --count-trust ---
         if self.trust.on {
             out.push_str(",\n  \"trust\": ");

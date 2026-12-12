@@ -24,7 +24,7 @@
 //! mind: the hands raised at the fire, the fires sat at, the homes said.
 
 use super::place::falls;
-use super::{Mind, far};
+use super::{Brains, Mind, far};
 use crate::content::Content;
 use crate::{BodyId, Pos};
 
@@ -132,6 +132,30 @@ impl Mind {
         if let Some(c) = self.own.iter_mut().find(|c| c.who == who) {
             c.at = to;
         }
+    }
+}
+
+/// One of a mind's own as read for the measures: who, the count of the
+/// life shared, kin.
+pub type OwnHeld = (BodyId, u32, bool);
+
+/// Each mind with its own as read for the measures.
+pub type CirclesHeld = Vec<(BodyId, Vec<OwnHeld>)>;
+
+impl Brains {
+    /// Each mind's own as it keeps them, kin first then the heaviest:
+    /// who, the count of the life shared, kin (lot 0 of the groups held
+    /// in minds, 12 December 2026). A reading for the vivarium's
+    /// measures, never the source of a decision.
+    #[must_use]
+    pub fn circles_held(&self) -> CirclesHeld {
+        self.minds
+            .iter()
+            .map(|(&id, mind)| {
+                let own = mind.own.iter().map(|c| (c.who, c.weight, c.kin)).collect();
+                (id, own)
+            })
+            .collect()
     }
 }
 
