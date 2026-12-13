@@ -138,15 +138,21 @@ impl Brains {
             .copied()
             .max()
             .map_or(0, |t| i32::try_from(t).unwrap_or(i32::MAX));
+        // `fires` is sorted (`Reserves::fires`): a halving search, not a
+        // scan, at every tick for every mind (the night weighed's cost
+        // study, 13 December 2026: these two scans were 8 G cycles of a
+        // run, growing with the hearths' tiles).
         for (&id, mind) in &mut self.minds {
-            mind.whose.hearths.retain(|f| fires.contains(f));
+            mind.whose
+                .hearths
+                .retain(|f| fires.binary_search(f).is_ok());
             let Some(body) = world.body(id).filter(|b| !b.condition().asleep) else {
                 continue;
             };
             let here = body.pos();
             let mut sight = None;
             for &f in &fires {
-                if mind.whose.hearths.contains(&f) || !super::within(f, here, most) {
+                if !super::within(f, here, most) || mind.whose.hearths.contains(&f) {
                     continue;
                 }
                 let s = *sight.get_or_insert_with(|| super::sight_at(world, rules, here));
