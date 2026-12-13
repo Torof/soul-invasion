@@ -5851,6 +5851,8 @@ impl World {
             .items
             .values()
             .filter(|i| goes.contains(i.material.as_str()) && !remembered.contains(&i.id))
+            // A piece burning is a fire, not wood forgotten.
+            .filter(|i| self.burning(i.id).is_none())
             .filter_map(|i| match i.place {
                 Place::Ground { pos } if !at_camp(pos) => Some((i.id, pos, i.mass_g)),
                 _ => None,

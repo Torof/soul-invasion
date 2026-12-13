@@ -578,7 +578,7 @@ mod tests {
             let (chunk, slot) = (ChunkPos::new(3, -2), u16::try_from(slot).unwrap());
             let day = 10 + u64::from(slot % 7);
             assert!(!comes_back(9, (chunk, slot), (day, day), (200, per_cycle)));
-            let back = (day + 1..)
+            let back = (day + 1..day + 100_000)
                 .find(|&today| comes_back(9, (chunk, slot), (day, today), (200, per_cycle)))
                 .unwrap();
             total += back - day;

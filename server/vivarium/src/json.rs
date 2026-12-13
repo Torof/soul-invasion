@@ -773,15 +773,12 @@ impl Report {
         // --- the deaths of a home left (N8, 3 December 2026): last ---
         out.push_str(",\n  \"ties_deaths\": ");
         layout(&value["ties_deaths"], 1, &mut out);
-        // --- gathering by patch, step 0 (7 December 2026): last ---
-        out.push_str(",\n  \"gathering_measure\": ");
-        layout(&value["gathering_measure"], 1, &mut out);
-        // --- what grows (7 December 2026): last ---
-        out.push_str(",\n  \"inventory\": ");
-        layout(&value["inventory"], 1, &mut out);
-        // --- the dead wood counted (block 2, lot B1): last ---
-        out.push_str(",\n  \"wood\": ");
-        layout(&value["wood"], 1, &mut out);
+        // --- gathering by patch, step 0 (7 December 2026), what grows (7
+        // December 2026) and the dead wood (block 2, lot B1): last ---
+        for key in ["gathering_measure", "inventory", "wood"] {
+            out.extend([",\n  \"", key, "\": "]);
+            layout(&value[key], 1, &mut out);
+        }
         // --- the well counted (9 December 2026): last, with --count-well ---
         if self.well.on {
             out.push_str(",\n  \"well\": ");

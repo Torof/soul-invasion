@@ -38,7 +38,7 @@ impl WoodProbe {
             match item.place() {
                 Place::Ground { pos } if at_camp(pos) => camp += 1,
                 Place::Ground { .. } => away += 1,
-                _ => carried += 1,
+                Place::Carried { .. } => carried += 1,
             }
         }
         let camps: Vec<Value> = brains

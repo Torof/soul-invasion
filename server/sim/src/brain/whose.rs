@@ -61,16 +61,17 @@ impl Whose {
 }
 
 impl Brains {
-    /// The things some mind remembers lying (block 2, lot B1): those it
-    /// laid itself, till it forgets them `hands.laid_days` journées out of
-    /// its sight, and those it saw another lay, at most as long. What the
-    /// world is told before each dawn ([`World::set_remembered`]): a piece
-    /// of dead wood none remembers goes back into the ground.
+    /// The things some mind remembers (block 2, lot B1): those it laid
+    /// itself, till it forgets them `hands.laid_days` journées out of its
+    /// sight, those it saw another lay, at most as long, and every other
+    /// its hands' memory holds by name ([`super::handwork::Handwork::things_in_mind`]).
+    /// What the world is told before each dawn ([`World::set_remembered`]):
+    /// a piece of dead wood none remembers goes back into the ground.
     #[must_use]
     pub fn remembered_things(&self) -> std::collections::BTreeSet<ItemId> {
         let mut things = std::collections::BTreeSet::new();
         for mind in self.minds.values() {
-            things.extend(mind.handwork.laid.iter().map(|l| l.item));
+            mind.handwork.things_in_mind(&mut things);
             things.extend(mind.whose.seen.keys().copied());
         }
         things

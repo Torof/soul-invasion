@@ -1311,7 +1311,8 @@ clock, the only field no seed decides.
 | `wood.rows[].day` | Journées elapsed by then | journées |
 | `wood.rows[].taken` | The natural items taken off the ground and not come back, over the world (`World::taken_count`) | count |
 | `wood.rows[].branches.lying_away`, `.lying_camp`, `.carried` | The branches kept as items: lying farther than 20 tiles from every campement's fire, lying within 20 tiles of one, carried | count |
-| `wood.rows[].camps[]` | Each campement then: `id`, `fire` (`[x, y]`), `people` (its members), `g20` and `g100`, the grams of dead wood (`branch`) lying within 20 and 100 tiles of its fire, the ground's own and the branches laid (`World::lying_g_within`) | object |
+| `wood.rows[].camps[]` | Each campement then | list of objects |
+| `wood.rows[].camps[].id`, `.fire`, `.people`, `.g20`, `.g100` | Its number, its fire (`[x, y]`), its members, and the grams of dead wood (`branch`) lying within 20 and 100 tiles of its fire, the ground's own and the branches laid (`World::lying_g_within`) | count, tiles, count, grams |
 
 ## What the inventory does not count, and why
 

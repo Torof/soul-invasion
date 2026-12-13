@@ -6795,67 +6795,7 @@ impl Content {
         self.validate_keeping()?;
         self.validate_species()?;
         self.validate_flora()?;
-        for (index, spawn) in self.spawns.iter().enumerate() {
-            if !ids.contains(spawn.material.as_str()) {
-                return Err(ContentError::UnknownMaterial {
-                    index,
-                    material: spawn.material.clone(),
-                });
-            }
-            if spawn.per_thousand > 1000 {
-                return Err(ContentError::TooDense {
-                    index,
-                    per_thousand: spawn.per_thousand,
-                });
-            }
-            if let Some(by) = &spawn.by_habitat {
-                let piece_g = self.material(&spawn.material).map_or(1, Material::mass_g);
-                let densest = by
-                    .kg_per_ha
-                    .values()
-                    .chain([&by.lone_kg_per_ha])
-                    .map(|&kg| ByHabitat::per_thousand(kg, piece_g))
-                    .max()
-                    .unwrap_or(0);
-                if densest > 1000 {
-                    return Err(ContentError::TooDense {
-                        index,
-                        per_thousand: densest,
-                    });
-                }
-                if by.crown_tiles > 16 {
-                    return Err(ContentError::Spawn {
-                        index,
-                        what: "by_habitat.crown_tiles is 16 at most (a chunk's trees are read one chunk round)",
-                    });
-                }
-            }
-            if spawn.back_permille_per_cycle > 1000 {
-                return Err(ContentError::Spawn {
-                    index,
-                    what: "back_permille_per_cycle is 1000 at most",
-                });
-            }
-            if spawn.near.is_some_and(|near| near.within == 0) {
-                return Err(ContentError::Spawn {
-                    index,
-                    what: "near.within is 1 or more",
-                });
-            }
-            // A natural item's id holds its rule's index (crate::items).
-            if index >= crate::items::MOST_RULES {
-                return Err(ContentError::Spawn {
-                    index,
-                    what: "at most 64 spawn rules",
-                });
-            }
-            if spawn.near.is_some_and(|near| near.within > 16) {
-                return Err(ContentError::Spawn {
-                    index,
-                    what: "near.within is 16 at most (a chunk looks that far round)",
-                });
-            }
-        }
+        self.validate_spawns(&ids)?;
         self.validate_movement()?;
         if Season::ALL
             .iter()
@@ -7156,6 +7096,73 @@ impl Content {
     }
 
     /// Checks the movement rules (D32).
+    /// The spawn rules: each of a known material, of a density the tiles
+    /// hold, its `near` and its stock by habitat sensible.
+    fn validate_spawns(&self, ids: &BTreeSet<&str>) -> Result<(), ContentError> {
+        for (index, spawn) in self.spawns.iter().enumerate() {
+            if !ids.contains(spawn.material.as_str()) {
+                return Err(ContentError::UnknownMaterial {
+                    index,
+                    material: spawn.material.clone(),
+                });
+            }
+            if spawn.per_thousand > 1000 {
+                return Err(ContentError::TooDense {
+                    index,
+                    per_thousand: spawn.per_thousand,
+                });
+            }
+            if let Some(by) = &spawn.by_habitat {
+                let piece_g = self.material(&spawn.material).map_or(1, Material::mass_g);
+                let densest = by
+                    .kg_per_ha
+                    .values()
+                    .chain([&by.lone_kg_per_ha])
+                    .map(|&kg| ByHabitat::per_thousand(kg, piece_g))
+                    .max()
+                    .unwrap_or(0);
+                if densest > 1000 {
+                    return Err(ContentError::TooDense {
+                        index,
+                        per_thousand: densest,
+                    });
+                }
+                if by.crown_tiles > 16 {
+                    return Err(ContentError::Spawn {
+                        index,
+                        what: "by_habitat.crown_tiles is 16 at most (a chunk's trees are read one chunk round)",
+                    });
+                }
+            }
+            if spawn.back_permille_per_cycle > 1000 {
+                return Err(ContentError::Spawn {
+                    index,
+                    what: "back_permille_per_cycle is 1000 at most",
+                });
+            }
+            if spawn.near.is_some_and(|near| near.within == 0) {
+                return Err(ContentError::Spawn {
+                    index,
+                    what: "near.within is 1 or more",
+                });
+            }
+            // A natural item's id holds its rule's index (crate::items).
+            if index >= crate::items::MOST_RULES {
+                return Err(ContentError::Spawn {
+                    index,
+                    what: "at most 64 spawn rules",
+                });
+            }
+            if spawn.near.is_some_and(|near| near.within > 16) {
+                return Err(ContentError::Spawn {
+                    index,
+                    what: "near.within is 16 at most (a chunk looks that far round)",
+                });
+            }
+        }
+        Ok(())
+    }
+
     fn validate_movement(&self) -> Result<(), ContentError> {
         if self.movement.walk_speed_cm_per_s == 0 {
             return Err(ContentError::Movement(

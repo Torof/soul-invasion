@@ -890,6 +890,46 @@ impl Handwork {
         }
     }
 
+    /// Every thing its hands' memory holds by name (block 2, lot B1): what
+    /// it laid, holds, takes along, aims at or set out for, was refused,
+    /// found too heavy, made or used in the trial under way. A piece of
+    /// dead wood any mind holds so is remembered, and stays an object.
+    pub(super) fn things_in_mind(&self, out: &mut std::collections::BTreeSet<ItemId>) {
+        let barred = |b: &Barred| match *b {
+            Barred::Item(id) => Some(id),
+            Barred::Tree(..) => None,
+        };
+        let target = |t: &HandTarget| -> [Option<ItemId>; 2] {
+            match *t {
+                HandTarget::Item(id, _) | HandTarget::Take { item: id, .. } => [Some(id), None],
+                HandTarget::Tree { with, .. } => [Some(with), None],
+                HandTarget::Put { item, into } => [Some(item), Some(into)],
+                HandTarget::Strike { item, with } => [Some(item), Some(with)],
+                HandTarget::PutWater { into, .. } => [Some(into), None],
+                HandTarget::Lay { item, on, .. } => [Some(item), Some(on)],
+                HandTarget::LayTree { item, .. } => [Some(item), None],
+                HandTarget::Break { .. } => [None, None],
+            }
+        };
+        out.extend(self.laid.iter().map(|l| l.item));
+        out.extend(self.holding.iter().chain(&self.taking).chain(&self.along));
+        out.extend(self.pending.map(|(_, id)| id));
+        out.extend(self.gave.into_iter().chain(self.fetch).chain(self.handful));
+        out.extend(self.barred.iter().filter_map(|(b, _)| barred(b)));
+        out.extend(self.amiss.iter().filter_map(|(_, b)| barred(b)));
+        out.extend(self.sought.iter().filter_map(|(_, b)| barred(b)));
+        out.extend(self.heavy.iter().map(|h| h.item));
+        out.extend(self.eased.iter().map(|&(id, _)| id));
+        out.extend(
+            self.thread
+                .iter()
+                .flat_map(|m| m.used.into_iter().flatten().chain([m.gave])),
+        );
+        let targets = self.to.iter().map(|(t, _)| t);
+        let targets = targets.chain(self.clearing.iter().map(|(t, _, _)| t));
+        out.extend(targets.chain(&self.last).flat_map(target).flatten());
+    }
+
     /// What it laid and has not had in its hands' sight for `span` ticks
     /// is forgotten, told (N1: never silently): at dawn, whether its hands
     /// thought or not.
