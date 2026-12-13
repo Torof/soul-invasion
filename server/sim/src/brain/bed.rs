@@ -209,6 +209,7 @@ impl Bed {
             heard: std::array::from_fn(|i| {
                 u16::try_from(u32::from(t.lived[i]) * percent).unwrap_or(u16::MAX)
             }),
+            felt: 0,
         };
         Self {
             room: self.room,

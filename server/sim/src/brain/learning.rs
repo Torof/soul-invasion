@@ -193,6 +193,9 @@ pub enum LearnStep {
         kind: u8,
         /// Its own ailment.
         own: bool,
+        /// It held a belief of the problem when it lived it (lot D2: a
+        /// mark after a belief).
+        believed: bool,
     },
     /// It noticed the problem comes back: it cross-checks.
     Noticed {
@@ -540,10 +543,19 @@ pub(super) struct Ctx<'a> {
 /// its things to think about, the episode `access` kept, the belief it
 /// holds of the problem renewed or countered by it, then, by the draw,
 /// it notices and cross-checks. `times`: what touched it weighs the draw.
+/// Then, the fears counted (D66), the law of the instant (lot D2, 13
+/// December 2026): the mark is an occasion gone badly of each belief of
+/// it held, of the price of the pain the body feels now
+/// ([`super::fears::pain_price`]); holding none, what was there at its
+/// instant (`instant`: what its senses read at the mark, not its memory)
+/// is held at once as its belief, its count born
+/// ([`super::fears::born_at_instant`]). The same for every mark: what
+/// differs is what was there and how much it hurt.
 fn mark(
     ctx: &Ctx,
     (id, body, mind): (BodyId, &Body, &mut Mind),
     (kind, access, times, grave): (u8, Access, u32, u8),
+    instant: &[Clue],
     memory: &mut Store,
     news: &mut Vec<News>,
 ) {
@@ -570,7 +582,12 @@ fn mark(
         step: super::ProblemStep::Lived,
         at: now,
     });
-    news.push(step(LearnStep::Marked { kind, own }));
+    let believed = mind.learner.beliefs.iter().any(|h| h.kind == kind);
+    news.push(step(LearnStep::Marked {
+        kind,
+        own,
+        believed,
+    }));
     mind.learner
         .keep_episode(kind, (access, grave), learning.episodes_kept, memory);
     // The belief it holds of this problem: renewed when its suspects were
@@ -631,8 +648,68 @@ fn mark(
             cross_check(ctx, (id, mind), kind, memory, news);
         }
     }
+    count_at_mark(
+        ctx,
+        (id, body, mind),
+        (kind, grave, &clues, instant),
+        memory,
+        news,
+    );
     // Its lever, when the belief it holds now accuses what was there.
     acting::after_mark(ctx, (id, mind), (kind, &clues), memory, news);
+}
+
+/// The count of a mark (D66; lot D2, the law of the instant): the fears
+/// counted, an occasion gone badly of each belief of `kind` held, of the
+/// price of the pain the body feels now; holding none, what was there at
+/// its `instant` held at once ([`super::fears::born_at_instant`]).
+fn count_at_mark(
+    ctx: &Ctx,
+    (id, body, mind): (BodyId, &Body, &mut Mind),
+    (kind, grave, clues, instant): (u8, u8, &[Clue], &[Clue]),
+    memory: &mut Store,
+    news: &mut Vec<News>,
+) {
+    let Ctx {
+        world,
+        rules,
+        learning,
+        now,
+        ..
+    } = *ctx;
+    if !super::fears::on(rules) {
+        return;
+    }
+    let will = mind.will;
+    let price = u32::try_from(super::fears::pain_price(
+        world,
+        rules,
+        body.condition().pain,
+    ))
+    .unwrap_or(u32::MAX);
+    super::fears::occasion(
+        world,
+        rules,
+        (id, mind, memory),
+        (kind, true, price),
+        |suspects| super::fears::among(suspects, clues),
+        news,
+    );
+    let strength = acting::strength_of(learning, grave);
+    if let Some(record) = super::fears::born_at_instant(
+        world,
+        rules,
+        (id, mind, memory),
+        (kind, instant, price, strength),
+        news,
+    ) {
+        news.push(News::Learning {
+            body: id,
+            will,
+            step: LearnStep::Believed { record },
+            at: now,
+        });
+    }
 }
 
 /// `id` lays its latest episodes of `kind` side by side (D59), as many
@@ -827,33 +904,43 @@ pub(super) fn suspects_before(
 
 /// What `body`, lost in the dark at `here`, perceived of its walk home
 /// (1 December 2026): its own senses and its memory of the set-off only,
-/// each circumstance its content names once.
+/// each circumstance its content names once. Then, of them, what its
+/// senses read now, at the instant (lot D2): not what it remembers of its
+/// setting off.
 pub(super) fn perceive_lost(
     world: &World,
     rules: &Content,
     lost: &crate::content::Lost,
     (body, here): (&Body, crate::Pos),
     (set_off, day): (SetOff, u64),
-) -> Vec<Clue> {
+) -> (Vec<Clue>, Vec<Clue>) {
     let mut clues = Vec::with_capacity(lost.clues.len());
+    let mut now = Vec::new();
     for (name, _) in &lost.clues {
-        let clue = match name.as_str() {
-            "set_off_light" => Some(Clue::SetOffLight(set_off.light)),
-            "walk" => Some(Clue::Walk(u8::from(set_off.far))),
-            "woods" => set_off.woods.then_some(Clue::Woods),
-            "moon" => world.moon_lights(rules).then_some(Clue::Moon),
-            "alone" => super::sees_nobody(world, rules, (body.id(), here)).then_some(Clue::Alone),
+        let (clue, read_now) = match name.as_str() {
+            "set_off_light" => (Some(Clue::SetOffLight(set_off.light)), false),
+            "walk" => (Some(Clue::Walk(u8::from(set_off.far))), false),
+            "woods" => (set_off.woods.then_some(Clue::Woods), false),
+            "moon" => (world.moon_lights(rules).then_some(Clue::Moon), true),
+            "alone" => (
+                super::sees_nobody(world, rules, (body.id(), here)).then_some(Clue::Alone),
+                true,
+            ),
             "loaded" => {
                 let can = u64::from(body.capacity_g(&rules.movement));
-                (can > 0 && u64::from(body.load_g()) * 100 >= can * u64::from(lost.loaded_percent))
-                    .then_some(Clue::Loaded)
+                let loaded = can > 0
+                    && u64::from(body.load_g()) * 100 >= can * u64::from(lost.loaded_percent);
+                (loaded.then_some(Clue::Loaded), true)
             }
-            "season" => Some(Clue::Season(season_of_day(world, day))),
-            _ => None,
+            "season" => (Some(Clue::Season(season_of_day(world, day))), true),
+            _ => (None, false),
         };
+        if read_now {
+            now.extend(clue);
+        }
         clues.extend(clue);
     }
-    clues
+    (clues, now)
 }
 
 /// `id`, lost in the dark (1 December 2026), lives a mark of the problem
@@ -878,7 +965,7 @@ pub(super) fn lost_mark(
         return;
     };
     let day = today(world);
-    let clues = perceive_lost(world, rules, lost, (body, body.pos()), (set_off, day));
+    let (clues, now) = perceive_lost(world, rules, lost, (body, body.pos()), (set_off, day));
     let today = u32::try_from(day).unwrap_or(u32::MAX);
     mind.learner.lost_day = Some(today);
     let (record, _) = memory.intern(Record::Episode {
@@ -900,26 +987,15 @@ pub(super) fn lost_mark(
         by: id,
         day: today,
     };
+    // A walk ended in the dark gone badly: an occasion of the fear of the
+    // dark (P), in the circumstances its belief accuses if they are among
+    // what it perceived ([`mark`]).
     mark(
         &ctx,
         (id, body, mind),
         (kind, access, 1, GRAVE_OWN),
+        &now,
         memory,
-        news,
-    );
-    // A walk ended in the dark gone badly: an occasion of the fear of the
-    // dark (P), in the circumstances its belief accuses if they are among
-    // what it perceived.
-    let clues = match memory.get(record) {
-        Some(Record::Episode { clues, .. }) => clues.clone(),
-        _ => Vec::new(),
-    };
-    super::fears::occasion(
-        world,
-        rules,
-        (id, mind, memory),
-        (kind, true),
-        |suspects| super::fears::among(suspects, &clues),
         news,
     );
 }
@@ -990,20 +1066,15 @@ pub(super) fn burn_mark(
         by: id,
         day: today,
     };
+    // The burn lived: an occasion gone badly of each belief of it held,
+    // and what was there at its instant (all it perceived of it is read
+    // at that minute) ([`mark`]).
     mark(
         &ctx,
         (id, body, mind),
         (kind, access, 1, GRAVE_OWN),
+        &clues,
         memory,
-        news,
-    );
-    // The burn lived: an occasion gone badly of each belief of it held.
-    super::fears::occasion(
-        world,
-        rules,
-        (id, mind, memory),
-        (kind, true),
-        |suspects| super::fears::among(suspects, &clues),
         news,
     );
 }
@@ -1106,6 +1177,10 @@ pub(super) fn beast_mark(
         kind,
         clues,
     });
+    let clues = match memory.get(record) {
+        Some(Record::Episode { clues, .. }) => clues.clone(),
+        _ => Vec::new(),
+    };
     let ctx = Ctx {
         world,
         rules,
@@ -1119,25 +1194,15 @@ pub(super) fn beast_mark(
         by: id,
         day: today,
     };
+    // A night out gone badly, seen: an occasion of the fear of the beasts
+    // (P), read on the scene, all of it read at the instant it sees it
+    // ([`mark`]).
     mark(
         &ctx,
         (id, body, mind),
         (kind, access, 1, GRAVE_DEATH),
+        &clues,
         memory,
-        news,
-    );
-    // A night out gone badly, seen: an occasion of the fear of the beasts
-    // (P), read on the scene.
-    let clues = match memory.get(record) {
-        Some(Record::Episode { clues, .. }) => clues.clone(),
-        _ => Vec::new(),
-    };
-    super::fears::occasion(
-        world,
-        rules,
-        (id, mind, memory),
-        (kind, true),
-        |suspects| super::fears::among(suspects, &clues),
         news,
     );
 }
@@ -1399,10 +1464,13 @@ impl Brains {
             day: today,
         };
         acting::perceived(learning, mind, (kind, day, record));
+        // What it perceived is its memory (last night's camp and fire,
+        // yesterday's meal, its last drink): nothing of the instant.
         mark(
             &ctx,
             (id, body, mind),
             (kind, access, 1, GRAVE_OWN),
+            &[],
             &mut self.memory,
             &mut self.news,
         );
@@ -1736,6 +1804,7 @@ impl Brains {
                         &ctx,
                         (seer, body, mind),
                         (kind, access, times, GRAVE_SEEN),
+                        &[],
                         &mut self.memory,
                         &mut self.news,
                     );
@@ -2112,10 +2181,10 @@ impl Brains {
             tradition: !carries && child,
             strength: heard,
             lesson: false,
-            // A fear of the night carries its count (P).
+            // A belief carries its count (P) and what it cost (lot D2).
             count: count.unwrap_or_default(),
         });
-        if count.is_some() {
+        if count.is_some() && super::fears::night_kind(rules, told.kind).is_some() {
             self.news
                 .push(super::fears::news(id, super::NightLived::FearHeard, now));
         }
@@ -2301,7 +2370,11 @@ pub(super) mod tests {
         assert!(!eps[0].contains(&Clue::ColdNight));
         assert_eq!(
             steps(&mut brains),
-            [LearnStep::Marked { kind, own: true }],
+            [LearnStep::Marked {
+                kind,
+                own: true,
+                believed: false
+            }],
             "one episode: nothing to notice"
         );
     }
@@ -2837,7 +2910,11 @@ pub(super) mod tests {
         let learning = rules.needs.learning.clone().unwrap();
         brains.see_sick(&world, &rules, &learning, &ids);
         let kind = gut(&rules);
-        assert!(steps(&mut brains).contains(&LearnStep::Marked { kind, own: false }));
+        assert!(steps(&mut brains).contains(&LearnStep::Marked {
+            kind,
+            own: false,
+            believed: false
+        }));
         assert!(brains.minds[&spouse].carries(kind));
         // Its own episode of what its own body perceived, the sick's
         // illness seen, never the sick's (amended 1 December 2026).
@@ -2879,7 +2956,13 @@ pub(super) mod tests {
         let kind = gut(&rules);
         let marked = steps(&mut brains)
             .iter()
-            .filter(|s| **s == LearnStep::Marked { kind, own: false })
+            .filter(|s| {
+                **s == LearnStep::Marked {
+                    kind,
+                    own: false,
+                    believed: false,
+                }
+            })
             .count();
         assert_eq!(marked, 2, "its mother and its father");
         for parent in [mother, father] {
@@ -2976,7 +3059,11 @@ pub(super) mod tests {
             | super::super::EMBERS;
         assert!(clues.contains(&Clue::Held(glowing)), "{clues:?}");
         assert!(clues.contains(&Clue::Asleep) && !clues.contains(&Clue::Underfoot));
-        assert!(steps(&mut brains).contains(&LearnStep::Marked { kind, own: true }));
+        assert!(steps(&mut brains).contains(&LearnStep::Marked {
+            kind,
+            own: true,
+            believed: false
+        }));
         // Without the section's `burn`, nothing.
         let mut none = rules.clone();
         none.needs.learning.as_mut().unwrap().burn = None;
@@ -3128,7 +3215,11 @@ pub(super) mod tests {
                 .any(|c| matches!(c, Clue::Camp(_) | Clue::Ate(_)))
         );
         assert!(
-            steps(&mut brains).contains(&LearnStep::Marked { kind, own: true }),
+            steps(&mut brains).contains(&LearnStep::Marked {
+                kind,
+                own: true,
+                believed: false
+            }),
             "a mark lived"
         );
         // Without the section's `lost`, nothing.
@@ -3600,5 +3691,150 @@ pub(super) mod tests {
                 assert!(!code.contains(word), "the brain names {word}");
             }
         }
+    }
+
+    /// `id` burnt on `day` with its gauge of pain at `pain`, by something
+    /// burning under its feet, awake, its hands empty.
+    fn burnt_with(
+        world: &mut World,
+        brains: &mut Brains,
+        rules: &Content,
+        (id, pain, day): (BodyId, u8, u64),
+    ) {
+        on_day(world, day);
+        let index = world.index_of(id).unwrap();
+        world.bodies[index].condition.pain = pain;
+        let at = world.body(id).unwrap().pos();
+        let event = Event::Burnt {
+            body: id,
+            at,
+            flames: false,
+            held: None,
+            under: true,
+            asleep: false,
+        };
+        brains.learn_events(&[event], world, rules);
+    }
+
+    fn burning(rules: Content) -> Content {
+        rules
+            .with_burning(include_str!("../../../../content/burning.ron"))
+            .unwrap()
+    }
+
+    #[test]
+    fn the_law_of_the_instant_counts_what_was_there_at_once_and_leaves_a_delayed_cause_to_noticing()
+    {
+        // Lot D2 (13 December 2026; the project lead: « je suis d'accord
+        // avec tout »): what was there at the instant of a mark gone badly
+        // is counted from the first time (Annau and Kamin 1961; Cohen
+        // 1968: contiguity); what was there only before is left to D59's
+        // slow noticing. The same law for every mark; nothing names a
+        // cause.
+        let (rules, mut world, mut brains, ids) = valley(2);
+        let rules = burning(rules);
+        let (id, other) = (ids[0], ids[1]);
+        let kind = rules.needs.problems.kind_of("burnt").unwrap();
+        burnt_with(&mut world, &mut brains, &rules, (id, 70, 3));
+        let held = brains.minds[&id]
+            .learner
+            .beliefs
+            .iter()
+            .find(|h| h.kind == kind)
+            .copied()
+            .expect("held at the first burn");
+        let clues: Vec<Clue> = suspects(&brains, held.access.record)
+            .iter()
+            .map(|s| s.clue)
+            .collect();
+        assert_eq!(
+            clues,
+            vec![Clue::Underfoot],
+            "the season is a stratum, never a cause"
+        );
+        assert_eq!(held.count.lived[super::super::causes::DONE_BAD], 1);
+        let price = super::super::fears::pain_price(&world, &rules, 70);
+        assert_eq!(i64::from(held.count.felt), price);
+        assert!(
+            steps(&mut brains)
+                .iter()
+                .any(|s| matches!(s, LearnStep::Believed { .. }))
+        );
+        // A burning step it sees now costs it what it felt: one burn in
+        // one, × its price.
+        let mind = &brains.minds[&id];
+        assert_eq!(
+            super::super::fears::underfoot_cost(&world, &rules, (mind, &brains.memory)),
+            price
+        );
+        // Burnt again: the occasion counts on the belief, no second one.
+        burnt_with(&mut world, &mut brains, &rules, (id, 70, 4));
+        let mind = &brains.minds[&id];
+        assert_eq!(
+            mind.learner
+                .beliefs
+                .iter()
+                .filter(|h| h.kind == kind)
+                .count(),
+            1
+        );
+        let held = mind
+            .learner
+            .beliefs
+            .iter()
+            .find(|h| h.kind == kind)
+            .unwrap();
+        assert_eq!(held.count.lived[super::super::causes::DONE_BAD], 2);
+        assert!(steps(&mut brains).contains(&LearnStep::Marked {
+            kind,
+            own: true,
+            believed: true
+        }));
+        // A delayed cause: the gut's illness, of what was eaten and drunk
+        // before, perceived from memory. Its first mark makes no belief.
+        ill(&mut world, &mut brains, &rules, other, 4);
+        assert!(brains.minds[&other].carries(gut(&rules)));
+        assert!(
+            !brains.minds[&other]
+                .learner
+                .beliefs
+                .iter()
+                .any(|h| h.kind == gut(&rules))
+        );
+    }
+
+    #[test]
+    fn a_strong_pain_weighs_more_than_a_small_one_and_heard_less_than_lived() {
+        // Lot D2: the count's price is the pain felt at the mark (Annau
+        // and Kamin 1961: the size of the harm sets the ceiling), on the
+        // curve to its own death; told at the fire, it is heard at the
+        // count's share × the credit.
+        let (rules, mut world, mut brains, ids) = valley(3);
+        let rules = burning(rules);
+        let kind = rules.needs.problems.kind_of("burnt").unwrap();
+        for (&id, pain) in ids.iter().zip([30, 70, 100]) {
+            burnt_with(&mut world, &mut brains, &rules, (id, pain, 3));
+        }
+        let cost = |id: BodyId| {
+            let mind = &brains.minds[&id];
+            super::super::fears::underfoot_cost(&world, &rules, (mind, &brains.memory))
+        };
+        let (light, blister, worst) = (cost(ids[0]), cost(ids[1]), cost(ids[2]));
+        assert!(
+            0 < light && light < blister && blister < worst,
+            "{light} {blister} {worst}"
+        );
+        assert_eq!(worst, super::super::fears::death_permille(&world, &rules));
+        // Heard from the one whose pain was 70, at full credit: 30 %.
+        let count = brains.minds[&ids[1]]
+            .learner
+            .beliefs
+            .iter()
+            .find(|h| h.kind == kind)
+            .unwrap()
+            .count;
+        let heard = super::super::fears::heard(&rules, &count, 100);
+        assert_eq!(heard.felt, count.felt * 30 / 100);
+        assert_eq!(heard.lived, [0; 4], "heard, not lived");
     }
 }

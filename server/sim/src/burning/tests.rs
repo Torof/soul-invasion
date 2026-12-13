@@ -669,3 +669,68 @@ fn a_hearth_of_two_branches_keeps_its_embers_in_one_bed_till_morning_and_a_lone_
     run(&mut w, &rules, minutes(4 * 60));
     assert_eq!(burning_tiles(&w), []);
 }
+
+#[test]
+fn a_burn_wounds_the_foot_fills_the_gauge_of_pain_and_heals_with_it() {
+    // Lot D1 (13 December 2026): the world fills the gauge, never the
+    // brain. A minute in flames takes 10 points: a blistered foot, pain
+    // 70 at its peak (Merck), the gauge the strongest wound, the walk at
+    // up to 70 %; then each dawn the pain halves each quarter of its 15
+    // journées of healing, and healed, the wound is gone.
+    let rules = rules();
+    let law = rules.needs.pain.clone().expect("the repository's pain");
+    let mut map = Map::filled(8, 8, Terrain::Rock);
+    map.set(Pos::new(2, 2), Terrain::Grass);
+    map.set(Pos::new(3, 2), Terrain::Grass);
+    let mut w = World::empty(calendar(), map);
+    let body = w.spawn_body(Pos::new(2, 2));
+    let pace = w
+        .body(body)
+        .unwrap()
+        .condition()
+        .walk_pace_percent(&rules.needs);
+    let branch = w.spawn_item("branch", 1500, Pos::new(2, 2));
+    w.set_burning(branch, &rules);
+    run(&mut w, &rules, minutes(1));
+    let c = w.body(body).unwrap().condition().clone();
+    assert_eq!(c.wounds.len(), 1, "{:?}", c.wounds);
+    let wound = c.wounds[0];
+    assert!(matches!(
+        wound.limb,
+        crate::Limb::LeftLeg | crate::Limb::RightLeg
+    ));
+    assert_eq!((wound.burnt, wound.peak, wound.heal_days), (10, 70, 15));
+    assert_eq!(c.pain, 70);
+    assert_eq!(c.limp_percent(&rules.needs), 100 - 30 * 70 / 100);
+    assert!(c.walk_pace_percent(&rules.needs) < pace);
+    let log = &w.fire_log().burns;
+    assert_eq!((log[0].depth, log[0].peak, log[0].pain), (2, 70, 70));
+    // A minute on embers alone would blister too; a single point only
+    // reddens (the shallowest depth).
+    assert_eq!(law.burn_depth(4).map(|(i, _)| i), Some(1));
+    assert_eq!(law.burn_depth(1).map(|(_, d)| d.peak), Some(30));
+    assert_eq!(
+        law.burn_depth(20).map(|(_, d)| d.peak),
+        Some(50),
+        "deep hurts less"
+    );
+    // Healing, dawn by dawn.
+    let day = |w: &mut World, d: u64| {
+        w.tick = crate::time::Tick(d * w.calendar().ticks_per_day());
+        w.heal_wounds(&rules);
+        w.body(body).unwrap().condition().pain
+    };
+    let pains: Vec<u8> = (0..=15).map(|d| day(&mut w, d)).collect();
+    assert_eq!(pains[0], 70);
+    assert!(pains.windows(2).all(|p| p[1] <= p[0]), "{pains:?}");
+    // A quarter of 15 is 3.75 journées: half by then, fast at first,
+    // slow at the end.
+    assert!((33..=40).contains(&pains[4]), "{pains:?}");
+    assert!(pains[0] - pains[4] > pains[8] - pains[12], "{pains:?}");
+    assert_eq!(pains[15], 0, "healed");
+    assert_eq!(w.body(body).unwrap().condition().wounds, []);
+    assert_eq!(
+        w.body(body).unwrap().condition().limp_percent(&rules.needs),
+        100
+    );
+}

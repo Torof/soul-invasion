@@ -215,8 +215,14 @@ fn hands(log: &FireLog, kept: &dyn Fn(&FireRecord) -> u64) -> Value {
         "held": log.burns.iter().filter(|b| b.held).count(),
         "asleep": log.burns.iter().filter(|b| b.asleep).count(),
         "dead": log.burnt_dead.len(),
+        // Lot D1: by the depth of its deepest wound (0 none, 1 the
+        // shallowest of `pain.burns`), and the gauge's highest.
+        "by_depth": (0..=3u8).map(|d| log.burns.iter().filter(|b| b.depth == d).count()).collect::<Vec<_>>(),
+        "pain_most": log.burns.iter().map(|b| b.pain).max().unwrap_or(0),
         "list": log.burns.iter().map(|b| json!({
             "body": b.body.0, "day": b.day, "flames": b.flames, "held": b.held, "asleep": b.asleep,
+            "depth": b.depth, "peak": b.peak, "pain": b.pain,
+            "tick": b.at.0, "x": b.at.1.x, "y": b.at.1.y,
         })).collect::<Vec<_>>(),
     },
     "lays": {

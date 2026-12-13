@@ -161,7 +161,8 @@ pub enum Severity {
     Mortal,
 }
 
-/// A wound on a limb. Carried empty until combat (D33) deals them.
+/// A wound on a limb (D33, D34): dealt by a burn (lot D1, 13 December
+/// 2026); by combat later.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Wound {
     /// Where.
@@ -170,6 +171,45 @@ pub struct Wound {
     pub severity: Severity,
     /// Still bleeding?
     pub bleeding: bool,
+    /// Its pain at the peak, 0 to 100 (lot D1).
+    #[serde(default)]
+    pub peak: u8,
+    /// Its pain now, 0 to 100: the peak, halving as it heals.
+    #[serde(default)]
+    pub pain: u8,
+    /// The journée it came.
+    #[serde(default)]
+    pub day: u32,
+    /// The journées it takes to heal.
+    #[serde(default)]
+    pub heal_days: u16,
+    /// The vitality points its burn took, its contact's minutes summed:
+    /// its depth (the heat × the time).
+    #[serde(default)]
+    pub burnt: u16,
+    /// The tick of its burn's last minute of contact.
+    #[serde(default)]
+    pub touched: u64,
+}
+
+impl Wound {
+    /// Its pain `days` journées after it came, by `pain`'s law: the peak
+    /// halving `halvings` times over its healing, straight between two
+    /// halvings; `None` once healed.
+    #[must_use]
+    pub fn pain_after(&self, pain: &content::Pain, days: u32) -> Option<u8> {
+        let heal = u32::from(self.heal_days).max(1);
+        if days >= heal {
+            return None;
+        }
+        let quarters = u64::from(days) * u64::from(pain.halvings);
+        let (k, rest) = (quarters / u64::from(heal), quarters % u64::from(heal));
+        let halved = (u64::from(self.peak) * 1000) >> k.min(63);
+        // Straight from one halving to the next: half of it gone by the
+        // next.
+        let now = halved - halved * rest / (2 * u64::from(heal));
+        Some(u8::try_from(now.div_ceil(1000)).unwrap_or(u8::MAX))
+    }
 }
 
 /// What killed a body.
@@ -236,6 +276,10 @@ pub struct Condition {
     pub asleep: bool,
     /// Wounds by limb.
     pub wounds: Vec<Wound>,
+    /// Pain, 0 to 100 (lot D1, 13 December 2026): the strongest of its
+    /// wounds now. Absent from a snapshot when none.
+    #[serde(default, skip_serializing_if = "is_zero_u8")]
+    pub pain: u8,
     /// What is missing from the fat reserve, in joules: 0 full, the
     /// content's whole reserve spent (lot 3).
     #[serde(default)]
@@ -293,6 +337,14 @@ struct Toil {
     reason = "serde's skip_serializing_if passes a reference"
 )]
 fn is_zero_ticks(value: &u64) -> bool {
+    *value == 0
+}
+
+#[allow(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "serde's skip_serializing_if passes a reference"
+)]
+fn is_zero_u8(value: &u8) -> bool {
     *value == 0
 }
 
@@ -471,6 +523,7 @@ impl Condition {
             walked_j: 0,
             asleep: false,
             wounds: Vec::new(),
+            pain: 0,
             deficit_j: 0,
             eaten_today_j: 0,
             size_permille: 1000,
@@ -565,6 +618,102 @@ impl Condition {
     #[must_use]
     pub fn pace_percent(&self, needs: &content::Needs) -> u32 {
         self.pace_at(needs, self.spent())
+    }
+
+    /// A burn of `points` of vitality on one of `limbs` (lot D1, 13
+    /// December 2026), at tick `now`, a minute being `minute` ticks: a
+    /// contact going on (a wound of those limbs burnt the minute before)
+    /// deepens that wound, else a new one on the first limb, in place of
+    /// the one that hurts least when it keeps `pain.wounds_max`. Its depth
+    /// is what its contact took (the heat × the time): its pain at the
+    /// peak and its healing. The gauge is then the strongest wound. The
+    /// wound's pain and its depth (1 the shallowest), or `None` under the
+    /// shallowest.
+    pub(crate) fn burn(
+        &mut self,
+        law: &content::Pain,
+        limbs: &[Limb],
+        points: u32,
+        (now, minute, today): (u64, u64, u32),
+    ) -> Option<(u8, u8)> {
+        let first = *limbs.first()?;
+        let going = self
+            .wounds
+            .iter()
+            .position(|w| w.burnt > 0 && limbs.contains(&w.limb) && w.touched + minute >= now);
+        let at = going.unwrap_or_else(|| {
+            let fresh = Wound {
+                limb: first,
+                severity: Severity::Light,
+                bleeding: false,
+                peak: 0,
+                pain: 0,
+                day: today,
+                heal_days: 0,
+                burnt: 0,
+                touched: now,
+            };
+            let most = usize::try_from(law.wounds_max).unwrap_or(usize::MAX).max(1);
+            if self.wounds.len() < most {
+                self.wounds.push(fresh);
+                self.wounds.len() - 1
+            } else {
+                let least = (0..self.wounds.len())
+                    .min_by_key(|&i| (self.wounds[i].pain, i))
+                    .unwrap_or(0);
+                self.wounds[least] = fresh;
+                least
+            }
+        });
+        let w = &mut self.wounds[at];
+        w.burnt = w
+            .burnt
+            .saturating_add(u16::try_from(points).unwrap_or(u16::MAX));
+        w.touched = now;
+        let found = law.burn_depth(u32::from(w.burnt));
+        let out = found.map(|(index, depth)| {
+            w.peak = u8::try_from(depth.peak.min(100)).unwrap_or(100);
+            w.pain = w.peak;
+            w.heal_days = u16::try_from(depth.heal_days).unwrap_or(u16::MAX);
+            w.severity = if index + 1 == law.burns.len() {
+                Severity::Grave
+            } else {
+                Severity::Light
+            };
+            (w.peak, u8::try_from(index + 1).unwrap_or(u8::MAX))
+        });
+        if found.is_none() && going.is_none() {
+            self.wounds.remove(at);
+        }
+        self.pain = self.wounds.iter().map(|w| w.pain).max().unwrap_or(0);
+        out
+    }
+
+    /// Its walk's pace, in percent of a grown body's: its pace
+    /// ([`Condition::pace_percent`]) slowed by the pain of its legs
+    /// ([`Condition::limp_percent`]).
+    #[must_use]
+    pub fn walk_pace_percent(&self, needs: &content::Needs) -> u32 {
+        self.pace_percent(needs) * self.limp_percent(needs) / 100
+    }
+
+    /// What the pain of its legs leaves of its walk, in percent (lot D1,
+    /// 13 December 2026): a leg in full pain walks at the content's
+    /// `pain.limp_pace_percent`, less pain less slowly; 100 without pain
+    /// or without the content's `pain`.
+    #[must_use]
+    pub fn limp_percent(&self, needs: &content::Needs) -> u32 {
+        let Some(law) = &needs.pain else {
+            return 100;
+        };
+        let leg = self
+            .wounds
+            .iter()
+            .filter(|w| matches!(w.limb, Limb::LeftLeg | Limb::RightLeg))
+            .map(|w| u32::from(w.pain).min(100))
+            .max()
+            .unwrap_or(0);
+        100 - (100 - law.limp_pace_percent.min(100)) * leg / 100
     }
 
     /// Its pace as [`Condition::pace_percent`], were its fatigues from
@@ -3532,7 +3681,7 @@ impl World {
             &self.map,
             &rules.movement,
             loaded_speed(&rules.movement, body.burden_g())
-                * body.condition.pace_percent(&rules.needs)
+                * body.condition.walk_pace_percent(&rules.needs)
                 / 100
                 * self.dark_pace_permille(body.pos(), rules)
                 / 1000,
@@ -4303,7 +4452,7 @@ impl World {
             }
             let body = &self.bodies[index];
             let speed = loaded_speed(&rules.movement, body.burden_g())
-                * body.condition.pace_percent(&rules.needs)
+                * body.condition.walk_pace_percent(&rules.needs)
                 / 100
                 * self.dark_pace_in(body.pos(), rules, &mut sight)
                 / 1000;
@@ -4686,6 +4835,31 @@ impl World {
             .collect()
     }
 
+    /// At dawn, each wound hurts as its law says by its age, the healed
+    /// gone, and the gauge of pain is the strongest left (lot D1, 13
+    /// December 2026). Nothing without the content's `pain`.
+    fn heal_wounds(&mut self, rules: &Content) {
+        let Some(law) = &rules.needs.pain else {
+            return;
+        };
+        let today = u32::try_from(self.today()).unwrap_or(u32::MAX);
+        for body in &mut self.bodies {
+            let c = &mut body.condition;
+            if c.wounds.is_empty() {
+                continue;
+            }
+            c.wounds
+                .retain_mut(|w| match w.pain_after(law, today.saturating_sub(w.day)) {
+                    Some(pain) => {
+                        w.pain = pain;
+                        true
+                    }
+                    None => false,
+                });
+            c.pain = c.wounds.iter().map(|w| w.pain).max().unwrap_or(0);
+        }
+    }
+
     #[allow(
         clippy::too_many_lines,
         reason = "each body's gauges for the tick, read in order"
@@ -4705,6 +4879,9 @@ impl World {
         // and what changed among the bodies since (`grow_due`).
         if day_start {
             self.effort.clear();
+        }
+        if day_start {
+            self.heal_wounds(rules);
         }
         if day_start || self.grow_due {
             self.grow(rules, events);

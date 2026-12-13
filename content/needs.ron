@@ -2200,15 +2200,17 @@
         // its feet (`underfoot`), its sleep (`asleep`), the season.
         // Noticing, cross-checking, telling and the tradition are the
         // illness's. The kind `touch` is its own; its lever (`avoid`,
-        // block 2, lot L3, round 3, 13 December 2026): a belief of the
-        // burn keeps D66's count as the fears of the night do (each burn
-        // lived an occasion gone badly, told with its count; no starting
-        // count), and a tile seen burning costs a body that holds one,
+        // block 2, lot L3, round 3, 13 December 2026): a belief keeps
+        // D66's count (each burn lived an occasion gone badly, told with
+        // its count; no starting count), and a tile seen burning costs a
+        // body holding a belief that accuses something burning underfoot,
         // where it stands and where it steps: the share of its occasions
-        // gone badly × the burn's points (`burning.hurt`), each the time
-        // its regain takes, counted as a loss. No ban: a first burn, a
-        // child, one never told, embers unseen in the dark still burn.
-        // Absent: a burn marks nobody.
+        // gone badly × what the bad cost as it felt it (lot D2, 13
+        // December 2026: the pain's price, `pain`). All the burn perceives
+        // is read at its minute: by the law of the instant, a first burn
+        // with no belief held makes one at once (D59, amended). No ban: a
+        // first burn, a child, one never told, embers unseen in the dark
+        // still burn. Absent: a burn marks nobody.
         burn: (
             problem: "burnt",
             clues: [
@@ -2296,6 +2298,10 @@
         // the belief does (whole `whole_seasons`, then half). No strength
         // nor `acting.fear_tenths` weighs these two fears any more; the
         // illness's beliefs of places keep them until the care chantier.
+        // The fears' count is kept by every belief a mark leaves (lot D2,
+        // 13 December 2026: the law of the instant): what was there at a
+        // mark's instant is counted from the first time (D59, D66
+        // amended), the dark and the beasts as the burn.
         //   death_cycles: 1 — its own death weighs a cycle of days of need
         //                (64 journées × 1,000 per mille), counted as any
         //                loss (`moving.loss_percent`). RÉGLÉ (12 December
@@ -2591,5 +2597,68 @@
         camp_tiles: 20,
         far_minutes: 30,
         company_tiles: 12,
+    ),
+    // Pain, a gauge of the body (lots D1 and D2, 13 December 2026; the
+    // project lead: « une nouvelle barre, c'est la douleur… une barre
+    // d'intensité. Se tordre la cheville, c'est pas la même chose que se
+    // brûler »; the study plan/douleur/douleur-2026-12-13.md). A wound
+    // holds its limb, its pain at the peak, the journée it came and how
+    // long it heals; the gauge (0 to 100, ten times the physicians' 0 to
+    // 10 scale) is the strongest of its wounds: a strong pain covers the
+    // others. The world fills it, never the brain; the body feels its
+    // gauge, an evident state of its own, and never reads a depth. Healing
+    // keeps the body's time (a journée heals as a day, as illness does,
+    // D68). Only the burn causes a wound yet: the sprain, the cut and the
+    // thorn come with their causes in the world (falls, brambles).
+    //   burns: a burn's depth is what its contact took of vitality (the
+    //              heat × the time, Moritz and Henriques 1947; a contact
+    //              of consecutive minutes on the same limb deepens one
+    //              wound). Each depth: from_points, its pain at the peak,
+    //              its healing in journées.
+    //     light (1st degree, red): from 1 point, peak 30 (2 to 4 of 10),
+    //              heals in 5 (3 to 6 days, Merck Manual).
+    //     blisters (2nd degree, superficial): from 4 points, peak 70 (6 to
+    //              8 of 10, the most painful: from memory), heals in 15
+    //              (10 to 21 days, Merck Manual, Shriners).
+    //     deep: from 20 points, peak 50 (the nerves destroyed hurt less,
+    //              Merck Manual), heals in 38 (3 to 8 weeks).
+    //              The thresholds 4 and 20 are RÉGLÉ: Moritz and Henriques
+    //              give the law, not our tiles' points. A minute on embers
+    //              (burning.hurt, 4 points) already blisters.
+    //   halvings: 4 — a wound's pain halves each quarter of its healing:
+    //              fast at first, slowly at the end (the shape of van Rijn
+    //              2008 for sprains); the quarter is RÉGLÉ. Healed, the
+    //              wound is gone.
+    //   limp_pace_percent: 70 — a leg in full pain walks at 70 % of its
+    //              pace, the weak body's figure reused (weak_pace_percent),
+    //              less with less pain: RÉGLÉ.
+    //   wounds_max: 3 — the wounds a body keeps; a new one takes the
+    //              place of the one that hurts least. Lightness, RÉGLÉ.
+    //   price_exponent_hundredths: 181 — what a pain costs, as felt, grows
+    //              as its intensity to this power (Stevens's power law,
+    //              1957), up to the price of its own death at the top of
+    //              the gauge (learning.fears.death_cycles): there no gain
+    //              buys it. Price, McGrath, Rafii and Buckingham 1983 (Pain
+    //              17: 45-56): heat pain's intensity grows as the
+    //              temperature to the power 2.1, its unpleasantness to the
+    //              power 3.8; the unpleasantness, what a pain costs, grows
+    //              as the intensity to 3.8 / 2.1 = 1.81. (Adair, Stevens
+    //              and Marks 1968 found 1.0 for radiant heat on the dol
+    //              scale, an intensity, not what it costs.) The price felt
+    //              is what a mark leaves on what was there at its instant
+    //              (D59, D66: the law of the instant), told at the fire
+    //              with its count and heard at causes.heard_percent × the
+    //              credit. Never tuned on a run.
+    // Absent: no wound hurts.
+    pain: (
+        burns: [
+            (from_points: 1, peak: 30, heal_days: 5),
+            (from_points: 4, peak: 70, heal_days: 15),
+            (from_points: 20, peak: 50, heal_days: 38),
+        ],
+        halvings: 4,
+        limp_pace_percent: 70,
+        wounds_max: 3,
+        price_exponent_hundredths: 181,
     ),
 )
