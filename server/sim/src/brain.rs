@@ -18956,7 +18956,7 @@ fn in_the_dark(
         || mind.detour.is_some_and(|d| d.goal == camp)
         || !feet_clear(world, (id, here, camp));
     let sees = within(camp, here, sight) && clear_line(world.map(), here, camp)
-        || target == camp && knows_camp(world, rules, (here, camp));
+        || target == camp && knows_camp(world, rules, mind, (here, camp));
     let heard = target == camp && hears_camp(world, rules, (id, here, camp));
     if !barred && (sees || heard) {
         mind.astray = None;
@@ -19017,14 +19017,18 @@ fn home_ground(rules: &Content, here: Pos, camp: Pos) -> bool {
     known > 0 && far(here, camp) <= known * known
 }
 
-/// Whether a body at `here` knows where its `camp` lies, in the dark too
-/// (6 December 2026; the project lead: « si moi je suis à 200 mètres d'une
-/// maison… je vois la maison, je sais où elle est. Même la nuit »): its
-/// home ground, known by heart, within the content's `camp_known_m`, and
-/// nothing between to bar the straight walk (water across, it keeps to its
-/// way round). A simplification, named.
-fn knows_camp(world: &World, rules: &Content, (here, camp): (Pos, Pos)) -> bool {
-    home_ground(rules, here, camp) && clear_line(world.map(), here, camp)
+/// Whether a body at `here` knows where its `camp` lies, in the dark too:
+/// it sees the glow of its own fire by it (block 2, lot L4, replacing the
+/// 200 m circle's sight of 6 December 2026, the project lead: « si moi je
+/// suis à 200 mètres d'une maison… je vois la maison, je sais où elle
+/// est. Même la nuit »): the tile of its fire its mind holds, something
+/// burning there, seen by D62's perception from `here`
+/// ([`fire::glow_seen`]); and nothing between to bar the straight walk
+/// (water across, it keeps to its way round). Its home ground known by
+/// heart ([`home_ground`], `camp_known_m`) stays apart, PROVISIONAL until
+/// block 2's lot L6.
+fn knows_camp(world: &World, rules: &Content, mind: &Mind, (here, camp): (Pos, Pos)) -> bool {
+    fire::glow_seen(world, rules, mind, (here, camp)) && clear_line(world.map(), here, camp)
 }
 
 /// Whether `id`, in the dark at `here`, hears its `camp` answer its call
@@ -23756,19 +23760,16 @@ mod tests {
         world.advance(midnight + (2400 - midnight) / 2, &rules, &mut events);
         let (camp, here, far_off) = (Pos::new(500, 500), Pos::new(600, 500), Pos::new(800, 500));
         let id = world.spawn_body(here);
-        assert!(knows_camp(&world, &rules, (here, camp)));
         let mut mind = Mind::new(camp);
+        // No fire of its own glows there: the camp is not seen (block 2,
+        // lot L4); its home ground known by heart still leads it.
+        assert!(!knows_camp(&world, &rules, &mind, (here, camp)));
         assert_eq!(
             in_the_dark(&world, &rules, (id, here, camp, camp), &mut mind),
             camp
         );
-        assert!(!knows_camp(&world, &rules, (far_off, camp)), "too far");
-        let mut wet = world.map().clone();
-        for y in 400..600 {
-            wet.set(Pos::new(550, y), Terrain::Water);
-        }
-        let world = World::empty(Calendar::new(1, 2400).unwrap(), wet);
-        assert!(!knows_camp(&world, &rules, (here, camp)), "water across");
+        assert!(home_ground(&rules, here, camp));
+        assert!(!home_ground(&rules, far_off, camp), "too far");
     }
 
     #[test]
@@ -25716,6 +25717,218 @@ mod tests {
         let flame = world.spawn_item("branch", 1500, at);
         world.set_burning(flame, &rules);
         assert!(tend(&mut brains, &world).0.is_none());
+    }
+
+    /// Drives `id`'s ember with the world for at most `ticks` ticks, a
+    /// thought each tick it is at no gesture, as its wakes would: the news
+    /// it gave.
+    fn drive_ember(
+        world: &mut World,
+        rules: &Content,
+        brains: &mut Brains,
+        id: BodyId,
+        ticks: u64,
+    ) -> Vec<News> {
+        let mut all = Vec::new();
+        for _ in 0..ticks {
+            let body = world.body(id).unwrap();
+            let here = body.pos();
+            let mind = brains.minds.get_mut(&id).unwrap();
+            if mind.fire.ember.is_none() {
+                break;
+            }
+            if body.making().is_none() {
+                let mut news = Vec::new();
+                if let Some(fire::Carrying::Does(d)) =
+                    fire::carry(world, rules, (id, here), mind, &mut news)
+                {
+                    world.queue(d.intention);
+                }
+                all.extend(news);
+            }
+            world.advance(1, rules, &mut Vec::new());
+        }
+        all
+    }
+
+    /// A body alone on wet grass, on a day of 14,400 ticks (ten a minute
+    /// of the clock: a branch flames some 370 ticks), its mind adopted,
+    /// the fire's laws on: the scenes of the ember (block 2, lot L4).
+    fn on_wet_grass() -> (World, Content, BodyId, Brains) {
+        let mut rules = crate::crops::tests::content()
+            .with_burning(include_str!("../../../content/burning.ron"))
+            .unwrap();
+        let law = rules.burning.as_mut().unwrap();
+        law.dry_permille = crate::content::BySeason {
+            spring: 0,
+            summer: 0,
+            autumn: 0,
+            winter: 0,
+        };
+        let mut world = World::empty(
+            Calendar::new(10, 1440).unwrap(),
+            Map::filled(200, 200, Terrain::Grass),
+        );
+        let at = Pos::new(100, 100);
+        let id = world.spawn_body(at);
+        let mut brains = Brains::new(7);
+        brains.adopt_at(&world, &rules, id, at);
+        (world, rules, id, brains)
+    }
+
+    #[test]
+    fn its_fire_dead_an_ember_is_taken_from_whatever_burns_and_its_fire_burns_again() {
+        // Block 2, lot L4 (the project lead, 13 December 2026: « Ça peut
+        // être une braise par terre… chez mon voisin »): its fire out, a
+        // branch burning on the ground that is nobody's fire is taken up,
+        // carried home and laid on the branch it chose by its bed; its
+        // fire burns again there, and its mind holds it.
+        let (mut world, rules, id, mut brains) = on_wet_grass();
+        while !world.is_night(&rules) {
+            world.advance(10, &rules, &mut Vec::new());
+        }
+        let here = world.body(id).unwrap().pos();
+        // Its fire was there, beside its bed: out, nothing left.
+        let old = Pos::new(here.x + 1, here.y);
+        // Wood by its bed, and a branch burning six tiles off.
+        let wood = world.spawn_item("branch", 1500, Pos::new(here.x, here.y + 1));
+        let lone = world.spawn_item("branch", 1500, Pos::new(here.x - 6, here.y));
+        world.set_burning(lone, &rules);
+        world.advance(20, &rules, &mut Vec::new());
+        brains.teach_fire(&world, &rules, id);
+        let mind = brains.minds.get_mut(&id).unwrap();
+        mind.fire.held = Some(old);
+        let mut news = Vec::new();
+        let decision = fire::tend(&world, &rules, (id, here, here, 7), mind, &mut news);
+        assert!(decision.is_some(), "an ember weighed");
+        assert!(news.iter().any(|n| matches!(
+            n,
+            News::Fire {
+                act: fire::FireAct::Ember { own: false, .. },
+                ..
+            }
+        )));
+        world.queue(decision.unwrap().intention);
+        let news = drive_ember(&mut world, &rules, &mut brains, id, 20_000);
+        assert!(
+            news.iter().any(|n| matches!(
+                n,
+                News::Fire {
+                    act: fire::FireAct::Relit { .. },
+                    ..
+                }
+            )),
+            "{news:?}"
+        );
+        let hearth = world.item(wood).unwrap().pos().unwrap();
+        assert!(fire::fire_burns_on(&world, hearth));
+        let mind = brains.minds.get(&id).unwrap();
+        assert_eq!(mind.fire.held, Some(hearth));
+        assert!(mind.fire.ember.is_none());
+    }
+
+    #[test]
+    fn a_brand_carried_far_is_relayed_to_a_branch_held_against_it_before_its_flames_end() {
+        // Block 2, lot L4: a brand flames some 37 minutes in the hand;
+        // carried farther, a branch of its arms is held against it as its
+        // flames run low (D63 amended), the spent brand let go, and the
+        // fire laid at home all the same.
+        let (mut world, rules, id, mut brains) = on_wet_grass();
+        let per_day = world.calendar().ticks_per_day();
+        let here = world.body(id).unwrap().pos();
+        let brand = world.spawn_item("branch", 1500, here);
+        let spare = world.spawn_item("branch", 1500, here);
+        world.queue(Intention::PickUp {
+            body: id,
+            item: brand,
+        });
+        world.advance(1, &rules, &mut Vec::new());
+        world.queue(Intention::PickUp {
+            body: id,
+            item: spare,
+        });
+        world.advance(1, &rules, &mut Vec::new());
+        world.set_burning(brand, &rules);
+        // Most of its 37 minutes of flames spent: some 15 left.
+        let end = world.flames_end(brand).unwrap();
+        let left = (15 * per_day).div_ceil(1440);
+        world.advance(end - left - world.tick().0, &rules, &mut Vec::new());
+        assert_eq!(world.burning(brand), Some(true));
+        // Its wood 40 tiles off, walkable.
+        let far_at = (1..=40)
+            .map(|d| Pos::new(here.x + d, here.y))
+            .rev()
+            .find(|&p| {
+                world
+                    .map()
+                    .get(p)
+                    .is_some_and(|t| rules.movement.cost(t).is_some())
+            })
+            .unwrap();
+        let wood = world.spawn_item("branch", 1500, far_at);
+        brains.teach_fire(&world, &rules, id);
+        let mind = brains.minds.get_mut(&id).unwrap();
+        mind.fire.ember = Some(fire::Ember {
+            source: here,
+            wood,
+            hearth: far_at,
+            brand: Some(brand),
+            down: Vec::new(),
+            done: false,
+        });
+        let news = drive_ember(&mut world, &rules, &mut brains, id, 20_000);
+        let has = |want: fn(&fire::FireAct) -> bool| {
+            news.iter()
+                .any(|n| matches!(n, News::Fire { act, .. } if want(act)))
+        };
+        assert!(has(|a| matches!(a, fire::FireAct::Relay)), "{news:?}");
+        assert!(
+            has(|a| matches!(a, fire::FireAct::Relit { .. })),
+            "{news:?}"
+        );
+        assert!(fire::fire_burns_on(&world, far_at));
+        assert!(
+            !world.body(id).unwrap().has(brand),
+            "the spent brand let go"
+        );
+    }
+
+    #[test]
+    fn far_past_its_home_ground_in_the_dark_it_knows_its_camp_by_the_glow_of_its_fire() {
+        // Block 2, lot L4: the 200 m circle's sight replaced by the glow
+        // of its own fire, seen by D62's perception; none burning, the
+        // camp is not seen.
+        let mut rules = crate::crops::tests::content()
+            .with_burning(include_str!("../../../content/burning.ron"))
+            .unwrap();
+        rules.movement.light = Some(crate::content::Light::placeholders());
+        let map = Map::filled(1300, 1000, Terrain::Grass);
+        let mut world = World::empty(Calendar::new(1, 2400).unwrap(), map);
+        let mut events = Vec::new();
+        let midnight = 24 * u64::from(rules.needs.night_from_percent.get(world.time().season));
+        world.advance(midnight + (2400 - midnight) / 2, &rules, &mut events);
+        assert!(world.is_night(&rules));
+        let (camp, here) = (Pos::new(500, 500), Pos::new(900, 500));
+        let mut mind = Mind::new(camp);
+        let at = Pos::new(501, 500);
+        mind.fire.held = Some(at);
+        assert!(!home_ground(&rules, here, camp));
+        assert!(
+            !knows_camp(&world, &rules, &mind, (here, camp)),
+            "nothing burns"
+        );
+        let branch = world.spawn_item("branch", 1500, at);
+        world.set_burning(branch, &rules);
+        world.advance(4, &rules, &mut events);
+        assert!(
+            knows_camp(&world, &rules, &mind, (here, camp)),
+            "its glow, 400 m off"
+        );
+        let id = world.spawn_body(here);
+        assert_eq!(
+            in_the_dark(&world, &rules, (id, here, camp, camp), &mut mind),
+            camp
+        );
     }
 
     #[test]

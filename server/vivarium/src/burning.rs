@@ -25,16 +25,37 @@ pub struct Hearth {
     pub acts: [u32; 4],
     /// Who woke of the cold in the night, and the journée of that night.
     pub woke_cold: BTreeSet<(BodyId, u64)>,
+    /// The embers set out for (block 2, lot L4): who, when, at its own
+    /// fire's tile or not, the fire it burns for, the tiles to carry it.
+    pub embers: Vec<(BodyId, u64, bool, u32, u32)>,
+    /// The relays: who, when.
+    pub relays: Vec<(BodyId, u64)>,
+    /// The fires relit: who, when, the tiles carried.
+    pub relit: Vec<(BodyId, u64, u32)>,
+    /// The tiles a lying thing burns on at each dawn: journée, count.
+    pub dawns: Vec<(u64, usize)>,
 }
 
 impl Hearth {
-    /// Counts `act`.
-    pub fn act(&mut self, act: FireAct) {
+    /// Counts `act` of `body` at tick `at`.
+    pub fn act(&mut self, body: BodyId, act: FireAct, at: u64) {
         let i = match act {
             FireAct::Lay => 0,
             FireAct::Take => 1,
             FireAct::ToWood => 2,
             FireAct::Brought => 3,
+            FireAct::Ember { own, fire, tiles } => {
+                self.embers.push((body, at, own, fire, tiles));
+                return;
+            }
+            FireAct::Relay => {
+                self.relays.push((body, at));
+                return;
+            }
+            FireAct::Relit { tiles } => {
+                self.relit.push((body, at, tiles));
+                return;
+            }
         };
         self.acts[i] += 1;
     }
@@ -197,6 +218,10 @@ pub fn json(
             "brought": hearth.acts[3],
             "warmed_nights": log.warmed_nights.iter().map(|(b, d)| [u64::from(b.0), *d]).collect::<Vec<_>>(),
             "woke_cold": hearth.woke_cold.iter().map(|(b, d)| [u64::from(b.0), *d]).collect::<Vec<_>>(),
+            "embers": hearth.embers.iter().map(|(b, t, own, f, n)| json!({"body": b.0, "tick": t, "own": own, "fire": f, "tiles": n})).collect::<Vec<_>>(),
+            "relays": hearth.relays.iter().map(|(b, t)| [u64::from(b.0), *t]).collect::<Vec<_>>(),
+            "relit": hearth.relit.iter().map(|(b, t, n)| [u64::from(b.0), *t, u64::from(*n)]).collect::<Vec<_>>(),
+            "alive_at_dawn": hearth.dawns.iter().map(|(d, n)| [*d, *n as u64]).collect::<Vec<_>>(),
         },
         "hands": hands(log, &kept),
         "feeds": feeds(log, meals),

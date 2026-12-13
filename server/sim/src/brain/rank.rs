@@ -529,6 +529,14 @@ fn go_on(t: &mut Thought<'_>, mind: &mut Mind) -> Option<Offer> {
     // a place it knew, home, the place again, some twenty times in an
     // evening where the trees darken before the open ground.
     t.held_home = mind.doing == Doing::Home;
+    // An ember it takes home goes on, a gesture or a walk a thought, till
+    // its fire burns or it gives up (block 2, lot L4, [`fire::carry`]).
+    if let Some(next) = fire::carry(world, rules, (id, here), mind, t.news) {
+        return Some(Offer::of(match next {
+            fire::Carrying::GoesOn => None,
+            fire::Carrying::Does(decision) => Some(decision),
+        }));
+    }
     if let Doing::Gathering(_) = mind.doing {
         if body.work().is_some() {
             // At work: it goes on unless thirst, hunger, night, its
@@ -1308,7 +1316,7 @@ fn way_home(t: &mut Thought<'_>, mind: &mut Mind) -> Option<Offer> {
             && too_dark(world, rules, here)
             && !home_ground(rules, here, camp)
             && !within(camp, here, sight_at(world, rules, here))
-            && !knows_camp(world, rules, (here, camp));
+            && !knows_camp(world, rules, mind, (here, camp));
         // Its walk was for its camp itself (no point of its map's walk
         // left, or no map walk and it set off for its camp), it came where
         // it went, and in the dark it does not see its camp there: lost
@@ -1332,7 +1340,7 @@ fn way_home(t: &mut Thought<'_>, mind: &mut Mind) -> Option<Offer> {
             && too_dark(world, rules, here)
             && !home_ground(rules, here, camp)
             && !within(camp, here, sight_at(world, rules, here))
-            && !knows_camp(world, rules, (here, camp))
+            && !knows_camp(world, rules, mind, (here, camp))
             && !hears_camp(world, rules, (id, here, camp));
         // Lost, it has no way home to weigh (the one weighing, 5 December
         // 2026): where it thought it was going, it neither sees nor hears
@@ -1429,7 +1437,7 @@ fn way_home(t: &mut Thought<'_>, mind: &mut Mind) -> Option<Offer> {
         if next.is_none() && spent && mind.blocked.is_none() && here != camp {
             let sight = sight_at(world, rules, here);
             let camp_seen = within(camp, here, sight) && clear_line(world.map(), here, camp)
-                || knows_camp(world, rules, (here, camp));
+                || knows_camp(world, rules, mind, (here, camp));
             let heard = hears_camp(world, rules, (id, here, camp));
             let barred = mind.bars(world, (here, camp)) || !feet_clear(world, (id, here, camp));
             if !barred && (camp_seen || heard) {
@@ -1545,7 +1553,7 @@ fn way_home(t: &mut Thought<'_>, mind: &mut Mind) -> Option<Offer> {
     if mind.lost_dark.is_some()
         && too_dark(world, rules, here)
         && !within(camp, here, sight_at(world, rules, here))
-        && !knows_camp(world, rules, (here, camp))
+        && !knows_camp(world, rules, mind, (here, camp))
         && !hears_camp(world, rules, (id, here, camp))
     {
         return Some(sleep_or_idle(t, Offer::of(None).doing(Doing::Nothing)));

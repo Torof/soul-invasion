@@ -734,3 +734,79 @@ fn a_burn_wounds_the_foot_fills_the_gauge_of_pain_and_heals_with_it() {
         100
     );
 }
+
+#[test]
+fn the_glow_of_a_fire_is_seen_at_its_distance_by_night_flames_far_embers_close() {
+    // Block 2, lot L4: one tile's glow, read as D62's perception reads
+    // every fire: by night flames under an open sky far off, under trees
+    // as far as the forest lets one see; embers only close.
+    let rules = rules();
+    let mut w = world_of(Terrain::Rock, 400);
+    run(&mut w, &rules, minutes(1300));
+    assert!(w.is_night(&rules));
+    let at = Pos::new(10, 10);
+    let branch = w.spawn_item("branch", 1500, at);
+    w.set_burning(branch, &rules);
+    run(&mut w, &rules, minutes(2));
+    assert!(
+        w.glow_seen(Pos::new(390, 390), at, &rules),
+        "flames, open sky"
+    );
+    assert!(
+        !w.glow_seen(Pos::new(390, 390), Pos::new(11, 10), &rules),
+        "that tile only"
+    );
+    // Its 37 minutes of flames spent: embers, seen close only.
+    run(&mut w, &rules, minutes(40));
+    assert_eq!(w.burning(branch), Some(false));
+    let reach = i32::try_from(rules.burning.as_ref().unwrap().light.ember_seen_tiles).unwrap();
+    assert!(w.glow_seen(Pos::new(10 + reach - 1, 10), at, &rules));
+    assert!(!w.glow_seen(Pos::new(10 + reach + 3, 10), at, &rules));
+    // Under trees, flames as far as the forest's sight.
+    let mut f = world_of(Terrain::Forest, 200);
+    run(&mut f, &rules, minutes(1300));
+    let branch = f.spawn_item("branch", 1500, at);
+    f.set_burning(branch, &rules);
+    run(&mut f, &rules, minutes(2));
+    let sight = i32::try_from(rules.movement.sight_tiles(Terrain::Forest)).unwrap();
+    assert!(f.glow_seen(Pos::new(10 + sight - 2, 10), at, &rules));
+    assert!(!f.glow_seen(Pos::new(10 + sight + 10, 10), at, &rules));
+}
+
+#[test]
+fn a_branch_held_against_a_brand_in_the_other_hand_catches_and_nothing_is_set_down() {
+    // D63 amended (block 2, lot L4): « lay on » between two things held,
+    // the same law of contact.
+    let rules = rules();
+    let mut w = world_of(Terrain::Grass, 16);
+    let id = w.spawn_body(Pos::new(5, 5));
+    let brand = w.spawn_item("branch", 1500, Pos::new(5, 5));
+    let spare = w.spawn_item("branch", 1500, Pos::new(5, 5));
+    w.queue(Intention::PickUp {
+        body: id,
+        item: brand,
+    });
+    run(&mut w, &rules, 1);
+    w.queue(Intention::PickUp {
+        body: id,
+        item: spare,
+    });
+    run(&mut w, &rules, 1);
+    w.set_burning(brand, &rules);
+    let mut caught = false;
+    for _ in 0..6 {
+        w.queue(Intention::LayOn {
+            body: id,
+            item: spare,
+            on: brand,
+        });
+        run(&mut w, &rules, minutes(11));
+        if w.burning(spare).is_some() {
+            caught = true;
+            break;
+        }
+    }
+    assert!(caught);
+    let body = w.body(id).unwrap();
+    assert!(body.has(spare) && body.has(brand), "both still held");
+}

@@ -565,10 +565,14 @@ impl World {
         if !self.carries(index, item) {
             return refuse(events, Refusal::NotCarried);
         }
-        if !self.lies_in_reach(index, on) {
+        // Held in its other hand, `on` is held against `item` (block 2,
+        // lot L4: a brand relayed to a branch on the way).
+        let held = on != item && self.carries(index, on);
+        if !held && !self.lies_in_reach(index, on) {
             return refuse(events, Refusal::OutOfReach);
         }
-        if !self.hands_free(index, Gesture::LayOn, &[item], events) {
+        let things: &[ItemId] = if held { &[item, on] } else { &[item] };
+        if !self.hands_free(index, Gesture::LayOn, things, events) {
             return;
         }
         let until = Tick(self.tick.0 + self.gesture_ticks(index, rules));
@@ -792,7 +796,9 @@ impl World {
     /// each other the gesture's minutes, the one that does not burn may
     /// catch from the one that does ([`World::caught_by_contact`]): what
     /// caught, else nothing. Nothing when `item` is no longer carried or
-    /// `on` no longer lies within reach.
+    /// `on` no longer lies within reach. Both held (block 2, lot L4, D63
+    /// amended 13 December 2026), they are held against each other, in
+    /// its two hands, and nothing is set down: the same law of contact.
     fn lay_gives(
         &mut self,
         index: usize,
@@ -800,13 +806,19 @@ impl World {
         rules: &Content,
         events: &mut Vec<Event>,
     ) -> Option<ItemId> {
-        if !self.carries(index, item) || !self.lies_in_reach(index, on) {
+        if !self.carries(index, item) {
+            return None;
+        }
+        let id = self.bodies[index].id;
+        let minutes = u64::from(rules.needs.hands.gesture_minutes);
+        if on != item && self.carries(index, on) {
+            return self.caught_by_contact(id, (item, on), minutes, rules);
+        }
+        if !self.lies_in_reach(index, on) {
             return None;
         }
         let at = self.item(on)?.pos()?;
-        let id = self.bodies[index].id;
         self.set_down_at(index, item, at, rules, events)?;
-        let minutes = u64::from(rules.needs.hands.gesture_minutes);
         self.caught_by_contact(id, (item, on), minutes, rules)
     }
 

@@ -58,7 +58,7 @@ use crate::time::Season;
 use crate::{BodyId, Event, ItemId, Place, World, crops};
 
 /// The eight tiles around one, in a fixed order.
-const AROUND_EIGHT: [(i32, i32); 8] = [
+pub(crate) const AROUND_EIGHT: [(i32, i32); 8] = [
     (0, -1),
     (1, 0),
     (0, 1),
@@ -844,6 +844,77 @@ impl World {
             }
         }
         seen
+    }
+
+    /// Whether a body standing on `pos` sees something burn on the tile
+    /// `at` now, by the perception of [`World::burning_seen_from`] (the
+    /// same reaches), read for that one tile: the glow of its own fire
+    /// seen from afar (block 2, lot L4), a test of one tile rather than a
+    /// list of every fire.
+    #[must_use]
+    pub fn glow_seen(&self, pos: Pos, at: Pos, rules: &Content) -> bool {
+        let Some(law) = rules.burning.as_ref() else {
+            return false;
+        };
+        if self.fires.light.is_empty() {
+            return false;
+        }
+        let night = self.is_night(rules);
+        let here_forest = self.map.get(pos) == Some(Terrain::Forest);
+        let (bx, by) = (f64::from(pos.x) + 0.5, f64::from(pos.y) + 0.5);
+        self.fires.light.iter().any(|s| {
+            if Pos::new(s.x.floor() as i32, s.y.floor() as i32) != at {
+                return false;
+            }
+            let reach = if !s.flames {
+                f64::from(law.light.ember_seen_tiles)
+            } else if !night {
+                f64::from(self.sight_tiles_at(pos, rules))
+            } else if here_forest || s.forest {
+                f64::from(rules.movement.sight_tiles(Terrain::Forest))
+            } else {
+                f64::INFINITY
+            };
+            dist(s.x - bx, s.y - by) <= reach
+        })
+    }
+
+    /// The tick the flames of `item` end, while it burns in flames: how
+    /// much is left of them is evident, as the length of wood still
+    /// burning (block 2, lot L4: a brand's flames seen to run low).
+    #[must_use]
+    pub fn flames_end(&self, item: ItemId) -> Option<u64> {
+        self.fires
+            .things
+            .get(&item)
+            .map(|b| b.flames_end)
+            .filter(|&end| self.tick.0 < end)
+    }
+
+    /// The fire `item` burns for, if it burns: a measure only (block 2,
+    /// lot L4: where an ember came from).
+    #[must_use]
+    pub fn fire_of(&self, item: ItemId) -> Option<u32> {
+        self.fires.things.get(&item).map(|b| b.fire)
+    }
+
+    /// How many tiles a thing lying burns on now (block 2, lot L4): the
+    /// fires alive, a measure only.
+    #[must_use]
+    pub fn fires_lying(&self) -> usize {
+        let mut tiles: Vec<Pos> = self
+            .fires
+            .things
+            .keys()
+            .filter_map(|id| self.items.get(id))
+            .filter_map(|i| match i.place {
+                Place::Ground { pos } => Some(pos),
+                Place::Carried { .. } => None,
+            })
+            .collect();
+        tiles.sort_unstable_by_key(|p| (p.y, p.x));
+        tiles.dedup();
+        tiles.len()
     }
 
     /// Whether anything burning lights the ground now: else
