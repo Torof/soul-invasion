@@ -3710,6 +3710,39 @@ impl World {
         here
     }
 
+    /// The grams of `material` lying on the ground within `radius` tiles
+    /// of `center` (a disc), the ground's own and what bodies laid: a
+    /// measure (the dead wood around a camp, block 2's `feu.py`), never
+    /// read by the simulation.
+    #[must_use]
+    pub fn lying_g_within(&self, center: Pos, radius: i32, material: &str) -> u64 {
+        let r2 = i64::from(radius).pow(2);
+        let inside = |p: Pos| {
+            let (dx, dy) = (i64::from(p.x - center.x), i64::from(p.y - center.y));
+            dx * dx + dy * dy <= r2
+        };
+        let low = Pos::new(center.x - radius, center.y - radius).chunk();
+        let high = Pos::new(center.x + radius, center.y + radius).chunk();
+        let mut grams = 0;
+        for y in low.y..=high.y {
+            for x in low.x..=high.x {
+                for item in self.items_in(ChunkPos::new(x, y)) {
+                    if item.material == material && item.pos().is_some_and(inside) {
+                        grams += u64::from(item.mass_g);
+                    }
+                }
+            }
+        }
+        grams
+    }
+
+    /// The natural items taken off the ground and not come back, counted
+    /// over the world (a measure).
+    #[must_use]
+    pub fn taken_count(&self) -> usize {
+        self.changes.iter().map(|(_, c)| c.taken.len()).sum()
+    }
+
     /// The stored items lying in `chunk`, in no order: what bodies laid
     /// there, not the ground's own natural items ([`Self::items_in`] gives
     /// both). A brain looking for food reads these, chunk by chunk, rather

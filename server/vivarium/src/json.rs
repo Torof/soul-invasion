@@ -632,6 +632,7 @@ impl Report {
         value["learnt"] = self.learnt.clone();
         value["ties_deaths"] = self.ties_deaths.clone();
         value["inventory"] = self.inventory.json();
+        value["wood"] = self.wood.json();
         // --- end of water held in a hollow ---
         value["fatigue"] = self.fatigue.json();
         value["stores"] = self.stores.clone();
@@ -778,6 +779,9 @@ impl Report {
         // --- what grows (7 December 2026): last ---
         out.push_str(",\n  \"inventory\": ");
         layout(&value["inventory"], 1, &mut out);
+        // --- the dead wood counted (block 2, lot B1): last ---
+        out.push_str(",\n  \"wood\": ");
+        layout(&value["wood"], 1, &mut out);
         // --- the well counted (9 December 2026): last, with --count-well ---
         if self.well.on {
             out.push_str(",\n  \"well\": ");
