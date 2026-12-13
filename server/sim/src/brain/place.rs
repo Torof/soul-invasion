@@ -109,7 +109,7 @@ pub(super) const DEATHS_KEPT: usize = 8;
 /// The sum of `stay` journées, each `d` journées ahead worth
 /// `H / (H + d)` of one now (`H` the content's `half_value_seasons` in
 /// journées; 0: no discount), in thousandths of a journée.
-fn discounted(stay: u64, half_days: u64) -> i64 {
+pub(super) fn discounted(stay: u64, half_days: u64) -> i64 {
     let sum = if half_days == 0 {
         stay * 1000
     } else {

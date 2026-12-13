@@ -3147,6 +3147,11 @@ impl Learning {
 pub struct Hands {
     /// The game minutes a cut or a fold takes.
     pub gesture_minutes: u32,
+    /// Whether the founders know a branch laid on embers gives flames
+    /// again (block 2, lot L3; the project lead, 12 December 2026), its
+    /// worth learnt by its count. Absent: false.
+    #[serde(default)]
+    pub founders_feed_fire: bool,
     /// How far around itself a body sees what it may try a gesture on, in
     /// tiles on each axis.
     pub near_tiles: u32,
@@ -3505,6 +3510,7 @@ impl Hands {
     pub fn placeholders() -> Self {
         Self {
             gesture_minutes: 10,
+            founders_feed_fire: true,
             near_tiles: 4,
             tries: true,
             fold_suppleness: Self::default_fold_suppleness(),

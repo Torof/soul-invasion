@@ -2975,6 +2975,9 @@ pub fn run_watched(
                 // content's `learning.starting`, each from its own age.
                 if !infant {
                     brains.start_beliefs(&world, content, id);
+                    // The founders know a branch laid on embers gives
+                    // flames again (block 2, lot L3).
+                    brains.teach_fire(&world, content, id);
                 }
                 if knowers > 0 && !infant && age_days >= 18 * per_year {
                     knowers -= 1;
@@ -3041,6 +3044,12 @@ pub fn run_watched(
     }
     for event in &events {
         if let Event::Coupled { a, b } = event {
+            // Each wed couple of the founders, its fire in its kit, lit
+            // the first evening where the first of the two lies down
+            // (block 2, lot L3).
+            world.give_kit_fire(*a, content);
+            brains.kit_fire_known(&world, *a);
+            brains.kit_fire_known(&world, *b);
             let entry = Entry {
                 tick: 0,
                 day: 1,
@@ -3207,6 +3216,7 @@ pub fn run_watched(
     let mut tally = FireTally {
         ticks_per_season: (calendar.ticks_per_day() * u64::from(calendar.days_per_cycle()) / 4)
             .max(1),
+        ticks_per_day: calendar.ticks_per_day(),
         ..FireTally::default()
     };
     let place_tiles = i32::try_from(content.needs.thought.place_tiles).unwrap_or(16);
@@ -4216,6 +4226,7 @@ pub fn run_watched(
                 | News::WayRemembered { .. }
                 | News::LostInTheDark { .. }
                 | News::Night { .. }
+                | News::Fire { .. }
                 | News::HomeSetOff { .. }
                 | News::HomeWalkStopped { .. }
                 | News::CarerLost { .. }
@@ -4625,7 +4636,7 @@ pub fn run_watched(
         campements: camps_probe,
         burning: burning::json(
             content.burning.as_ref().map(|_| world.fire_log()),
-            &burn_meals,
+            (&burn_meals, &tally.hearth),
             world.calendar().ticks_per_day(),
             world.time().day,
             u64::from(world.calendar().days_per_cycle()),
@@ -5049,6 +5060,9 @@ pub const RUMOURS_KEPT: usize = 1000;
 struct FireTally {
     /// The counts by tribe and year.
     fire: BTreeMap<(u8, u64), FireYear>,
+    /// What bodies did for their fire, and the nights they woke cold
+    /// (block 2, lot L3).
+    hearth: burning::Hearth,
     /// The decisions' counts by tribe and year (D56).
     decisions: BTreeMap<(u8, u64), DecisionYear>,
     /// The rumours dispelled, in order.
@@ -5069,6 +5083,8 @@ struct FireTally {
     noon_of: BTreeMap<BodyId, (u8, u8)>,
     /// Ticks in a season (a quarter of a year).
     ticks_per_season: u64,
+    /// Ticks in a journée.
+    ticks_per_day: u64,
     /// The review's measure (lot 5b).
     bilan: BilanProbe,
     /// Those called by name at this dawn's fire: their day is counted at
@@ -5644,7 +5660,18 @@ fn way_home_news(
                 .lost_in_dark += 1;
             true
         }
-        News::Night { body, what, .. } => {
+        News::Fire { act, .. } => {
+            tally.hearth.act(*act);
+            true
+        }
+        News::Night { body, what, at } => {
+            if *what == NightLived::WokeCold {
+                tally.hearth.woke_cold.insert((*body, {
+                    // By the journée of the night's dawn.
+                    let per_day = tally.ticks_per_day.max(1);
+                    *at / per_day + 1 + u64::from(*at % per_day >= per_day / 2)
+                }));
+            }
             let tribe = people.get(body).map_or(0, |p| p.tribe);
             let at = match *what {
                 NightLived::WokeCold => 0,

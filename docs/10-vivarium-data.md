@@ -1218,7 +1218,7 @@ clock, the only field no seed decides.
 | `burning.brands.bodies` | The distinct carriers | count |
 | `burning.list[]` | Each fire, in order | |
 | `burning.list[].id` | Its number, from 1 |  |
-| `burning.list[].cause` | What lit it: `lightning` |  |
+| `burning.list[].cause` | What lit it: `lightning`, `kit` (a couple's kit fire, block 2, lot L3) |  |
 | `burning.list[].day` | The journée it started |  |
 | `burning.list[].at` | Where: [x, y] | tiles |
 | `burning.list[].biome` | The biome there, `valley` with none |  |
@@ -1238,6 +1238,12 @@ clock, the only field no seed decides.
 | `burning.list[].fed` | The things hands made catch for it (2 December 2026, D63): laid on it and caught, or caught in turn from only such things | count |
 | `burning.list[].fed_by` | The bodies whose laying made something of it catch | body ids |
 | `burning.list[].kept_minutes` | The minutes it burnt beyond its natural death (the minute nothing of it burnt but what hands made catch) to its last ember, or to the run's end; 0 when hands did not keep it | minutes |
+| `burning.list[].lit_tick`, `out_tick` | The tick it was lit, and the tick its last ember died (null while it burns at the end); a kit fire's (`cause` `kit`) are read for the fires alive at each dawn (block 2, lot L3) | ticks |
+| `burning.per_day` | Ticks a journée, to read those ticks by journée | ticks |
+| `burning.hearth` | The family fire (block 2, lot L3, 13 December 2026, D62 amended): what bodies did for their fire | |
+| `burning.hearth.lay`, `take`, `to_wood`, `brought` | Branches a body decided to lay on its fire's embers; to take up for its fire (lying at hand or on its way home); walks it took to a place where it saw wood; branches it came home carrying for its fire | count |
+| `burning.hearth.warmed_nights` | Each body a fire warmed at night to a quarter of the warmth it needs or more, by the journée of the night's dawn | [body, journée] |
+| `burning.hearth.woke_cold` | Each body the cold woke at night, by the journée of the night's dawn | [body, journée] |
 | `burning.hands` | What bodies did with fire (2 December 2026, D63, `etude-feu-vecu-2026-12-02.md`) | |
 | `burning.hands.burns.*` | The burns (the law of `burning.ron`, `hurt`): `count`, the distinct `bodies`, of them in `flames` (else embers), by a thing `held` (let go), `asleep` when burnt; `dead`, the bodies a burn killed; `list[]`, each with `body`, `day`, `flames`, `held`, `asleep` | count |
 | `burning.hands.lays.*` | The layings of a thing on another (the gesture `lay on`): `count`, the distinct `bodies`, `on_fire` (one of the two burnt), `caught` (the thing caught); `list[]`, each laying on fire with `body`, `day`, `caught` (the fire's number, or null) | count |
@@ -1284,8 +1290,8 @@ clock, the only field no seed decides.
 | `inventory.taken[].lists.world/fouling` | The places a camp fouled (D49), fading | `[total, per person]` |
 | `inventory.taken[].lists.world/hearths`, `world/breath`, `world/drank_stale` | The illness's dawn counts (hearths and the cold), what each body breathed of the sick since its draw (D68), who drank stale water | `[total, per person]` |
 | `inventory.taken[].lists.world/ground_cache/felled`, `world/ground_cache/versions` | The placed trees' cache: the chunks with trees felled, the chunks changed by men | `[total, per person]` |
-| `inventory.taken[].lists.world/fires/things`, `world/fires/ground`, `world/fires/trees`, `world/fires/burnt`, `world/fires/warmth`, `world/fires/natural` | What burns (D62): things, ground tiles, trees; the chunks burnt; the bodies a fire warms; the chunks whose natural items burn | `[total, per person]` |
-| `inventory.taken[].lists.events/fire_log/fires`, `events/fire_log/seen`, `events/fire_log/lit_nights`, `events/fire_log/warm_nights`, `events/fire_log/at_hand`, `events/fire_log/brands`, `events/fire_log/burns`, `events/fire_log/burnt_dead`, `events/fire_log/lays`, `events/fire_log/breaks`, `events/fire_log/left_food` | The world's log of fire (`World::fire_log`, a measure never emptied): every fire; the bodies by journée that saw one, stood in its light at night, were warmed, had one at hand; the brands carried; the burns; the burnt dead; every `lay on` and `break off`; the food a burn left | `[total, per person]` |
+| `inventory.taken[].lists.world/fires/things`, `world/fires/ground`, `world/fires/trees`, `world/fires/burnt`, `world/fires/warmth`, `world/fires/natural`, `world/fires/hearths`, `world/fires/kit` | What burns (D62): things, ground tiles, trees; the chunks burnt; the bodies a fire warms; the chunks whose natural items burn; the hearths laid bare and the founders holding their kit fire (block 2, lot L3) | `[total, per person]` |
+| `inventory.taken[].lists.events/fire_log/fires`, `events/fire_log/seen`, `events/fire_log/lit_nights`, `events/fire_log/warm_nights`, `events/fire_log/warmed_nights`, `events/fire_log/at_hand`, `events/fire_log/brands`, `events/fire_log/burns`, `events/fire_log/burnt_dead`, `events/fire_log/lays`, `events/fire_log/breaks`, `events/fire_log/left_food` | The world's log of fire (`World::fire_log`, a measure never emptied): every fire; the bodies by journée that saw one, stood in its light at night, were warmed, had one at hand; the brands carried; the burns; the burnt dead; every `lay on` and `break off`; the food a burn left | `[total, per person]` |
 | `inventory.taken[].lists.events/brains/news`, `events/brains/nights`, `events/brains/campements`, `events/brains/fire_moves` | What waits for its reader: the trials' news, the nights at the fires, the campements' events, the fires moved (a measure never emptied) | `[total, per person]` |
 | `inventory.taken[].lists.events/mind/carte/faded`, `events/mind/carte/map_news`, `events/mind/detour_news`, `events/mind/seasons/noted`, `events/mind/handwork/kept_news` | Summed over the minds, what waits for its reader: obstacles let go and other news of the mental map, the searches of a way round, the changes of belief on the crops, the deeds a trial left kept | `[total, per person]` |
 | `inventory.taken[].lists.well/records/place`, `well/records/water`, `well/records/trial`, `well/records/deed`, `well/records/episode`, `well/records/belief`, `well/records/reputed` | The well's live records (the one memory), by kind | `[total, per person]` |

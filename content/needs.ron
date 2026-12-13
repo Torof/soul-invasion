@@ -1337,6 +1337,12 @@
     // of any other thing carried.
     hands: (
         gesture_minutes: 10,
+        // founders_feed_fire: true — the founders know that a branch laid
+        //                on embers gives flames again (block 2, lot L3; the
+        //                project lead, 12 December 2026: « Oui, vas-y, je te
+        //                fais confiance »); its worth is still learnt: its
+        //                count against the cold is born empty (D66).
+        founders_feed_fire: true,
         near_tiles: 4,
         tries: true,
         fold_suppleness: 5,

@@ -219,11 +219,16 @@ fn a_branch_laid_on_embers_catches_and_feeds_the_fire_past_its_death_and_a_stone
         log.at_hand.iter().any(|(b, _)| *b == body) && log.at_hand_minutes > 0,
         "it stood within the hands' sight of a burning thing"
     );
+    // Its embers, alone, would be ash now; under the branch laid on
+    // them they keep in the hearth's one bed (block 2, lot L3).
     run(&mut w, &rules, minutes(60));
-    assert_eq!(w.burning(embers), None, "the first branch is ash");
+    assert_eq!(w.burning(embers), Some(false), "kept in the bed");
     let fire = &w.fire_log().fires[0];
-    assert!(fire.wild_out_tick.is_some(), "its natural death");
     assert_eq!(fire.out_tick, None, "it burns on, fed");
+    // The bed spent, both are ash together.
+    run(&mut w, &rules, minutes(13 * 60));
+    assert_eq!(w.burning(embers), None, "the first branch is ash");
+    assert_eq!(w.burning(branch), None);
 }
 
 #[test]
@@ -542,4 +547,125 @@ fn a_burn_leaves_roasted_seeds_and_nuts_and_the_small_animals_it_killed_and_soft
         vec![(Pos::new(3, 3), feeds.animal_g)]
     );
     assert_eq!(w.fire_log().fires[0].animals, 1);
+}
+
+/// A wed couple on grass, the wife at (5, 5) and her husband two tiles
+/// east, holding their kit fire (block 2, lot L3).
+fn a_couple_with_its_kit(rules: &Content) -> (World, BodyId, BodyId) {
+    let mut w = world_of(Terrain::Grass, 24);
+    let wife = w.spawn_body(Pos::new(5, 5));
+    let husband = w.spawn_body(Pos::new(7, 5));
+    for (me, other) in [(wife, husband), (husband, wife)] {
+        let index = w.index_of(me).unwrap();
+        w.bodies[index].spouse = Some(other);
+    }
+    w.give_kit_fire(wife, rules);
+    (w, wife, husband)
+}
+
+/// The tiles things burn on now.
+fn burning_tiles(w: &World) -> Vec<Pos> {
+    w.fires
+        .things
+        .keys()
+        .filter_map(|&id| w.item(id).and_then(crate::Item::pos))
+        .collect()
+}
+
+#[test]
+fn a_couple_lights_its_kit_fire_beside_its_bed_toward_the_spouse_the_first_evening_and_once() {
+    let rules = rules();
+    let (mut w, wife, husband) = a_couple_with_its_kit(&rules);
+    let lone = w.spawn_body(Pos::new(20, 20));
+    assert!(w.holds_kit_fire(wife) && w.holds_kit_fire(husband));
+    assert!(!w.holds_kit_fire(lone), "the unwed hold none");
+    // By day, lying down lights nothing.
+    let mut events = Vec::new();
+    w.queue(Intention::Sleep { body: wife });
+    w.step(&rules, &mut events);
+    assert_eq!(burning_tiles(&w), []);
+    w.queue(Intention::Wake { body: wife });
+    w.step(&rules, &mut events);
+    // At nightfall, where she lies, on the tile toward her husband.
+    run(&mut w, &rules, minutes(1080));
+    assert!(w.is_night(&rules));
+    for body in [wife, husband, lone] {
+        w.queue(Intention::Sleep { body });
+    }
+    w.step(&rules, &mut events);
+    assert_eq!(burning_tiles(&w), [Pos::new(6, 5)]);
+    assert!(!w.holds_kit_fire(wife) && !w.holds_kit_fire(husband));
+    assert_eq!(w.fire_log().fires.last().map(|f| f.cause), Some(Cause::Kit));
+    // Laid on earth cleared of its grass: the dry grass around it does
+    // not catch from it.
+    run(&mut w, &rules, minutes(30));
+    assert!(w.fires.ground.is_empty() && !w.burnt(Pos::new(6, 5)));
+}
+
+#[test]
+fn a_fire_warms_by_the_square_of_the_distance() {
+    let rules = rules();
+    // On grass, the branch on a stone where the ground does not catch.
+    let mut map = Map::filled(32, 32, Terrain::Grass);
+    map.set(Pos::new(10, 10), Terrain::Rock);
+    let mut w = World::empty(calendar(), map);
+    let one = w.spawn_body(Pos::new(11, 10));
+    let two = w.spawn_body(Pos::new(10, 12));
+    let five = w.spawn_body(Pos::new(5, 10));
+    run(&mut w, &rules, minutes(1200));
+    let branch = w.spawn_item("branch", 1500, Pos::new(10, 10));
+    w.set_burning(branch, &rules);
+    run(&mut w, &rules, minutes(5));
+    let (one, two, five) = (
+        w.warmth_permille(one),
+        w.warmth_permille(two),
+        w.warmth_permille(five),
+    );
+    // A branch in flames: ~97 W a square metre at a metre, against the
+    // 80 W a body needs; a quarter of it at two, a 25th at five.
+    assert_eq!(one, 1000);
+    assert!((250..=350).contains(&two), "{two}");
+    assert!(five * 5 < two && five > 0, "{two} {five}");
+}
+
+#[test]
+fn a_kit_fire_spares_the_couple_the_night_cold() {
+    let rules = rules();
+    let (mut w, wife, husband) = a_couple_with_its_kit(&rules);
+    let lone = w.spawn_body(Pos::new(20, 20));
+    run(&mut w, &rules, minutes(1080));
+    let mut events = Vec::new();
+    for body in [wife, husband, lone] {
+        w.queue(Intention::Sleep { body });
+    }
+    w.step(&rules, &mut events);
+    let cold = |w: &World, b| w.body(b).unwrap().condition().cold.points();
+    let (wife_at, lone_at) = (cold(&w, wife), cold(&w, lone));
+    // In its 37 minutes of flames, a metre from her.
+    run(&mut w, &rules, minutes(30));
+    let wife_got = cold(&w, wife) - wife_at;
+    let lone_got = cold(&w, lone) - lone_at;
+    assert!(lone_got > 0, "the night is cold");
+    assert!(wife_got * 2 < lone_got, "{wife_got} {lone_got}");
+    assert!(w.fire_log().warmed_nights.iter().any(|(b, _)| *b == wife));
+    assert!(!w.fire_log().warmed_nights.iter().any(|(b, _)| *b == lone));
+}
+
+#[test]
+fn a_hearth_of_two_branches_keeps_its_embers_in_one_bed_till_morning_and_a_lone_branch_does_not() {
+    let rules = rules();
+    let mut w = world_of(Terrain::Rock, 32);
+    run(&mut w, &rules, minutes(1100));
+    for at in [Pos::new(5, 5), Pos::new(5, 5), Pos::new(20, 20)] {
+        let branch = w.spawn_item("branch", 1500, at);
+        w.set_burning(branch, &rules);
+    }
+    // A lone branch: 37 minutes of flames, 73 of embers.
+    run(&mut w, &rules, minutes(180));
+    assert_eq!(burning_tiles(&w), [Pos::new(5, 5), Pos::new(5, 5)]);
+    // The bed: bed_hours after its last flames.
+    run(&mut w, &rules, minutes(9 * 60));
+    assert_eq!(burning_tiles(&w).len(), 2);
+    run(&mut w, &rules, minutes(4 * 60));
+    assert_eq!(burning_tiles(&w), []);
 }

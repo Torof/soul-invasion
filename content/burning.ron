@@ -82,11 +82,24 @@
     // quarters of it, the embers the rest (half to two thirds of wood's
     // heat goes in flames: Babrauskas, FPL 1992). A dry branch catches on
     // embers in about 6 minutes, a log in about 25.
+    // The hearth's bed (block 2, lot L3, 13 December 2026; the project
+    // lead's yes, 13 December: « a hearth's embers form one bed under its
+    // ash that keeps until dawn »): where two pieces or more burn together
+    // on one tile, their embers glow under their ash bed_hours after the
+    // last flames there, giving little heat (their mass over that time).
+    // Ash insulates the coals and starves them of air, so they creep: the
+    // hearths of most foraging peoples keep embers through the night
+    // (McCauley et al. 2020, J. Paleolithic Archaeology: in 10 groups of
+    // 35 the fire burns all night and dies in the morning; 8 of 28 revive
+    // their own ashes); banked coals "hold through a night" (bushcraft
+    // guides). RÉGLÉ: 12, a winter night of 9 hours and its morning; no
+    // measured figure found.
     wood: (
         flame_minutes_per_sqrt_kg: 30,
         ember_minutes_per_sqrt_kg: 60,
         catch_minutes_per_sqrt_kg: 5,
         flame_mass_percent: 75,
+        bed_hours: 12,
     ),
     // A tree struck: it flames an hour (from memory), drops burning
     // branches, then smoulders: the holdover of lightning fires, median

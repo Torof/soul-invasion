@@ -32,14 +32,14 @@ use super::{
     Intention, Land, Means, Mind, News, NightLived, Origin, Placed, Pos, RouteStep, Store,
     TripChoice, TripWhen, Turn, Wake, Way, Why, World, at_place, barred_food_detour, carer,
     carried_believed, carried_food, carried_kj, carte, clear_line, dark_turn, detour_step,
-    end_goal, far, fears, feet_clear, follow_or_wait, food_to_go_for, found_again, go_back, go_for,
-    go_looking, goal, goal_ends, group_turn, handwork, hears_camp, holds_dark, hollow_to_drink,
-    home_ground, home_reason, home_walk_stopped, in_the_dark, keep_obstacle, knows_camp,
-    lies_rather, light_left_umin, look_out, lost_in_the_dark, move_turn, need_kj_per_day,
-    nothing_home, objective, on_the_way, pasts, place_of, place_side, planned, point_reached,
-    pooling, problems, ripe_known, search, see_mates_gone, seen_on_line, set_off, setting_off,
-    sight_at, skirted_on_line, stand_on, stopped_short, store, today, too_dark, trip_turn,
-    water_by, way_back, way_remembered, weigh, within,
+    end_goal, far, fears, feet_clear, fire, follow_or_wait, food_to_go_for, found_again, go_back,
+    go_for, go_looking, goal, goal_ends, group_turn, handwork, hears_camp, holds_dark,
+    hollow_to_drink, home_ground, home_reason, home_walk_stopped, in_the_dark, keep_obstacle,
+    knows_camp, lies_rather, light_left_umin, look_out, lost_in_the_dark, move_turn,
+    need_kj_per_day, nothing_home, objective, on_the_way, pasts, place_of, place_side, planned,
+    point_reached, pooling, problems, ripe_known, search, see_mates_gone, seen_on_line, set_off,
+    setting_off, sight_at, skirted_on_line, stand_on, stopped_short, store, today, too_dark,
+    trip_turn, water_by, way_back, way_remembered, weigh, within,
 };
 use crate::Condition;
 
@@ -436,12 +436,38 @@ pub(super) fn decide_own(
         trace::read(step);
         if let Some(mut offer) = propose(step, &mut t, mind) {
             offer.from = step;
+            // Leaving home by day, the fire it leaves is weighed: in
+            // embers, a branch laid before it goes, when its fire's nights
+            // to come are worth more than the gesture (block 2, lot L3).
+            if let Some(decision) = leaving(&mut t, mind, &offer) {
+                offer = Offer::of(decision);
+                offer.from = step;
+            }
             #[cfg(test)]
             trace::answered(offer.from);
             return act(offer, mind);
         }
     }
     None
+}
+
+/// Leaving home by day (a walk from within its home's reach to beyond
+/// it): a branch on its fire in embers, if its weighing says so (block 2,
+/// lot L3, [`fire::tend`]).
+fn leaving(t: &mut Thought<'_>, mind: &mut Mind, offer: &Offer) -> Option<Decision> {
+    let home = mind.ways.home;
+    let within = |p: Pos| (p.x - home.x).abs() <= HOME_TILES && (p.y - home.y).abs() <= HOME_TILES;
+    let Some(Decision {
+        intention: Intention::MoveTo { target, .. },
+        ..
+    }) = offer.decision
+    else {
+        return None;
+    };
+    if t.night || !within(t.here) || within(target) {
+        return None;
+    }
+    fire::tend(t.world, t.rules, (t.id, t.here, home, t.seed), mind, t.news)
 }
 
 /// The proposer of `step`.
@@ -1016,6 +1042,16 @@ fn hands(t: &mut Thought<'_>, mind: &mut Mind) -> Option<Offer> {
     t.full = !t.can_carry
         || carried >= store
         || carried + pooling::known_share_kj(world, rules, t.reserves, mind) >= store;
+    // At home by day, its fire in embers: a branch laid on it is weighed
+    // with its hands' deeds, before it sets off (block 2, lot L3; by night,
+    // at its lying down, [`lie_down`]).
+    let home = (here.x - t.camp.x).abs() <= HOME_TILES && (here.y - t.camp.y).abs() <= HOME_TILES;
+    if home
+        && !t.night
+        && let Some(decision) = fire::tend(world, rules, (id, here, t.camp, seed), mind, t.news)
+    {
+        return Some(Offer::of(decision));
+    }
     // A gesture's time is gathering not done (O40, 4 December 2026): its
     // store not met, it draws none.
     mind.handwork.owes = !t.full;
@@ -1211,6 +1247,14 @@ fn lie_down(t: &mut Thought<'_>, mind: &mut Mind) -> Option<Offer> {
     // against lying here ([`way_home`], [`dark_turn`]). A night out it
     // chose by its weighing already (its trip's, or the dark's) holds.
     let lies_out = mind.on_trip(t.day) || mind.lay_out == Some(t.day);
+    // At home, a branch laid on its fire is weighed against bearing it
+    // (block 2, lot L3): by night lying down or woken, or idle by day.
+    if home
+        && let Some(decision) =
+            fire::tend(t.world, t.rules, (t.id, here, camp, t.seed), mind, t.news)
+    {
+        return Some(Offer::of(decision));
+    }
     if home || (t.night && lies_out) {
         return Some(sleep_or_idle(t, Offer::of(None).doing(Doing::Nothing)));
     }
@@ -1228,6 +1272,13 @@ fn way_home(t: &mut Thought<'_>, mind: &mut Mind) -> Option<Offer> {
     let (night, hungry, full, group_home) = (t.night, t.hungry, t.full, t.group_home);
     let why = Why::Home;
     if mind.doing == Doing::Home {
+        // On its way by day, a branch it sees is weighed for its fire: on
+        // its path, nearly no walk (block 2, B3).
+        if !night
+            && let Some(decision) = fire::gather(world, rules, (id, here, camp, seed), mind, t.news)
+        {
+            return Some(Offer::of(decision));
+        }
         // On its way (something else made it think): it goes on.
         if !mind.stopped {
             return Some(Offer::of(None));
@@ -1533,6 +1584,11 @@ fn way_home(t: &mut Thought<'_>, mind: &mut Mind) -> Option<Offer> {
 )]
 fn home_by_day(t: &mut Thought<'_>, mind: &mut Mind) -> Option<Offer> {
     let (world, rules, id, here, camp) = (t.world, t.rules, t.id, t.here, t.camp);
+    // Setting off home, wood for its fire is weighed: a branch at hand, or
+    // a place it remembers wood at, by the walk's detour (block 2, B3).
+    if let Some(decision) = fire::gather(world, rules, (id, here, camp, t.seed), mind, t.news) {
+        return Some(Offer::of(decision));
+    }
     let Some((target, by_way)) = set_off(world, rules, mind, (id, here, camp)) else {
         t.news.push(News::HomeWalkStopped {
             body: id,

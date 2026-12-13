@@ -57,6 +57,18 @@ use crate::plan::Biome;
 use crate::time::Season;
 use crate::{BodyId, Event, ItemId, Place, World, crops};
 
+/// The eight tiles around one, in a fixed order.
+const AROUND_EIGHT: [(i32, i32); 8] = [
+    (0, -1),
+    (1, 0),
+    (0, 1),
+    (-1, 0),
+    (1, -1),
+    (1, 1),
+    (-1, 1),
+    (-1, -1),
+];
+
 /// The minutes of a journée's clock (1,440): a minute here is one of
 /// them, whatever the ticks of the day.
 const MINUTES_A_DAY: u64 = 1440;
@@ -64,6 +76,11 @@ const MINUTES_A_DAY: u64 = 1440;
 /// How far, in tiles, the warmth of what burns is counted: at 10 m a
 /// campfire gives a hundredth of what it gives at 1 m.
 const WARMTH_TILES: i32 = 10;
+
+/// The share of the warmth it needs a body must receive for its night to
+/// count as warmed by a fire, a measure only (block 2, lot L3): a
+/// quarter, a fire's embers at a metre or its flames at two.
+const WARMED_PERMILLE: u32 = 250;
 
 /// The light a body counts as "in a fire's light", in lux: the full
 /// moon's on open ground (0.1 to 0.3 lux).
@@ -184,6 +201,12 @@ pub struct Wood {
     /// The share of its mass the flames burn, in percent; the embers burn
     /// the rest.
     pub flame_mass_percent: u32,
+    /// The hearth's bed (block 2, lot L3, 13 December 2026): hours the
+    /// embers on a tile where two pieces or more burn together glow
+    /// under their ash after the last flames there. Absent or 0: each
+    /// piece's embers die by its own mass, as before.
+    #[serde(default)]
+    pub bed_hours: u32,
 }
 
 /// A tree struck by lightning.
@@ -318,6 +341,11 @@ pub enum Cause {
     Lightning,
     /// A thing set burning by hand (the tests; later, men).
     Set,
+    /// A family's fire of the start kit (block 2, lot L3, 13 December
+    /// 2026): lit once per wed couple of the founders, the first evening,
+    /// where the first of the two lies down ([`World::give_kit_fire`]).
+    /// The mark is the measures' only: no mind reads it.
+    Kit,
 }
 
 /// One fire, from its start to its last ember: what the vivarium counts
@@ -387,6 +415,10 @@ pub struct FireLog {
     pub lit_nights: BTreeSet<(BodyId, u64)>,
     /// The bodies a fire warmed at night, by journée of the night.
     pub warm_nights: BTreeSet<(BodyId, u64)>,
+    /// The bodies a fire warmed at night to a quarter of the warmth they
+    /// need or more (block 2, lot L3: a night lived warm, not a glow seen
+    /// from afar), by the journée of the night's dawn.
+    pub warmed_nights: BTreeSet<(BodyId, u64)>,
     /// The bodies within the hands' sight (`near_tiles`) of a burning
     /// thing lying on the ground, by journée (2 December 2026): where a
     /// trial of the hands could see it.
@@ -471,6 +503,10 @@ struct Burn {
     start_g: u32,
     flames_end: u64,
     embers_end: u64,
+    /// Since when its embers glow in a hearth's bed, and the grams left
+    /// then ([`World::bank_beds`]): the rest burns evenly to the bed's
+    /// end.
+    bed_from: Option<(u64, u32)>,
 }
 
 /// A tile of ground that burns.
@@ -559,6 +595,13 @@ pub struct Fires {
     natural: BTreeMap<ChunkPos, (u64, Vec<Lying>)>,
     /// What fire did.
     log: FireLog,
+    /// The wed founders whose couple's kit fire is not lit yet (block 2,
+    /// lot L3): both spouses, until the first of them lies down at night.
+    kit: BTreeSet<BodyId>,
+    /// The tiles a kit fire was laid on, cleared of their grass and litter
+    /// to bare earth first (block 2, lot L3): a hearth's ground carries no
+    /// fire.
+    hearths: BTreeSet<Pos>,
 }
 
 impl Fires {
@@ -571,11 +614,14 @@ impl Fires {
         inv.add("world/fires/burnt", self.burnt.len());
         inv.add("world/fires/warmth", self.warmth.len());
         inv.add("world/fires/natural", self.natural.len());
+        inv.add("world/fires/hearths", self.hearths.len());
         let log = &self.log;
         inv.add("events/fire_log/fires", log.fires.len());
         inv.add("events/fire_log/seen", log.seen.len());
         inv.add("events/fire_log/lit_nights", log.lit_nights.len());
         inv.add("events/fire_log/warm_nights", log.warm_nights.len());
+        inv.add("events/fire_log/warmed_nights", log.warmed_nights.len());
+        inv.add("world/fires/kit", self.kit.len());
         inv.add("events/fire_log/at_hand", log.at_hand.len());
         inv.add("events/fire_log/brands", log.brands.len());
         inv.add("events/fire_log/burns", log.burns.len());
@@ -609,6 +655,13 @@ impl Fires {
 /// The ticks of `minutes` minutes of the clock in a day of `per_day`.
 fn ticks_of(minutes: u64, per_day: u64) -> u64 {
     (minutes * per_day / MINUTES_A_DAY).max(1)
+}
+
+/// `per_sqrt_kg` minutes times the square root of `grams` in kilograms:
+/// a piece's flames or embers by the law (D62), for what a body knows of
+/// them (block 2, lot L3).
+pub(crate) fn minutes_for(per_sqrt_kg: u32, grams: u32) -> u64 {
+    minutes_by_mass(per_sqrt_kg, grams)
 }
 
 /// `per_sqrt_kg` minutes times the square root of `grams` in kilograms.
@@ -1068,6 +1121,80 @@ impl World {
             .map_or_else(|| "valley".to_owned(), |b| biome_key(b).to_owned())
     }
 
+    /// Gives the wed couple of `body` its kit fire, to be lit the first
+    /// time one of the two lies down at night (block 2, lot L3, 13
+    /// December 2026; the project lead, 12 December: each family starts
+    /// with its fire lit, as a kit object). A family is the wed couple of
+    /// D49, read from the spouse link the body holds: no list of
+    /// families. Nothing without the content's fire, or without a spouse.
+    pub fn give_kit_fire(&mut self, body: BodyId, rules: &Content) {
+        if rules.burning.is_none() {
+            return;
+        }
+        let Some(spouse) = self.body(body).and_then(crate::Body::spouse) else {
+            return;
+        };
+        self.fires.kit.insert(body);
+        self.fires.kit.insert(spouse);
+    }
+
+    /// Whether `body`'s couple holds a kit fire not lit yet (block 2, lot
+    /// L3).
+    #[must_use]
+    pub fn holds_kit_fire(&self, body: BodyId) -> bool {
+        self.fires.kit.contains(&body)
+    }
+
+    /// The body at `index` lay down: at night, the first of a wed couple
+    /// holding its kit fire lights it on the tile beside it nearest its
+    /// spouse (block 2, lot L3). Nobody chooses the place: beside the bed
+    /// (never on it, nor where another lies: one lying on what burns is
+    /// burnt, D62), a metre from the sleeper, as the Hadza sleeping fire
+    /// at a hut's door (Mallol et al. 2007). It burns as one branch of
+    /// the tree's drop, the least fire there is.
+    pub(crate) fn light_kit(&mut self, index: usize, rules: &Content) {
+        let Some(law) = rules.burning.as_ref() else {
+            return;
+        };
+        let body = &self.bodies[index];
+        let id = body.id;
+        if !self.fires.kit.contains(&id) || !self.is_night(rules) {
+            return;
+        }
+        let at = body.pos();
+        let spouse = body.spouse();
+        let toward = spouse
+            .and_then(|s| self.body(s))
+            .filter(|s| s.carried_by().is_none())
+            .map_or(at, crate::Body::pos);
+        let tile = AROUND_EIGHT
+            .iter()
+            .map(|&(dx, dy)| Pos::new(at.x + dx, at.y + dy))
+            .filter(|&p| {
+                self.map.get(p).is_some_and(|t| {
+                    rules.movement.cost(t).is_some()
+                        && !matches!(t, Terrain::Water | Terrain::Ford | Terrain::Brook)
+                }) && self.lying_on(p, id).is_none()
+            })
+            .min_by_key(|&p| {
+                let (dx, dy) = (i64::from(p.x - toward.x), i64::from(p.y - toward.y));
+                (dx * dx + dy * dy, p.y, p.x)
+            });
+        let Some(tile) = tile else {
+            return;
+        };
+        // Laid on earth cleared of its grass: a hearth does not light the
+        // ground it stands on.
+        self.fires.hearths.insert(tile);
+        self.fires.kit.remove(&id);
+        if let Some(s) = spouse {
+            self.fires.kit.remove(&s);
+        }
+        let item = self.spawn_item(&law.tree.drop_material, law.tree.drop_g, tile);
+        let fire = self.new_fire(Cause::Kit, tile, false);
+        self.ignite_thing(item, fire, law, rules);
+    }
+
     /// Sets the item `id` burning, for fire `fire`: a flammable thing not
     /// burning yet, lying or carried. A natural item becomes a stored one
     /// first. Whether it caught.
@@ -1102,6 +1229,7 @@ impl World {
                 start_g: grams,
                 flames_end: now + flames,
                 embers_end: now + flames + embers,
+                bed_from: None,
             },
         );
         self.record(fire).things += 1;
@@ -1354,7 +1482,11 @@ impl World {
             return;
         };
         let dry = law.dry_permille.get(self.time().season);
-        if dry == 0 || self.burnt(pos) || self.fires.ground.contains_key(&pos) {
+        if dry == 0
+            || self.burnt(pos)
+            || self.fires.ground.contains_key(&pos)
+            || self.fires.hearths.contains(&pos)
+        {
             return;
         }
         if self.record(fire).tiles >= law.most_tiles {
@@ -1443,6 +1575,7 @@ impl World {
     /// flames.
     fn burn_things(&mut self, law: &Burning, rules: &Content, events: &mut Vec<Event>) {
         let now = self.tick.0;
+        self.bank_beds(law);
         let dry = law.dry_permille.get(self.time().season);
         let ids: Vec<(ItemId, Burn)> = self.fires.things.iter().map(|(i, b)| (*i, *b)).collect();
         let mut carriers = BTreeSet::new();
@@ -1490,6 +1623,57 @@ impl World {
         for body in carriers {
             if let Some(index) = self.index_of(body) {
                 self.refresh_load(index, rules);
+            }
+        }
+    }
+
+    /// The hearth's bed (block 2, lot L3, 13 December 2026; the project
+    /// lead's yes on (A), 13 December): where two pieces or more burn
+    /// together on one tile, their embers are one bed under its ash and
+    /// glow [`Wood::bed_hours`] after the last flames there, whatever
+    /// each piece's mass; a lone stick's embers die by its own (D62). The
+    /// embers' heat is their mass over their glow: a bed kept long gives
+    /// little warmth, as banked coals do. Ash insulates and starves the
+    /// coals of air; the hearths of most foraging peoples keep embers
+    /// through the night (`McCauley` et al. 2020: in 10 groups of 35 the
+    /// fire burns all night and dies in the morning; 8 of 28 revive their
+    /// own ashes). How long: « réglé », no field figure found.
+    fn bank_beds(&mut self, law: &Burning) {
+        if law.wood.bed_hours == 0 {
+            return;
+        }
+        let bed = ticks_of(
+            u64::from(law.wood.bed_hours) * 60,
+            self.calendar.ticks_per_day(),
+        );
+        let mut tiles: BTreeMap<Pos, (u32, u64)> = BTreeMap::new();
+        for (id, b) in &self.fires.things {
+            if let Some(Place::Ground { pos }) = self.items.get(id).map(|i| i.place) {
+                let t = tiles.entry(pos).or_default();
+                t.0 += 1;
+                t.1 = t.1.max(b.flames_end);
+            }
+        }
+        tiles.retain(|_, (n, _)| *n >= 2);
+        if tiles.is_empty() {
+            return;
+        }
+        let now = self.tick.0;
+        for (id, b) in &mut self.fires.things {
+            if let Some(Place::Ground { pos }) = self.items.get(id).map(|i| i.place)
+                && let Some(&(_, last_flames)) = tiles.get(&pos)
+                && last_flames + bed > b.embers_end
+            {
+                // What is left when the bed takes it: the embers it has now,
+                // or, still in flames, all its embers' share when they end.
+                b.bed_from = Some(if now < b.flames_end {
+                    let rest =
+                        u64::from(b.start_g) * u64::from(100 - law.wood.flame_mass_percent) / 100;
+                    (b.flames_end, u32::try_from(rest).unwrap_or(u32::MAX))
+                } else {
+                    (now, left_g(b, law, now))
+                });
+                b.embers_end = last_flames + bed;
             }
         }
     }
@@ -1820,6 +2004,10 @@ impl World {
             let start = f64::from(b.start_g);
             let w = if flames {
                 watts(start * flame_share, b.flames_end - b.lit)
+            } else if let Some((from, grams)) = b.bed_from.filter(|(from, _)| now >= *from) {
+                // Banked: what was left when the bed took it, over the
+                // bed's glow.
+                watts(f64::from(grams), b.embers_end - from)
             } else {
                 watts(start * (1.0 - flame_share), b.embers_end - b.flames_end)
             };
@@ -1880,6 +2068,9 @@ impl World {
     fn warm_and_watch(&mut self, law: &Burning, rules: &Content) {
         let night = self.is_night(rules);
         let day = self.time().day;
+        // The night a warmth belongs to, by the journée of its dawn.
+        let dawn_day =
+            day + u64::from(self.time().tick_of_day >= self.calendar.ticks_per_day() / 2);
         let face = f64::from(law.heat.body_face_dm2) / 100.0;
         let warm_w = f64::from(law.heat.warm_w);
         let now = self.tick.0;
@@ -1950,6 +2141,9 @@ impl World {
         }
         for (body, share) in &warmth {
             self.fires.log.warm_nights.insert((*body, day));
+            if *share >= WARMED_PERMILLE {
+                self.fires.log.warmed_nights.insert((*body, dawn_day));
+            }
             self.fires.log.warmth_minutes_permille += u64::from(*share);
         }
         self.fires.warmth = warmth;
@@ -2138,6 +2332,9 @@ fn left_g(burn: &Burn, law: &Burning, now: u64) -> u32 {
     let g = if now < burn.flames_end {
         let span = (burn.flames_end - burn.lit).max(1);
         start - flamed * (now - burn.lit) / span
+    } else if let Some((from, grams)) = burn.bed_from.filter(|(from, _)| now >= *from) {
+        let span = (burn.embers_end - from).max(1);
+        u64::from(grams) * burn.embers_end.saturating_sub(now) / span
     } else {
         let span = (burn.embers_end - burn.flames_end).max(1);
         rest * burn.embers_end.saturating_sub(now) / span

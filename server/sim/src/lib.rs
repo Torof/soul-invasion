@@ -5153,6 +5153,11 @@ impl World {
             // Lying down stirs those asleep near it (D70).
             self.stir(index, rules, events);
         }
+        if rising {
+            // The first of a wed couple of the founders to lie down at
+            // night lights its kit fire beside it (block 2, lot L3).
+            self.light_kit(index, rules);
+        }
         let body = &mut self.bodies[index];
         body.forget_way();
         body.lying = true;

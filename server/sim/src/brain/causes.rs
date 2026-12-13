@@ -323,7 +323,7 @@ impl Counts {
         }
     }
 
-    fn at(&self, deed: Deed) -> Option<usize> {
+    pub(super) fn at(&self, deed: Deed) -> Option<usize> {
         self.held.iter().position(|c| c.cause == Cause::Deed(deed))
     }
 
@@ -411,6 +411,30 @@ pub(super) fn born(
         heard_from: None,
         credit: 0,
         last_done: Some(now),
+        spent_since: 0,
+        spent: 0,
+        renewed: day,
+        counted: day,
+        fresh: false,
+    });
+}
+
+/// `deed` is known to `mind` for the problem `problem` before it ever did
+/// it (block 2, lot L3: the founders know a branch laid on embers gives
+/// flames again, its worth still learnt): its count is born empty, read as
+/// every count no occasion has filled. Nothing without the content's
+/// `causes`, or when it holds a count of it.
+pub(super) fn known(rules: &Content, mind: &mut Mind, (deed, problem): (Deed, u8), day: u32) {
+    if rules.needs.causes.is_none() || mind.counts.at(deed).is_some() {
+        return;
+    }
+    mind.counts.held.push(Counted {
+        cause: Cause::Deed(deed),
+        problem: Some(problem),
+        tally: Tally::default(),
+        heard_from: None,
+        credit: 0,
+        last_done: None,
         spent_since: 0,
         spent: 0,
         renewed: day,
