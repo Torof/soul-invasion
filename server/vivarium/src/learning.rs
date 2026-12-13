@@ -310,8 +310,12 @@ pub struct LearningProbe {
     illness: Option<Illness>,
     content: Option<Content>,
     child_years: u32,
-    /// Marks by problem: own, kin.
-    marks: BTreeMap<u8, [u64; 2]>,
+    /// Marks by problem: own, kin, and of the own those lived holding a
+    /// belief of the problem (lot D2).
+    marks: BTreeMap<u8, [u64; 3]>,
+    /// The beliefs come to (own) and taken (heard), each: its problem,
+    /// who, the tick (lot D2: when the beliefs form).
+    came: Vec<(u8, u32, u64, bool)>,
     /// By band: noticed, saw nothing, believed.
     noticed: [u32; 3],
     saw_nothing: [u32; 3],
@@ -423,21 +427,36 @@ impl LearningProbe {
             return;
         }
         for news in batch {
-            let News::Learning { will, step, .. } = news else {
+            let News::Learning {
+                will,
+                step,
+                body,
+                at,
+            } = news
+            else {
                 continue;
             };
             let b = band(*will);
             let season = self.last_day.unwrap_or(0) / self.season_len.max(1);
             match *step {
-                LearnStep::Marked { kind, own } => {
-                    self.marks.entry(kind).or_default()[usize::from(!own)] += 1;
+                LearnStep::Marked {
+                    kind,
+                    own,
+                    believed,
+                } => {
+                    let m = self.marks.entry(kind).or_default();
+                    m[usize::from(!own)] += 1;
+                    m[2] += u64::from(own && believed);
                     if own && Some(kind) == self.gut {
                         self.act_seasons.entry(season).or_default().gut += 1;
                     }
                 }
                 LearnStep::Noticed { .. } => self.noticed[b] += 1,
                 LearnStep::SawNothing { .. } => self.saw_nothing[b] += 1,
-                LearnStep::Believed { record } => self.born(brains, record, Some(b)),
+                LearnStep::Believed { record } => {
+                    self.came_to(brains, record, (body.0, *at, true));
+                    self.born(brains, record, Some(b));
+                }
                 LearnStep::Started { record } => self.born(brains, record, None),
                 LearnStep::Renewed { heard, .. } => {
                     if heard {
@@ -470,6 +489,7 @@ impl LearningProbe {
                     again,
                     ..
                 } => {
+                    self.came_to(brains, record, (body.0, *at, false));
                     self.copied += 1;
                     self.copied_away += u32::from(away);
                     self.copied_again += u32::from(again);
@@ -492,6 +512,13 @@ impl LearningProbe {
                 }
                 _ => self.act_step(*step, season),
             }
+        }
+    }
+
+    /// A belief `record` come to (`own`) or taken by `body` at tick `at`.
+    fn came_to(&mut self, brains: &Brains, record: RecordId, (body, at, own): (u32, u64, bool)) {
+        if let Some(Record::Belief { kind, .. }) = brains.memory().get(record) {
+            self.came.push((*kind, body, at, own));
         }
     }
 
@@ -656,7 +683,12 @@ impl LearningProbe {
         let marks: serde_json::Map<String, Value> = self
             .marks
             .iter()
-            .map(|(k, [own, kin])| (self.problem(*k).to_owned(), json!({"own": own, "kin": kin})))
+            .map(|(k, [own, kin, believed])| {
+                (
+                    self.problem(*k).to_owned(),
+                    json!({"own": own, "kin": kin, "own_believed": believed}),
+                )
+            })
             .collect();
         let mut contents: Vec<(&String, &ByContent)> = self.contents.iter().collect();
         contents.sort_by_key(|(w, c)| (std::cmp::Reverse(c.born.iter().sum::<u32>()), *w));
@@ -699,6 +731,9 @@ impl LearningProbe {
         json!({
             "on": true,
             "marks": marks,
+            "came": self.came.iter().map(|(k, b, at, own)| json!({
+                "problem": self.problem(*k), "body": b, "tick": at, "own": own,
+            })).collect::<Vec<_>>(),
             "noticed": bands(&self.noticed),
             "saw_nothing": bands(&self.saw_nothing),
             "believed": bands(&self.believed),

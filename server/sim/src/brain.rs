@@ -9278,7 +9278,7 @@ impl Brains {
                 world,
                 rules,
                 (id, body.pos(), body.is_lying()),
-                mind,
+                (mind, land.memory),
                 decision,
                 &mut claimed,
             );
@@ -16025,17 +16025,18 @@ fn off_flames(
     let Intention::MoveTo { body, target } = decision.intention else {
         return decision;
     };
-    let (in_flames, on_embers) = (
-        fears::underfoot_cost(world, rules, (mind, memory), true),
-        fears::underfoot_cost(world, rules, (mind, memory), false),
-    );
-    if in_flames == 0 && on_embers == 0 {
+    // What it learnt a burning step costs, as it felt it (lot D2): flames
+    // or embers alike, as long as nothing it lived told them apart.
+    let learnt = fears::underfoot_cost(world, rules, (mind, memory), false);
+    if learnt == 0 {
         return decision;
     }
-    let cost = |p: Pos| match fears::burning_seen(world, rules, here, p) {
-        Some(true) => in_flames,
-        Some(false) => on_embers,
-        None => 0,
+    let cost = |p: Pos| {
+        if fears::burning_seen(world, rules, here, p).is_some() {
+            learnt
+        } else {
+            0
+        }
     };
     let open = |p: &Pos| walkable(world.map(), rules, *p) && !world.is_trunk(*p);
     let around = |c: Pos| {
@@ -19538,6 +19539,8 @@ fn effort_ahead(
                 body.condition()
                     .pace_at(&rules.needs, crate::content::Spent::default()),
             )
+            / 100
+            * u64::from(body.condition().limp_percent(&rules.needs))
             / 100;
         let full = tiles.saturating_mul(tile_umin(world, rested_cm)) / 1_000_000;
         let capacity = u64::from(rules.movement.carry_capacity_g.max(1));
@@ -19868,7 +19871,7 @@ fn past_no_return_by(
     if home_tiles >= left {
         return Ok(());
     }
-    let pace = u64::from(body.condition().pace_percent(&rules.needs)).max(1);
+    let pace = u64::from(body.condition().walk_pace_percent(&rules.needs)).max(1);
     let cm_per_s = (u64::from(rules.movement.walk_speed_cm_per_s) * pace / 100).max(1);
     let seconds = (left - home_tiles) * 100 / 2 / cm_per_s;
     let ticks = seconds * u64::from(world.calendar().ticks_per_second());
@@ -22675,7 +22678,7 @@ fn light_walk(world: &World, rules: &Content, (body, sky): (&Body, Sky), speed_c
 /// as game minutes a tile
 /// ([`tile_umin`]: the mind's own, [`Mind::walk_milliminutes`]).
 fn paced_cm(rules: &Content, body: &Body, speed_cm: u32) -> u64 {
-    let pace = u64::from(body.condition().pace_percent(&rules.needs));
+    let pace = u64::from(body.condition().walk_pace_percent(&rules.needs));
     u64::from(speed_cm) * pace / 100
 }
 
@@ -25773,7 +25776,7 @@ mod tests {
         // Not learnt: it goes where it would, onto the flames.
         assert_eq!(target(&off(&brains, lay.clone())), spread);
         // Learnt: one burn underfoot lived.
-        let kind = fears::burn_kind(&rules).unwrap();
+        let kind = rules.needs.problems.kind_of("burnt").unwrap();
         let (record, _) = brains.memory.intern(Record::Belief {
             body: id,
             day: 0,
@@ -25806,17 +25809,16 @@ mod tests {
             &world,
             &rules,
             (id, mind, &brains.memory),
-            (kind, true),
+            (kind, true, 400),
             |s| fears::among(s, &[memory::Clue::Underfoot]),
             &mut news,
         );
         assert_eq!(mind.learner.beliefs[0].count.lived[causes::DONE_BAD], 1);
         assert!(news.is_empty(), "a burn is no news of the night");
-        // Its cost: the burn's points, each the time its regain takes, a
-        // loss twice (10 points × 1,000 / 50 × 200 %).
-        assert_eq!(fears::burn_price(&rules, true), 400);
+        // Its cost: what the burn cost as it felt it (lot D2).
+        assert_eq!(mind.learner.beliefs[0].count.felt, 400);
         assert_eq!(
-            fears::underfoot_cost(&world, &rules, (mind, &brains.memory), true),
+            fears::underfoot_cost(&world, &rules, (mind, &brains.memory), false),
             400
         );
         // It lays from a tile beside its fire it sees nothing burning on.

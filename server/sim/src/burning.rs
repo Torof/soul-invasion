@@ -485,12 +485,21 @@ pub struct BurnRecord {
     pub body: BodyId,
     /// The journée.
     pub day: u64,
+    /// The tick and the tile (lot D2's measure: where burns come back).
+    pub at: (u64, Pos),
     /// In flames, else embers.
     pub flames: bool,
     /// By a thing it held, let go.
     pub held: bool,
     /// It was asleep.
     pub asleep: bool,
+    /// The depth of its deepest wound this minute (lot D1): 1 the
+    /// shallowest of the content's `pain.burns`; 0 none.
+    pub depth: u8,
+    /// That wound's pain at the peak.
+    pub peak: u8,
+    /// Its gauge of pain right after.
+    pub pain: u8,
 }
 
 /// A thing that burns.
@@ -1746,7 +1755,7 @@ impl World {
             return;
         }
         let day = self.time().day;
-        let mut burnt: BTreeMap<BodyId, (u32, bool, Option<ItemId>)> = BTreeMap::new();
+        let mut burnt: BTreeMap<BodyId, (u32, bool, Option<ItemId>, u32)> = BTreeMap::new();
         for body in &self.bodies {
             if let Some(&flames) = tiles.get(&body.pos()) {
                 let points = if flames {
@@ -1754,20 +1763,22 @@ impl World {
                 } else {
                     hurt.embers_points
                 };
-                burnt.insert(body.id, (points, flames, None));
+                burnt.insert(body.id, (points, flames, None, 0));
             }
         }
         for (body, item) in held {
-            let e = burnt.entry(body).or_insert((0, false, None));
-            e.0 += hurt.embers_points;
+            let e = burnt.entry(body).or_insert((0, false, None, 0));
+            e.3 += hurt.embers_points;
             e.2.get_or_insert(item);
         }
         let mut dead = Vec::new();
-        for (id, (points, flames, item)) in burnt {
+        for (id, (tile_points, flames, item, hand_points)) in burnt {
+            let points = tile_points + hand_points;
             let Some(index) = self.index_of(id) else {
                 continue;
             };
             let asleep = self.bodies[index].condition.asleep;
+            let deepest = self.burn_wounds(index, (tile_points, hand_points), rules);
             if let Some(item) = item {
                 // The hand lets go what burns it: the thing falls at its
                 // feet, as a thing laid down.
@@ -1787,12 +1798,17 @@ impl World {
             if tiles.contains_key(&at) {
                 self.step_off(index, &tiles, rules, events);
             }
+            let pain = self.bodies[index].condition.pain;
             self.fires.log.burns.push(BurnRecord {
                 body: id,
                 day,
+                at: (now, at),
                 flames,
                 held: item.is_some(),
                 asleep,
+                depth: deepest.map_or(0, |(_, d)| d),
+                peak: deepest.map_or(0, |(p, _)| p),
+                pain,
             });
             events.push(Event::Burnt {
                 body: id,
@@ -1816,6 +1832,44 @@ impl World {
             self.fires.log.burnt_dead.insert(id);
             self.die(id, crate::Death::Burnt, rules, events);
         }
+    }
+
+    /// The wounds of a burn (lot D1, 13 December 2026): the tile burns the
+    /// body lying on it asleep, else a foot (the one that stepped: either),
+    /// by `tile` points; the thing held, the hand, by `hand` points. The
+    /// deepest wound's pain and depth; nothing without the content's
+    /// `pain`.
+    fn burn_wounds(
+        &mut self,
+        index: usize,
+        (tile, hand): (u32, u32),
+        rules: &Content,
+    ) -> Option<(u8, u8)> {
+        let law = rules.needs.pain.as_ref()?;
+        let (id, asleep) = (self.bodies[index].id, self.bodies[index].condition.asleep);
+        let (now, minute) = (self.tick.0, ticks_of(1, self.calendar.ticks_per_day()));
+        // The journée as the world dates its days from 0 ([`World::today`]).
+        let today = u32::try_from(self.today()).unwrap_or(u32::MAX);
+        let feet = if (u64::from(id.0) + u64::from(today)).is_multiple_of(2) {
+            [crate::Limb::LeftLeg, crate::Limb::RightLeg]
+        } else {
+            [crate::Limb::RightLeg, crate::Limb::LeftLeg]
+        };
+        let lying = [crate::Limb::Torso];
+        let c = &mut self.bodies[index].condition;
+        let mut deepest: Option<(u8, u8)> = None;
+        for (points, limbs) in [
+            (tile, if asleep { &lying[..] } else { &feet[..] }),
+            (hand, &[crate::Limb::RightArm][..]),
+        ] {
+            if points > 0 {
+                let w = c.burn(law, limbs, points, (now, minute, today));
+                if w.map(|(_, d)| d) > deepest.map(|(_, d)| d) {
+                    deepest = w;
+                }
+            }
+        }
+        deepest
     }
 
     /// The body at `index` steps off its burning tile (a reflex, the

@@ -975,6 +975,105 @@ pub struct Needs {
     /// in company. Absent: no beast kills, bit for bit as before.
     #[serde(default, deserialize_with = "present")]
     pub beasts: Option<Beasts>,
+    /// Pain, a gauge of the body (lot D1, 13 December 2026; the project
+    /// lead: « une nouvelle barre, c'est la douleur… une barre
+    /// d'intensité »): a wound's pain at its peak and how long it takes
+    /// to heal, the gauge the strongest of its wounds, a leg in pain
+    /// walking slower, and what a pain costs as it is felt. Absent: no
+    /// wound hurts, bit for bit as before.
+    #[serde(default, deserialize_with = "present")]
+    pub pain: Option<Pain>,
+}
+
+/// A burn's depth (lot D1): from what vitality its contact took, its pain
+/// at the peak and its healing ([`Pain::burns`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BurnDepth {
+    /// From this many vitality points taken by one contact (the heat ×
+    /// the time, Moritz and Henriques 1947).
+    pub from_points: u32,
+    /// Its pain at the peak, 0 to 100 (ten times the physicians' scale).
+    pub peak: u32,
+    /// The journées it takes to heal.
+    pub heal_days: u32,
+}
+
+/// Pain (lot D1 and D2, 13 December 2026; the study
+/// `content/ai-reserve/review/plan/douleur/douleur-2026-12-13.md`). Every
+/// value is a D30 placeholder, named and explained, with its sources, in
+/// `content/needs.ron`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Pain {
+    /// A burn's depths, the shallowest first, each from more points.
+    pub burns: Vec<BurnDepth>,
+    /// A wound's pain halves this many times over its healing time.
+    pub halvings: u32,
+    /// A leg in full pain walks at this share of its pace, in percent;
+    /// less pain, less slow.
+    pub limp_pace_percent: u32,
+    /// The wounds a body keeps at most: a new one takes the place of the
+    /// one that hurts least.
+    pub wounds_max: u32,
+    /// What a pain costs grows as its intensity to this power, in
+    /// hundredths, up to its own death at the top of the gauge.
+    pub price_exponent_hundredths: u32,
+}
+
+impl Pain {
+    /// The placeholders of `content/needs.ron` (D30).
+    #[must_use]
+    pub fn placeholders() -> Self {
+        let depth = |from_points, peak, heal_days| BurnDepth {
+            from_points,
+            peak,
+            heal_days,
+        };
+        Self {
+            burns: vec![depth(1, 30, 5), depth(4, 70, 15), depth(20, 50, 38)],
+            halvings: 4,
+            limp_pace_percent: 70,
+            wounds_max: 3,
+            price_exponent_hundredths: 181,
+        }
+    }
+
+    /// The depth of a burn whose contact took `points`: the deepest it
+    /// reaches; `None` under the shallowest.
+    #[must_use]
+    pub fn burn_depth(&self, points: u32) -> Option<(usize, BurnDepth)> {
+        self.burns
+            .iter()
+            .copied()
+            .enumerate()
+            .rev()
+            .find(|(_, d)| points >= d.from_points)
+    }
+
+    fn validate(&self) -> Result<(), ContentError> {
+        let ordered = self
+            .burns
+            .windows(2)
+            .all(|w| w[0].from_points < w[1].from_points);
+        if self.burns.is_empty()
+            || !ordered
+            || self
+                .burns
+                .iter()
+                .any(|d| d.from_points == 0 || d.peak == 0 || d.peak > 100 || d.heal_days == 0)
+            || self.halvings == 0
+            || !(1..=100).contains(&self.limp_pace_percent)
+            || self.wounds_max == 0
+            || self.wounds_max > 255
+            || !(1..=1000).contains(&self.price_exponent_hundredths)
+        {
+            return Err(ContentError::Needs(
+                "pain: burns ordered by points from 1, peaks 1 to 100, heal_days and halvings \
+                 above 0, limp_pace_percent 1 to 100, wounds_max 1 to 255, \
+                 price_exponent_hundredths 1 to 1000",
+            ));
+        }
+        Ok(())
+    }
 }
 
 /// Deaths by beasts (5 December 2026; the project lead: « les animaux
@@ -6173,6 +6272,9 @@ impl Needs {
         }
         if let Some(beasts) = &self.beasts {
             beasts.validate()?;
+        }
+        if let Some(pain) = &self.pain {
+            pain.validate()?;
         }
         if let Some(place) = &self.place {
             place.validate()?;

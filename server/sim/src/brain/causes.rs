@@ -93,6 +93,12 @@ pub struct Tally {
     /// to winter): the circumstance of each. All zero for a count kept
     /// without it, which is then read whole.
     pub seasons: [[u16; 4]; 4],
+    /// What the bad cost as it was felt, in per mille of a day of need
+    /// (lot D2, 13 December 2026: the law of the instant): the mean of
+    /// its bad occasions lived, each the price of the pain felt then; or,
+    /// before any, what it heard told, at `heard_percent` × the credit.
+    /// 0 for a count no pain marked.
+    pub felt: u32,
 }
 
 impl Tally {
@@ -108,6 +114,16 @@ impl Tally {
     pub fn sides(&self) -> (u64, u64) {
         let c = self.cells();
         (c[DONE_GOOD] + c[DONE_BAD], c[NOT_GOOD] + c[NOT_BAD])
+    }
+
+    /// One lived occasion gone badly in `cell`, of `price` as felt, in
+    /// the season `season`: counted, and its price felt the mean of its
+    /// bad occasions lived (the first replaces what was heard).
+    pub fn live_bad(&mut self, cell: usize, season: usize, price: u32) {
+        let before = u64::from(self.lived[DONE_BAD]) + u64::from(self.lived[NOT_BAD]);
+        self.live(cell, season);
+        let felt = (u64::from(self.felt) * before + u64::from(price)) / (before + 1);
+        self.felt = u32::try_from(felt).unwrap_or(u32::MAX);
     }
 
     /// One lived occasion in `cell`, come in the season `season` (0 to 3).
@@ -1240,7 +1256,8 @@ mod tests {
     fn a_count_is_light() {
         // The study supposed some 150 bytes for eight things held; one
         // thing held is this, sixteen at most a body.
-        assert_eq!(std::mem::size_of::<Counted>(), 104);
+        // 104 before lot D2: the price felt (4 bytes) and its alignment.
+        assert_eq!(std::mem::size_of::<Counted>(), 112);
         assert_eq!(std::mem::size_of::<Felt>(), 12);
     }
 

@@ -67,23 +67,12 @@ pub(super) fn night_kind(rules: &Content, kind: u8) -> Option<bool> {
     None
 }
 
-/// The kind of the burn's belief (`learning.burn`), counted as the fears
-/// of the night are (block 2, lot L3, round 3, 13 December 2026: a burn is
-/// a cost lived and learnt, by the same law): `None` without the burn or
-/// the count.
-pub(super) fn burn_kind(rules: &Content) -> Option<u8> {
-    let learning = rules.needs.learning.as_ref()?;
-    learning.fears.as_ref()?;
-    rules
-        .needs
-        .problems
-        .kind_of(&learning.burn.as_ref()?.problem)
-}
-
-/// Whether a belief of `kind` keeps D66's count: a fear of the night, or
-/// the burn.
-pub(super) fn counted(rules: &Content, kind: u8) -> bool {
-    night_kind(rules, kind).is_some() || burn_kind(rules) == Some(kind)
+/// Whether a belief of `kind` keeps D66's count: every belief a mark
+/// leaves, when the fears are counted (lot D2, 13 December 2026: the law
+/// of the instant is the law of every mark; before, the fears of the
+/// night and the burn alone, each named).
+pub(super) fn counted(rules: &Content, _kind: u8) -> bool {
+    on(rules)
 }
 
 /// A count heard weighs this share of a lived one, in per cent (D66's
@@ -112,7 +101,9 @@ pub(super) fn tradition(rules: &Content, (bad, good): (u32, u32)) -> Tally {
 
 /// The count `told` as a listener of `credit` holds it: the teller's whole
 /// count (what it lived and what it heard) × `heard_percent` × the credit,
-/// its own heard count replaced (one source).
+/// its own heard count replaced (one source); and what the bad cost the
+/// teller as it felt it, at the same share (lot D2: « j'ai eu mal sept
+/// journées » is heard, not felt; only the lived gives the whole price).
 pub(super) fn heard(rules: &Content, told: &Tally, credit: u8) -> Tally {
     let share = heard_percent(rules) * u64::from(credit);
     let mut count = Tally::default();
@@ -120,6 +111,7 @@ pub(super) fn heard(rules: &Content, told: &Tally, credit: u8) -> Tally {
         let whole = u64::from(told.lived[i]) * WHOLE + u64::from(told.heard[i]);
         count.heard[i] = cell(whole * share / 10_000);
     }
+    count.felt = u32::try_from(u64::from(told.felt) * share / 10_000).unwrap_or(u32::MAX);
     count
 }
 
@@ -177,59 +169,87 @@ pub(super) fn death_permille(world: &World, rules: &Content) -> i64 {
     cycles * days * 1000 * loss / 100
 }
 
-/// What a burn underfoot costs a body, in per mille of a day of need
-/// (block 2, lot L3, round 3): the vitality the burn takes on a tile
-/// burning (`burning.hurt`, in flames or on embers; a body steps off at
-/// once, D63), each point the time its regain takes
-/// (`vitality_regain_per_day`), counted as a loss
-/// (`moving.loss_percent`). 0 without the burn's law.
-pub(super) fn burn_price(rules: &Content, flames: bool) -> i64 {
-    let Some(hurt) = rules.burning.as_ref().and_then(|b| b.hurt) else {
-        return 0;
-    };
-    let points = i64::from(if flames {
-        hurt.flames_points
-    } else {
-        hurt.embers_points
-    });
-    let regain = i64::from(rules.needs.vitality_regain_per_day.max(1));
-    let loss = i64::from(rules.needs.moving.loss_percent.max(100));
-    points * 1000 / regain * loss / 100
+/// `x` millionths to the power `hundredths` / 100, in millionths
+/// (`x` at most a million): the whole powers multiplied, the fraction bit
+/// by bit by square roots, in integers (the same on every machine).
+pub(super) fn power_millionths(x: u64, hundredths: u32) -> u64 {
+    const ONE: u128 = 1 << 40;
+    let x = u128::from(x.min(1_000_000)) * ONE / 1_000_000;
+    let mut out = ONE;
+    for _ in 0..hundredths / 100 {
+        out = out * x / ONE;
+    }
+    let (mut frac, mut root) = (hundredths % 100, x);
+    for _ in 0..24 {
+        if frac == 0 {
+            break;
+        }
+        root = (root * ONE).isqrt();
+        frac *= 2;
+        if frac >= 100 {
+            frac -= 100;
+            out = out * root / ONE;
+        }
+    }
+    u64::try_from(out * 1_000_000 / ONE).unwrap_or(u64::MAX)
 }
 
-/// What its burns learnt put on standing on a tile it sees burning, in
-/// flames (`flames`) or embers (block 2, lot L3, round 3; the project
-/// lead, 13 December 2026: « faire des erreurs, du danger, se tromper, se
-/// brûler… garder potentiellement des erreurs »): the gravest of its
-/// beliefs of the burn that accuse what a step there holds (every suspect
+/// What a pain of `pain` (0 to 100) costs as it is felt, in per mille of
+/// a day of need (lot D2, 13 December 2026; the project lead: « la
+/// douleur, c'est une jauge à part… à 90 ou 100, c'est la peur de la
+/// mort »): its own death ([`death_permille`]) × the pain's share of the
+/// gauge to the power `pain.price_exponent_hundredths` (Stevens's power
+/// law; Price et al. 1983: unpleasantness grows as heat pain's intensity
+/// to the power 1.81). At the top of the gauge it is its own death: no
+/// gain buys it, from the curve alone. 0 without the content's `pain` or
+/// the fears' count.
+pub(super) fn pain_price(world: &World, rules: &Content, pain: u8) -> i64 {
+    let Some(law) = rules.needs.pain.as_ref() else {
+        return 0;
+    };
+    let share = power_millionths(
+        u64::from(pain.min(100)) * 10_000,
+        law.price_exponent_hundredths,
+    );
+    death_permille(world, rules) * i64::try_from(share).unwrap_or(i64::MAX) / 1_000_000
+}
+
+/// What its learnt beliefs put on standing on a tile it sees burning, or
+/// on lying down there to sleep (`lying`: its beliefs that accuse being
+/// asleep there count too) (block 2, lot L3, round 3; the project lead,
+/// 13 December 2026:
+/// « faire des erreurs, du danger, se tromper, se brûler… garder
+/// potentiellement des erreurs »): the gravest of its beliefs, whatever
+/// their problem, that accuse what a step there holds (every suspect
 /// among: something burning underfoot, this season), its count's share of
-/// occasions gone badly × the burn's price ([`weight`], [`burn_price`]).
-/// No ban: 0 for one who has not learnt it (a first burn, a child, one
-/// never told), and nothing seen burning carries nothing (the dark hides
-/// embers beyond their glow).
+/// occasions gone badly × what the bad cost as it felt it (lot D2: the
+/// pain's price, [`weight`]). No ban: 0 for one who has not learnt it (a
+/// first burn, a child, one never told), and nothing seen burning carries
+/// nothing (the dark hides embers beyond their glow).
 pub(super) fn underfoot_cost(
     world: &World,
     rules: &Content,
     (mind, memory): (&Mind, &Store),
-    flames: bool,
+    lying: bool,
 ) -> i64 {
-    let Some(kind) = burn_kind(rules) else {
+    if !on(rules) {
         return 0;
+    }
+    let season = Clue::Season(season_of_day(world, today(world)));
+    let clues = if lying {
+        vec![Clue::Underfoot, Clue::Asleep, season]
+    } else {
+        vec![Clue::Underfoot, season]
     };
-    let clues = [
-        Clue::Underfoot,
-        Clue::Season(season_of_day(world, today(world))),
-    ];
-    let price = burn_price(rules, flames);
     mind.learner
         .beliefs
         .iter()
-        .filter(|h| h.kind == kind)
+        .filter(|h| h.count.felt > 0)
         .filter(|h| {
             matches!(memory.get(h.access.record),
                 Some(Record::Belief { suspects, .. }) if among(suspects, &clues))
         })
-        .map(|h| weight(world, rules, h, price))
+        .map(|h| weight(world, rules, h, i64::from(h.count.felt)))
         .max()
         .unwrap_or(0)
 }
@@ -263,14 +283,15 @@ pub(super) fn burning_seen(
 }
 
 /// An occasion of the fear `kind` for `id`: each belief of it `mind` holds
-/// counts it, done when `accused` says its suspects held, gone `bad` or
-/// well, in today's season (D66's circumstance). A fear of the night is
-/// told as news of the night; the burn is counted the same, without it.
+/// counts it, done when `accused` says its suspects held, gone `bad` (of
+/// `price` as felt, lot D2) or well, in today's season (D66's
+/// circumstance). A fear of the night is told as news of the night; any
+/// other is counted the same, without it.
 pub(super) fn occasion(
     world: &World,
     rules: &Content,
     (id, mind, memory): (BodyId, &mut Mind, &Store),
-    (kind, bad): (u8, bool),
+    (kind, bad, price): (u8, bool, u32),
     mut accused: impl FnMut(&[Suspect]) -> bool,
     news: &mut Vec<News>,
 ) {
@@ -290,7 +311,11 @@ pub(super) fn occasion(
             (false, false) => NOT_GOOD,
             (false, true) => NOT_BAD,
         };
-        held.count.live(at, season);
+        if bad {
+            held.count.live_bad(at, season, price);
+        } else {
+            held.count.live(at, season);
+        }
         if let Some(beast) = beast {
             news.push(News::Night {
                 body: id,
@@ -299,6 +324,66 @@ pub(super) fn occasion(
             });
         }
     }
+}
+
+/// The law of the instant (lot D2, 13 December 2026; D59 and D66
+/// amended): `id` lived a mark of `kind` gone badly, of `price` as felt,
+/// holding no belief of it. What was there at the mark's instant
+/// (`instant`, as its senses read it then; the season is the count's
+/// stratum, never a cause, D66's list (a)) is held at once as its own
+/// belief, of `strength`, its count born of this occasion done and gone
+/// badly: a strong pain learns at once, a small one little (Annau and
+/// Kamin 1961), and what was there only before (the meal of yesterday,
+/// the camp) is left to D59's slow noticing (Cohen 1968: the later the
+/// harm after the act, the less it teaches). Nothing names a cause.
+/// Nothing when it holds a belief of `kind` (its occasion is counted on
+/// it), nothing was there at the instant, or the fears are not counted.
+pub(super) fn born_at_instant(
+    world: &World,
+    rules: &Content,
+    (id, mind, memory): (BodyId, &mut Mind, &mut Store),
+    (kind, instant, price, strength): (u8, &[Clue], u32, u8),
+    news: &mut Vec<News>,
+) -> Option<crate::memory::RecordId> {
+    let learning = rules.needs.learning.as_ref()?;
+    if !on(rules) || mind.learner.beliefs.iter().any(|h| h.kind == kind) {
+        return None;
+    }
+    let mut suspects: Vec<Suspect> = instant
+        .iter()
+        .filter(|c| !matches!(c, Clue::Season(_)))
+        .map(|&clue| Suspect {
+            clue,
+            kind: learning.kind_of(clue.name()).unwrap_or(u8::MAX),
+        })
+        .collect();
+    if suspects.is_empty() {
+        return None;
+    }
+    suspects.sort_unstable();
+    suspects.dedup();
+    let record = super::learning::hold_own(
+        mind,
+        (id, today_u32(world), kind),
+        (suspects, strength),
+        memory,
+    );
+    let season = usize::from(season_of_day(world, today(world)));
+    if let Some(held) = mind.learner.beliefs.last_mut() {
+        held.count.live_bad(DONE_BAD, season, price);
+    }
+    if let Some(beast) = night_kind(rules, kind) {
+        news.push(News::Night {
+            body: id,
+            what: NightLived::Fear {
+                beast,
+                done: true,
+                bad: true,
+            },
+            at: world.tick().0,
+        });
+    }
+    Some(record)
 }
 
 /// Whether every suspect is among the `clues` perceived.
@@ -336,13 +421,13 @@ pub(super) fn walk_home_ended(
     let Some(kind) = rules.needs.problems.kind_of(&lost.problem) else {
         return;
     };
-    let clues =
+    let (clues, _) =
         super::learning::perceive_lost(world, rules, lost, (body, here), (set, today(world)));
     occasion(
         world,
         rules,
         (id, mind, memory),
-        (kind, false),
+        (kind, false, 0),
         |suspects| among(suspects, &clues),
         news,
     );
@@ -392,7 +477,7 @@ impl Brains {
                 world,
                 rules,
                 (b.id(), mind, &self.memory),
-                (kind, false),
+                (kind, false, 0),
                 |suspects| {
                     let (counted, holding) = super::weigh::out_holding(
                         world,
@@ -491,7 +576,7 @@ mod tests {
                 &world,
                 &rules,
                 (BodyId(1), mind, &memory),
-                (kind, bad),
+                (kind, bad, 0),
                 |s| among(s, &clues),
                 news,
             );
@@ -553,5 +638,36 @@ mod tests {
         assert_eq!(death_permille(&world, &rules), days * 1000 * loss / 100);
         // The tradition of the beasts: the world's own rate, 1 in 290.
         assert_eq!(chance_permille(&tradition(&rules, (1, 289))), Some(3));
+    }
+
+    #[test]
+    fn the_price_of_pain_grows_as_a_power_up_to_its_own_death() {
+        // Lot D2 (the project lead: « à 90 ou 100, c'est la peur de la
+        // mort… un non définitif »): the price of a pain grows as its
+        // intensity to the power 1.81 (Price et al. 1983), and at the top
+        // of the gauge it is its own death; nothing caps it there.
+        assert_eq!(power_millionths(1_000_000, 181), 1_000_000);
+        assert_eq!(power_millionths(250_000, 200), 62_500);
+        assert!(power_millionths(250_000, 50).abs_diff(500_000) <= 1);
+        // 0.7 to the power 1.81 is 0.52436.
+        assert!(power_millionths(700_000, 181).abs_diff(524_360) <= 50);
+        let rules = rules();
+        let world = World::empty(
+            Calendar::new(1, 2400).unwrap(),
+            Map::filled(8, 8, Terrain::Grass),
+        );
+        let death = death_permille(&world, &rules);
+        let prices: Vec<i64> = (0..=100).map(|p| pain_price(&world, &rules, p)).collect();
+        assert_eq!(prices[0], 0);
+        assert_eq!(prices[100], death, "the top of the gauge is its own death");
+        assert!(
+            prices.windows(2).all(|w| w[1] > w[0]),
+            "it grows with the pain"
+        );
+        assert!(2 * prices[50] < prices[100], "faster at the top");
+        // A blister (70) costs about half a death, a red burn (30) an
+        // eighth of one.
+        assert!((death / 2..death * 6 / 10).contains(&prices[70]));
+        assert!((death / 10..death / 8).contains(&prices[30]));
     }
 }

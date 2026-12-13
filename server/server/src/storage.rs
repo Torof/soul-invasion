@@ -39,7 +39,7 @@ use sim::{CHUNK_SIZE, ChunkPos, Content, Pos, World};
 
 /// Version of the serialized `World` inside a snapshot. Bump on any change
 /// to `World`'s shape, and add a migration in `decode_world`.
-pub const SNAPSHOT_FORMAT_VERSION: u32 = 26;
+pub const SNAPSHOT_FORMAT_VERSION: u32 = 27;
 
 /// Version of a chunk's changes as stored (`encode_changes`). Bump on any
 /// change to their bytes, and read the old ones in `decode_changes`.
@@ -961,6 +961,7 @@ fn decode_world(format_version: u32, data: &str, content: &Content) -> Result<Wo
             23 => migrate_v23_to_v24(data),
             24 => migrate_v24_to_v25(data),
             25 => migrate_v25_to_v26(data),
+            26 => migrate_v26_to_v27(data),
             _ => return Err(unsupported()),
         };
         version += 1;
@@ -1311,6 +1312,16 @@ fn migrate_v24_to_v25(data: String) -> String {
 /// founders of the content's first people, from the seed and their ids
 /// ([`World::name_the_nameless`]).
 fn migrate_v25_to_v26(data: String) -> String {
+    data
+}
+
+/// v27: pain, a gauge of the body (lot D1, 13 December 2026; the project
+/// lead: « une nouvelle barre, c'est la douleur… une barre d'intensité »):
+/// a body may hold its gauge of `pain`, left out when none, and each wound
+/// its pain at the peak and now, its journée, its healing, its burn's
+/// points and last contact, each read as 0 when absent. A world saved
+/// before held no wound and no pain: the data is the same.
+fn migrate_v26_to_v27(data: String) -> String {
     data
 }
 
@@ -2477,6 +2488,41 @@ mod tests {
             again.body(first).unwrap().name_side(),
             world.body(first).unwrap().name_side()
         );
+    }
+
+    #[test]
+    fn a_v26_world_reads_without_pain_and_the_gauge_of_pain_round_trips() {
+        // Lot D1 (13 December 2026): the gauge of pain and the wounds'
+        // pain are saved; a world saved before holds none.
+        let mut world = World::with_valley(Calendar::new(2, 3).unwrap(), &content(), 256);
+        let id = world.spawn_at_camp().expect("a body at the camp");
+        let old = serde_json::to_string(&world).unwrap();
+        assert!(!old.contains("\"pain\""), "no pain before v27");
+        let mut storage = Sqlite::in_memory(content()).unwrap();
+        insert_snapshot(&storage, 0, 26, &old);
+        let back = storage.latest_world().unwrap().unwrap();
+        assert_eq!(back.body(id).unwrap().condition().pain, 0);
+        assert_eq!(back.body(id).unwrap().condition().wounds, []);
+        // A burnt foot: its wound and the gauge, saved and read back.
+        let mut data: serde_json::Value = serde_json::to_value(&back).unwrap();
+        let body = data["bodies"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|b| b["id"] == serde_json::json!(id.0))
+            .unwrap();
+        body["condition"]["pain"] = 57.into();
+        body["condition"]["wounds"] = serde_json::json!([{
+            "limb": "left_leg", "severity": "light", "bleeding": false,
+            "peak": 70, "pain": 57, "day": 3, "heal_days": 15, "burnt": 4, "touched": 720,
+        }]);
+        let burnt: World = serde_json::from_value(data).unwrap();
+        storage.save_world(&burnt).unwrap();
+        let again = storage.latest_world().unwrap().unwrap();
+        let c = again.body(id).unwrap().condition();
+        assert_eq!(c.pain, 57);
+        assert_eq!(c.wounds, burnt.body(id).unwrap().condition().wounds);
+        assert_eq!((c.wounds[0].peak, c.wounds[0].heal_days), (70, 15));
     }
 
     #[test]

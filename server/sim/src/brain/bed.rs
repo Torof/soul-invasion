@@ -209,6 +209,7 @@ impl Bed {
             heard: std::array::from_fn(|i| {
                 u16::try_from(u32::from(t.lived[i]) * percent).unwrap_or(u16::MAX)
             }),
+            felt: 0,
         };
         Self {
             room: self.room,
@@ -482,7 +483,7 @@ pub(super) fn place(
     world: &World,
     rules: &Content,
     (id, here, lying): (BodyId, Pos, bool),
-    mind: &mut Mind,
+    (mind, memory): (&mut Mind, &crate::memory::Store),
     decision: Option<Decision>,
     claimed: &mut BTreeSet<Pos>,
 ) -> Option<Decision> {
@@ -529,7 +530,16 @@ pub(super) fn place(
     // A spot beyond what its map keeps barred from here is not one it
     // walks to (lot 2 of the mental map, 4 December 2026: before, refused
     // there, it asked the same spot again at each tick of the night).
-    let open = |p: Pos| p == here || !mind.barred(world, rules, (here, p));
+    //
+    // A tile it sees burning is not one it lies on when it learnt what a
+    // night lain on something burning costs (lot D2, 13 December 2026:
+    // #576's lever, [`super::off_flames`], with the circumstances of lying
+    // down asleep): the tile that costs it least, as where it stands.
+    let learnt = super::fears::underfoot_cost(world, rules, (mind, memory), true);
+    let open = |p: Pos| {
+        (p == here || !mind.barred(world, rules, (here, p)))
+            && (learnt == 0 || super::fears::burning_seen(world, rules, here, p).is_none())
+    };
     // The flames in its sight, the nearest within its home's reach.
     let glow = if at_home {
         world
@@ -805,6 +815,62 @@ mod tests {
     }
 
     #[test]
+    fn learnt_in_a_burn_asleep_it_lies_beside_the_flames_not_on_them() {
+        // Lot D2 (13 December 2026): the spot to lie on is a place to
+        // stand, weighed by #576's lever with the circumstances of lying
+        // down asleep. One that never learnt it lies on the flames.
+        let mut rules = crate::crops::tests::content()
+            .with_burning(include_str!("../../../../content/burning.ron"))
+            .unwrap();
+        rules.needs.place = Some(Place::placeholders());
+        let mut w = World::empty(
+            Calendar::new(1, 1440).unwrap(),
+            Map::filled(24, 24, Terrain::Grass),
+        );
+        let (fire, here) = (Pos::new(8, 8), Pos::new(10, 8));
+        let me = w.spawn_body(here);
+        let branch = w.spawn_item("branch", 1500, fire);
+        assert!(w.set_burning(branch, &rules));
+        let mut mind = Mind::new(fire);
+        mind.fire_seen = Some(fire);
+        let spot = |mind: &mut Mind, memory: &crate::memory::Store| {
+            let d = place(
+                &w,
+                &rules,
+                (me, here, false),
+                (mind, memory),
+                Some(Decision {
+                    intention: Intention::Sleep { body: me },
+                    why: Why::Night,
+                }),
+                &mut BTreeSet::new(),
+            )
+            .unwrap();
+            mind.bed.spot = None;
+            match d.intention {
+                Intention::MoveTo { target, .. } => target,
+                _ => here,
+            }
+        };
+        let mut memory = crate::memory::Store::new();
+        assert_eq!(spot(&mut mind, &memory), fire, "not learnt: on the hearth");
+        // Burnt once asleep on something burning, at a price felt.
+        let kind = rules.needs.problems.kind_of("burnt").unwrap();
+        let suspects = [crate::memory::Clue::Underfoot, crate::memory::Clue::Asleep]
+            .map(|clue| crate::memory::Suspect { clue, kind: 0 })
+            .to_vec();
+        let record =
+            super::super::learning::hold_own(&mut mind, (me, 0, kind), (suspects, 30), &mut memory);
+        let held = mind.learner.beliefs.last_mut().unwrap();
+        assert_eq!(held.access.record, record);
+        held.count
+            .live_bad(super::super::causes::DONE_BAD, 0, 60_000);
+        let chosen = spot(&mut mind, &memory);
+        assert_ne!(chosen, fire);
+        assert_eq!(tiles(chosen, fire), 1, "beside it, still warm");
+    }
+
+    #[test]
     fn woken_from_a_tile_it_keeps_two_and_lies_where_nobody_lies_that_near() {
         let rules = rules();
         let home = Pos::new(8, 8);
@@ -835,7 +901,7 @@ mod tests {
             &w,
             &rules,
             (me, Pos::new(9, 8), false),
-            &mut mind,
+            (&mut mind, &crate::memory::Store::new()),
             Some(sleep()),
             &mut claimed,
         )
@@ -854,7 +920,7 @@ mod tests {
             &w,
             &rules,
             (me, Pos::new(12, 8), false),
-            &mut mind,
+            (&mut mind, &crate::memory::Store::new()),
             Some(sleep()),
             &mut BTreeSet::new(),
         )
@@ -871,7 +937,7 @@ mod tests {
             &w,
             &rules,
             (me, Pos::new(10, 8), false),
-            &mut mind,
+            (&mut mind, &crate::memory::Store::new()),
             Some(sleep()),
             &mut BTreeSet::new(),
         );
@@ -904,7 +970,7 @@ mod tests {
             &w,
             &rules,
             (me, home, false),
-            &mut mind,
+            (&mut mind, &crate::memory::Store::new()),
             Some(Decision {
                 intention: Intention::Sleep { body: me },
                 why: Why::Night,
@@ -980,7 +1046,7 @@ mod tests {
             &w,
             &rules,
             (me, home, false),
-            &mut mind,
+            (&mut mind, &crate::memory::Store::new()),
             sleep(),
             &mut BTreeSet::new(),
         );
@@ -994,7 +1060,7 @@ mod tests {
             &w,
             &rules,
             (me, back, false),
-            &mut mind,
+            (&mut mind, &crate::memory::Store::new()),
             sleep(),
             &mut BTreeSet::new(),
         );
@@ -1005,7 +1071,7 @@ mod tests {
             &w,
             &rules,
             (me, back, false),
-            &mut mind,
+            (&mut mind, &crate::memory::Store::new()),
             sleep(),
             &mut BTreeSet::new(),
         ))
@@ -1018,7 +1084,7 @@ mod tests {
             &w,
             &rules,
             (me, back, false),
-            &mut mind,
+            (&mut mind, &crate::memory::Store::new()),
             sleep(),
             &mut BTreeSet::new(),
         ))
@@ -1093,7 +1159,7 @@ mod tests {
             &w,
             &rules,
             (me, home, false),
-            &mut mind,
+            (&mut mind, &crate::memory::Store::new()),
             sleep(),
             &mut BTreeSet::new(),
         )
@@ -1111,7 +1177,7 @@ mod tests {
             &w,
             &rules,
             (me, home, false),
-            &mut mind,
+            (&mut mind, &crate::memory::Store::new()),
             sleep(),
             &mut BTreeSet::new(),
         )
