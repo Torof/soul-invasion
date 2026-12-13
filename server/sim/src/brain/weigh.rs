@@ -499,7 +499,7 @@ pub(super) fn dark_share(world: &World, mind: &Mind, dark_min: u64) -> i64 {
 /// the whole night lies ahead; in the night, the night it last lived less
 /// what passed since it saw the sky darken. A body that never lived a
 /// night counts one tick of a night of one: a night out is the whole.
-fn night_ahead(world: &World, mind: &Mind) -> (u64, u64) {
+pub(super) fn night_ahead(world: &World, mind: &Mind) -> (u64, u64) {
     let whole = mind.sky.night_ticks().max(1);
     let now = world.tick().0;
     let left = match (mind.sky.dusk, mind.sky.dawn) {

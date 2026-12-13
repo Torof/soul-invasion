@@ -930,9 +930,14 @@ pub(super) fn lost_mark(
 /// once as its own: the kind of thing it held when its hand was burnt (as
 /// its hands name it, glowing), something burning under its feet, its
 /// sleep, the season. Then the chain of every mark: noticing,
-/// cross-checking, a belief told at the fire and taken. Nothing is done
-/// from it: its kind of cause (`touch`) has no lever built. Nothing when
-/// the content's `learning.burn` is absent.
+/// cross-checking, a belief told at the fire and taken. Its lever
+/// (`avoid`, block 2, lot L3, round 3, 13 December 2026): each belief of
+/// the burn it holds counts the burn by D66, an occasion gone badly in the
+/// circumstances it accuses if they are among what it perceived, as the
+/// fears of the night do ([`super::fears::occasion`]); a tile it sees
+/// burning then carries that learnt cost where it chooses to stand or step
+/// ([`super::fears::underfoot_cost`]). Nothing when the content's
+/// `learning.burn` is absent.
 pub(super) fn burn_mark(
     world: &World,
     rules: &Content,
@@ -970,7 +975,7 @@ pub(super) fn burn_mark(
         body: id,
         day: today,
         kind,
-        clues,
+        clues: clues.clone(),
     });
     let ctx = Ctx {
         world,
@@ -990,6 +995,15 @@ pub(super) fn burn_mark(
         (id, body, mind),
         (kind, access, 1, GRAVE_OWN),
         memory,
+        news,
+    );
+    // The burn lived: an occasion gone badly of each belief of it held.
+    super::fears::occasion(
+        world,
+        rules,
+        (id, mind, memory),
+        (kind, true),
+        |suspects| super::fears::among(suspects, &clues),
         news,
     );
 }
@@ -2044,13 +2058,15 @@ impl Brains {
                 let again = &mut mind.learner.beliefs[at];
                 again.strength = again.strength_on(learning, dawn32, cycle).max(heard);
                 again.renewed = told.renewed;
-                // A fear of the night: the count heard replaced (one
+                // A fear of the night or the burn: the count heard replaced (one
                 // source, D66), its own lived kept (P).
                 if let Some(count) = super::fears::told_count(rules, told.kind, &told.count, credit)
                 {
                     again.count.heard = count.heard;
-                    self.news
-                        .push(super::fears::news(id, super::NightLived::FearHeard, now));
+                    if super::fears::night_kind(rules, told.kind).is_some() {
+                        self.news
+                            .push(super::fears::news(id, super::NightLived::FearHeard, now));
+                    }
                 }
                 self.news.push(News::Learning {
                     body: id,

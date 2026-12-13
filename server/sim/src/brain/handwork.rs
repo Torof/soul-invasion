@@ -1323,6 +1323,29 @@ pub fn container_deeds(rules: &Content) -> Deeds {
 }
 
 /// A material's index in the content.
+/// The kind of the material `id`, as the hands name things (block 2, lot
+/// L3: the fire's wood).
+pub(super) fn material_kind(rules: &Content, id: &str) -> Option<u16> {
+    material_index(rules, id)
+}
+
+/// Whether `id` is a thing `mind` found too heavy for its arms (block 2,
+/// lot L3: a branch for its fire is not tried again).
+pub(super) fn too_heavy_for(world: &World, mind: &Mind, id: ItemId) -> bool {
+    heavy(world, mind, id)
+}
+
+/// A walk to `target`, a place it remembers wood at (block 2, B3): its
+/// hands look there when it arrives, as at any step to a thing.
+pub(super) fn to_wood(id: BodyId, target: Pos, mind: &mut Mind) -> Decision {
+    mind.doing = Doing::ToHands;
+    mind.handwork.to = None;
+    Decision {
+        intention: Intention::MoveTo { body: id, target },
+        why: Why::Hands,
+    }
+}
+
 fn material_index(rules: &Content, id: &str) -> Option<u16> {
     rules.material_index(id).and_then(|i| u16::try_from(i).ok())
 }
@@ -2264,8 +2287,13 @@ fn let_go(
     // no longer know", poured out at the next thought outside a trial,
     // and a kept put-in of water filled the hollow again without end
     // (the run of seed 50: 15,711 fills, 51,546 litres spilt).
-    let &(item, _) = have.iter().find(|(_, m)| {
-        !food(*m) && !is_water(rules, *m) && !keep.contains(m) && !served.served(*m)
+    // The wood it took for its fire it holds for it (block 2, lot L3).
+    let &(item, _) = have.iter().find(|(i, m)| {
+        !food(*m)
+            && !is_water(rules, *m)
+            && !keep.contains(m)
+            && !served.served(*m)
+            && !mind.fire.wood.contains(i)
     })?;
     mind.handwork.to = None;
     Some(Decision {
@@ -3989,7 +4017,7 @@ fn tree_to_cut(
 }
 
 /// Does `deed` on `target` if within reach, else steps there.
-fn go_do(
+pub(super) fn go_do(
     world: &World,
     rules: &Content,
     (id, here): (BodyId, Pos),
@@ -4008,7 +4036,8 @@ fn go_do(
         | HandTarget::PutWater { .. } => here,
         HandTarget::Item(_, pos) => pos,
         // Beside the thing it lays on, within reach: what lies there may
-        // burn.
+        // burn. A body that learnt the burn stands where it sees nothing
+        // burning, if it can ([`super::off_flames`]).
         HandTarget::Lay { at, .. } => AROUND
             .iter()
             .filter(|&&(dx, dy)| (dx, dy) != (0, 0))
@@ -4582,6 +4611,13 @@ fn took(world: &World, rules: &Content, mind: &mut Mind, deed: Deed) {
         _ => rules.needs.hands.gesture_minutes,
     };
     super::causes::done(mind, deed, minutes, (super::today_u32(world), now));
+    // A branch laid on its fire, in flames or embers, is the feeding it
+    // knows (block 2, lot L3).
+    if let Some(feed) = super::fire::feeding_of(rules, deed)
+        && feed != deed
+    {
+        super::causes::done(mind, feed, minutes, (super::today_u32(world), now));
+    }
 }
 
 /// What came of the deed it was doing (D57). In a trial of its hands, a

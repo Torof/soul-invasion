@@ -7,10 +7,47 @@
 //! fire lived): the burns, the things laid on others and what caught, and
 //! the fires hands kept beyond their natural death.
 
+use std::collections::BTreeSet;
+
 use serde_json::{Value, json};
 use sim::BodyId;
+use sim::brain::fire::FireAct;
 use sim::burning::{Cause, FireLog, FireRecord};
 use sim::time::Season;
+
+/// What bodies did for their fire (block 2, lot L3), read from the
+/// brain's news: the layings, the branches taken for it, the detours to a
+/// place of wood, the wood brought home; and the nights each woke of the
+/// cold, by journée, to set against the nights a fire warmed it.
+#[derive(Debug, Clone, Default)]
+pub struct Hearth {
+    /// By act: lay, take, to wood, brought.
+    pub acts: [u32; 4],
+    /// Who woke of the cold in the night, and the journée of that night.
+    pub woke_cold: BTreeSet<(BodyId, u64)>,
+}
+
+impl Hearth {
+    /// Counts `act`.
+    pub fn act(&mut self, act: FireAct) {
+        let i = match act {
+            FireAct::Lay => 0,
+            FireAct::Take => 1,
+            FireAct::ToWood => 2,
+            FireAct::Brought => 3,
+        };
+        self.acts[i] += 1;
+    }
+}
+
+/// The fire's name of `cause`.
+fn cause_key(cause: Cause) -> &'static str {
+    match cause {
+        Cause::Lightning => "lightning",
+        Cause::Set => "set",
+        Cause::Kit => "kit",
+    }
+}
 
 /// A season's key.
 fn season_key(season: Season) -> &'static str {
@@ -47,7 +84,7 @@ fn median(values: &mut [u64]) -> u64 {
 #[allow(clippy::too_many_lines, reason = "one key of the block a line")]
 pub fn json(
     log: Option<&FireLog>,
-    meals: &[(BodyId, u64, u32)],
+    (meals, hearth): (&[(BodyId, u64, u32)], &Hearth),
     per_day: u64,
     days: u64,
     days_per_cycle: u64,
@@ -85,13 +122,15 @@ pub fn json(
         by_season.insert(key.to_owned(), json!(n));
         let entry = by_biome
             .entry(f.biome.clone())
-            .or_insert(json!({"fires": 0, "tiles": 0}));
+            .or_insert(json!({"fires": 0, "tiles": 0, "strikes": 0}));
         entry["fires"] = json!(entry["fires"].as_u64().unwrap_or(0) + 1);
         entry["tiles"] = json!(entry["tiles"].as_u64().unwrap_or(0) + u64::from(f.tiles));
         list.push(json!({
             "id": f.id,
-            "cause": match f.cause { Cause::Lightning => "lightning", Cause::Set => "set" },
+            "cause": cause_key(f.cause),
             "day": f.lit_tick / per_day.max(1) + 1,
+            "lit_tick": f.lit_tick,
+            "out_tick": f.out_tick,
             "at": [f.at.x, f.at.y],
             "biome": f.biome,
             "tree": f.tree,
@@ -115,7 +154,7 @@ pub fn json(
     for (biome, strikes) in &log.strikes {
         let entry = by_biome
             .entry(biome.clone())
-            .or_insert(json!({"fires": 0, "tiles": 0}));
+            .or_insert(json!({"fires": 0, "tiles": 0, "strikes": 0}));
         entry["strikes"] = json!(strikes);
     }
     let fires = log.fires.len();
@@ -150,6 +189,15 @@ pub fn json(
             "bodies": log.brands.values().collect::<std::collections::BTreeSet<_>>().len(),
         },
         "list": list,
+        "per_day": per_day,
+        "hearth": {
+            "lay": hearth.acts[0],
+            "take": hearth.acts[1],
+            "to_wood": hearth.acts[2],
+            "brought": hearth.acts[3],
+            "warmed_nights": log.warmed_nights.iter().map(|(b, d)| [u64::from(b.0), *d]).collect::<Vec<_>>(),
+            "woke_cold": hearth.woke_cold.iter().map(|(b, d)| [u64::from(b.0), *d]).collect::<Vec<_>>(),
+        },
         "hands": hands(log, &kept),
         "feeds": feeds(log, meals),
     })

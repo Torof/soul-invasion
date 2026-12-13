@@ -117,6 +117,7 @@ mod doubt;
 mod ears;
 mod effort;
 mod fears;
+pub mod fire;
 mod going;
 #[cfg(test)]
 mod going_tests;
@@ -547,6 +548,9 @@ struct Place {
     rumour_kj: u64,
     /// The last day it stood on the place.
     stood: Option<u32>,
+    /// The branches it saw lying there and the day (block 2, B3): wood by
+    /// place, forgotten with the place.
+    wood: Option<(u16, u32)>,
 }
 
 /// Why a place is out of a body's choices (lot A of the search for food,
@@ -2913,6 +2917,15 @@ pub enum News {
         /// When.
         at: u64,
     },
+    /// What `body` did for its fire (block 2, lot L3). A measure.
+    Fire {
+        /// Who.
+        body: BodyId,
+        /// What.
+        act: fire::FireAct,
+        /// When.
+        at: u64,
+    },
     /// What `body` lived of the night (the night weighed, 12 December
     /// 2026). A measure.
     Night {
@@ -3814,6 +3827,9 @@ pub struct Mind {
     /// The grams of food its arms and containers could still take at its
     /// last thought: the load of its next trip ([`load`]).
     room_g: u32,
+    /// Its fire (block 2, lot L3): the wood it holds for it, the warmth it
+    /// felt by flames, the fire as it last saw it from home.
+    fire: fire::Kept,
     /// The day's light left at its last thought, in millionths of a game
     /// minute, read on the sky ([`light_left_umin`]): what a trip it sets
     /// off on now can gather in ([`Mind::trip_now`]).
@@ -4333,6 +4349,7 @@ impl Mind {
             effort_j: (0, 0),
             effort: effort::Effort::default(),
             room_g: 0,
+            fire: fire::Kept::default(),
             light_umin: u64::MAX,
             dark_fear: None,
             out_kj: u64::MAX,
@@ -9268,6 +9285,7 @@ impl Brains {
             let decision = decision
                 .map(|d| beside_trunk(world, rules, body.pos(), d))
                 .map(|d| by_known_way(world, rules, body.pos(), mind, d))
+                .map(|d| off_flames(world, rules, body.pos(), (mind, land.memory), d))
                 // A young child's own walk, as it will walk it (its map's
                 // way, the trunk beside its target), keeps it in its sight
                 // of its carer (O16; lot 3d of the mental map: before, the
@@ -13436,6 +13454,7 @@ impl Brains {
             see_patches(rules, (&self.food, &mind.stores), &patched, &mut seen);
             if mind.unseen.len() < before {
                 let day = u32::try_from(today(world)).unwrap_or(u32::MAX);
+                fire::see_wood(world, rules, (at, day), mind);
                 remember_places(
                     &self.food,
                     rules,
@@ -14116,6 +14135,7 @@ fn look_timed(
             for kind in kinds {
                 mind.seasons.learn(kind, land.food.now(kind), day, false);
             }
+            fire::see_wood(world, rules, (at, day), mind);
             remember_places(
                 land.food,
                 rules,
@@ -15977,6 +15997,112 @@ fn beside_trunk(world: &World, rules: &Content, here: Pos, decision: Decision) -
             ..decision
         },
         None => decision,
+    }
+}
+
+/// A tile it sees burning carries the burn it learnt (block 2, lot L3,
+/// round 3, 13 December 2026; the project lead: « on veut un comportement
+/// intelligent, mais… garder potentiellement des erreurs »): no ban, a
+/// cost ([`fears::underfoot_cost`]), 0 for one who has not learnt it.
+/// **Where it stands**: a walk whose end it sees burning ends on the tile
+/// beside that costs it least, the nearest among equals; a laying of a
+/// branch on its fire, on a tile beside the fire (the stand
+/// [`handwork::go_do`] took nearest). **Its next step**: something seen
+/// burning within two tiles of it, the first tiles of the way it sees
+/// toward the end ([`World::way_planned`]) weighed; one burning, it steps
+/// first to the tile around it that costs least, the nearest to its way.
+/// Any other decision, and every one of a body that has not learnt the
+/// burn, is left as it is. Before, a body burnt laying a branch from a
+/// tile the fire had spread to came back to it each time it laid one,
+/// until it died (seed 611, body 35).
+fn off_flames(
+    world: &World,
+    rules: &Content,
+    here: Pos,
+    (mind, memory): (&Mind, &Store),
+    decision: Decision,
+) -> Decision {
+    let Intention::MoveTo { body, target } = decision.intention else {
+        return decision;
+    };
+    let (in_flames, on_embers) = (
+        fears::underfoot_cost(world, rules, (mind, memory), true),
+        fears::underfoot_cost(world, rules, (mind, memory), false),
+    );
+    if in_flames == 0 && on_embers == 0 {
+        return decision;
+    }
+    let cost = |p: Pos| match fears::burning_seen(world, rules, here, p) {
+        Some(true) => in_flames,
+        Some(false) => on_embers,
+        None => 0,
+    };
+    let open = |p: &Pos| walkable(world.map(), rules, *p) && !world.is_trunk(*p);
+    let around = |c: Pos| {
+        AROUND
+            .iter()
+            .filter(|&&d| d != (0, 0))
+            .map(move |&(dx, dy)| Pos::new(c.x + dx, c.y + dy))
+    };
+    let mut to = target;
+    if cost(to) > 0 {
+        let lay = match mind.handwork.to {
+            Some((handwork::HandTarget::Lay { at, .. }, _)) if decision.why == Why::Hands => {
+                Some(at)
+            }
+            _ => None,
+        };
+        let stands: Vec<Pos> = match lay {
+            Some(at) => around(at).filter(open).collect(),
+            None => std::iter::once(to).chain(around(to)).filter(open).collect(),
+        };
+        if let Some(best) = stands
+            .into_iter()
+            .min_by_key(|&p| (cost(p), far(p, here), p.y, p.x))
+        {
+            to = best;
+        }
+    }
+    let burns_near = (-2..=2).any(|dy| {
+        (-2..=2).any(|dx| {
+            (dx, dy) != (0, 0)
+                && world
+                    .ground_burning(Pos::new(here.x + dx, here.y + dy))
+                    .is_some()
+        })
+    }) || world
+        .items_near(here, 2)
+        .iter()
+        .any(|i| world.burning(i.id()).is_some());
+    if to != here && burns_near {
+        let way = world.way_planned(body, to, rules);
+        let first = way.iter().copied().find(|&p| p != here).unwrap_or(to);
+        // The line toward it, in thousandths of a tile, two tiles ahead
+        // by half tiles.
+        let (dx, dy) = (i64::from(first.x - here.x), i64::from(first.y - here.y));
+        let len = (dx * dx + dy * dy).saturating_mul(1_000_000).isqrt().max(1);
+        let ahead = (1..=4_i64).map(|half| {
+            let t = (half * 500).min(len);
+            let at = |c: i32, d: i64| {
+                let milli = i64::from(c) * 1000 + 500 + d * 1000 * t / len;
+                i32::try_from(milli.div_euclid(1000)).unwrap_or(c)
+            };
+            Pos::new(at(here.x, dx), at(here.y, dy))
+        });
+        if ahead.filter(|&p| p != here).any(|p| cost(p) > 0)
+            && let Some(step) = around(here)
+                .filter(open)
+                .min_by_key(|&p| (cost(p), far(p, first), p.y, p.x))
+        {
+            to = step;
+        }
+    }
+    if to == target {
+        return decision;
+    }
+    Decision {
+        intention: Intention::MoveTo { body, target: to },
+        ..decision
     }
 }
 
@@ -22302,8 +22428,52 @@ fn own_food_in(rules: &Content, mind: &Mind, to: Pos, any: bool) -> Option<i64> 
         }
         let l = *view.iter().find(|l| l.place == key && l.grove == grove)?;
         let food = fare_detail(&l, &view, sides, None, walk).2;
+        // What was not looked for is not absent (block 2, lot L3, round 3,
+        // 13 December 2026; the project lead: « elles sont arrivées à un
+        // endroit. Il y avait peut-être des arbres pleins de fruits. Mais
+        // comme elles ne l'ont pas cherché, elles ne l'ont pas vu. »): a
+        // visit that gathered nothing there, only drank, says of its food
+        // what it saw there ([`seen_there`]).
+        if food == 0 && l.gains[Sense::Food as usize] == 0 {
+            return match seen_there(mind, (key, grove), sides) {
+                Some(false) => Some(0),
+                Some(true) | None => None,
+            };
+        }
         Some(i64::try_from(food).unwrap_or(i64::MAX))
     })
+}
+
+/// What `mind` saw of food in the square of a note (`key`, a place or a
+/// grove, `sides` their sides), by the places it keeps there
+/// ([`Mind::places`], every look fills them, a drink's too): `Some(true)`
+/// one seen bearing now, « there is food », how much it does not know (a
+/// tale's figure stands); `Some(false)` all it keeps there seen bare; `None`
+/// none kept (seen in the dark, or forgotten): it says nothing. Trial 3 of
+/// 12 December 2026 (#570) read a note of days only drunk there as a place
+/// that feeds nothing, and it outweighed the tale told that evening: on
+/// 733, journée 22, the wives who had gone to drink at the water stayed
+/// behind when their husbands moved there.
+fn seen_there(
+    mind: &Mind,
+    (key, grove): (PlaceKey, bool),
+    (side, grove_side): (i32, i32),
+) -> Option<bool> {
+    let inside = |p: &PlaceKey| {
+        if grove {
+            place_of(place_centre(*p, side), grove_side) == key
+        } else {
+            *p == key
+        }
+    };
+    let mut seen = false;
+    for (_, place) in mind.places.iter().filter(|(p, _)| inside(p)) {
+        if place.bearing(&mind.seasons).is_some() {
+            return Some(true);
+        }
+        seen = true;
+    }
+    seen.then_some(false)
 }
 
 /// A hundredth of a day of need, in per mille: the margin a home tried
@@ -22449,17 +22619,24 @@ fn lived_best(world: &World, rules: &Content, memory: &Store, mind: &Mind) -> Op
         ..walk
     };
     // What it tells the place holds: its notes of this season first
-    // ([`own_food_now`]), else what its weighing read.
-    let holds = own_food_now(rules, mind, at).unwrap_or_else(|| {
-        i64::try_from(fare_detail(best, &merged, sides, home_note, all).2).unwrap_or(0)
+    // ([`own_food_now`]), else what its weighing read; of a place it only
+    // drank at, what it saw there ([`seen_there`]): seen bare, nothing;
+    // seen bearing or not seen, it tells nothing of its food (block 2,
+    // lot L3, round 3: before, 0).
+    let holds = own_food_now(rules, mind, at).or_else(|| {
+        let food = fare_detail(best, &merged, sides, home_note, all).2;
+        if food == 0 && best.gains[Sense::Food as usize] == 0 {
+            seen_there(mind, (best.place, best.grove), sides)
+                .filter(|bearing| !bearing)
+                .map(|_| 0)
+        } else {
+            Some(i64::try_from(food).unwrap_or(0))
+        }
     });
     Some(Candidate {
         at,
         gain,
-        told: Told {
-            rest,
-            holds: Some(holds),
-        },
+        told: Told { rest, holds },
         worth,
         frame,
         water,
@@ -23929,6 +24106,7 @@ mod tests {
             looked_day: None,
             rumour_kj: 0,
             stood: None,
+            wood: None,
         }
     }
 
@@ -25436,6 +25614,238 @@ mod tests {
         // stood when it looked.
         assert!(mind.places.contains_key(&far_off));
         assert_eq!(mind.forgotten().0, 1);
+    }
+
+    #[test]
+    fn wood_seen_is_kept_by_place_once_a_journee_and_forgotten_with_its_place() {
+        // Block 2, B3: the branches seen lying, counted by place, and
+        // forgotten when the place is (a place of wood and no food is the
+        // first to go).
+        let (mut world, rules, id, _) = by_a_ripe_bramble(0);
+        let home = world.body(id).unwrap().pos();
+        let own = place_of(home, place_side(&rules));
+        for _ in 0..3 {
+            world.spawn_item("branch", 1500, home);
+        }
+        let mut mind = Mind::new(home);
+        mind.stores = store::Stores::default().knowing(&rules);
+        fire::see_wood(&world, &rules, (home, 5), &mut mind);
+        // The valley's own dead wood (B1) and the three.
+        let seen = mind.places[&own].wood.unwrap().0;
+        assert!(seen >= 3);
+        assert_eq!(mind.places[&own].wood, Some((seen, 5)));
+        // Looked at once a journée.
+        world.spawn_item("branch", 1500, home);
+        fire::see_wood(&world, &rules, (home, 5), &mut mind);
+        assert_eq!(mind.places[&own].wood, Some((seen, 5)));
+        fire::see_wood(&world, &rules, (home, 6), &mut mind);
+        assert_eq!(mind.places[&own].wood, Some((seen + 1, 6)));
+        // A full notebook of bramble corners: the wood is forgotten.
+        let food = food_now(&world, &rules);
+        let bramble = food.numbers["bramble"];
+        let keep = places_remembered(&rules);
+        let mut ring = (1..).map(|i: i32| (own.0 + i, own.1 + 40));
+        while mind.places.len() <= keep {
+            mind.places
+                .insert(ring.next().unwrap(), place_with(&food, bramble, 3));
+        }
+        trim_places(&food, &rules, &mut mind, &mut Store::new());
+        assert!(!mind.places.contains_key(&own));
+    }
+
+    #[test]
+    fn laying_a_branch_on_its_fires_embers_is_weighed_by_what_it_knows_and_not_on_flames() {
+        // Block 2, lot L3: the founder knows « a branch on embers gives
+        // flames again »; its worth is the cold foreseen that it avoids.
+        let (mut world, rules, id, mut brains) = by_a_ripe_bramble(0);
+        let rules = rules
+            .with_burning(include_str!("../../../content/burning.ron"))
+            .unwrap();
+        let per_day = world.calendar().ticks_per_day();
+        while !world.is_night(&rules) {
+            world.advance(1, &rules, &mut Vec::new());
+        }
+        let here = world.body(id).unwrap().pos();
+        let at = Pos::new(here.x + 1, here.y);
+        let hearth = world.spawn_item("branch", 1500, at);
+        world.set_burning(hearth, &rules);
+        // A branch at its feet: one lying on the fire is the fire's.
+        world.spawn_item("branch", 1500, here);
+        // Its 37 minutes of flames spent: embers.
+        world.advance((45 * per_day).div_ceil(1440), &rules, &mut Vec::new());
+        assert!(world.is_night(&rules));
+        let tend = |brains: &mut Brains, world: &World| {
+            let mind = brains.minds.get_mut(&id).unwrap();
+            let mut news = Vec::new();
+            let decision = fire::tend(world, &rules, (id, here, here, 7), mind, &mut news);
+            (decision, news)
+        };
+        // Not known: nothing weighed.
+        assert!(tend(&mut brains, &world).0.is_none());
+        brains.teach_fire(&world, &rules, id);
+        let (decision, news) = tend(&mut brains, &world);
+        assert!(decision.is_some());
+        assert!(news.iter().any(|n| matches!(
+            n,
+            News::Fire {
+                act: fire::FireAct::Take | fire::FireAct::Lay,
+                ..
+            }
+        )));
+        // Its fire held: a neighbour's in flames, nearer where it stands
+        // now, is not its fire (block 2, lot L3: before, its fire followed
+        // where it stood, and it walked between two hearths all night).
+        let west = Pos::new(here.x - 3, here.y);
+        let other = world.spawn_item("branch", 1500, west);
+        world.set_burning(other, &rules);
+        let mind = brains.minds.get_mut(&id).unwrap();
+        assert_eq!(mind.fire.held, Some(at));
+        let near_other = Pos::new(here.x - 2, here.y);
+        let decision = fire::tend(
+            &world,
+            &rules,
+            (id, near_other, here, 7),
+            mind,
+            &mut Vec::new(),
+        );
+        assert!(decision.is_some(), "its own fire, in embers, still weighed");
+        // In flames, its fire needs nothing yet.
+        let flame = world.spawn_item("branch", 1500, at);
+        world.set_burning(flame, &rules);
+        assert!(tend(&mut brains, &world).0.is_none());
+    }
+
+    #[test]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one scene: not learnt, learnt, standing, stepping"
+    )]
+    fn a_burn_learnt_is_a_cost_where_it_stands_and_steps_never_a_ban() {
+        // Block 2, lot L3, round 3: the burn's lever `avoid`. Counted by
+        // D66 as the fears of the night, a loss twice; a tile seen burning
+        // costs a body that learnt it, where it stands to lay a branch and
+        // where it steps. One that has not learnt walks into it.
+        let (mut world, rules, id, mut brains) = by_a_ripe_bramble(0);
+        let rules = rules
+            .with_burning(include_str!("../../../content/burning.ron"))
+            .unwrap();
+        let here = world.body(id).unwrap().pos();
+        // Its fire three tiles east, the fire spread to the tile beside it
+        // nearest the body.
+        let at = Pos::new(here.x + 3, here.y);
+        let hearth = world.spawn_item("branch", 1500, at);
+        world.set_burning(hearth, &rules);
+        let spread = Pos::new(here.x + 2, here.y);
+        let litter = world.spawn_item("branch", 1500, spread);
+        world.set_burning(litter, &rules);
+        let branch = world.spawn_item("branch", 1500, here);
+        let deed = handwork::Deed {
+            gesture: crate::hands::Gesture::LayOn,
+            on: 0,
+            with: 0,
+        };
+        let lay = Decision {
+            intention: Intention::MoveTo {
+                body: id,
+                target: spread,
+            },
+            why: Why::Hands,
+        };
+        let target = |d: &Decision| match d.intention {
+            Intention::MoveTo { target, .. } => target,
+            _ => panic!("a walk"),
+        };
+        {
+            let mind = brains.minds.get_mut(&id).unwrap();
+            mind.handwork.to = Some((
+                handwork::HandTarget::Lay {
+                    item: branch,
+                    on: hearth,
+                    at,
+                },
+                deed,
+            ));
+        }
+        let off = |brains: &Brains, d: Decision| {
+            let mind = brains.minds.get(&id).unwrap();
+            off_flames(&world, &rules, here, (mind, &brains.memory), d)
+        };
+        // Not learnt: it goes where it would, onto the flames.
+        assert_eq!(target(&off(&brains, lay.clone())), spread);
+        // Learnt: one burn underfoot lived.
+        let kind = fears::burn_kind(&rules).unwrap();
+        let (record, _) = brains.memory.intern(Record::Belief {
+            body: id,
+            day: 0,
+            kind,
+            sign: memory::Sign::Fear,
+            suspects: vec![memory::Suspect {
+                clue: memory::Clue::Underfoot,
+                kind: 0,
+            }],
+        });
+        let mind = brains.minds.get_mut(&id).unwrap();
+        mind.learner.beliefs.push(learning::Held {
+            kind,
+            access: Access {
+                record,
+                by: id,
+                day: 0,
+            },
+            renewed: 0,
+            against: 0,
+            credit: 100,
+            fresh: false,
+            tradition: false,
+            strength: 100,
+            lesson: false,
+            count: causes::Tally::default(),
+        });
+        let mut news = Vec::new();
+        fears::occasion(
+            &world,
+            &rules,
+            (id, mind, &brains.memory),
+            (kind, true),
+            |s| fears::among(s, &[memory::Clue::Underfoot]),
+            &mut news,
+        );
+        assert_eq!(mind.learner.beliefs[0].count.lived[causes::DONE_BAD], 1);
+        assert!(news.is_empty(), "a burn is no news of the night");
+        // Its cost: the burn's points, each the time its regain takes, a
+        // loss twice (10 points × 1,000 / 50 × 200 %).
+        assert_eq!(fears::burn_price(&rules, true), 400);
+        assert_eq!(
+            fears::underfoot_cost(&world, &rules, (mind, &brains.memory), true),
+            400
+        );
+        // It lays from a tile beside its fire it sees nothing burning on.
+        let stand = target(&off(&brains, lay));
+        assert_ne!(stand, spread);
+        assert!(within(stand, at, 1) && stand != at);
+        assert!(fears::burning_seen(&world, &rules, here, stand).is_none());
+        // A walk east through the flames: its first step goes round them.
+        let walk = Decision {
+            intention: Intention::MoveTo {
+                body: id,
+                target: Pos::new(here.x + 12, here.y),
+            },
+            why: Why::Explore,
+        };
+        let step = target(&off(&brains, walk.clone()));
+        assert!(within(step, here, 1) && step != here);
+        assert!(fears::burning_seen(&world, &rules, here, step).is_none());
+        // Burning nothing near, the walk is left as it is.
+        let far_off = Pos::new(here.x - 1, here.y + 20);
+        let mind = brains.minds.get(&id).unwrap();
+        let elsewhere = off_flames(
+            &world,
+            &rules,
+            far_off,
+            (mind, &brains.memory),
+            walk.clone(),
+        );
+        assert_eq!(elsewhere, walk);
     }
 
     /// [`place_to_gather`] weighing every place whole: the choice the
@@ -38470,6 +38880,57 @@ mod tests {
         )
         .unwrap();
         assert_eq!((w.doubt, w.doubted), (0, Doubted::Off));
+    }
+
+    #[test]
+    fn a_place_only_drunk_at_says_of_its_food_what_was_seen_there() {
+        // Block 2, lot L3, round 3: a note of days only drunk at a place
+        // says nothing of its food unless a look there saw it; seen
+        // bearing, the tale's figure stands; seen bare, nothing; gathered
+        // there, what was gathered.
+        let rules = rules();
+        let side = place_side(&rules);
+        let to = Pos::new(side * 10 + 1, side * 10 + 1);
+        let key = place_of(to, side);
+        let mut mind = Mind::new(Pos::new(5, 5));
+        let mut drunk = Lived {
+            place: key,
+            grove: false,
+            season: mind.season,
+            days: 2000,
+            last: 20,
+            ..Lived::default()
+        };
+        drunk.gains[Sense::Water as usize] = 1_500_000;
+        mind.lived.push(drunk);
+        // Nothing kept of what it saw there: it says nothing.
+        assert_eq!(own_food_now(&rules, &mind, to), None);
+        // Seen bare: nothing to eat there.
+        let mut place = Place::default();
+        place.kinds.push(Seen {
+            kind: 1,
+            plants: 3,
+            holding: 0,
+            best_kj: 0,
+            looked: None,
+        });
+        mind.places.insert(key, place.clone());
+        assert_eq!(own_food_now(&rules, &mind, to), Some(0));
+        // Seen bearing: « there is food », how much the tale says.
+        let bears = Bears {
+            crop: 3,
+            year: 1,
+            kj: 100,
+            per_hour_g: 100,
+        };
+        mind.seasons.learn(1, Some(bears), 0, false);
+        place.kinds[0].holding = 2;
+        place.kinds[0].best_kj = 900;
+        mind.places.insert(key, place);
+        assert_eq!(own_food_now(&rules, &mind, to), None);
+        // Gathered there: what it gathered.
+        mind.lived[0].gains[Sense::Food as usize] = 2_000_000;
+        assert!(own_food_now(&rules, &mind, to).is_some_and(|f| f > 0));
     }
 
     #[test]

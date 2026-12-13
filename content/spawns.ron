@@ -54,12 +54,24 @@
 //   falls again.
 // The coarse wood (fallen trunks, 20-50 t/ha in natural forests) waits for
 // the trees' stages and the art: it does not feed a fire yet.
+//
+// Amended 13 December 2026 (block 2, lot L3; the project lead: « Oui,
+// parfait, on peut faire comme ça. Surtout sur la modification du bois
+// mort. »): the branch-objects are the small wood one gathers by hand,
+// a fraction of the fine wood above; the stocks are a quarter of it
+// (1,000, 750 and 500 kg/ha), RÉGLÉ. Sourced, the share of the fine
+// wood's mass in the branch class (2.5-7.6 cm, the « 100-hour » fuels of
+// the US forest inventory) is larger, about two thirds (1.9 of 2.9
+// t/acre in the inventory's oak and pine stands, Proceedings of the 15th
+// Central Hardwood Forest Conference, e-GTR-SRS-101, 2007); the quarter
+// is not that figure. The comeback (200 a cycle) and the forgetting are
+// unchanged.
 [
     // Dead wood under the trees.
     (material: "branch", terrain: forest,
      by_habitat: Some((
-        kg_per_ha: {heart: 4000, wood: 4000, riverside: 4000, edge: 3000, copse: 3000, cliff_foot: 3000},
-        lone_kg_per_ha: 2000,
+        kg_per_ha: {heart: 1000, wood: 1000, riverside: 1000, edge: 750, copse: 750, cliff_foot: 750},
+        lone_kg_per_ha: 500,
         crown_tiles: 5,
      )),
      back_permille_per_cycle: 200),
