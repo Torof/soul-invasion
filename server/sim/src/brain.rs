@@ -25681,7 +25681,13 @@ mod tests {
         let tend = |brains: &mut Brains, world: &World| {
             let mind = brains.minds.get_mut(&id).unwrap();
             let mut news = Vec::new();
-            let decision = fire::tend(world, &rules, (id, here, here, 7), mind, &mut news);
+            let decision = fire::tend(
+                world,
+                &rules,
+                (id, here, here, 7),
+                mind,
+                (&brains.memory, &mut news),
+            );
             (decision, news)
         };
         // Not known: nothing weighed.
@@ -25710,7 +25716,7 @@ mod tests {
             &rules,
             (id, near_other, here, 7),
             mind,
-            &mut Vec::new(),
+            (&brains.memory, &mut Vec::new()),
         );
         assert!(decision.is_some(), "its own fire, in embers, still weighed");
         // In flames, its fire needs nothing yet.
@@ -25800,7 +25806,13 @@ mod tests {
         let mind = brains.minds.get_mut(&id).unwrap();
         mind.fire.held = Some(old);
         let mut news = Vec::new();
-        let decision = fire::tend(&world, &rules, (id, here, here, 7), mind, &mut news);
+        let decision = fire::tend(
+            &world,
+            &rules,
+            (id, here, here, 7),
+            mind,
+            (&brains.memory, &mut news),
+        );
         assert!(decision.is_some(), "an ember weighed");
         assert!(news.iter().any(|n| matches!(
             n,
@@ -25848,7 +25860,13 @@ mod tests {
         let mind = brains.minds.get_mut(&id).unwrap();
         mind.fire.held = Some(old);
         let mut news = Vec::new();
-        fire::tend(&world, &rules, (id, here, here, 7), mind, &mut news);
+        fire::tend(
+            &world,
+            &rules,
+            (id, here, here, 7),
+            mind,
+            (&brains.memory, &mut news),
+        );
         assert_eq!(mind.fire.held, Some(next), "its fire now");
         assert!(mind.fire.ember.is_none());
         assert!(!news.iter().any(|n| matches!(
@@ -25858,6 +25876,163 @@ mod tests {
                 ..
             }
         )));
+    }
+
+    #[test]
+    fn an_ember_fetched_in_the_dark_is_priced_as_the_one_weighing_prices_a_night_walk() {
+        // Block 2, lot L4, after trial 4: the walk to an ember and back in
+        // the dark is priced by the one weighing's terms
+        // ([`weigh::dark_walk_price`]): the risk its beliefs put on a
+        // night out, by the walk's share of the night; before, its
+        // fatigue alone. Afraid of the beasts, the same ember is worth
+        // less.
+        let (mut world, mut rules, id, mut brains) = on_wet_grass();
+        rules.needs.learning = Some(crate::content::Learning::placeholders());
+        rules.needs.problems = crate::content::Problems::placeholders();
+        rules.movement.light = Some(crate::content::Light::placeholders());
+        let here = world.body(id).unwrap().pos();
+        while !world.is_night(&rules) || !too_dark(&world, &rules, here) {
+            world.advance(10, &rules, &mut Vec::new());
+        }
+        world.spawn_item("branch", 1500, Pos::new(here.x, here.y + 1));
+        let lone = world.spawn_item("branch", 1500, Pos::new(here.x - 90, here.y));
+        world.set_burning(lone, &rules);
+        world.advance(20, &rules, &mut Vec::new());
+        brains.teach_fire(&world, &rules, id);
+        let mind = brains.minds.get_mut(&id).unwrap();
+        mind.fire.held = Some(Pos::new(here.x + 1, here.y));
+        // Slow in the dark, as it learnt, and no light left as it knows
+        // it (the fire it sees lights where it stands): its walk is in the
+        // dark.
+        mind.night_pace = Some(100);
+        mind.light_umin = 0;
+        let calm = mind.clone();
+        let (plain, ..) =
+            fire::best_ember(&world, &rules, (id, here, here, 7), (&calm, &Store::new()))
+                .expect("an ember weighed");
+        let mut afraid = calm.clone();
+        let mut memory = Store::new();
+        hold_belief(
+            &rules,
+            (&mut afraid, &mut memory),
+            id,
+            ("beast", vec![memory::Clue::Alone], 100),
+        );
+        let body = world.body(id).unwrap();
+        let night_risk = weigh::night_out_risk(
+            &world,
+            &rules,
+            (id, body, here, here),
+            &afraid,
+            &memory,
+            None,
+        );
+        assert!(night_risk > 0, "the belief accuses its night out alone");
+        let (fearful, ..) =
+            fire::best_ember(&world, &rules, (id, here, here, 7), (&afraid, &memory))
+                .expect("an ember weighed");
+        assert!(fearful < plain, "{fearful} {plain}");
+    }
+
+    #[test]
+    fn an_ember_beyond_water_it_was_barred_by_is_not_weighed_from_here() {
+        // Block 2, lot L4, after trial 4: the source of an ember is asked
+        // of its map as every goal is ([`Mind::barred`]); the water it was
+        // barred by kept across the line, it is out of reach from here
+        // (seed 733: a fire seen across a lake, walked at 5,775 times).
+        let (_, rules, _, _) = on_wet_grass();
+        let here = Pos::new(100, 100);
+        let mut map = Map::filled(200, 200, Terrain::Grass);
+        for y in 0..200 {
+            map.set(Pos::new(here.x - 3, y), Terrain::Water);
+        }
+        let mut world = World::empty(Calendar::new(10, 1440).unwrap(), map);
+        let id = world.spawn_body(here);
+        let mut brains = Brains::new(7);
+        brains.adopt_at(&world, &rules, id, here);
+        while !world.is_night(&rules) {
+            world.advance(10, &rules, &mut Vec::new());
+        }
+        world.spawn_item("branch", 1500, Pos::new(here.x, here.y + 1));
+        let source = Pos::new(here.x - 9, here.y);
+        let lone = world.spawn_item("branch", 1500, source);
+        world.set_burning(lone, &rules);
+        world.advance(20, &rules, &mut Vec::new());
+        brains.teach_fire(&world, &rules, id);
+        let mind = brains.minds.get_mut(&id).unwrap();
+        mind.fire.held = Some(Pos::new(here.x + 1, here.y));
+        let memory = Store::new();
+        assert!(
+            fire::best_ember(&world, &rules, (id, here, here, 7), (mind, &memory)).is_some(),
+            "nothing kept: weighed, straight"
+        );
+        let kept = mind.keep_obstacle(&world, &rules, (here, source), Blockage::Water);
+        assert!(kept.is_some_and(|k| k.new));
+        assert!(fire::best_ember(&world, &rules, (id, here, here, 7), (mind, &memory)).is_none());
+    }
+
+    #[test]
+    fn an_ember_errand_is_held_as_a_gesture_is_and_hunger_breaks_it_off() {
+        // Block 2, lot L4, after trial 4: the errand goes on as a gesture
+        // does (D57), broken off by thirst, hunger, the night, its choice
+        // to go home or its carer; before, thirst alone (seed 733: Nari
+        // carried hers 19 journées and died of hunger).
+        let (mut world, rules, id, mut brains) = on_wet_grass();
+        while world.is_night(&rules) {
+            world.advance(10, &rules, &mut Vec::new());
+        }
+        let here = world.body(id).unwrap().pos();
+        world.spawn_item("branch", 1500, Pos::new(here.x, here.y + 1));
+        let lone = world.spawn_item("branch", 1500, Pos::new(here.x - 9, here.y));
+        world.set_burning(lone, &rules);
+        world.advance(20, &rules, &mut Vec::new());
+        brains.teach_fire(&world, &rules, id);
+        let mind = brains.minds.get_mut(&id).unwrap();
+        mind.fire.held = Some(Pos::new(here.x + 1, here.y));
+        let mut news = Vec::new();
+        let decision = fire::tend(
+            &world,
+            &rules,
+            (id, here, here, 7),
+            mind,
+            (&brains.memory, &mut news),
+        )
+        .expect("an ember weighed");
+        assert!(mind.fire.ember.is_some());
+        world.queue(decision.intention);
+        world.advance(1, &rules, &mut Vec::new());
+        // Its decisions over the next game hour: the errand's (its hands)
+        // or others.
+        let whys = |mut world: World, mut brains: Brains| {
+            let mut whys = Vec::new();
+            let mut events = Vec::new();
+            for _ in 0..600 {
+                for (b, d) in brains.think(&world, &rules, &events) {
+                    if b == id {
+                        whys.push(d.why);
+                    }
+                    world.queue(d.intention);
+                }
+                events.clear();
+                world.advance(1, &rules, &mut events);
+            }
+            (whys, brains.minds[&id].fire.ember.is_some())
+        };
+        let (fed, _) = whys(world.clone(), brains.clone());
+        assert!(
+            !fed.is_empty() && fed.iter().all(|&w| w == Why::Hands),
+            "fed, it goes on: {fed:?}"
+        );
+        let i = world.bodies.iter().position(|b| b.id() == id).unwrap();
+        world.bodies[i].condition.deficit_j =
+            u64::from(HUNGRY + 30) * u64::from(rules.needs.kj_per_hunger_point) * 1000;
+        world.bodies[i].condition.hunger = Gauge::at(HUNGRY + 30);
+        let (hungry, waits) = whys(world, brains);
+        assert!(
+            hungry.iter().any(|&w| w != Why::Hands),
+            "hungry, it breaks off: {hungry:?}"
+        );
+        assert!(waits, "the ember it takes home waits");
     }
 
     #[test]
@@ -25884,7 +26059,13 @@ mod tests {
         let mind = brains.minds.get_mut(&id).unwrap();
         mind.fire.held = Some(old);
         let mut news = Vec::new();
-        fire::tend(&world, &rules, (id, here, here, 7), mind, &mut news);
+        fire::tend(
+            &world,
+            &rules,
+            (id, here, here, 7),
+            mind,
+            (&brains.memory, &mut news),
+        );
         assert!(
             !news.iter().any(|n| matches!(
                 n,

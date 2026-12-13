@@ -516,6 +516,12 @@ struct Burn {
     fire: u32,
     /// Caught by hands: laid on the fire, or caught from only such things.
     fed: bool,
+    /// Caught along its whole length (block 2, lot L4, after trial 4):
+    /// lying where something burns, a hearth or the ground; no end of it
+    /// is cold. Caught at a point (a thing laid on or held against it, a
+    /// fire set by hands), its fire spreads from there, and the other end
+    /// stays cold till the fire reaches the hand ([`hand_end`]).
+    whole: bool,
     lit: u64,
     start_g: u32,
     flames_end: u64,
@@ -1037,7 +1043,7 @@ impl World {
             None => return false,
         };
         let fire = self.new_fire(Cause::Set, at, false);
-        self.ignite_thing(item, fire, law, rules)
+        self.ignite_thing(item, (fire, false), law, rules)
     }
 
     /// Two things against each other `minutes` minutes of the clock (a
@@ -1182,7 +1188,7 @@ impl World {
         let Some(law) = rules.burning.as_ref() else {
             return false;
         };
-        self.ignite_thing(item, fire, law, rules)
+        self.ignite_thing(item, (fire, false), law, rules)
     }
 
     /// Whether `other`, flammable, catches from fire `fire` against it
@@ -1207,7 +1213,7 @@ impl World {
         let dice = self.life_dice();
         let caught =
             (0..minutes.max(1)).any(|m| throw(dice, &[11, other.0, now, m]).is_multiple_of(per));
-        caught && self.ignite_thing(other, fire, law, rules)
+        caught && self.ignite_thing(other, (fire, false), law, rules)
     }
 
     /// Opens the record of a new fire at `at`; its number.
@@ -1324,13 +1330,19 @@ impl World {
         }
         let item = self.spawn_item(&law.tree.drop_material, law.tree.drop_g, tile);
         let fire = self.new_fire(Cause::Kit, tile, false);
-        self.ignite_thing(item, fire, law, rules);
+        self.ignite_thing(item, (fire, false), law, rules);
     }
 
     /// Sets the item `id` burning, for fire `fire`: a flammable thing not
     /// burning yet, lying or carried. A natural item becomes a stored one
     /// first. Whether it caught.
-    fn ignite_thing(&mut self, id: ItemId, fire: u32, law: &Burning, rules: &Content) -> bool {
+    fn ignite_thing(
+        &mut self,
+        id: ItemId,
+        (fire, whole): (u32, bool),
+        law: &Burning,
+        rules: &Content,
+    ) -> bool {
         if self.fires.things.contains_key(&id) {
             return false;
         }
@@ -1357,6 +1369,7 @@ impl World {
             Burn {
                 fire,
                 fed: false,
+                whole,
                 lit: now,
                 start_g: grams,
                 flames_end: now + flames,
@@ -1572,7 +1585,7 @@ impl World {
                 continue;
             }
             let id = self.spawn_item(&law.tree.drop_material, law.tree.drop_g, p);
-            self.ignite_thing(id, fire, law, rules);
+            self.ignite_thing(id, (fire, false), law, rules);
         }
     }
 
@@ -2132,7 +2145,7 @@ impl World {
             .natural
             .retain(|chunk, _| by_chunk.contains_key(chunk));
         for (id, (fire, fed)) in caught {
-            if self.ignite_thing(id, fire, law, rules) && fed {
+            if self.ignite_thing(id, (fire, true), law, rules) && fed {
                 if let Some(burn) = self.fires.things.get_mut(&id) {
                     burn.fed = true;
                 }
@@ -2509,8 +2522,13 @@ fn centre(pos: Pos) -> (f64, f64) {
 /// The tick the fire of a carried thing reaches the hand: what is left of
 /// it falls to the share the hand holds ([`Hurt::held_end_percent`]), its
 /// mass falling as it burns ([`left_g`]); without that share, the end of
-/// its flames (before block 2, lot L4).
+/// its flames (before block 2, lot L4). A thing caught along its whole
+/// length ([`Burn::whole`]) has no cold end: the hand is reached as soon
+/// as it holds it.
 fn hand_end(burn: &Burn, law: &Burning, hurt: Hurt) -> u64 {
+    if burn.whole {
+        return burn.lit;
+    }
     let Some(percent) = hurt.held_end_percent else {
         return burn.flames_end;
     };

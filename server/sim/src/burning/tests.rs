@@ -848,3 +848,41 @@ fn the_hand_lets_go_of_every_thing_that_burns_it_at_once() {
     assert_eq!(burns, 1, "one burn, all let go at once");
     assert!(pieces.iter().all(|&p| !w.body(body).unwrap().has(p)));
 }
+
+#[test]
+fn a_thing_caught_lying_in_a_fire_has_no_cold_end_and_burns_the_hand_that_takes_it_at_once() {
+    // Block 2, lot L4, after trial 4: a branch that caught lying where
+    // something burns burns along its whole length; one set alight at a
+    // point keeps a cold end to hold it by.
+    let rules = rules();
+    let mut map = Map::filled(8, 8, Terrain::Rock);
+    map.set(Pos::new(2, 2), Terrain::Grass);
+    map.set(Pos::new(3, 2), Terrain::Grass);
+    let mut w = World::empty(calendar(), map);
+    let fire = w.spawn_item("branch", 3000, Pos::new(2, 2));
+    assert!(w.set_burning(fire, &rules));
+    assert!(
+        w.hand_end(fire, &rules).is_some(),
+        "set at a point: a cold end"
+    );
+    let lying = w.spawn_item("branch", 300, Pos::new(2, 2));
+    let mut waited = 0;
+    while w.burning(lying).is_none() {
+        assert!(waited < 600, "the branch lying in the fire catches");
+        run(&mut w, &rules, minutes(1));
+        waited += 1;
+    }
+    assert_eq!(w.hand_end(lying, &rules), None, "caught lying: no cold end");
+    let body = w.spawn_body(Pos::new(2, 2));
+    w.queue(Intention::PickUp { body, item: lying });
+    run(&mut w, &rules, 1);
+    assert!(w.body(body).unwrap().has(lying));
+    let events = run(&mut w, &rules, minutes(1));
+    assert!(
+        events
+            .iter()
+            .any(|e| matches!(e, Event::Burnt { held: Some(_), .. })),
+        "the hand burnt at once"
+    );
+    assert!(!w.body(body).unwrap().has(lying), "and let go");
+}
