@@ -4299,7 +4299,10 @@ mod tests {
         // version, so the banks of every world change), then for the other
         // stones and the big leaves lying about (789,231 bytes before, D57
         // amended 27 November 2026), then for the flint lying as nodules,
-        // another material of the same bytes (the same day).
+        // another material of the same bytes (the same day), then for the
+        // dead wood at its density by habitat (789,834 bytes before, block 2
+        // lot B1, 13 December 2026: more branches lie in the woods, none in
+        // the meadows).
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content");
         let content = crate::content::load(&dir).expect("repository content");
         let map = Map::valley_by(sim::map::FIRST_GENERATOR, 768, 768, sim::VALLEY_SEED);
@@ -4315,7 +4318,7 @@ mod tests {
                 }
             }
         }
-        assert_eq!((print, bytes), (0x5a35_030e_ddb7_ddff, 789_834));
+        assert_eq!((print, bytes), (0x1a84_4ff3_a8ca_d801, 961_983));
     }
 
     #[test]
