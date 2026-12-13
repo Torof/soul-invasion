@@ -25828,6 +25828,44 @@ mod tests {
     }
 
     #[test]
+    fn its_fire_dead_beside_a_fire_that_warms_its_bed_whole_it_takes_no_ember() {
+        // Block 2, lot L4: a fire relit adds at its bed only what the
+        // fires burning there do not already give it (D62's warmth,
+        // summed, whole at most); its bed warmed whole by a fire beside
+        // it, its own regained adds nothing, and no ember is taken.
+        let (mut world, rules, id, mut brains) = on_wet_grass();
+        while !world.is_night(&rules) {
+            world.advance(10, &rules, &mut Vec::new());
+        }
+        let here = world.body(id).unwrap().pos();
+        let old = Pos::new(here.x + 1, here.y);
+        world.spawn_item("branch", 1500, Pos::new(here.x, here.y + 1));
+        let next = Pos::new(here.x - 1, here.y);
+        for _ in 0..8 {
+            let b = world.spawn_item("branch", 1500, next);
+            world.set_burning(b, &rules);
+        }
+        world.advance(20, &rules, &mut Vec::new());
+        assert_eq!(world.warmth_at(here, &rules), 1000, "its bed warmed whole");
+        brains.teach_fire(&world, &rules, id);
+        let mind = brains.minds.get_mut(&id).unwrap();
+        mind.fire.held = Some(old);
+        let mut news = Vec::new();
+        fire::tend(&world, &rules, (id, here, here, 7), mind, &mut news);
+        assert!(
+            !news.iter().any(|n| matches!(
+                n,
+                News::Fire {
+                    act: fire::FireAct::Ember { .. },
+                    ..
+                }
+            )),
+            "{news:?}"
+        );
+        assert!(mind.fire.ember.is_none());
+    }
+
+    #[test]
     fn a_brand_carried_far_is_relayed_to_a_branch_held_against_it_before_its_flames_end() {
         // Block 2, lot L4: a brand flames some 37 minutes in the hand;
         // carried farther, a branch of its arms is held against it as its
@@ -25875,6 +25913,9 @@ mod tests {
             brand: Some(brand),
             down: Vec::new(),
             done: false,
+            laying: None,
+            spent: None,
+            from: None,
         });
         let news = drive_ember(&mut world, &rules, &mut brains, id, 20_000);
         let has = |want: fn(&fire::FireAct) -> bool| {

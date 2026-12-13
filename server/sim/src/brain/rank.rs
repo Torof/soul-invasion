@@ -531,7 +531,9 @@ fn go_on(t: &mut Thought<'_>, mind: &mut Mind) -> Option<Offer> {
     t.held_home = mind.doing == Doing::Home;
     // An ember it takes home goes on, a gesture or a walk a thought, till
     // its fire burns or it gives up (block 2, lot L4, [`fire::carry`]).
-    if let Some(next) = fire::carry(world, rules, (id, here), mind, t.news) {
+    // Thirst breaks off its errand, as it breaks a gesture: the ember it
+    // takes home waits, and is given up if what it needs is gone.
+    if !thirsty && let Some(next) = fire::carry(world, rules, (id, here), mind, t.news) {
         return Some(Offer::of(match next {
             fire::Carrying::GoesOn => None,
             fire::Carrying::Does(decision) => Some(decision),

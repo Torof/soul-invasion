@@ -28,6 +28,8 @@ pub struct Hearth {
     /// The embers set out for (block 2, lot L4): who, when, at its own
     /// fire's tile or not, the fire it burns for, the tiles to carry it.
     pub embers: Vec<(BodyId, u64, bool, u32, u32)>,
+    /// The branches brought home: who, when, grams, tiles carried.
+    pub brought: Vec<(BodyId, u64, u32, u32)>,
     /// The relays: who, when.
     pub relays: Vec<(BodyId, u64)>,
     /// The fires relit: who, when, the tiles carried.
@@ -43,7 +45,10 @@ impl Hearth {
             FireAct::Lay => 0,
             FireAct::Take => 1,
             FireAct::ToWood => 2,
-            FireAct::Brought => 3,
+            FireAct::Brought { grams, tiles } => {
+                self.brought.push((body, at, grams, tiles));
+                3
+            }
             FireAct::Ember { own, fire, tiles } => {
                 self.embers.push((body, at, own, fire, tiles));
                 return;
@@ -219,6 +224,7 @@ pub fn json(
             "warmed_nights": log.warmed_nights.iter().map(|(b, d)| [u64::from(b.0), *d]).collect::<Vec<_>>(),
             "woke_cold": hearth.woke_cold.iter().map(|(b, d)| [u64::from(b.0), *d]).collect::<Vec<_>>(),
             "embers": hearth.embers.iter().map(|(b, t, own, f, n)| json!({"body": b.0, "tick": t, "own": own, "fire": f, "tiles": n})).collect::<Vec<_>>(),
+            "brought_list": hearth.brought.iter().map(|(b, t, g, n)| [u64::from(b.0), *t, u64::from(*g), u64::from(*n)]).collect::<Vec<_>>(),
             "relays": hearth.relays.iter().map(|(b, t)| [u64::from(b.0), *t]).collect::<Vec<_>>(),
             "relit": hearth.relit.iter().map(|(b, t, n)| [u64::from(b.0), *t, u64::from(*n)]).collect::<Vec<_>>(),
             "alive_at_dawn": hearth.dawns.iter().map(|(d, n)| [*d, *n as u64]).collect::<Vec<_>>(),

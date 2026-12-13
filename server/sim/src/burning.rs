@@ -879,6 +879,35 @@ impl World {
         })
     }
 
+    /// The thousandths of the night's cold a body lying on `at` would be
+    /// spared by what burns now, by the law that warms it at night
+    /// ([`World::warmth_permille`], D62: each heat by the inverse square
+    /// of its distance, summed, whole at most): what the fires already
+    /// burning give its bed (block 2, lot L4: a fire relit there adds
+    /// only the rest).
+    #[must_use]
+    pub(crate) fn warmth_at(&self, at: Pos, rules: &Content) -> u32 {
+        let Some(law) = rules.burning.as_ref() else {
+            return 0;
+        };
+        let face = f64::from(law.heat.body_face_dm2) / 100.0;
+        let (bx, by) = centre(at);
+        let w: f64 = self
+            .fires
+            .heat
+            .iter()
+            .filter(|s| {
+                (s.x - bx).abs() <= f64::from(WARMTH_TILES)
+                    && (s.y - by).abs() <= f64::from(WARMTH_TILES)
+            })
+            .map(|s| {
+                let d = dist(s.x - bx, s.y - by).max(1.0);
+                s.radiant_w * face / (4.0 * std::f64::consts::PI * d * d)
+            })
+            .sum();
+        ((w / f64::from(law.heat.warm_w)).min(1.0) * 1000.0).round() as u32
+    }
+
     /// The tick the flames of `item` end, while it burns in flames: how
     /// much is left of them is evident, as the length of wood still
     /// burning (block 2, lot L4: a brand's flames seen to run low).
