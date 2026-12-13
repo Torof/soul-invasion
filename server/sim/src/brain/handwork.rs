@@ -4841,7 +4841,28 @@ mod tests {
             .unwrap();
         let here = world.body(id).unwrap().pos();
         let carried = picked(&mut world, &rules, id, "branch");
-        let at = Pos::new(here.x + 1, here.y);
+        // The embers where no dead wood of the ground lies with them, so
+        // that no flame catches there (the dead wood at its density, block
+        // 2, lot B1).
+        let at = [
+            (1, 0),
+            (-1, 0),
+            (0, 1),
+            (0, -1),
+            (1, 1),
+            (-1, -1),
+            (1, -1),
+            (-1, 1),
+        ]
+        .into_iter()
+        .map(|(dx, dy)| Pos::new(here.x + dx, here.y + dy))
+        .find(|&p| {
+            world
+                .items_near(p, 0)
+                .iter()
+                .all(|i| !crate::items::is_natural(i.id()))
+        })
+        .expect("a tile with no dead wood on it");
         let embers = world.spawn_item("branch", 1500, at);
         assert!(world.set_burning(embers, &rules));
         let deed = Deed {

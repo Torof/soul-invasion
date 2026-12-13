@@ -3317,6 +3317,9 @@ pub fn run_watched(
                 .flat_map(|c| c.members.iter().map(move |&m| (m, c.id, c.fire)))
                 .collect();
             world.set_camps(camps);
+            // The things the minds remember (block 2, lot B1): a piece of
+            // dead wood none remembers goes back into the ground at dawn.
+            world.set_remembered(brains.remembered_things());
         }
         // --- the conceptions (25 November 2026) ---
         conception.before(&world, content, &people);

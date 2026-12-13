@@ -29,8 +29,11 @@ pub struct ChunkChanges {
     /// How many times men changed the chunk.
     pub version: Version,
     /// The natural items taken off its ground, by their slot in the chunk
-    /// ([`crate::items::slot_of`]): they do not come back.
-    pub taken: BTreeSet<u16>,
+    /// ([`crate::items::slot_of`]), each with the journée it was taken:
+    /// they do not come back, but by their rule's law (the dead wood,
+    /// block 2, lot B1: [`crate::items::comes_back`]), and are then
+    /// forgotten here.
+    pub taken: BTreeMap<u16, u64>,
     /// The trees of the seed felled, by their placement cell: their
     /// stumps stand where they stood. A felled forest never grows back by
     /// itself.
@@ -55,6 +58,19 @@ pub struct ChunkChanges {
 }
 
 impl ChunkChanges {
+    /// A key that moves whenever a natural item is taken or comes back:
+    /// the marks' count and their slots and journées summed, each mark
+    /// read as one number (what the fire's draw of the ground's own
+    /// things is kept by, [`crate::burning`]).
+    #[must_use]
+    pub fn taken_key(&self) -> u64 {
+        self.taken
+            .iter()
+            .fold(self.taken.len() as u64, |key, (&slot, &day)| {
+                key.wrapping_add(u64::from(slot) | day << 16)
+            })
+    }
+
     /// Forgets the trees whose marks are healed by the journée `today`
     /// (D57, amended 28 November 2026): no more than this chunk's own
     /// marks are looked at. Whether any was forgotten.

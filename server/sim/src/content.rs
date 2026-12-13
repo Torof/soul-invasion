@@ -320,15 +320,59 @@ pub struct Spawn {
     pub material: String,
     /// On which terrain.
     pub terrain: Terrain,
-    /// Pieces per thousand tiles of that terrain (that satisfy `near`).
+    /// Pieces per thousand tiles of that terrain (that satisfy `near`);
+    /// not read by a rule [`Spawn::by_habitat`].
+    #[serde(default)]
     pub per_thousand: u32,
     /// Only near this terrain, if given.
     #[serde(default)]
     pub near: Option<Near>,
+    /// The ground's stock of it by the woods' habitat, instead of
+    /// `per_thousand` on `terrain` (the dead wood, block 2, lot B1, 13
+    /// December 2026): on the grass and the forest's ground alike (the
+    /// edge, the copses and the riverside trees stand on grass).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub by_habitat: Option<ByHabitat>,
+    /// The chance, in thousandths a cycle (a cycle counts as a forest
+    /// year, as for the crops), that a piece taken comes back to its
+    /// place, drawn each journée from the seed once the piece taken is
+    /// gone from the world; 0: never (block 2, lot B1). A rule that comes
+    /// back also takes its pieces laid back into the ground once no mind
+    /// remembers them, out of every camp ([`crate::World::set_remembered`]).
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
+    pub back_permille_per_cycle: u32,
     /// Grams of the piece it drops: its material's mass, filled when the
     /// content is read ([`Content::from_ron`]), never written in the file.
     #[serde(skip)]
     pub piece_g: u32,
+}
+
+/// A spawn rule's stock by habitat ([`Spawn::by_habitat`]): what lies
+/// under the trees, at its weight on the ground.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ByHabitat {
+    /// Kilograms a hectare on the tiles of each habitat; a habitat not
+    /// named holds none (the open meadow, a clearing, the camp's opening).
+    pub kg_per_ha: BTreeMap<Habitat, u32>,
+    /// Kilograms a hectare under the crown of a tree standing in the
+    /// meadow (a lone tree, a group by the water), on a tile whose
+    /// habitat holds less.
+    #[serde(default)]
+    pub lone_kg_per_ha: u32,
+    /// How far a meadow tree's crown reaches from its trunk, in tiles
+    /// (a disc); 16 at most.
+    #[serde(default)]
+    pub crown_tiles: u32,
+}
+
+impl ByHabitat {
+    /// The pieces of `piece_g` a thousand tiles that `kg_per_ha` makes
+    /// (a hectare is ten thousand tiles), rounded.
+    #[must_use]
+    pub fn per_thousand(kg_per_ha: u32, piece_g: u32) -> u32 {
+        let piece = u64::from(piece_g.max(1));
+        u32::try_from((u64::from(kg_per_ha) * 100 + piece / 2) / piece).unwrap_or(u32::MAX)
+    }
 }
 
 /// How bodies move over the ground (D32).
@@ -6762,6 +6806,34 @@ impl Content {
                 return Err(ContentError::TooDense {
                     index,
                     per_thousand: spawn.per_thousand,
+                });
+            }
+            if let Some(by) = &spawn.by_habitat {
+                let piece_g = self.material(&spawn.material).map_or(1, Material::mass_g);
+                let densest = by
+                    .kg_per_ha
+                    .values()
+                    .chain([&by.lone_kg_per_ha])
+                    .map(|&kg| ByHabitat::per_thousand(kg, piece_g))
+                    .max()
+                    .unwrap_or(0);
+                if densest > 1000 {
+                    return Err(ContentError::TooDense {
+                        index,
+                        per_thousand: densest,
+                    });
+                }
+                if by.crown_tiles > 16 {
+                    return Err(ContentError::Spawn {
+                        index,
+                        what: "by_habitat.crown_tiles is 16 at most (a chunk's trees are read one chunk round)",
+                    });
+                }
+            }
+            if spawn.back_permille_per_cycle > 1000 {
+                return Err(ContentError::Spawn {
+                    index,
+                    what: "back_permille_per_cycle is 1000 at most",
                 });
             }
             if spawn.near.is_some_and(|near| near.within == 0) {

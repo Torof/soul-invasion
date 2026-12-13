@@ -1382,6 +1382,15 @@ impl Shared {
         )
     }
 
+    /// Records a natural item come back to its place (the dead wood,
+    /// block 2, lot B1): no longer taken, it shows again among its
+    /// chunk's natural items, at its chunk's version right after it.
+    pub fn natural_back(&self, item: ItemId, at: Pos, version: Version) {
+        let mut items = self.items.lock().unwrap_or_else(PoisonError::into_inner);
+        items.taken.remove(&item);
+        items.changed(at.chunk(), version);
+    }
+
     /// Forgets an item that was on the ground, and records its chunk's
     /// version right after it.
     pub fn item_removed(&self, item: ItemId, at: Pos, version: Version) {
@@ -2055,7 +2064,13 @@ impl Shared {
         let Some((spawns, seed)) = &self.natural else {
             return Vec::new();
         };
-        sim::items::natural_items(&self.map, spawns, *seed, chunk)
+        let reach = sim::items::Crowns::reach(spawns);
+        let crowns = if reach == 0 {
+            sim::items::Crowns::none()
+        } else {
+            sim::items::Crowns::of(chunk, &self.trees_around(chunk), reach)
+        };
+        sim::items::natural_items(&self.map, spawns, (*seed, &crowns), chunk)
             .into_iter()
             .filter_map(|i| {
                 let pos = i.pos()?;

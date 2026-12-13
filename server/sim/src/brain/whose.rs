@@ -61,6 +61,21 @@ impl Whose {
 }
 
 impl Brains {
+    /// The things some mind remembers lying (block 2, lot B1): those it
+    /// laid itself, till it forgets them `hands.laid_days` journées out of
+    /// its sight, and those it saw another lay, at most as long. What the
+    /// world is told before each dawn ([`World::set_remembered`]): a piece
+    /// of dead wood none remembers goes back into the ground.
+    #[must_use]
+    pub fn remembered_things(&self) -> std::collections::BTreeSet<ItemId> {
+        let mut things = std::collections::BTreeSet::new();
+        for mind in self.minds.values() {
+            things.extend(mind.handwork.laid.iter().map(|l| l.item));
+            things.extend(mind.whose.seen.keys().copied());
+        }
+        things
+    }
+
     /// What the minds saw laid this tick (N1): a body awake within sight
     /// of a thing laid by another, alive, believes it that one's. The one
     /// who laid it follows it in its own memory when it joined a heap. At

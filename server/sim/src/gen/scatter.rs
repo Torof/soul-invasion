@@ -48,6 +48,9 @@ pub(crate) mod purpose {
     pub(crate) const TREE_MEADOW: u64 = 0x7ee_3ead;
     /// The ground's natural items (an older salt).
     pub(crate) const NATURAL_ITEM: u64 = 0x5eed_17e5;
+    /// Whether a natural item taken comes back, a journée (the dead
+    /// wood, block 2, lot B1).
+    pub(crate) const NATURAL_BACK: u64 = 0x5eed_bac4;
     /// The flora's patches and the plants in them (an older salt).
     pub(crate) const FLORA_PATCH: u64 = 0x9a7c;
     /// The mushrooms on their host's trunk (an older salt).
@@ -262,7 +265,7 @@ pub(crate) mod purpose {
 
     /// Every purpose, to check that they differ.
     #[cfg(test)]
-    pub(crate) const ALL: [u64; 91] = [
+    pub(crate) const ALL: [u64; 92] = [
         BEAST_NIGHT,
         LIFE_SEED,
         TREE_CELL,
@@ -273,6 +276,7 @@ pub(crate) mod purpose {
         TREE_MOTHER,
         TREE_MEADOW,
         NATURAL_ITEM,
+        NATURAL_BACK,
         FLORA_PATCH,
         FLORA_TRUNK,
         FLORA_STAND,

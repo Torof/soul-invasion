@@ -48,7 +48,9 @@ pub const SNAPSHOT_FORMAT_VERSION: u32 = 26;
 /// with it): the marks on the trunks (D57), a sixth: each tree's notch,
 /// its bark lifted, the journée of the last mark and how long they take
 /// to heal.
-pub const CHUNK_CHANGES_FORMAT_VERSION: u32 = 3;
+/// 4 (13 December 2026, block 2, lot B1): the journée each natural item
+/// was taken, a seventh list, so that the dead wood comes back.
+pub const CHUNK_CHANGES_FORMAT_VERSION: u32 = 4;
 
 /// Snapshots kept: the latest and two before it. Every one used to be
 /// kept, a full copy of the world each game day (18 MB on the valley).
@@ -451,9 +453,10 @@ impl Storage for Sqlite {
     }
 }
 
-/// A chunk's changes as stored, format 3: six lists, each its length
+/// A chunk's changes as stored, format 4: seven lists, each its length
 /// then its entries, every number a LEB128 varint (a byte under 128).
-/// Format 1 was the first four, format 2 the first five.
+/// Format 1 was the first four, format 2 the first five, format 3 the
+/// first six.
 /// The taken slots and the felled trees' keys ([`TreeKey::bits`]) in
 /// order, each as its distance from the one before: about a byte an
 /// entry. A planted tree: its key, its species' id (length, then UTF-8),
@@ -467,7 +470,9 @@ impl Storage for Sqlite {
 /// trunk (D57, amended 27 and 28 November 2026), in the keys' order: the
 /// tree's key, the square millimetres of its trunk's section cut
 /// through, the pieces of bark lifted, the journée of the last mark, and
-/// the journées from it to the one by which the marks have healed.
+/// the journées from it to the one by which the marks have healed. The
+/// journée each natural item was taken (block 2, lot B1), in the taken
+/// slots' order.
 fn encode_changes(chunk: ChunkPos, changes: &ChunkChanges, crops: &[Crop]) -> Vec<u8> {
     fn varint(out: &mut Vec<u8>, mut value: u64) {
         while value >= 0x80 {
@@ -489,7 +494,7 @@ fn encode_changes(chunk: ChunkPos, changes: &ChunkChanges, crops: &[Crop]) -> Ve
         out.extend_from_slice(text.as_bytes());
     }
     let mut out = Vec::new();
-    ascending(&mut out, changes.taken.iter().copied());
+    ascending(&mut out, changes.taken.keys().copied());
     let mut felled: Vec<u16> = changes.felled.iter().map(|k| k.bits()).collect();
     felled.sort_unstable();
     ascending(&mut out, felled.into_iter());
@@ -553,12 +558,18 @@ fn encode_changes(chunk: ChunkPos, changes: &ChunkChanges, crops: &[Crop]) -> Ve
         varint(&mut out, scar.day);
         varint(&mut out, scar.whole_day.saturating_sub(scar.day));
     }
+    varint(&mut out, changes.taken.len() as u64);
+    for &day in changes.taken.values() {
+        varint(&mut out, day);
+    }
     out
 }
 
 /// The changes [`encode_changes`] wrote for `chunk` at `version`, in
-/// `format` (1 to 3); `None` if the bytes are damaged or the format
-/// unknown. An older format has no marked trunk: none is read. A pick of
+/// `format` (1 to 4); `None` if the bytes are damaged or the format
+/// unknown. An older format has no marked trunk: none is read; nor the
+/// journées the natural items were taken: they read as taken on the
+/// world's first journée (their draw to come back keyed on it). A pick of
 /// a material no crop of `crops` gives is read no more, and let go.
 #[allow(
     clippy::too_many_lines,
@@ -622,7 +633,11 @@ fn decode_changes(
     let mut bytes = Bytes(data);
     let mut changes = ChunkChanges {
         version,
-        taken: bytes.ascending()?.into_iter().collect(),
+        taken: bytes
+            .ascending()?
+            .into_iter()
+            .map(|slot| (slot, 0))
+            .collect(),
         ..ChunkChanges::default()
     };
     for bits in bytes.ascending()? {
@@ -703,6 +718,15 @@ fn decode_changes(
             {
                 return None;
             }
+        }
+    }
+    if format >= 4 {
+        // As many journées as slots taken, in their order.
+        if bytes.count()? != changes.taken.len() {
+            return None;
+        }
+        for day in changes.taken.values_mut() {
+            *day = bytes.varint()?;
         }
     }
     bytes.0.is_empty().then_some(changes)
@@ -1693,7 +1717,7 @@ mod tests {
         let west = ChunkPos::new(-1, 2);
         let mut a = ChunkChanges {
             version: 4,
-            taken: [3, 70, 4000, u16::MAX].into(),
+            taken: [(3, 0), (70, 12), (4000, 300), (u16::MAX, 1_000_000)].into(),
             felled: [key(0), key(0x0888), key(1 << 11 | 0x7f8)].into(),
             ..ChunkChanges::default()
         };
@@ -2644,7 +2668,7 @@ mod tests {
         }
         let later = ChunkChanges {
             version: 1,
-            taken: [7].into(),
+            taken: [(7, 2)].into(),
             ..ChunkChanges::default()
         };
         world.restore_changes(ChunkPos::new(5, 5), later);
