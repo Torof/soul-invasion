@@ -1711,6 +1711,57 @@ mod tests {
         sim::crops::pick_number_of(&crops(), gives).unwrap()
     }
 
+    #[test]
+    fn the_journees_the_dead_wood_was_taken_survive_a_save_and_a_load() {
+        // Block 2, lot B1: each mark keeps the journée it was taken
+        // through the database, so that a piece comes back on the same
+        // journée in the world loaded as in the world saved.
+        let (dir, path) = temp_db("taken-days");
+        let mut world = world_at(6);
+        let chunk = ChunkPos::new(2, 3);
+        let changes = ChunkChanges {
+            version: 3,
+            taken: [(5 << 6, 0), (300 << 6, 41), (1000 << 6, 7_000)].into(),
+            ..ChunkChanges::default()
+        };
+        world.restore_changes(chunk, changes.clone());
+        Sqlite::open(&path, content())
+            .unwrap()
+            .save_world(&world)
+            .unwrap();
+        let back = Sqlite::open(&path, content())
+            .unwrap()
+            .latest_world()
+            .unwrap()
+            .unwrap();
+        assert_eq!(back.changes_in(chunk), Some(&changes));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// `changes`' bytes as format 3 wrote them, without the journées
+    /// the natural items were taken (format 4's seventh list, at the
+    /// end), and the changes as format 3 reads them: each taken on the
+    /// world's first journée.
+    fn as_format_3(chunk: ChunkPos, changes: &ChunkChanges) -> (Vec<u8>, ChunkChanges) {
+        let len = |mut v: u64| {
+            let mut n = 1;
+            while v >= 0x80 {
+                v >>= 7;
+                n += 1;
+            }
+            n
+        };
+        let mut bytes = encode_changes(chunk, changes, &crops());
+        let seventh = len(changes.taken.len() as u64)
+            + changes.taken.values().map(|&d| len(d)).sum::<usize>();
+        bytes.truncate(bytes.len() - seventh);
+        let mut read = changes.clone();
+        for day in read.taken.values_mut() {
+            *day = 0;
+        }
+        (bytes, read)
+    }
+
     fn every_kind_of_change() -> Vec<(ChunkPos, ChunkChanges)> {
         let key = |bits| TreeKey::from_bits(bits).expect("a key");
         let east = ChunkPos::new(5, 3);
@@ -1792,7 +1843,7 @@ mod tests {
         for (chunk, mut changes) in every_kind_of_change() {
             changes.picked = sim::changes::Picks::default();
             changes.scars.clear();
-            let mut bytes = encode_changes(chunk, &changes, &crops());
+            let (mut bytes, changes) = as_format_3(chunk, &changes);
             assert_eq!(bytes.pop(), Some(0), "an empty sixth list");
             assert_eq!(bytes.pop(), Some(0), "an empty fifth list");
             let back = decode_changes(chunk, changes.version, 1, &bytes, &crops());
@@ -1809,7 +1860,7 @@ mod tests {
             0,
             1,
         );
-        let mut bytes = encode_changes(ChunkPos::new(0, 0), &far, &crops());
+        let (mut bytes, _) = as_format_3(ChunkPos::new(0, 0), &far);
         assert_eq!(bytes.pop(), Some(0), "an empty sixth list");
         assert_eq!(
             decode_changes(ChunkPos::new(0, 0), 1, 2, &bytes, &crops()),
@@ -1827,9 +1878,9 @@ mod tests {
                 chunk.x < 0 || !changes.scars.is_empty(),
                 "a marked trunk among the changes"
             );
-            let with = encode_changes(chunk, &changes, &crops());
+            let (with, _) = as_format_3(chunk, &changes);
             changes.scars.clear();
-            let mut bytes = encode_changes(chunk, &changes, &crops());
+            let (mut bytes, changes) = as_format_3(chunk, &changes);
             assert_eq!(bytes.pop(), Some(0), "an empty sixth list");
             let back = decode_changes(chunk, changes.version, 2, &bytes, &crops());
             assert_eq!(back.as_ref(), Some(&changes));
@@ -1846,7 +1897,7 @@ mod tests {
         let key = TreeKey::from_bits(0x0888).unwrap();
         let mut felled = ChunkChanges::default();
         felled.felled.insert(key);
-        let mut bytes = encode_changes(ChunkPos::new(0, 0), &felled, &crops());
+        let (mut bytes, _) = as_format_3(ChunkPos::new(0, 0), &felled);
         assert_eq!(bytes.pop(), Some(0));
         let (lo, hi) = (0x08_u8 | 0x80, 0x11_u8);
         bytes.extend([1, lo, hi, 5, 0, 3, 9]);
@@ -1854,7 +1905,7 @@ mod tests {
             decode_changes(ChunkPos::new(0, 0), 1, 3, &bytes, &crops()),
             None
         );
-        let mut twice = encode_changes(ChunkPos::new(0, 0), &ChunkChanges::default(), &crops());
+        let (mut twice, _) = as_format_3(ChunkPos::new(0, 0), &ChunkChanges::default());
         assert_eq!(twice.pop(), Some(0));
         let empty = twice.clone();
         twice.extend([2, lo, hi, 5, 0, 3, 9, lo, hi, 6, 0, 3, 9]);
@@ -1957,15 +2008,28 @@ mod tests {
             longer.push(0);
             assert_eq!(decode_changes(chunk, 1, format, &longer, &crops()), None);
             assert_eq!(
-                decode_changes(chunk, 1, 4, &bytes, &crops()),
+                decode_changes(chunk, 1, 5, &bytes, &crops()),
                 None,
                 "unknown format"
             );
+            // Format 3, before the journées taken: each read as taken on
+            // the world's first journée (block 2, lot B1).
+            let (old, read) = as_format_3(chunk, &changes);
+            assert_eq!(
+                decode_changes(chunk, changes.version, 3, &old, &crops()).as_ref(),
+                Some(&read)
+            );
+            // As many journées as slots taken, or the bytes are damaged.
+            if !changes.taken.is_empty() {
+                let mut fewer = old.clone();
+                fewer.push(0);
+                assert_eq!(decode_changes(chunk, 1, format, &fewer, &crops()), None);
+            }
         }
         let none = ChunkChanges::default();
         assert_eq!(
             encode_changes(ChunkPos::new(0, 0), &none, &crops()),
-            [0, 0, 0, 0, 0, 0]
+            [0, 0, 0, 0, 0, 0, 0]
         );
         // Through a database file, closed and opened again.
         let (dir, path) = temp_db("round-trip");

@@ -3714,13 +3714,24 @@ impl World {
         if !self.natural {
             return Vec::new();
         }
-        let crowns = self.crowns(chunk);
-        let mut natural =
-            items::natural_items(&self.map, &self.spawns, (self.seed(), &crowns), chunk);
-        if let Some(changes) = self.changes.get(&chunk) {
-            natural.retain(|i| !changes.taken.contains_key(&items::slot_of(i.id)));
+        let taken = self.changes.get(&chunk).map(|c| &c.taken);
+        self.naturals_of(chunk)
+            .iter()
+            .filter(|&&(id, _, _)| !taken.is_some_and(|t| t.contains_key(&items::slot_of(id))))
+            .map(|&spot| items::item_of(&self.spawns, spot))
+            .collect()
+    }
+
+    /// The natural item `id` names, if the ground drops it, taken or not:
+    /// found among its chunk's spots drawn once and kept
+    /// ([`World::naturals_of`]), in id order.
+    fn natural_item(&self, id: ItemId) -> Option<Item> {
+        if !items::is_natural(id) {
+            return None;
         }
-        natural
+        let spots = self.naturals_of(items::chunk_of(id));
+        let at = spots.binary_search_by_key(&id, |&(i, _, _)| i).ok()?;
+        Some(items::item_of(&self.spawns, spots[at]))
     }
 
     /// The tiles of `chunk` under a meadow tree's crown, where the dead
@@ -3937,9 +3948,7 @@ impl World {
             return;
         }
         let chunk = items::chunk_of(id);
-        let crowns = self.crowns(chunk);
-        if let Some(item) = items::natural_item(&self.map, &self.spawns, (self.seed(), &crowns), id)
-        {
+        if let Some(item) = self.natural_item(id) {
             let pos = item.pos();
             let today = self.day_now();
             self.items.insert(id, item);
@@ -5776,12 +5785,11 @@ impl World {
                     c.taken.remove(slot);
                 }
             });
-            let crowns = self.crowns(chunk);
             let version = self.chunk_version(chunk);
             for slot in slots {
-                let Some(item) = items::natural_in_slot(chunk, slot).and_then(|id| {
-                    items::natural_item(&self.map, &self.spawns, (seed, &crowns), id)
-                }) else {
+                let Some(item) =
+                    items::natural_in_slot(chunk, slot).and_then(|id| self.natural_item(id))
+                else {
                     continue;
                 };
                 let Some(at) = item.pos() else {
@@ -5803,7 +5811,10 @@ impl World {
     /// camp (within the beasts' `camp_tiles` of a campement's fire, D64)
     /// go back into the ground (the dead wood, block 2, lot B1): the
     /// stored item is let go, told; the ground's stock, drawn from the
-    /// seed, holds the wood again. A world no brain told keeps them all.
+    /// seed, holds the wood again. One of the ground's own, whole, still
+    /// on its own tile (touched where it lay) is the ground's own again
+    /// at once: its mark is forgotten. A world no brain told keeps them
+    /// all.
     fn wood_to_ground(&mut self, rules: &Content, events: &mut Vec<Event>) {
         let Some(remembered) = &self.remembered else {
             return;
@@ -5836,25 +5847,45 @@ impl World {
                 dx * dx + dy * dy <= reach * reach
             })
         };
-        let gone: Vec<(ItemId, Pos)> = self
+        let gone: Vec<(ItemId, Pos, u32)> = self
             .items
             .values()
             .filter(|i| goes.contains(i.material.as_str()) && !remembered.contains(&i.id))
             .filter_map(|i| match i.place {
-                Place::Ground { pos } if !at_camp(pos) => Some((i.id, pos)),
+                Place::Ground { pos } if !at_camp(pos) => Some((i.id, pos, i.mass_g)),
                 _ => None,
             })
             .collect();
-        for (id, at) in gone {
-            if self.remove_item(id).is_none() {
+        for (id, at, mass_g) in gone {
+            let Some(item) = self.remove_item(id) else {
                 continue;
-            }
+            };
             events.push(Event::ItemRemoved {
                 item: id,
                 at,
                 version: self.chunk_version(at.chunk()),
                 by: None,
             });
+            // A piece of the ground's own, whole, lying on its own tile
+            // (touched where it lay, never moved): the ground's own again,
+            // its mark forgotten, where it lay.
+            let slot = items::slot_of(id);
+            let rule = usize::from(slot) & (items::MOST_RULES - 1);
+            if items::tile_of(id) == Some(at)
+                && self.spawns.get(rule).is_some_and(|s| s.piece_g == mass_g)
+                && self.is_taken(id)
+            {
+                self.change(at.chunk(), |c| {
+                    c.taken.remove(&slot);
+                });
+                events.push(Event::CameBack {
+                    item: id,
+                    material: item.material,
+                    mass_g,
+                    at,
+                    version: self.chunk_version(at.chunk()),
+                });
+            }
         }
     }
 
@@ -9163,6 +9194,197 @@ mod tests {
             "{per_thousand}‰ branches"
         );
         assert_eq!(a.items_in(ChunkPos::new(-1, -1)), [] as [Item; 0]);
+    }
+
+    /// The repository's content, its dead wood by habitat (block 2, lot
+    /// B1: 4 t/ha in a wood's heart, 3 at its edge, 2 under a meadow
+    /// tree's crown), a piece taken back after `back` thousandths of a
+    /// cycle.
+    fn wood_content(back: u32) -> Content {
+        let mut content = crate::crops::tests::content();
+        let wood = content
+            .spawns
+            .iter_mut()
+            .find(|s| s.material == "branch")
+            .expect("the dead wood");
+        assert!(wood.by_habitat.is_some(), "by habitat");
+        wood.back_permille_per_cycle = back;
+        content
+    }
+
+    #[test]
+    fn the_dead_wood_lies_by_habitat_and_none_in_the_open_meadow() {
+        // Block 2, lot B1: 4 t/ha in the heart of a wood, 3 at its edge,
+        // 2 under a meadow tree's crown, none in the open meadow; pieces
+        // of 1.5 kg, so 267, 200 and 133 a thousand tiles.
+        let content = wood_content(200);
+        let w = World::with_valley(Calendar::default(), &content, 768);
+        let mut tiles: BTreeMap<(woods::Habitat, bool), (u64, u64)> = BTreeMap::new();
+        for cy in 0..24 {
+            for cx in 0..24 {
+                let chunk = ChunkPos::new(cx, cy);
+                let crowns = w.crowns(chunk);
+                let wood: BTreeSet<Pos> = w
+                    .items_in(chunk)
+                    .iter()
+                    .filter(|i| i.material() == "branch")
+                    .filter_map(Item::pos)
+                    .collect();
+                let o = chunk.origin();
+                for dy in 0..32 {
+                    for dx in 0..32 {
+                        let p = Pos::new(o.x + dx, o.y + dy);
+                        if !matches!(w.map().get(p), Some(Terrain::Grass | Terrain::Forest)) {
+                            continue;
+                        }
+                        let at = tiles
+                            .entry((w.map().habitat(p), crowns.holds(p)))
+                            .or_default();
+                        at.0 += 1;
+                        at.1 += u64::from(wood.contains(&p));
+                    }
+                }
+            }
+        }
+        let rate = |h, under| {
+            let (n, wood) = tiles.get(&(h, under)).copied().unwrap_or_default();
+            assert!(n > 2000, "{h:?} {under}: {n} tiles");
+            wood * 1000 / n
+        };
+        let heart = rate(woods::Habitat::Heart, false);
+        assert!((240..=295).contains(&heart), "heart {heart}‰");
+        let edge = rate(woods::Habitat::Edge, false);
+        assert!((175..=225).contains(&edge), "edge {edge}‰");
+        assert_eq!(rate(woods::Habitat::Meadow, false), 0, "the open meadow");
+        let lone = rate(woods::Habitat::Meadow, true);
+        assert!((105..=160).contains(&lone), "under a meadow tree {lone}‰");
+    }
+
+    #[test]
+    fn a_piece_taken_comes_back_by_its_draw_once_it_is_gone() {
+        // Block 2, lot B1: the mark keeps the journée it was taken; while
+        // the piece taken is in the world it never comes back; once gone,
+        // it comes back by the draw (here a cycle on average), told, and
+        // the mark is forgotten.
+        let content = wood_content(1000);
+        let calendar = Calendar::new(1, 24).unwrap();
+        let mut w = World::with_valley(calendar, &content, 768);
+        let id = (0..24)
+            .flat_map(|y| (0..24).map(move |x| ChunkPos::new(x, y)))
+            .flat_map(|c| w.items_in(c))
+            .find(|i| i.material() == "branch")
+            .expect("dead wood")
+            .id;
+        let chunk = items::chunk_of(id);
+        w.advance(24 * 3, &content, &mut Vec::new());
+        w.materialise(id);
+        assert!(w.is_taken(id) && w.item(id).is_some());
+        let taken_on = w.day_now();
+        assert_eq!(
+            w.changes_in(chunk).unwrap().taken.get(&items::slot_of(id)),
+            Some(&taken_on),
+            "the mark keeps its journée"
+        );
+        // Kept as long as the piece is in the world: four cycles.
+        w.advance(24 * 64 * 4, &content, &mut Vec::new());
+        assert!(w.is_taken(id), "never back while the piece is about");
+        // Gone (burnt, say): back within a few cycles, told.
+        w.remove_item(id);
+        let version = w.chunk_version(chunk);
+        let mut days = 0;
+        let back = loop {
+            let mut events = Vec::new();
+            w.advance(24, &content, &mut events);
+            days += 1;
+            if let Some(e) = events
+                .iter()
+                .find(|e| matches!(e, Event::CameBack { item, .. } if *item == id))
+            {
+                break e.clone();
+            }
+            assert!(days < 64 * 8, "back within eight cycles");
+        };
+        assert!(!w.is_taken(id), "the mark is forgotten");
+        assert!(w.chunk_version(chunk) > version, "its chunk changed");
+        assert!(
+            w.items_in(chunk).iter().any(|i| i.id == id),
+            "it lies there again"
+        );
+        assert!(
+            matches!(back, Event::CameBack { material, mass_g: 1500, .. } if material == "branch")
+        );
+    }
+
+    #[test]
+    fn a_forgotten_branch_goes_back_into_the_ground_one_at_a_camp_or_remembered_stays() {
+        // Block 2, lot B1: a branch laid that no mind remembers, out of
+        // every camp, goes back into the ground at dawn; one within the
+        // camp's reach of a living campement's fire, or one remembered,
+        // stays. A world no brain told keeps them all.
+        let content = wood_content(200);
+        let calendar = Calendar::new(1, 24).unwrap();
+        let mut w = World::with_valley(calendar, &content, 768);
+        let open = |w: &World, from: Pos| {
+            (0..400)
+                .map(|d| Pos::new(from.x + d, from.y))
+                .find(|&p| w.map().is_passable(p))
+                .unwrap()
+        };
+        let fire = open(&w, Pos::new(300, 300));
+        let body = w.spawn_body(fire);
+        w.set_camps([(body, 0, fire)]);
+        let at_camp = w.spawn_item("branch", 1500, Pos::new(fire.x + 3, fire.y));
+        let away = w.spawn_item("branch", 1500, open(&w, Pos::new(300, 500)));
+        let kept = w.spawn_item("branch", 750, open(&w, Pos::new(300, 520)));
+        let flint = w.spawn_item("flint", 400, open(&w, Pos::new(300, 540)));
+        // Untold: nothing goes.
+        w.advance(24, &content, &mut Vec::new());
+        assert!(
+            [at_camp, away, kept, flint]
+                .iter()
+                .all(|&i| w.item(i).is_some())
+        );
+        w.set_remembered([kept].into());
+        let mut events = Vec::new();
+        w.advance(24, &content, &mut events);
+        assert!(w.item(away).is_none(), "forgotten, out of every camp");
+        assert!(
+            events
+                .iter()
+                .any(|e| matches!(e, Event::ItemRemoved { item, by: None, .. } if *item == away))
+        );
+        assert!(w.item(at_camp).is_some(), "at the camp");
+        assert!(w.item(kept).is_some(), "remembered");
+        assert!(
+            w.item(flint).is_some(),
+            "a flint never comes back, nor goes"
+        );
+        // Forgotten in its turn, it goes too.
+        w.set_remembered(BTreeSet::new());
+        w.advance(24, &content, &mut Vec::new());
+        assert!(w.item(kept).is_none() && w.item(at_camp).is_some());
+        // One of the ground's own touched where it lay: the ground's own
+        // again, its mark forgotten, lying there still.
+        let natural = (0..24)
+            .flat_map(|y| (0..24).map(move |x| ChunkPos::new(x, y)))
+            .flat_map(|c| w.items_in(c))
+            .find(|i| i.material() == "branch" && items::is_natural(i.id))
+            .unwrap();
+        w.materialise(natural.id);
+        assert!(w.is_taken(natural.id) && w.item(natural.id).is_some());
+        let mut events = Vec::new();
+        w.advance(24, &content, &mut events);
+        assert!(!w.is_taken(natural.id) && w.item(natural.id).is_none());
+        assert!(
+            events
+                .iter()
+                .any(|e| matches!(e, Event::CameBack { item, .. } if *item == natural.id))
+        );
+        let chunk = items::chunk_of(natural.id);
+        assert!(
+            w.items_in(chunk).contains(&natural),
+            "where it lay, as it lay"
+        );
     }
 
     /// What a body is told when it tries an act on `item`.

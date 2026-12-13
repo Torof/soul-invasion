@@ -569,6 +569,31 @@ mod tests {
     }
 
     #[test]
+    fn a_piece_taken_comes_back_after_five_cycles_on_average_never_before_it_was_taken() {
+        // Block 2, lot B1: 200 thousandths a cycle (k = 0.2 a year), a
+        // cycle of 64 journées: 320 journées on average, the draw keyed
+        // on the journée taken and the journée now.
+        let (per_cycle, mut total, n) = (64_u32, 0_u64, 2000_u64);
+        for slot in 0..n {
+            let (chunk, slot) = (ChunkPos::new(3, -2), u16::try_from(slot).unwrap());
+            let day = 10 + u64::from(slot % 7);
+            assert!(!comes_back(9, (chunk, slot), (day, day), (200, per_cycle)));
+            let back = (day + 1..)
+                .find(|&today| comes_back(9, (chunk, slot), (day, today), (200, per_cycle)))
+                .unwrap();
+            total += back - day;
+        }
+        let mean = total / n;
+        assert!((290..=350).contains(&mean), "{mean} journées");
+        assert!(!comes_back(
+            9,
+            (ChunkPos::new(0, 0), 1),
+            (0, 500),
+            (0, per_cycle)
+        ));
+    }
+
+    #[test]
     fn natural_ids_name_their_chunk_and_stay_under_two_to_the_53() {
         for (tile, rule) in [
             (Pos::new(0, 0), 0),
