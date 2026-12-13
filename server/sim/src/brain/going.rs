@@ -439,6 +439,7 @@ fn passes(
     }
     let d = super::beside_trunk(world, rules, here, decision);
     let d = super::by_known_way(world, rules, here, mind, d);
+    let d = super::off_flames(world, rules, here, (mind, land.memory), d);
     let leashed = carer::leashed(world, rules, (here, mind), Some(d.clone()))?;
     if leashed != d {
         return None;

@@ -9285,6 +9285,7 @@ impl Brains {
             let decision = decision
                 .map(|d| beside_trunk(world, rules, body.pos(), d))
                 .map(|d| by_known_way(world, rules, body.pos(), mind, d))
+                .map(|d| off_flames(world, rules, body.pos(), (mind, land.memory), d))
                 // A young child's own walk, as it will walk it (its map's
                 // way, the trunk beside its target), keeps it in its sight
                 // of its carer (O16; lot 3d of the mental map: before, the
@@ -15996,6 +15997,112 @@ fn beside_trunk(world: &World, rules: &Content, here: Pos, decision: Decision) -
             ..decision
         },
         None => decision,
+    }
+}
+
+/// A tile it sees burning carries the burn it learnt (block 2, lot L3,
+/// round 3, 13 December 2026; the project lead: « on veut un comportement
+/// intelligent, mais… garder potentiellement des erreurs »): no ban, a
+/// cost ([`fears::underfoot_cost`]), 0 for one who has not learnt it.
+/// **Where it stands**: a walk whose end it sees burning ends on the tile
+/// beside that costs it least, the nearest among equals; a laying of a
+/// branch on its fire, on a tile beside the fire (the stand
+/// [`handwork::go_do`] took nearest). **Its next step**: something seen
+/// burning within two tiles of it, the first tiles of the way it sees
+/// toward the end ([`World::way_planned`]) weighed; one burning, it steps
+/// first to the tile around it that costs least, the nearest to its way.
+/// Any other decision, and every one of a body that has not learnt the
+/// burn, is left as it is. Before, a body burnt laying a branch from a
+/// tile the fire had spread to came back to it each time it laid one,
+/// until it died (seed 611, body 35).
+fn off_flames(
+    world: &World,
+    rules: &Content,
+    here: Pos,
+    (mind, memory): (&Mind, &Store),
+    decision: Decision,
+) -> Decision {
+    let Intention::MoveTo { body, target } = decision.intention else {
+        return decision;
+    };
+    let (in_flames, on_embers) = (
+        fears::underfoot_cost(world, rules, (mind, memory), true),
+        fears::underfoot_cost(world, rules, (mind, memory), false),
+    );
+    if in_flames == 0 && on_embers == 0 {
+        return decision;
+    }
+    let cost = |p: Pos| match fears::burning_seen(world, rules, here, p) {
+        Some(true) => in_flames,
+        Some(false) => on_embers,
+        None => 0,
+    };
+    let open = |p: &Pos| walkable(world.map(), rules, *p) && !world.is_trunk(*p);
+    let around = |c: Pos| {
+        AROUND
+            .iter()
+            .filter(|&&d| d != (0, 0))
+            .map(move |&(dx, dy)| Pos::new(c.x + dx, c.y + dy))
+    };
+    let mut to = target;
+    if cost(to) > 0 {
+        let lay = match mind.handwork.to {
+            Some((handwork::HandTarget::Lay { at, .. }, _)) if decision.why == Why::Hands => {
+                Some(at)
+            }
+            _ => None,
+        };
+        let stands: Vec<Pos> = match lay {
+            Some(at) => around(at).filter(open).collect(),
+            None => std::iter::once(to).chain(around(to)).filter(open).collect(),
+        };
+        if let Some(best) = stands
+            .into_iter()
+            .min_by_key(|&p| (cost(p), far(p, here), p.y, p.x))
+        {
+            to = best;
+        }
+    }
+    let burns_near = (-2..=2).any(|dy| {
+        (-2..=2).any(|dx| {
+            (dx, dy) != (0, 0)
+                && world
+                    .ground_burning(Pos::new(here.x + dx, here.y + dy))
+                    .is_some()
+        })
+    }) || world
+        .items_near(here, 2)
+        .iter()
+        .any(|i| world.burning(i.id()).is_some());
+    if to != here && burns_near {
+        let way = world.way_planned(body, to, rules);
+        let first = way.iter().copied().find(|&p| p != here).unwrap_or(to);
+        // The line toward it, in thousandths of a tile, two tiles ahead
+        // by half tiles.
+        let (dx, dy) = (i64::from(first.x - here.x), i64::from(first.y - here.y));
+        let len = (dx * dx + dy * dy).saturating_mul(1_000_000).isqrt().max(1);
+        let ahead = (1..=4_i64).map(|half| {
+            let t = (half * 500).min(len);
+            let at = |c: i32, d: i64| {
+                let milli = i64::from(c) * 1000 + 500 + d * 1000 * t / len;
+                i32::try_from(milli.div_euclid(1000)).unwrap_or(c)
+            };
+            Pos::new(at(here.x, dx), at(here.y, dy))
+        });
+        if ahead.filter(|&p| p != here).any(|p| cost(p) > 0)
+            && let Some(step) = around(here)
+                .filter(open)
+                .min_by_key(|&p| (cost(p), far(p, first), p.y, p.x))
+        {
+            to = step;
+        }
+    }
+    if to == target {
+        return decision;
+    }
+    Decision {
+        intention: Intention::MoveTo { body, target: to },
+        ..decision
     }
 }
 
@@ -25555,6 +25662,139 @@ mod tests {
         let flame = world.spawn_item("branch", 1500, at);
         world.set_burning(flame, &rules);
         assert!(tend(&mut brains, &world).0.is_none());
+    }
+
+    #[test]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one scene: not learnt, learnt, standing, stepping"
+    )]
+    fn a_burn_learnt_is_a_cost_where_it_stands_and_steps_never_a_ban() {
+        // Block 2, lot L3, round 3: the burn's lever `avoid`. Counted by
+        // D66 as the fears of the night, a loss twice; a tile seen burning
+        // costs a body that learnt it, where it stands to lay a branch and
+        // where it steps. One that has not learnt walks into it.
+        let (mut world, rules, id, mut brains) = by_a_ripe_bramble(0);
+        let rules = rules
+            .with_burning(include_str!("../../../content/burning.ron"))
+            .unwrap();
+        let here = world.body(id).unwrap().pos();
+        // Its fire three tiles east, the fire spread to the tile beside it
+        // nearest the body.
+        let at = Pos::new(here.x + 3, here.y);
+        let hearth = world.spawn_item("branch", 1500, at);
+        world.set_burning(hearth, &rules);
+        let spread = Pos::new(here.x + 2, here.y);
+        let litter = world.spawn_item("branch", 1500, spread);
+        world.set_burning(litter, &rules);
+        let branch = world.spawn_item("branch", 1500, here);
+        let deed = handwork::Deed {
+            gesture: crate::hands::Gesture::LayOn,
+            on: 0,
+            with: 0,
+        };
+        let lay = Decision {
+            intention: Intention::MoveTo {
+                body: id,
+                target: spread,
+            },
+            why: Why::Hands,
+        };
+        let target = |d: &Decision| match d.intention {
+            Intention::MoveTo { target, .. } => target,
+            _ => panic!("a walk"),
+        };
+        {
+            let mind = brains.minds.get_mut(&id).unwrap();
+            mind.handwork.to = Some((
+                handwork::HandTarget::Lay {
+                    item: branch,
+                    on: hearth,
+                    at,
+                },
+                deed,
+            ));
+        }
+        let off = |brains: &Brains, d: Decision| {
+            let mind = brains.minds.get(&id).unwrap();
+            off_flames(&world, &rules, here, (mind, &brains.memory), d)
+        };
+        // Not learnt: it goes where it would, onto the flames.
+        assert_eq!(target(&off(&brains, lay.clone())), spread);
+        // Learnt: one burn underfoot lived.
+        let kind = fears::burn_kind(&rules).unwrap();
+        let (record, _) = brains.memory.intern(Record::Belief {
+            body: id,
+            day: 0,
+            kind,
+            sign: memory::Sign::Fear,
+            suspects: vec![memory::Suspect {
+                clue: memory::Clue::Underfoot,
+                kind: 0,
+            }],
+        });
+        let mind = brains.minds.get_mut(&id).unwrap();
+        mind.learner.beliefs.push(learning::Held {
+            kind,
+            access: Access {
+                record,
+                by: id,
+                day: 0,
+            },
+            renewed: 0,
+            against: 0,
+            credit: 100,
+            fresh: false,
+            tradition: false,
+            strength: 100,
+            lesson: false,
+            count: causes::Tally::default(),
+        });
+        let mut news = Vec::new();
+        fears::occasion(
+            &world,
+            &rules,
+            (id, mind, &brains.memory),
+            (kind, true),
+            |s| fears::among(s, &[memory::Clue::Underfoot]),
+            &mut news,
+        );
+        assert_eq!(mind.learner.beliefs[0].count.lived[causes::DONE_BAD], 1);
+        assert!(news.is_empty(), "a burn is no news of the night");
+        // Its cost: the burn's points, each the time its regain takes, a
+        // loss twice (10 points × 1,000 / 50 × 200 %).
+        assert_eq!(fears::burn_price(&rules, true), 400);
+        assert_eq!(
+            fears::underfoot_cost(&world, &rules, (mind, &brains.memory), true),
+            400
+        );
+        // It lays from a tile beside its fire it sees nothing burning on.
+        let stand = target(&off(&brains, lay));
+        assert_ne!(stand, spread);
+        assert!(within(stand, at, 1) && stand != at);
+        assert!(fears::burning_seen(&world, &rules, here, stand).is_none());
+        // A walk east through the flames: its first step goes round them.
+        let walk = Decision {
+            intention: Intention::MoveTo {
+                body: id,
+                target: Pos::new(here.x + 12, here.y),
+            },
+            why: Why::Explore,
+        };
+        let step = target(&off(&brains, walk.clone()));
+        assert!(within(step, here, 1) && step != here);
+        assert!(fears::burning_seen(&world, &rules, here, step).is_none());
+        // Burning nothing near, the walk is left as it is.
+        let far_off = Pos::new(here.x - 1, here.y + 20);
+        let mind = brains.minds.get(&id).unwrap();
+        let elsewhere = off_flames(
+            &world,
+            &rules,
+            far_off,
+            (mind, &brains.memory),
+            walk.clone(),
+        );
+        assert_eq!(elsewhere, walk);
     }
 
     /// [`place_to_gather`] weighing every place whole: the choice the

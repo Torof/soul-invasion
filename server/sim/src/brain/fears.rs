@@ -67,6 +67,25 @@ pub(super) fn night_kind(rules: &Content, kind: u8) -> Option<bool> {
     None
 }
 
+/// The kind of the burn's belief (`learning.burn`), counted as the fears
+/// of the night are (block 2, lot L3, round 3, 13 December 2026: a burn is
+/// a cost lived and learnt, by the same law): `None` without the burn or
+/// the count.
+pub(super) fn burn_kind(rules: &Content) -> Option<u8> {
+    let learning = rules.needs.learning.as_ref()?;
+    learning.fears.as_ref()?;
+    rules
+        .needs
+        .problems
+        .kind_of(&learning.burn.as_ref()?.problem)
+}
+
+/// Whether a belief of `kind` keeps D66's count: a fear of the night, or
+/// the burn.
+pub(super) fn counted(rules: &Content, kind: u8) -> bool {
+    night_kind(rules, kind).is_some() || burn_kind(rules) == Some(kind)
+}
+
 /// A count heard weighs this share of a lived one, in per cent (D66's
 /// `causes.heard_percent`; without the count's rules, 30, its value).
 fn heard_percent(rules: &Content) -> u64 {
@@ -105,9 +124,10 @@ pub(super) fn heard(rules: &Content, told: &Tally, credit: u8) -> Tally {
 }
 
 /// A belief of `kind` told with `told` as a listener of `credit` holds
-/// it: its count heard if a fear of the night ([`heard`]), else `None`.
+/// it: its count heard if a fear of the night or the burn ([`heard`],
+/// [`counted`]), else `None`.
 pub(super) fn told_count(rules: &Content, kind: u8, told: &Tally, credit: u8) -> Option<Tally> {
-    night_kind(rules, kind).map(|_| heard(rules, told, credit))
+    counted(rules, kind).then(|| heard(rules, told, credit))
 }
 
 /// The news of `what` `body` lived in its night.
@@ -157,9 +177,95 @@ pub(super) fn death_permille(world: &World, rules: &Content) -> i64 {
     cycles * days * 1000 * loss / 100
 }
 
+/// What a burn underfoot costs a body, in per mille of a day of need
+/// (block 2, lot L3, round 3): the vitality the burn takes on a tile
+/// burning (`burning.hurt`, in flames or on embers; a body steps off at
+/// once, D63), each point the time its regain takes
+/// (`vitality_regain_per_day`), counted as a loss
+/// (`moving.loss_percent`). 0 without the burn's law.
+pub(super) fn burn_price(rules: &Content, flames: bool) -> i64 {
+    let Some(hurt) = rules.burning.as_ref().and_then(|b| b.hurt) else {
+        return 0;
+    };
+    let points = i64::from(if flames {
+        hurt.flames_points
+    } else {
+        hurt.embers_points
+    });
+    let regain = i64::from(rules.needs.vitality_regain_per_day.max(1));
+    let loss = i64::from(rules.needs.moving.loss_percent.max(100));
+    points * 1000 / regain * loss / 100
+}
+
+/// What its burns learnt put on standing on a tile it sees burning, in
+/// flames (`flames`) or embers (block 2, lot L3, round 3; the project
+/// lead, 13 December 2026: « faire des erreurs, du danger, se tromper, se
+/// brûler… garder potentiellement des erreurs »): the gravest of its
+/// beliefs of the burn that accuse what a step there holds (every suspect
+/// among: something burning underfoot, this season), its count's share of
+/// occasions gone badly × the burn's price ([`weight`], [`burn_price`]).
+/// No ban: 0 for one who has not learnt it (a first burn, a child, one
+/// never told), and nothing seen burning carries nothing (the dark hides
+/// embers beyond their glow).
+pub(super) fn underfoot_cost(
+    world: &World,
+    rules: &Content,
+    (mind, memory): (&Mind, &Store),
+    flames: bool,
+) -> i64 {
+    let Some(kind) = burn_kind(rules) else {
+        return 0;
+    };
+    let clues = [
+        Clue::Underfoot,
+        Clue::Season(season_of_day(world, today(world))),
+    ];
+    let price = burn_price(rules, flames);
+    mind.learner
+        .beliefs
+        .iter()
+        .filter(|h| h.kind == kind)
+        .filter(|h| {
+            matches!(memory.get(h.access.record),
+                Some(Record::Belief { suspects, .. }) if among(suspects, &clues))
+        })
+        .map(|h| weight(world, rules, h, price))
+        .max()
+        .unwrap_or(0)
+}
+
+/// Whether a body at `here` sees `tile` burning, and in flames
+/// (`Some(true)`) or embers: the ground, or a thing lying there. An
+/// evident perception (2 December 2026): flames within its sight, embers
+/// within their glow ([`crate::burning::FireLight::ember_seen_tiles`]).
+pub(super) fn burning_seen(
+    world: &World,
+    rules: &Content,
+    here: crate::Pos,
+    tile: crate::Pos,
+) -> Option<bool> {
+    let things = world
+        .items_near(tile, 0)
+        .iter()
+        .filter(|i| i.pos() == Some(tile))
+        .filter_map(|i| world.burning(i.id()))
+        .max();
+    let flames = world.ground_burning(tile).into_iter().chain(things).max()?;
+    let reach = if flames {
+        world.sight_tiles_at(here, rules)
+    } else {
+        rules
+            .burning
+            .as_ref()
+            .map_or(0, |b| b.light.ember_seen_tiles)
+    };
+    within(here, tile, i32::try_from(reach).unwrap_or(i32::MAX)).then_some(flames)
+}
+
 /// An occasion of the fear `kind` for `id`: each belief of it `mind` holds
 /// counts it, done when `accused` says its suspects held, gone `bad` or
-/// well, in today's season (D66's circumstance).
+/// well, in today's season (D66's circumstance). A fear of the night is
+/// told as news of the night; the burn is counted the same, without it.
 pub(super) fn occasion(
     world: &World,
     rules: &Content,
@@ -168,9 +274,10 @@ pub(super) fn occasion(
     mut accused: impl FnMut(&[Suspect]) -> bool,
     news: &mut Vec<News>,
 ) {
-    let Some(beast) = night_kind(rules, kind) else {
+    if !counted(rules, kind) {
         return;
-    };
+    }
+    let beast = night_kind(rules, kind);
     let season = usize::from(season_of_day(world, today(world)));
     for held in mind.learner.beliefs.iter_mut().filter(|h| h.kind == kind) {
         let Some(Record::Belief { suspects, .. }) = memory.get(held.access.record) else {
@@ -184,11 +291,13 @@ pub(super) fn occasion(
             (false, true) => NOT_BAD,
         };
         held.count.live(at, season);
-        news.push(News::Night {
-            body: id,
-            what: NightLived::Fear { beast, done, bad },
-            at: world.tick().0,
-        });
+        if let Some(beast) = beast {
+            news.push(News::Night {
+                body: id,
+                what: NightLived::Fear { beast, done, bad },
+                at: world.tick().0,
+            });
+        }
     }
 }
 

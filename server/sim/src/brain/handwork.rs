@@ -4036,7 +4036,8 @@ pub(super) fn go_do(
         | HandTarget::PutWater { .. } => here,
         HandTarget::Item(_, pos) => pos,
         // Beside the thing it lays on, within reach: what lies there may
-        // burn.
+        // burn. A body that learnt the burn stands where it sees nothing
+        // burning, if it can ([`super::off_flames`]).
         HandTarget::Lay { at, .. } => AROUND
             .iter()
             .filter(|&&(dx, dy)| (dx, dy) != (0, 0))
