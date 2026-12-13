@@ -25534,6 +25534,23 @@ mod tests {
                 ..
             }
         )));
+        // Its fire held: a neighbour's in flames, nearer where it stands
+        // now, is not its fire (block 2, lot L3: before, its fire followed
+        // where it stood, and it walked between two hearths all night).
+        let west = Pos::new(here.x - 3, here.y);
+        let other = world.spawn_item("branch", 1500, west);
+        world.set_burning(other, &rules);
+        let mind = brains.minds.get_mut(&id).unwrap();
+        assert_eq!(mind.fire.held, Some(at));
+        let near_other = Pos::new(here.x - 2, here.y);
+        let decision = fire::tend(
+            &world,
+            &rules,
+            (id, near_other, here, 7),
+            mind,
+            &mut Vec::new(),
+        );
+        assert!(decision.is_some(), "its own fire, in embers, still weighed");
         // In flames, its fire needs nothing yet.
         let flame = world.spawn_item("branch", 1500, at);
         world.set_burning(flame, &rules);

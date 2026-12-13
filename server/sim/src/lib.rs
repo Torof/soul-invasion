@@ -9204,8 +9204,8 @@ mod tests {
     }
 
     /// The repository's content, its dead wood by habitat (block 2, lot
-    /// B1: 4 t/ha in a wood's heart, 3 at its edge, 2 under a meadow
-    /// tree's crown), a piece taken back after `back` thousandths of a
+    /// B1, a quarter of it since lot L3: 1 t/ha in a wood's heart, 0.75
+    /// at its edge, 0.5 under a meadow tree's crown), a piece taken back after `back` thousandths of a
     /// cycle.
     fn wood_content(back: u32) -> Content {
         let mut content = crate::crops::tests::content();
@@ -9221,9 +9221,10 @@ mod tests {
 
     #[test]
     fn the_dead_wood_lies_by_habitat_and_none_in_the_open_meadow() {
-        // Block 2, lot B1: 4 t/ha in the heart of a wood, 3 at its edge,
-        // 2 under a meadow tree's crown, none in the open meadow; pieces
-        // of 1.5 kg, so 267, 200 and 133 a thousand tiles.
+        // Block 2, lot B1, a quarter of it since lot L3: 1 t/ha in the
+        // heart of a wood, 0.75 at its edge, 0.5 under a meadow tree's
+        // crown, none in the open meadow; pieces of 1.5 kg, so 67, 50 and
+        // 33 a thousand tiles.
         let content = wood_content(200);
         let w = World::with_valley(Calendar::default(), &content, 768);
         let mut tiles: BTreeMap<(woods::Habitat, bool), (u64, u64)> = BTreeMap::new();
@@ -9259,12 +9260,12 @@ mod tests {
             wood * 1000 / n
         };
         let heart = rate(woods::Habitat::Heart, false);
-        assert!((240..=295).contains(&heart), "heart {heart}‰");
+        assert!((55..=80).contains(&heart), "heart {heart}‰");
         let edge = rate(woods::Habitat::Edge, false);
-        assert!((175..=225).contains(&edge), "edge {edge}‰");
+        assert!((40..=60).contains(&edge), "edge {edge}‰");
         assert_eq!(rate(woods::Habitat::Meadow, false), 0, "the open meadow");
         let lone = rate(woods::Habitat::Meadow, true);
-        assert!((105..=160).contains(&lone), "under a meadow tree {lone}‰");
+        assert!((25..=42).contains(&lone), "under a meadow tree {lone}‰");
     }
 
     #[test]

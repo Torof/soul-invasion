@@ -71,6 +71,9 @@ pub struct Kept {
     /// Its fire as it last saw it from home: where, whether it burnt, and
     /// how many branches lay by it.
     pub seen: Option<Seen>,
+    /// The tile of its fire, held once seen from its bed or home: read
+    /// there alone after, never switched to a neighbour's fire.
+    pub held: Option<Pos>,
     /// The journée it last set off to a place it remembers wood at: one
     /// detour a journée, the way home's.
     pub detoured: Option<u32>,
@@ -156,31 +159,52 @@ fn branch_minutes(rules: &Content, seed: u64, id: BodyId) -> (u64, u64, u64) {
     )
 }
 
-/// The fire nearest `here` it sees burning or glowing, within its home's
-/// reach of `camp`: its tile, the thing to lay on, whether it flames, and
-/// how many pieces burn there.
-fn fire_seen(
+/// What burns on `tile` now: a burning thing lying there (one in flames
+/// first), whether something flames, and the pieces burning.
+fn fire_on(world: &World, tile: Pos) -> Option<(ItemId, bool, u16)> {
+    let burning: Vec<(ItemId, bool)> = world
+        .items_near(tile, 0)
+        .iter()
+        .filter_map(|i| world.burning(i.id()).map(|f| (i.id(), f)))
+        .collect();
+    let &(item, _) = burning.iter().max_by_key(|(_, f)| *f)?;
+    let flames = burning.iter().any(|(_, f)| *f);
+    let pieces = u16::try_from(burning.len()).unwrap_or(u16::MAX);
+    Some((item, flames, pieces))
+}
+
+/// Its fire (block 2, lot L3): the one it holds, read on its tile alone,
+/// flames, embers or out; never a neighbour's. None held at this home
+/// yet, the fire burning within its home's reach that it sees nearest its
+/// bed (where it lies, else tonight's spot, else its home) becomes its
+/// fire. Its tile, a thing burning there, flames, pieces; `None` when
+/// none is held or its fire is out (the gap L4 fills: embers borrowed).
+fn my_fire(
     world: &World,
     rules: &Content,
-    here: Pos,
-    camp: Pos,
+    (here, camp, lying): (Pos, Pos, bool),
+    mind: &mut Mind,
 ) -> Option<(Pos, ItemId, bool, u16)> {
-    world
-        .burning_seen_from(here, rules)
-        .into_iter()
-        .filter(|g| (g.at.x - camp.x).abs() <= HOME_TILES && (g.at.y - camp.y).abs() <= HOME_TILES)
-        .filter_map(|g| {
-            let burning: Vec<(ItemId, bool)> = world
-                .items_near(g.at, 0)
-                .iter()
-                .filter_map(|i| world.burning(i.id()).map(|f| (i.id(), f)))
-                .collect();
-            let &(item, _) = burning.iter().max_by_key(|(_, f)| *f)?;
-            let flames = burning.iter().any(|(_, f)| *f);
-            let pieces = u16::try_from(burning.len()).unwrap_or(u16::MAX);
-            Some((g.at, item, flames, pieces))
-        })
-        .min_by_key(|(at, ..)| (far(*at, here), at.y, at.x))
+    let home = |p: Pos| (p.x - camp.x).abs() <= HOME_TILES && (p.y - camp.y).abs() <= HOME_TILES;
+    let held = if let Some(at) = mind.fire.held.filter(|&p| home(p)) {
+        at
+    } else {
+        let bed = if lying {
+            here
+        } else {
+            mind.bed.spot_at().unwrap_or(camp)
+        };
+        let at = world
+            .burning_seen_from(here, rules)
+            .into_iter()
+            .map(|g| g.at)
+            .filter(|&p| home(p) && fire_on(world, p).is_some())
+            .min_by_key(|&p| (far(p, bed), p.y, p.x))?;
+        mind.fire.held = Some(at);
+        at
+    };
+    let (item, flames, pieces) = fire_on(world, held)?;
+    Some((held, item, flames, pieces))
 }
 
 /// Branches lying within `near` of `at`, not burning, nearest `from`
@@ -351,7 +375,12 @@ pub(super) fn tend(
             });
         }
     }
-    let Some((at, on, flames, pieces)) = fire_seen(world, rules, here, camp) else {
+    // Its fire still in its kit: none lit to hold yet.
+    if world.holds_kit_fire(id) {
+        return None;
+    }
+    let Some((at, on, flames, pieces)) = my_fire(world, rules, (here, camp, body.is_lying()), mind)
+    else {
         // A fire still in its kit is not lit yet: none to see.
         if let Some(seen) = mind.fire.seen.as_mut()
             && !world.holds_kit_fire(id)

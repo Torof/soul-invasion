@@ -185,6 +185,12 @@ struct Saw {
 }
 
 impl Bed {
+    /// The spot it chose tonight, if any (block 2, lot L3: its fire is
+    /// the one nearest its bed).
+    pub(super) fn spot_at(&self) -> Option<Pos> {
+        self.spot.map(|(at, ..)| at)
+    }
+
     /// Its lists that can grow, summed into `inv` (a measure: the
     /// vivarium's inventory, [`crate::inventory`]).
     pub(super) fn inventory(&self, inv: &mut crate::inventory::Inventory) {
