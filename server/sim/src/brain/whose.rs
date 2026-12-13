@@ -64,7 +64,7 @@ impl Brains {
     /// The things some mind remembers (block 2, lot B1): those it laid
     /// itself, till it forgets them `hands.laid_days` journées out of its
     /// sight, those it saw another lay, at most as long, and every other
-    /// its hands' memory holds by name ([`super::handwork::Handwork::things_in_mind`]).
+    /// its hands' memory holds by name (`Handwork::things_in_mind`).
     /// What the world is told before each dawn ([`World::set_remembered`]):
     /// a piece of dead wood none remembers goes back into the ground.
     #[must_use]
