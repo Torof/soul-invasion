@@ -236,6 +236,11 @@ clock, the only field no seed decides.
 | `years[].decisions.distance_noon_tiles.mother_noons` | The noons measured | count |
 | `years[].decisions.distance_noon_tiles.others` | The same for the other adults | tiles |
 | `years[].decisions.distance_noon_tiles.other_noons` | The noons measured | count |
+| `years[].decisions.night.woke_cold` | Woken in the dark by the law of sleep, its cold at `problems.cold_woke_points` or more (the night weighed, 12 December 2026; D63 amended): the cold lived there | count |
+| `years[].decisions.night.ate_in_dark` | Ate what lay at its hand in its night (J3 gone, D61 amended 12 December 2026) | count |
+| `years[].decisions.night.dark.*` | Walks ended in the dark, occasions of a belief of the dark's count (D59 amended 12 December 2026): `good_accused`, `good_other` home, in the circumstances the belief accuses or not; `lost_accused`, `lost_other` lost | count |
+| `years[].decisions.night.beast.*` | Occasions of a belief of the beasts' count (D59 amended 12 December 2026): `safe_accused`, `safe_other` a night out lived through, in the circumstances it accuses or not; `killed_accused`, `killed_other` a body a beast killed, seen | count |
+| `years[].decisions.night.counts_heard` | A fear's count heard at the fire, carried by the belief told | count |
 | `found[].tribe` | The tribe | `"A"` or `"B"` |
 | `found[].tried.*` | Trials started over the run, by the kind of the step: `sleep_out`, `sleep_home`, `store_more`, `store_less`, `home_moved` (`wider` and `narrower` until 2 December 2026, the way `worth_half_minutes` gone) | count |
 | `found[].kept.*` | Trials judged and kept, by kind | count |

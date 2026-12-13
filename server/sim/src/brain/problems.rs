@@ -215,7 +215,47 @@ impl Brains {
             }
             let cold = body.condition().cold.points() >= line;
             let within = (&self.memory, self.seed);
-            let news = woke(world, rules, within, (id, body, kind), cold, mind);
+            let woken = self.cold_woken.contains(&id);
+            let news = woke(world, rules, within, (id, body, kind), (cold, woken), mind);
+            self.news.extend(news);
+        }
+        self.cold_woken.clear();
+    }
+}
+
+impl Brains {
+    /// The bodies the law of sleep woke in the dark with their cold at
+    /// `problems.cold_woke_points` or more (the night weighed, 12 December
+    /// 2026; the study of the family fire, lot L2: nobody woke of the
+    /// cold): each lives the cold there and then ([`lived`]), as at a cold
+    /// dawn, and that dawn does not live it again. Its count's occasion
+    /// stays the dawn's ([`woke`]): one a night.
+    pub(super) fn live_cold_woken(&mut self, world: &World, rules: &Content) {
+        let woken = std::mem::take(&mut self.woke_cold);
+        let Some(kind) = rules.needs.problems.kind_of("cold") else {
+            return;
+        };
+        for id in woken {
+            let (Some(mind), Some(body)) = (self.minds.get_mut(&id), world.body(id)) else {
+                continue;
+            };
+            self.news.push(News::Night {
+                body: id,
+                what: super::NightLived::WokeCold,
+                at: world.tick().0,
+            });
+            if !self.cold_woken.insert(id) {
+                continue;
+            }
+            let mut news = Vec::new();
+            lived(
+                world,
+                rules,
+                (&self.memory, self.seed),
+                (id, body, kind),
+                mind,
+                &mut news,
+            );
             self.news.extend(news);
         }
     }
@@ -235,7 +275,7 @@ fn woke(
     rules: &Content,
     within: (&Store, u64),
     (id, body, kind): (BodyId, &Body, u8),
-    cold: bool,
+    (cold, woken): (bool, bool),
     mind: &mut Mind,
 ) -> Vec<News> {
     let mut news = Vec::new();
@@ -261,7 +301,8 @@ fn woke(
         let now = world.tick().0;
         news.extend(came_again(rules, (id, day, now), (kind, !cold), mind));
     }
-    if cold {
+    // Woken cold in the dark this night, it lived it then.
+    if cold && !woken {
         lived(world, rules, within, (id, body, kind), mind, &mut news);
     }
     news
@@ -1157,6 +1198,46 @@ mod tests {
             n,
             News::Problem { body, kind, step: ProblemStep::Lived, .. } if *body == id && *kind == cold
         )));
+    }
+
+    #[test]
+    fn woken_cold_in_the_dark_it_lives_the_cold_there_and_the_dawn_not_again() {
+        // The night weighed (12 December 2026; the family fire study, lot
+        // L2: nobody woke of the cold): woken by the law of sleep in the
+        // dark, cold, a body lives the cold there and then; the dawn after
+        // does not live it a second time.
+        let (rules, mut world, mut brains, id) = valley();
+        let cold = rules.needs.problems.kind_of("cold").unwrap();
+        let b = world.bodies.iter_mut().find(|b| b.id == id).unwrap();
+        b.condition.cold = crate::Gauge::at(rules.needs.problems.cold_woke_points + 10);
+        brains.woke_cold.push(id);
+        brains.live_cold_woken(&world, &rules);
+        assert!(brains.minds[&id].carries(cold), "lived in the night");
+        assert!(brains.news.iter().any(|n| matches!(
+            n,
+            News::Night { body, what: super::super::NightLived::WokeCold, .. } if *body == id
+        )));
+        let lived = |brains: &Brains| {
+            brains
+                .news
+                .iter()
+                .filter(|n| {
+                    matches!(
+                        n,
+                        News::Problem {
+                            step: ProblemStep::Lived,
+                            ..
+                        }
+                    )
+                })
+                .count()
+        };
+        assert_eq!(lived(&brains), 1);
+        brains.wake_cold(&world, &rules);
+        assert_eq!(lived(&brains), 1, "the dawn does not live it again");
+        // The next night's dawn, not woken: lived at the dawn as before.
+        brains.wake_cold(&world, &rules);
+        assert_eq!(lived(&brains), 2);
     }
 
     #[test]

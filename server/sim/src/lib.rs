@@ -3406,6 +3406,12 @@ impl World {
         self.tick
     }
 
+    /// The thousandths of the night's cold `body` is spared by the fires
+    /// near it now (D62): the warmth it feels where it stands.
+    pub(crate) fn warmth_permille(&self, body: BodyId) -> u32 {
+        self.fires.warmth_of(body).min(1000)
+    }
+
     /// The current game time.
     pub fn time(&self) -> GameTime {
         let (at, now) = self.now;
@@ -4735,7 +4741,7 @@ impl World {
                 // One law, the same by day and by night (D34, amended 1
                 // December 2026): the pressure against the body clock's
                 // thresholds, raised by what keeps the body awake.
-                let need = c.hunger.points().max(c.thirst.points());
+                let need = sleep.need_of(c.hunger.points(), c.thirst.points(), c.cold.points());
                 c.fatigue = Gauge(sleep.pressure(
                     c.fatigue.0,
                     u64::from(GAUGE_MAX) * GAUGE_SCALE,
@@ -6846,7 +6852,7 @@ impl World {
     /// ([`World::sleep_hour`]).
     pub fn sleep_holds_at(body: &Body, hour: &mut content::SleepHour<'_>) -> bool {
         let c = &body.condition;
-        let need = c.hunger.points().max(c.thirst.points());
+        let need = hour.need_of(c.hunger.points(), c.thirst.points(), c.cold.points());
         c.fatigue.0 / (GAUGE_SCALE / 10) >= hour.onset_tenths(false, need)
     }
 
@@ -9193,6 +9199,8 @@ mod tests {
         rules.needs.sleep = Some(content::Sleep::placeholders());
         rules.needs.hunger_per_day = 0;
         rules.needs.thirst_per_day = 0;
+        // Warm nights: the cold's part in the law is tested on its own.
+        rules.needs.cold_per_day_at_night = 0;
         let mut w = World::empty(
             Calendar::new(1, 2400).unwrap(),
             Map::filled(4, 4, Terrain::Grass),
@@ -9453,6 +9461,40 @@ mod tests {
         w.bodies[0].condition.fatigue = Gauge::at(collapse);
         w.advance(2, &rules, &mut events);
         assert!(condition(&w).asleep, "exhausted, overcome standing");
+    }
+
+    #[test]
+    fn the_cold_keeps_a_sleeper_awake_as_hunger_does_a_cold_night_is_a_shorter_one() {
+        // The night weighed (12 December 2026): the cold is a need of the
+        // law of sleep, read by the same curve as hunger and thirst. A
+        // cold night wakes the body sooner, before the dawn (Yetish et al.
+        // 2015: foragers wake near the coldest of the night).
+        let law = content::Sleep::placeholders();
+        assert!(law.cold_keeps_awake);
+        assert_eq!(law.need_of(10, 20, 80), 80);
+        let mut warm_law = content::Sleep::placeholders();
+        warm_law.cold_keeps_awake = false;
+        assert_eq!(warm_law.need_of(10, 20, 80), 20);
+        let woke = |cold_keeps_awake: bool| {
+            let (mut w, mut rules) = under_the_law_of_sleep();
+            rules
+                .needs
+                .sleep
+                .as_mut()
+                .expect("the law")
+                .cold_keeps_awake = cold_keeps_awake;
+            // A cold night (the placeholders' rate): the gauge past half
+            // before the dawn, never full.
+            rules.needs.cold_per_day_at_night = 300;
+            w.bodies[0].lying = true;
+            let turns = sleeps_over(&mut w, &rules, 30);
+            turns.iter().find(|t| !t.0).map(|t| t.1).expect("woke")
+        };
+        let (warm, cold) = (woke(false), woke(true));
+        assert!(
+            cold + 3 <= warm,
+            "woken at {cold} tenths of its clock, cold, against {warm} warm"
+        );
     }
 
     #[test]

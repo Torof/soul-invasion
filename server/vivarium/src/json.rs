@@ -1435,6 +1435,23 @@ fn decisions_json(dec: &DecisionYear) -> Value {
         "joins_crowded": dec.crowded,
         "ways_remembered": dec.ways_remembered,
         "lost_in_dark": dec.lost_in_dark,
+        "night": {
+            "woke_cold": dec.night[0],
+            "ate_in_dark": dec.night[1],
+            "dark": {
+                "good_accused": dec.night[2],
+                "good_other": dec.night[3],
+                "lost_accused": dec.night[4],
+                "lost_other": dec.night[5],
+            },
+            "beast": {
+                "safe_accused": dec.night[6],
+                "safe_other": dec.night[7],
+                "killed_accused": dec.night[8],
+                "killed_other": dec.night[9],
+            },
+            "counts_heard": dec.night[10],
+        },
         "home_walks_stopped": {
             "water": dec.home_walks_stopped[0],
             "rock": dec.home_walks_stopped[1],
