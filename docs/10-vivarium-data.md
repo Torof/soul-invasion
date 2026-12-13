@@ -1248,6 +1248,7 @@ clock, the only field no seed decides.
 | `burning.hearth.woke_cold` | Each body the cold woke at night, by the journée of the night's dawn | [body, journée] |
 | `burning.hearth.embers[].*` | Each ember a body set out to take (block 2, lot L4): who, when, `own` (at its own fire's tile), the `fire` it burns for, the `tiles` it meant to carry it | list |
 | `burning.hearth.relays` | Each relay: a branch held against a brand as its flames ran low | [body, tick] |
+| `burning.hearth.dropped` | Each errand for an ember broken off (thirst, hunger, night, going home, carer) and dropped | [body, tick] |
 | `burning.hearth.relit` | Each fire relit by a brand laid on wood | [body, tick, tiles carried] |
 | `burning.hearth.alive_at_dawn` | The tiles a lying thing burns on at each dawn: the fires alive | [journée, count] |
 | `burning.hearth.brought_list` | Each branch brought home for the fire: its grams and the tiles from where it lay | [body, tick, grams, tiles] |

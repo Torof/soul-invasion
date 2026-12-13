@@ -34,6 +34,8 @@ pub struct Hearth {
     pub relays: Vec<(BodyId, u64)>,
     /// The fires relit: who, when, the tiles carried.
     pub relit: Vec<(BodyId, u64, u32)>,
+    /// The errands broken off and dropped: who, when.
+    pub dropped: Vec<(BodyId, u64)>,
     /// The tiles a lying thing burns on at each dawn: journée, count.
     pub dawns: Vec<(u64, usize)>,
 }
@@ -59,6 +61,10 @@ impl Hearth {
             }
             FireAct::Relit { tiles } => {
                 self.relit.push((body, at, tiles));
+                return;
+            }
+            FireAct::Dropped => {
+                self.dropped.push((body, at));
                 return;
             }
         };
@@ -226,6 +232,7 @@ pub fn json(
             "embers": hearth.embers.iter().map(|(b, t, own, f, n)| json!({"body": b.0, "tick": t, "own": own, "fire": f, "tiles": n})).collect::<Vec<_>>(),
             "brought_list": hearth.brought.iter().map(|(b, t, g, n)| [u64::from(b.0), *t, u64::from(*g), u64::from(*n)]).collect::<Vec<_>>(),
             "relays": hearth.relays.iter().map(|(b, t)| [u64::from(b.0), *t]).collect::<Vec<_>>(),
+            "dropped": hearth.dropped.iter().map(|(b, t)| [u64::from(b.0), *t]).collect::<Vec<_>>(),
             "relit": hearth.relit.iter().map(|(b, t, n)| [u64::from(b.0), *t, u64::from(*n)]).collect::<Vec<_>>(),
             "alive_at_dawn": hearth.dawns.iter().map(|(d, n)| [*d, *n as u64]).collect::<Vec<_>>(),
         },

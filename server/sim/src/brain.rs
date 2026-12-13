@@ -25972,11 +25972,14 @@ mod tests {
     }
 
     #[test]
-    fn an_ember_errand_is_held_as_a_gesture_is_and_hunger_breaks_it_off() {
+    fn an_ember_errand_is_held_as_a_gesture_is_and_dropped_when_hunger_breaks_it_off() {
         // Block 2, lot L4, after trial 4: the errand goes on as a gesture
         // does (D57), broken off by thirst, hunger, the night, its choice
         // to go home or its carer; before, thirst alone (seed 733: Nari
-        // carried hers 19 journées and died of hunger).
+        // carried hers 19 journées and died of hunger). After trial 5: an
+        // errand broken off is dropped, as a gesture broken is; nothing
+        // waits in its mind unweighed (seed 733: 20 errands of 21 waited
+        // till the fire they went to died).
         let (mut world, rules, id, mut brains) = on_wet_grass();
         while world.is_night(&rules) {
             world.advance(10, &rules, &mut Vec::new());
@@ -26006,6 +26009,7 @@ mod tests {
         let whys = |mut world: World, mut brains: Brains| {
             let mut whys = Vec::new();
             let mut events = Vec::new();
+            let mut dropped = false;
             for _ in 0..600 {
                 for (b, d) in brains.think(&world, &rules, &events) {
                     if b == id {
@@ -26013,10 +26017,11 @@ mod tests {
                     }
                     world.queue(d.intention);
                 }
+                dropped |= brains.minds[&id].fire.ember.is_none();
                 events.clear();
                 world.advance(1, &rules, &mut events);
             }
-            (whys, brains.minds[&id].fire.ember.is_some())
+            (whys, dropped)
         };
         let (fed, _) = whys(world.clone(), brains.clone());
         assert!(
@@ -26027,12 +26032,53 @@ mod tests {
         world.bodies[i].condition.deficit_j =
             u64::from(HUNGRY + 30) * u64::from(rules.needs.kj_per_hunger_point) * 1000;
         world.bodies[i].condition.hunger = Gauge::at(HUNGRY + 30);
-        let (hungry, waits) = whys(world, brains);
+        let (hungry, dropped) = whys(world, brains);
         assert!(
             hungry.iter().any(|&w| w != Why::Hands),
             "hungry, it breaks off: {hungry:?}"
         );
-        assert!(waits, "the ember it takes home waits");
+        assert!(dropped, "the errand broken off is dropped");
+    }
+
+    #[test]
+    fn its_fire_seen_out_but_seen_burning_now_is_read_as_it_burns_on_its_way_home() {
+        // Block 2, lot L4, after trial 5: the wood gathered on the way
+        // home reads the fire it sees burn now, as its tending does, not
+        // its memory of it out; burning, it is its fire, and the weighing
+        // has no ember to weigh (seed 611: 12 embers of 23 were weighed
+        // from one's own fire burning, remembered out).
+        let (mut world, rules, id, mut brains) = on_wet_grass();
+        while !world.is_night(&rules) {
+            world.advance(10, &rules, &mut Vec::new());
+        }
+        let here = world.body(id).unwrap().pos();
+        world.spawn_item("branch", 1500, Pos::new(here.x, here.y + 1));
+        let at = Pos::new(here.x + 1, here.y);
+        let own = world.spawn_item("branch", 1500, at);
+        world.set_burning(own, &rules);
+        world.advance(20, &rules, &mut Vec::new());
+        brains.teach_fire(&world, &rules, id);
+        let mind = brains.minds.get_mut(&id).unwrap();
+        mind.fire.held = Some(at);
+        if let Some(seen) = mind.fire.seen.as_mut() {
+            seen.alive = false;
+        }
+        let mut news = Vec::new();
+        fire::gather(
+            &world,
+            &rules,
+            (id, here, here, 7),
+            mind,
+            (&brains.memory, &mut news),
+        );
+        assert!(mind.fire.ember.is_none());
+        assert!(!news.iter().any(|n| matches!(
+            n,
+            News::Fire {
+                act: fire::FireAct::Ember { .. },
+                ..
+            }
+        )));
     }
 
     #[test]

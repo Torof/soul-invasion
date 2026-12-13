@@ -84,6 +84,9 @@ pub enum FireAct {
         /// From the ember's tile to the hearth, in tiles.
         tiles: u32,
     },
+    /// Its errand broken off (thirst, hunger, the night, its choice to go
+    /// home, its carer) and dropped, as a gesture broken is ([`drop_errand`]).
+    Dropped,
 }
 
 /// Taking an ember where something burns and laying it on wood at home
@@ -634,21 +637,28 @@ pub(super) fn gather(
     mind: &mut Mind,
     (memory, news): (&Store, &mut Vec<News>),
 ) -> Option<Decision> {
-    // Its fire at this home not known alive (out, or left at a home it
-    // moved from): an ember taken where something burns is weighed
-    // (block 2, lot L4; the same act carries its fire on a move).
+    // Its fire at this home: the one it sees burn now ([`my_fire`], as
+    // [`tend`] reads it), else the one it last saw alive there. Neither (out,
+    // or left at a home it moved from): an ember taken where something
+    // burns is weighed (block 2, lot L4; the same act carries its fire on a
+    // move). Before, the fire last seen alone was read: seen out, a fire
+    // burning again since was not its fire, and an ember was taken from it
+    // to light a second one beside it (trial 5, seed 611: 12 embers of 23
+    // from one's own fire burning).
     let home = |p: Pos| (p.x - camp.x).abs() <= HOME_TILES && (p.y - camp.y).abs() <= HOME_TILES;
-    let Some(known) = mind.fire.seen.filter(|s| s.alive && home(s.at)) else {
-        return ember(world, rules, (id, here, camp, seed), mind, (memory, news));
-    };
     let body = world.body(id)?;
+    let burns = my_fire(world, rules, (here, camp, body.is_lying()), mind).is_some();
+    let known = mind.fire.seen.filter(|s| s.alive && home(s.at));
+    if !burns && known.is_none() {
+        return ember(world, rules, (id, here, camp, seed), mind, (memory, news));
+    }
     let carried = wood_carried(world, body);
     mind.fire.wood.retain(|w| carried.contains(w));
     let fire = Fire {
         flames: true,
         pieces: 1,
         wood: known
-            .stack
+            .map_or(0, |k| k.stack)
             .saturating_add(u16::try_from(carried.len()).unwrap_or(0)),
     };
     // Tonight's worth of one more branch, as it will lie down.
@@ -1476,6 +1486,30 @@ fn take_back(
 }
 
 /// It gives up its ember: what burnt went out, or its brand is lost.
+/// Its errand broken off, dropped as a gesture broken is (D57; block 2,
+/// lot L4, after trial 5): nothing of it stays in its mind, and its next
+/// thought weighs an ember again with everything else ([`ember`]). Before,
+/// the errand waited unweighed, broken off at each thought by its hunger,
+/// till the fire it went to died (trial 5, seed 733: 20 of 21, 1.6 to 17
+/// journées). What it holds stays in its hands; what it laid at its feet
+/// is its hands' to take back ([`super::handwork`]).
+pub(super) fn drop_errand(world: &World, id: BodyId, mind: &mut Mind, news: &mut Vec<News>) {
+    if mind.fire.ember.take().is_none() {
+        return;
+    }
+    mind.fire
+        .wood
+        .retain(|w| world.body(id).is_some_and(|b| b.has(*w)) && world.burning(*w).is_none());
+    if mind.doing == super::Doing::ToHands {
+        mind.doing = super::Doing::Nothing;
+    }
+    news.push(News::Fire {
+        body: id,
+        act: FireAct::Dropped,
+        at: world.tick().0,
+    });
+}
+
 fn give_up(
     world: &World,
     (id, here): (BodyId, Pos),
