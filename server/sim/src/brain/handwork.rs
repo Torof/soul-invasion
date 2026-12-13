@@ -5165,7 +5165,11 @@ mod tests {
         let here = world.body(id).unwrap().pos();
         let item = world.spawn_item("branch", 1500, here);
         assert!(world.set_burning(item, &rules));
-        world.advance(40, &rules, &mut Vec::new());
+        // Burnt down to what a hand holds (block 2, lot L4): glowing all
+        // the way, no cold end left.
+        while world.hand_end(item, &rules).is_some() {
+            world.advance(1, &rules, &mut Vec::new());
+        }
         assert_eq!(world.burning(item), Some(false));
         let deed = Deed {
             gesture: Gesture::PickUp,

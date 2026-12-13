@@ -25790,9 +25790,10 @@ mod tests {
         let here = world.body(id).unwrap().pos();
         // Its fire was there, beside its bed: out, nothing left.
         let old = Pos::new(here.x + 1, here.y);
-        // Wood by its bed, and a branch burning six tiles off.
+        // Wood by its bed, and a branch burning nine tiles off, past its
+        // home (within it, a fire burning would be its fire, to feed).
         let wood = world.spawn_item("branch", 1500, Pos::new(here.x, here.y + 1));
-        let lone = world.spawn_item("branch", 1500, Pos::new(here.x - 6, here.y));
+        let lone = world.spawn_item("branch", 1500, Pos::new(here.x - 9, here.y));
         world.set_burning(lone, &rules);
         world.advance(20, &rules, &mut Vec::new());
         brains.teach_fire(&world, &rules, id);
@@ -25825,6 +25826,38 @@ mod tests {
         let mind = brains.minds.get(&id).unwrap();
         assert_eq!(mind.fire.held, Some(hearth));
         assert!(mind.fire.ember.is_none());
+    }
+
+    #[test]
+    fn its_fire_out_the_fire_burning_at_home_nearest_its_bed_becomes_its_fire() {
+        // Block 2, lot L4: a fire out is no fire; the fire burning at home
+        // nearest its bed becomes its own by L3's choice, to feed, and no
+        // ember is taken from it to light a second one beside it.
+        let (mut world, rules, id, mut brains) = on_wet_grass();
+        while !world.is_night(&rules) {
+            world.advance(10, &rules, &mut Vec::new());
+        }
+        let here = world.body(id).unwrap().pos();
+        let old = Pos::new(here.x + 1, here.y);
+        world.spawn_item("branch", 1500, Pos::new(here.x, here.y + 1));
+        let next = Pos::new(here.x - 2, here.y);
+        let b = world.spawn_item("branch", 1500, next);
+        world.set_burning(b, &rules);
+        world.advance(20, &rules, &mut Vec::new());
+        brains.teach_fire(&world, &rules, id);
+        let mind = brains.minds.get_mut(&id).unwrap();
+        mind.fire.held = Some(old);
+        let mut news = Vec::new();
+        fire::tend(&world, &rules, (id, here, here, 7), mind, &mut news);
+        assert_eq!(mind.fire.held, Some(next), "its fire now");
+        assert!(mind.fire.ember.is_none());
+        assert!(!news.iter().any(|n| matches!(
+            n,
+            News::Fire {
+                act: fire::FireAct::Ember { .. },
+                ..
+            }
+        )));
     }
 
     #[test]
@@ -25866,11 +25899,13 @@ mod tests {
     }
 
     #[test]
-    fn a_brand_carried_far_is_relayed_to_a_branch_held_against_it_before_its_flames_end() {
-        // Block 2, lot L4: a brand flames some 37 minutes in the hand;
-        // carried farther, a branch of its arms is held against it as its
-        // flames run low (D63 amended), the spent brand let go, and the
-        // fire laid at home all the same.
+    fn a_brand_carried_far_is_relayed_to_a_branch_held_against_it_before_its_fire_reaches_the_hand()
+    {
+        // Block 2, lot L4: a brand burns in the hand, flames then glowing,
+        // till its fire reaches the hand (what is left falls to the share
+        // the hand holds); carried farther, a branch of its arms is held
+        // against it as it burns down (D63 amended), the spent brand let
+        // go, and the fire laid at home all the same.
         let (mut world, rules, id, mut brains) = on_wet_grass();
         let per_day = world.calendar().ticks_per_day();
         let here = world.body(id).unwrap().pos();
@@ -25887,11 +25922,11 @@ mod tests {
         });
         world.advance(1, &rules, &mut Vec::new());
         world.set_burning(brand, &rules);
-        // Most of its 37 minutes of flames spent: some 15 left.
-        let end = world.flames_end(brand).unwrap();
+        // Most of its time in the hand spent: some 15 minutes left.
+        let end = world.hand_end(brand, &rules).unwrap();
         let left = (15 * per_day).div_ceil(1440);
         world.advance(end - left - world.tick().0, &rules, &mut Vec::new());
-        assert_eq!(world.burning(brand), Some(true));
+        assert!(world.burning(brand).is_some());
         // Its wood 40 tiles off, walkable.
         let far_at = (1..=40)
             .map(|d| Pos::new(here.x + d, here.y))

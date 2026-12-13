@@ -3,7 +3,7 @@
 use super::*;
 use crate::map::Map;
 use crate::time::Calendar;
-use crate::{Intention, Pos};
+use crate::{Intention, ItemId, Pos};
 
 /// The repository's content, with its laws of fire.
 fn rules() -> Content {
@@ -111,7 +111,7 @@ fn wood_laid_on_embers_catches_and_flames_again() {
 }
 
 #[test]
-fn a_brand_burns_on_in_the_hand_then_burns_the_hand_and_is_let_go() {
+fn a_brand_burns_on_in_the_hand_glowing_till_its_fire_reaches_the_hand_and_is_let_go() {
     let rules = rules();
     // Rock cannot be walked: a body stands on a strip of grass.
     let mut map = Map::filled(8, 8, Terrain::Rock);
@@ -134,8 +134,15 @@ fn a_brand_burns_on_in_the_hand_then_burns_the_hand_and_is_let_go() {
         "held by its cold end, its flames do not burn"
     );
     assert_eq!(w.body(body).unwrap().condition().vitality.points(), 100);
-    // At 37 minutes it is embers: the fire has reached the hand.
-    let events = run(&mut w, &rules, minutes(20));
+    // At 37 minutes it is embers, carried glowing by its cold end (block
+    // 2, lot L4: a real firebrand); the hand is not reached yet.
+    let events = run(&mut w, &rules, minutes(30));
+    assert_eq!(w.burning(branch), Some(false), "glowing in the hand");
+    assert!(w.body(body).unwrap().has(branch));
+    assert!(!events.iter().any(|e| matches!(e, Event::Burnt { .. })));
+    // Some half hour into its embers, what is left falls to the share the
+    // hand holds (15 %): the fire has reached the hand.
+    let events = run(&mut w, &rules, minutes(30));
     assert!(
         events.iter().any(|e| matches!(
             e,
@@ -809,4 +816,35 @@ fn a_branch_held_against_a_brand_in_the_other_hand_catches_and_nothing_is_set_do
     assert!(caught);
     let body = w.body(id).unwrap();
     assert!(body.has(spare) && body.has(brand), "both still held");
+}
+
+#[test]
+fn the_hand_lets_go_of_every_thing_that_burns_it_at_once() {
+    // Block 2, lot L4: the withdrawal reflex lets go of all that burns the
+    // hand in one minute (before, one thing a minute, the rest burning on
+    // in the arms).
+    let rules = rules();
+    let mut map = Map::filled(8, 8, Terrain::Rock);
+    map.set(Pos::new(2, 2), Terrain::Grass);
+    map.set(Pos::new(3, 2), Terrain::Grass);
+    let mut w = World::empty(calendar(), map);
+    let body = w.spawn_body(Pos::new(2, 2));
+    let pieces: Vec<ItemId> = (0..3)
+        .map(|_| w.spawn_item("branch", 300, Pos::new(2, 2)))
+        .collect();
+    for &p in &pieces {
+        w.set_burning(p, &rules);
+    }
+    for &p in &pieces {
+        w.queue(Intention::PickUp { body, item: p });
+    }
+    run(&mut w, &rules, 1);
+    assert!(pieces.iter().all(|&p| w.body(body).unwrap().has(p)));
+    let events = run(&mut w, &rules, minutes(60));
+    let burns = events
+        .iter()
+        .filter(|e| matches!(e, Event::Burnt { held: Some(_), .. }))
+        .count();
+    assert_eq!(burns, 1, "one burn, all let go at once");
+    assert!(pieces.iter().all(|&p| !w.body(body).unwrap().has(p)));
 }

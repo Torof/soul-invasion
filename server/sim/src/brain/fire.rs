@@ -232,11 +232,15 @@ fn fire_on(world: &World, tile: Pos) -> Option<(ItemId, bool, u16)> {
 }
 
 /// Its fire (block 2, lot L3): the one it holds, read on its tile alone,
-/// flames, embers or out; never a neighbour's. None held at this home
-/// yet, the fire burning within its home's reach that it sees nearest its
-/// bed (where it lies, else tonight's spot, else its home) becomes its
-/// fire. Its tile, a thing burning there, flames, pieces; `None` when
-/// none is held or its fire is out (the gap L4 fills: embers borrowed).
+/// flames or embers; never a neighbour's while it burns. None held at
+/// this home yet, or its fire out (block 2, lot L4: a fire out is no
+/// fire; before, the dead tile stayed its fire, and with a fire burning a
+/// tile off it took an ember from it to light a second one beside it, on
+/// the woodpile), the fire burning within its home's reach that it sees
+/// nearest its bed (where it lies, else tonight's spot, else its home)
+/// becomes its fire, by the same choice. Its tile, a thing burning there,
+/// flames, pieces; `None` when nothing burns at home (the gap L4 fills:
+/// an ember taken where something burns).
 fn my_fire(
     world: &World,
     rules: &Content,
@@ -244,7 +248,11 @@ fn my_fire(
     mind: &mut Mind,
 ) -> Option<(Pos, ItemId, bool, u16)> {
     let home = |p: Pos| (p.x - camp.x).abs() <= HOME_TILES && (p.y - camp.y).abs() <= HOME_TILES;
-    let held = if let Some(at) = mind.fire.held.filter(|&p| home(p)) {
+    let held = if let Some(at) = mind
+        .fire
+        .held
+        .filter(|&p| home(p) && fire_on(world, p).is_some())
+    {
         at
     } else {
         let bed = if lying {
@@ -843,12 +851,32 @@ fn per_minute(world: &World) -> u64 {
     (world.calendar().ticks_per_day() / 1_440).max(1)
 }
 
-/// What a burning thing it holds is, in flames first: the brand it may
-/// carry.
-fn brand_held(world: &World, body: &Body) -> Option<ItemId> {
+/// What a burning thing it holds is, the one whose fire reaches the hand
+/// last: the brand it may carry.
+fn brand_held(world: &World, rules: &Content, body: &Body) -> Option<ItemId> {
     body.inventory()
         .filter(|&i| world.burning(i).is_some())
-        .max_by_key(|&i| (world.flames_end(i), i))
+        .max_by_key(|&i| (world.hand_end(i, rules), i))
+}
+
+/// How long a branch burns before its fire reaches the hand that carries
+/// it, as `flames` and `embers` known minutes and the law's shares (the
+/// mass flames take, the share the hand holds): a brand held glowing.
+fn held_minutes(rules: &Content, (flames, embers): (u64, u64)) -> u64 {
+    let Some(law) = rules.burning.as_ref() else {
+        return flames;
+    };
+    let Some(held) = law.hurt.and_then(|h| h.held_end_percent) else {
+        return flames;
+    };
+    let in_flames = u64::from(law.wood.flame_mass_percent.min(100));
+    let rest = 100 - in_flames;
+    let held = u64::from(held.min(100));
+    if held < rest {
+        flames + embers * (rest - held) / rest.max(1)
+    } else {
+        flames * (100 - held) / in_flames.max(1)
+    }
 }
 
 /// A walk to `to`, its hands' errand.
@@ -870,9 +898,10 @@ fn walk_to(id: BodyId, to: Pos, mind: &mut Mind) -> Decision {
 /// fire of its own is alive at home: its fire regained ([`regained`]),
 /// laid on the wood it chooses by the warmth it adds at its bed (D62:
 /// the square of the distance; past what the fires burning now already
-/// give it, whole at most, nothing more), against the walk to what burns and on to
-/// that wood, the gestures, a relay for each length of a brand's flames
-/// the carrying walk lasts, and by night its bed's warmth left (a loss).
+/// give it, whole at most, nothing more), against the walk to what burns
+/// and on to that wood, the gestures, a relay for each length the
+/// carrying walk lasts of a brand held till its fire reaches the hand,
+/// and by night its bed's warmth left (a loss).
 /// Whose the fire is, neither the world nor the mind reads. The wood: a
 /// branch it sees lying, laid on where it lies, or one in its arms laid
 /// on its held fire's tile or a tile around its bed; the relays need as
@@ -942,7 +971,8 @@ fn ember(
             }
         }
     }
-    let (flames, _, _) = branch_minutes(rules, seed, id);
+    let (flames, embers, _) = branch_minutes(rules, seed, id);
+    let carried_min = held_minutes(rules, (flames, embers));
     let gesture = u64::from(rules.needs.hands.gesture_minutes);
     // What a fire relit adds at its bed: the warmth its own fire gave
     // there, by the distance of the new one (D62's inverse square), past
@@ -956,7 +986,7 @@ fn ember(
         for &(wood, at, in_arms) in &woods {
             let carrying = far(source, at).isqrt();
             let carry_min = walk(world, rules, body, carrying);
-            let relays = carry_min / flames.max(1);
+            let relays = carry_min / carried_min.max(1);
             // The branches in its arms beside the wood: one more to lay
             // on embers when nothing flames there.
             let spare = u64::try_from(carried.len()).unwrap_or(0) - u64::from(in_arms);
@@ -1124,7 +1154,7 @@ pub(super) fn carry(
     }
     // The brand it holds: the one it took, or the branch that caught from
     // it; lost (out, or let go by a burnt hand), it gives up.
-    let held = brand_held(world, body);
+    let held = brand_held(world, rules, body);
     match (e.brand, held) {
         (Some(b), Some(h)) if b != h && world.burning(b).is_some() && body.has(b) => {
             // Relayed: the new one held, the spent brand let go as it
@@ -1163,7 +1193,7 @@ pub(super) fn carry(
                 .iter()
                 .map(crate::Item::id)
                 .filter(|&i| world.burning(i) == Some(true))
-                .max_by_key(|&i| (world.flames_end(i), i))
+                .max_by_key(|&i| (world.hand_end(i, rules), i))
                 .unwrap_or(piece);
             mind.fire.ember = Some(e);
             wake(mind, now + 1);
@@ -1213,11 +1243,12 @@ pub(super) fn carry(
         // Its wood is gone: taken, or burnt.
         return give_up(world, (id, here), e, mind, now);
     }
-    // Its flames seen to run low, away from its wood: a relay.
+    // Its fire seen to burn down towards the hand, away from its wood: a
+    // relay.
     let catch = rules.burning.as_ref().map_or(0, |law| {
         crate::burning::minutes_for(law.wood.catch_minutes_per_sqrt_kg, law.tree.drop_g)
     }) * per_minute(world);
-    let end = world.flames_end(brand);
+    let end = world.hand_end(brand, rules);
     if !at_hand(here, e.hearth)
         && let Some(end) = end
         && end <= now + gesture + catch
