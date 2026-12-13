@@ -3,6 +3,58 @@
 This file is read by every AI-assisted session. The project lead (Torof) is the
 conductor: vision, decisions, practices, audits, security. The AI writes the code.
 
+## Our goal (read it before any task)
+
+**The game.** Soul Invasion is the project lead's game, for his own fun, with no
+deadline and no product. It is a world that lives on its own: humans are born,
+learn, love, make mistakes and die without us. It starts from hunter-gatherer
+camps. From there may come, or not, chiefs, villages, farming, kingdoms; others
+stay nomads. Everything must stay possible. Later the players enter it as souls
+going from life to life, with no levels, bringing knowledge that sets a
+civilisation racing. It is a game, not a film: the experience counts. The real
+thing when it is feasible; a simplification, said as such, when it is not.
+
+**The characters.** They think and choose for themselves. Their body feels
+hunger, thirst, cold, tiredness, fear, pain. Their brain perceives what is
+evident, never by telepathy. It remembers (places by their judgement, people by
+what was lived with them) and learns from what it lives and what it is told. It
+weighs everything in one weighing: « It is too dark. I am afraid. I am hungry.
+That would cost me too much; I choose something else. » They can be wrong, get
+burnt, get lost. Their goals are their own.
+
+**The start kit.** The founders already know what millennia of life would have
+taught them. That knowledge has the exact form of the brain's memories: beliefs
+with their counts, judgements of places, fears, ties. They are memories, never
+rules.
+
+**How we build.** We build a world and a brain; behaviour follows from them. We
+never write behaviour.
+- A law of the world or of the brain holds for everyone and in every case. Never
+  « you do this », never « at this hour », never « when X, react like that »,
+  never a special law for one case.
+- A number comes from a law or a cited field figure; otherwise it is marked
+  « réglé ». Never a number chosen to get a behaviour.
+- A behaviour we dislike is studied down to its cause. We fix the root, never
+  the symptom; we do not add layers.
+- Before building, look at how it is in real life: the science of all humanity
+  for the brain, field studies for ways of life.
+- The brain and human character lose as little as possible; wood, objects on the
+  ground and the like take light systems.
+- One tolerance only: a provisional rule, named, noted to be replaced. Today:
+  marriage made by the world.
+
+**The test, before proposing or coding:** Is it a law, or an order? Is it seen
+in humans or in the real world? Am I describing the behaviour I want to see
+instead of what produces it? Any doubtful answer: stop and tell the project lead.
+
+**The slope we already took and undid.** Each time, we had described the wanted
+behaviour instead of what produces it: camps placed by water; a sense of the
+family at night « so they come home »; a routine for all; goals written by us;
+a fire given from nowhere; a hut 4–8 m away copied from the field; timers; the
+autumn store whispered; « sleeping out rests less »; a food cap; tuning the
+spouse's weight; the fire « nearest seen »; the burn « learnt the first time »;
+a special loss for the spouse who leaves.
+
 ## Before anything else
 
 1. Read `docs/README.md`, then only the documents the task touches: they
@@ -30,15 +82,13 @@ conductor: vision, decisions, practices, audits, security. The AI writes the cod
   since 7 December 2026: sensitive changes (dependencies, the protocol, the
   storage schema, `.github/`, the licences, this file) are asked of the
   project lead in conversation, and his yes there is the approval; the pull
-  request says so, with his words.
+  request names the change explicitly and quotes his words.
 - **The AI never approves a pull request and never merges one by hand.**
   The AI works from the project lead's GitHub account, so this is a matter
   of trust: nothing sensitive merges without his yes in conversation.
 - Before any pull request touching `server/sim/src/plan`, run the ignored
   `plan::net` tests by hand (`cargo test --release -p sim --lib plan::net -- --ignored`)
   and say so in the pull request.
-- Never add a dependency, change the protocol, change a storage schema or
-  touch `.github/` without saying so explicitly in the pull request.
 - Hidden game rules (karma, the Emperor's tree, titles) are **content**, never
   code, and their real values live in a private repository (D30). This
   repository only ever holds placeholder values.
@@ -73,8 +123,6 @@ conductor: vision, decisions, practices, audits, security. The AI writes the cod
 - Tests: every rule of the simulation has a test; every protocol message has
   a round-trip test; scenario tests run the world accelerated and check
   invariants.
-- Each milestone of `docs/05-first-version.md` ends with an audit: security
-  review, performance measurement, dependency review, documents updated.
 
 ## Local toolchain
 
@@ -86,8 +134,8 @@ conductor: vision, decisions, practices, audits, security. The AI writes the cod
 
 When the conversation is compacted, the summary keeps, in this order: the
 project lead's decisions of the session with their wording; the state of
-every open pull request (number, what it holds, whether it waits for the
-label), running agent, sandbox and worktree; what was measured (numbers,
+every open pull request (number, what it holds, what it waits for),
+running agent, sandbox and worktree; what was measured (numbers,
 not adjectives); what the lead asked for last and what remains; and the
 working rhythm with the lead (how to answer, what not to re-ask). Drop
 tool output, file contents and intermediate attempts.
