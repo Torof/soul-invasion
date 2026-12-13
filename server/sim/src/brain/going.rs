@@ -225,7 +225,20 @@ pub(super) fn piece(
     }
     let decision = match going {
         Going::Corner(why) => corner(world, rules, land, (id, body), mind, why, (thirsty, hungry))?,
-        Going::Meal => return meal(world, rules, land, (id, body), mind, (thirsty, hungry)),
+        // Its meal and the food it lays at its hearth pass through #576's
+        // lever as every walk does (lot D2, 13 December 2026: before, they
+        // returned before it, and a body learnt in the burn walked onto
+        // the embers of its reserve's tile each time it laid food there).
+        Going::Meal => {
+            let d = meal(world, rules, land, (id, body), mind, (thirsty, hungry))?;
+            return Some(super::off_flames(
+                world,
+                rules,
+                here,
+                (mind, land.memory),
+                d,
+            ));
+        }
         Going::Lay => {
             if thirsty || hungry {
                 return None;
@@ -238,14 +251,21 @@ pub(super) fn piece(
             }
             let night =
                 too_dark(world, rules, here) || world.sleep_holds(body, rules) == Some(true);
-            return pooling::put_down(
+            let d = pooling::put_down(
                 world,
                 rules,
                 land.reserves,
                 (id, body, night),
                 mind,
                 land.news,
-            );
+            )?;
+            return Some(super::off_flames(
+                world,
+                rules,
+                here,
+                (mind, land.memory),
+                d,
+            ));
         }
         Going::Feed => {
             if thirsty {

@@ -214,8 +214,10 @@ pub(super) fn pain_price(world: &World, rules: &Content, pain: u8) -> i64 {
     death_permille(world, rules) * i64::try_from(share).unwrap_or(i64::MAX) / 1_000_000
 }
 
-/// What its learnt beliefs put on standing on a tile it sees burning
-/// (block 2, lot L3, round 3; the project lead, 13 December 2026:
+/// What its learnt beliefs put on standing on a tile it sees burning, or
+/// on lying down there to sleep (`lying`: its beliefs that accuse being
+/// asleep there count too) (block 2, lot L3, round 3; the project lead,
+/// 13 December 2026:
 /// « faire des erreurs, du danger, se tromper, se brûler… garder
 /// potentiellement des erreurs »): the gravest of its beliefs, whatever
 /// their problem, that accuse what a step there holds (every suspect
@@ -228,14 +230,17 @@ pub(super) fn underfoot_cost(
     world: &World,
     rules: &Content,
     (mind, memory): (&Mind, &Store),
+    lying: bool,
 ) -> i64 {
     if !on(rules) {
         return 0;
     }
-    let clues = [
-        Clue::Underfoot,
-        Clue::Season(season_of_day(world, today(world))),
-    ];
+    let season = Clue::Season(season_of_day(world, today(world)));
+    let clues = if lying {
+        vec![Clue::Underfoot, Clue::Asleep, season]
+    } else {
+        vec![Clue::Underfoot, season]
+    };
     mind.learner
         .beliefs
         .iter()

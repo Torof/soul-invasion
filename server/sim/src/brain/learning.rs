@@ -3764,7 +3764,7 @@ pub(super) mod tests {
         // one, × its price.
         let mind = &brains.minds[&id];
         assert_eq!(
-            super::super::fears::underfoot_cost(&world, &rules, (mind, &brains.memory)),
+            super::super::fears::underfoot_cost(&world, &rules, (mind, &brains.memory), false),
             price
         );
         // Burnt again: the occasion counts on the belief, no second one.
@@ -3817,7 +3817,7 @@ pub(super) mod tests {
         }
         let cost = |id: BodyId| {
             let mind = &brains.minds[&id];
-            super::super::fears::underfoot_cost(&world, &rules, (mind, &brains.memory))
+            super::super::fears::underfoot_cost(&world, &rules, (mind, &brains.memory), false)
         };
         let (light, blister, worst) = (cost(ids[0]), cost(ids[1]), cost(ids[2]));
         assert!(

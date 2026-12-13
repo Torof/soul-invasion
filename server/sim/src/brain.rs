@@ -9278,7 +9278,7 @@ impl Brains {
                 world,
                 rules,
                 (id, body.pos(), body.is_lying()),
-                mind,
+                (mind, land.memory),
                 decision,
                 &mut claimed,
             );
@@ -16027,7 +16027,7 @@ fn off_flames(
     };
     // What it learnt a burning step costs, as it felt it (lot D2): flames
     // or embers alike, as long as nothing it lived told them apart.
-    let learnt = fears::underfoot_cost(world, rules, (mind, memory));
+    let learnt = fears::underfoot_cost(world, rules, (mind, memory), false);
     if learnt == 0 {
         return decision;
     }
@@ -25818,7 +25818,7 @@ mod tests {
         // Its cost: what the burn cost as it felt it (lot D2).
         assert_eq!(mind.learner.beliefs[0].count.felt, 400);
         assert_eq!(
-            fears::underfoot_cost(&world, &rules, (mind, &brains.memory)),
+            fears::underfoot_cost(&world, &rules, (mind, &brains.memory), false),
             400
         );
         // It lays from a tile beside its fire it sees nothing burning on.
