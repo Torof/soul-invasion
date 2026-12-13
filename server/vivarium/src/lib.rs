@@ -21,8 +21,8 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use sim::brain::{
-    Act, Brains, Checked, Doubted, GoalEnd, GoalTo, GroupEnd, Mind, News, PlaceKey, Unheard, Way,
-    Ways, Weighed, Why,
+    Act, Brains, Checked, Doubted, GoalEnd, GoalTo, GroupEnd, Mind, News, NightLived, PlaceKey,
+    Unheard, Way, Ways, Weighed, Why,
 };
 use sim::content::{Content, Decisions, Fire, Moving, Trials};
 use sim::map::{Map, Pos, Terrain};
@@ -922,6 +922,11 @@ pub struct DecisionYear {
     /// Walks home in the dark that ended where the body thought its camp
     /// was, the camp not seen (1 December 2026).
     pub lost_in_dark: u32,
+    /// What the night was lived as (the night weighed, 12 December 2026):
+    /// woken cold in the dark, food eaten in the dark; the fear of the
+    /// dark's occasions gone well in its circumstances or not, gone badly
+    /// in them or not; the same of the beasts; counts of a fear heard.
+    pub night: [u32; 11],
     /// Walks home stopped short with no way left the body knew (D53,
     /// amended 30 November 2026), by what stopped them: water, rock, none
     /// seen; and those of them walked by a remembered way; then, apart
@@ -4201,6 +4206,7 @@ pub fn run_watched(
                 | News::Unanswered { .. }
                 | News::WayRemembered { .. }
                 | News::LostInTheDark { .. }
+                | News::Night { .. }
                 | News::HomeSetOff { .. }
                 | News::HomeWalkStopped { .. }
                 | News::CarerLost { .. }
@@ -5625,6 +5631,19 @@ fn way_home_news(
                 .entry((tribe, year))
                 .or_default()
                 .lost_in_dark += 1;
+            true
+        }
+        News::Night { body, what, .. } => {
+            let tribe = people.get(body).map_or(0, |p| p.tribe);
+            let at = match *what {
+                NightLived::WokeCold => 0,
+                NightLived::AteInTheDark => 1,
+                NightLived::Fear { beast, done, bad } => {
+                    2 + 4 * usize::from(beast) + 2 * usize::from(bad) + usize::from(!done)
+                }
+                NightLived::FearHeard => 10,
+            };
+            tally.decisions.entry((tribe, year)).or_default().night[at] += 1;
             true
         }
         News::HomeWalkStopped {

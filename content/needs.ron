@@ -1832,8 +1832,28 @@
     //                        half adds up to 20 points to both thresholds:
     //                        a hungry body falls asleep later and wakes
     //                        sooner (fasting shortens sleep in animals and
-    //                        men). A placeholder for its size. Cold and
-    //                        company are not counted (not modelled yet);
+    //                        men). A placeholder for its size. Company is
+    //                        not counted (not modelled yet);
+    // cold_keeps_awake: true — the cold is a need of this law too (the
+    //                        night weighed, 12 December 2026): the highest
+    //                        of hunger, thirst and cold reads need_points,
+    //                        no number of its own. A cold body falls asleep
+    //                        later and wakes sooner: foragers wake near the
+    //                        coldest of the night, before dawn (Yetish et
+    //                        al. 2015, Hadza, San, Tsimane); cold adds
+    //                        wakings and cuts dream sleep, deep sleep kept
+    //                        (Haskell et al. 1981; the review of
+    //                        Okamoto-Mizuno and Mizuno 2012), so an hour
+    //                        slept rests as much: a cold night is a
+    //                        shorter one. Woken in the dark with its cold
+    //                        at problems.cold_woke_points or more, a body
+    //                        lives the cold there and then (D57).
+    //                        No energy is burnt for it: foragers who sleep
+    //                        lightly clad near 0 °C cool rather than
+    //                        shiver, their heat made barely rising
+    //                        (Scholander et al. 1958, Australian
+    //                        Aborigines; Hammel et al. 1959, the Kalahari
+    //                        San); the cold gauge is that cooling;
     // upright_collapse_points: 95 — under 95 points of pressure only a body
     //                        lying down falls asleep (at the upper
     //                        threshold); one that stands or walks keeps
@@ -1856,6 +1876,7 @@
         toil_points: 30,
         need_points: [(0, 0), (50, 0), (100, 20)],
         upright_collapse_points: 95,
+        cold_keeps_awake: true,
     ),
     // What a choice is worth (D61; the project lead, 30 November 2026:
     // "avant d'agir, chacun compare ce qu'il espère y gagner, ce que ça lui
@@ -2233,15 +2254,50 @@
                 problem: "lost_dark",
                 suspects: [("set_off_light", "dark")],
                 strength: (30, 60),
+                count: Some((1, 3)),
                 from_years: 16,
             ),
             (
                 problem: "beast",
                 suspects: [("alone", "yes"), ("walk", "far")],
                 strength: (30, 60),
+                count: Some((1, 289)),
                 from_years: 16,
             ),
         ],
+        // The fears of the night learnt by their count (P, the night
+        // weighed, 12 December 2026; the project lead's yes of 8 December
+        // to the objectives' synthesis, § 9): a belief of the dark (`lost`)
+        // or of the beasts (`beast`) keeps D66's count of its occasions, in
+        // the circumstances it accuses (done) or not, gone well or badly,
+        // lived and heard apart. A walk that ends in the dark is an
+        // occasion of the dark: home, it went well; lost, badly. A night
+        // lain out of its camp and lived through is a good occasion of the
+        // beasts; a body a beast killed, seen, a bad one, read on the scene.
+        // A belief told at the fire carries its count, heard at
+        // `causes.heard_percent` × the credit in the teller, one source.
+        // Its weight on a plan is the share of its occasions in those
+        // circumstances that went badly × what the bad costs: for the dark,
+        // the night out it then lies, as its own weighing prices lying out
+        // there against home; for the beasts, its own death. It fades as
+        // the belief does (whole `whole_seasons`, then half). No strength
+        // nor `acting.fear_tenths` weighs these two fears any more; the
+        // illness's beliefs of places keep them until the care chantier.
+        //   death_cycles: 1 — its own death weighs a cycle of days of need
+        //                (64 journées × 1,000 per mille), counted as any
+        //                loss (`moving.loss_percent`). RÉGLÉ (12 December
+        //                2026): no field figure prices a life; a game rule
+        //                for the project lead, never tuned on a run.
+        // The tradition's counts of the starting beliefs (`count`, gone
+        // badly and gone well, in its circumstances):
+        //   lost_dark (1, 3) — one walk home in the dark in four ends lost.
+        //                RÉGLÉ: no field figure found.
+        //   beast (1, 289) — one night lain alone and far in 290 ends in a
+        //                death: some 3,450 a million, the very rate of the
+        //                world's law (`beasts.ppm_per_hour`, from Gurven and
+        //                Kaplan 2007, Hill and Hurtado 1996): a people of a
+        //                long past knows its danger.
+        fears: (death_cycles: 1),
         // The starting memory of lengths (2 December 2026, the project lead:
         // the founders' knowledge written as the memory a lived day or season
         // leaves, roughly right and varied by person): each founder remembers

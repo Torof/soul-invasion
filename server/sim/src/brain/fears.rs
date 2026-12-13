@@ -1,0 +1,448 @@
+//! The fears of the night learnt by their count (P, the night weighed, 12
+//! December 2026; the project lead's yes of 8 December to the objectives'
+//! synthesis, § 9: « les peurs ne sont pas encore apprises »).
+//!
+//! Before, a belief of the dark or of the beasts weighed its strength, the
+//! gravest episode it came from (100, 60 or 30 points), × `fear_tenths`:
+//! a tenth lost night added nothing, a hundred walks home in the dark
+//! without harm took nothing away, and it weighed the same whatever the
+//! bad cost. Now each keeps D66's count ([`Tally`]): its occasions, in the
+//! circumstances it accuses (done) or not, gone well or badly, lived and
+//! heard apart.
+//!
+//! - **The dark**: a walk that ends in the dark is an occasion; home, it
+//!   went well; lost, badly ([`super::learning::lost_mark`]).
+//! - **The beasts**: a night lain out of its camp and lived through is a
+//!   good occasion; a body a beast killed, seen, a bad one, read on the
+//!   scene ([`super::learning::beast_mark`]).
+//! - **Told**: a belief told at the fire carries its count, heard at the
+//!   count's `heard_percent` × the credit in the teller (D66, Yaniv 2004),
+//!   one source; the founders hold the tradition's count as heard.
+//!
+//! Its weight on a plan is the share of its occasions in those
+//! circumstances that went badly × what the bad costs: the dark, the night
+//! out it then lies (its own weighing's price of lying out against home);
+//! the beasts, its own death (`fears.death_cycles`, counted as a loss,
+//! `moving.loss_percent`). It fades as the belief does: whole
+//! `whole_seasons` from its renewal, then half. Nothing names a fear's
+//! size: it is what was lived and told.
+//!
+//! Lightness: a count (48 bytes) on each belief held; an occasion walks
+//! the beliefs of its kind.
+
+use super::causes::{DONE_BAD, DONE_GOOD, NOT_BAD, NOT_GOOD, Tally};
+use super::learning::Held;
+use super::{
+    Brains, HOME_TILES, Mind, News, NightLived, World, season_of_day, today, today_u32, too_dark,
+    within,
+};
+use crate::BodyId;
+use crate::content::Content;
+use crate::memory::{Clue, Record, Store, Suspect};
+
+/// A count's whole occasion, in its cells' hundredths.
+const WHOLE: u64 = 100;
+
+/// Whether the fears of the night are counted ([`crate::content::Fears`]).
+pub(super) fn on(rules: &Content) -> bool {
+    rules
+        .needs
+        .learning
+        .as_ref()
+        .is_some_and(|l| l.fears.is_some())
+}
+
+/// Whether `kind` is a fear of the night counted: `Some(true)` the beasts,
+/// `Some(false)` the dark; `None` any other, or the count off.
+pub(super) fn night_kind(rules: &Content, kind: u8) -> Option<bool> {
+    let learning = rules.needs.learning.as_ref()?;
+    learning.fears.as_ref()?;
+    let of = |problem: &str| rules.needs.problems.kind_of(problem);
+    if learning.lost.as_ref().and_then(|l| of(&l.problem)) == Some(kind) {
+        return Some(false);
+    }
+    if learning.beast.as_ref().and_then(|b| of(&b.problem)) == Some(kind) {
+        return Some(true);
+    }
+    None
+}
+
+/// A count heard weighs this share of a lived one, in per cent (D66's
+/// `causes.heard_percent`; without the count's rules, 30, its value).
+fn heard_percent(rules: &Content) -> u64 {
+    rules
+        .needs
+        .causes
+        .as_ref()
+        .map_or(30, |c| u64::from(c.heard_percent))
+}
+
+fn cell(value: u64) -> u16 {
+    u16::try_from(value).unwrap_or(u16::MAX)
+}
+
+/// The tradition's count of a starting belief, `bad` and `good`
+/// occasions in its circumstances, held as heard.
+pub(super) fn tradition(rules: &Content, (bad, good): (u32, u32)) -> Tally {
+    let share = heard_percent(rules);
+    let mut count = Tally::default();
+    count.heard[DONE_BAD] = cell(u64::from(bad) * share);
+    count.heard[DONE_GOOD] = cell(u64::from(good) * share);
+    count
+}
+
+/// The count `told` as a listener of `credit` holds it: the teller's whole
+/// count (what it lived and what it heard) × `heard_percent` × the credit,
+/// its own heard count replaced (one source).
+pub(super) fn heard(rules: &Content, told: &Tally, credit: u8) -> Tally {
+    let share = heard_percent(rules) * u64::from(credit);
+    let mut count = Tally::default();
+    for i in 0..4 {
+        let whole = u64::from(told.lived[i]) * WHOLE + u64::from(told.heard[i]);
+        count.heard[i] = cell(whole * share / 10_000);
+    }
+    count
+}
+
+/// A belief of `kind` told with `told` as a listener of `credit` holds
+/// it: its count heard if a fear of the night ([`heard`]), else `None`.
+pub(super) fn told_count(rules: &Content, kind: u8, told: &Tally, credit: u8) -> Option<Tally> {
+    night_kind(rules, kind).map(|_| heard(rules, told, credit))
+}
+
+/// The news of `what` `body` lived in its night.
+pub(super) fn news(body: BodyId, what: NightLived, at: u64) -> News {
+    News::Night { body, what, at }
+}
+
+/// The share of its occasions in the circumstances it accuses that went
+/// badly, in per mille; `None` with no such occasion.
+pub(super) fn chance_permille(count: &Tally) -> Option<i64> {
+    let at = |i: usize| u64::from(count.lived[i]) * WHOLE + u64::from(count.heard[i]);
+    let (bad, good) = (at(DONE_BAD), at(DONE_GOOD));
+    let all = bad + good;
+    (all > 0).then(|| i64::try_from(bad * 1000 / all).unwrap_or(1000))
+}
+
+/// What a fear `held` puts on a plan whose bad costs `price` per mille of
+/// a day of need: its chance × the price, half once its belief is older
+/// than its whole seasons (D59's fading).
+pub(super) fn weight(world: &World, rules: &Content, held: &Held, price: i64) -> i64 {
+    let Some(chance) = chance_permille(&held.count) else {
+        return 0;
+    };
+    let w = chance * price.max(0) / 1000;
+    let whole = rules.needs.learning.as_ref().map_or(u32::MAX, |l| {
+        l.belief_days(world.calendar().days_per_cycle()).0
+    });
+    if today_u32(world).saturating_sub(held.renewed) >= whole {
+        w / 2
+    } else {
+        w
+    }
+}
+
+/// What its own death weighs to a body, in per mille of a day of need:
+/// `fears.death_cycles` cycles of days of need, counted as a loss
+/// (`moving.loss_percent`).
+pub(super) fn death_permille(world: &World, rules: &Content) -> i64 {
+    let cycles = rules
+        .needs
+        .learning
+        .as_ref()
+        .and_then(|l| l.fears.as_ref())
+        .map_or(0, |f| i64::from(f.death_cycles));
+    let days = i64::from(world.calendar().days_per_cycle());
+    let loss = i64::from(rules.needs.moving.loss_percent.max(100));
+    cycles * days * 1000 * loss / 100
+}
+
+/// An occasion of the fear `kind` for `id`: each belief of it `mind` holds
+/// counts it, done when `accused` says its suspects held, gone `bad` or
+/// well, in today's season (D66's circumstance).
+pub(super) fn occasion(
+    world: &World,
+    rules: &Content,
+    (id, mind, memory): (BodyId, &mut Mind, &Store),
+    (kind, bad): (u8, bool),
+    mut accused: impl FnMut(&[Suspect]) -> bool,
+    news: &mut Vec<News>,
+) {
+    let Some(beast) = night_kind(rules, kind) else {
+        return;
+    };
+    let season = usize::from(season_of_day(world, today(world)));
+    for held in mind.learner.beliefs.iter_mut().filter(|h| h.kind == kind) {
+        let Some(Record::Belief { suspects, .. }) = memory.get(held.access.record) else {
+            continue;
+        };
+        let done = accused(suspects);
+        let at = match (done, bad) {
+            (true, false) => DONE_GOOD,
+            (true, true) => DONE_BAD,
+            (false, false) => NOT_GOOD,
+            (false, true) => NOT_BAD,
+        };
+        held.count.live(at, season);
+        news.push(News::Night {
+            body: id,
+            what: NightLived::Fear { beast, done, bad },
+            at: world.tick().0,
+        });
+    }
+}
+
+/// Whether every suspect is among the `clues` perceived.
+pub(super) fn among(suspects: &[Suspect], clues: &[Clue]) -> bool {
+    !suspects.is_empty() && suspects.iter().all(|s| clues.contains(&s.clue))
+}
+
+/// `id` is at its home: its walk home ends there. Ended in the dark, it
+/// is a good occasion of the fear of the dark, in the circumstances it
+/// perceived as it set off and now ([`super::learning::perceive_lost`],
+/// what an episode of getting lost would have held). Its walk forgotten
+/// either way. Nothing unless the fears are counted.
+pub(super) fn walk_home_ended(
+    world: &World,
+    rules: &Content,
+    (id, body, here): (BodyId, &crate::Body, crate::Pos),
+    (mind, memory): (&mut Mind, &Store),
+    news: &mut Vec<News>,
+) {
+    if !on(rules) || !within(here, mind.ways.home, HOME_TILES) {
+        return;
+    }
+    let Some(set) = mind.learner.set_off.take() else {
+        return;
+    };
+    if set.day != today_u32(world) || !too_dark(world, rules, here) {
+        return;
+    }
+    let Some(learning) = rules.needs.learning.as_ref() else {
+        return;
+    };
+    let Some(lost) = learning.lost.as_ref() else {
+        return;
+    };
+    let Some(kind) = rules.needs.problems.kind_of(&lost.problem) else {
+        return;
+    };
+    let clues =
+        super::learning::perceive_lost(world, rules, lost, (body, here), (set, today(world)));
+    occasion(
+        world,
+        rules,
+        (id, mind, memory),
+        (kind, false),
+        |suspects| among(suspects, &clues),
+        news,
+    );
+}
+
+impl Brains {
+    /// At dawn, each body that lay out of its camp (beyond
+    /// `beasts.camp_tiles` of the home its mind holds) and lived the night
+    /// through counts a good occasion of its fear of the beasts, in the
+    /// circumstances it accuses if they held where it lay
+    /// ([`super::weigh::out_holding`]: alone, far, under trees, the moon,
+    /// the season). Nothing unless the fears are counted.
+    pub(super) fn fears_at_dawn(&mut self, world: &World, rules: &Content) {
+        if !on(rules) {
+            return;
+        }
+        let Some(kind) = rules
+            .needs
+            .learning
+            .as_ref()
+            .and_then(|l| l.beast.as_ref())
+            .and_then(|b| rules.needs.problems.kind_of(&b.problem))
+        else {
+            return;
+        };
+        let reach = rules.needs.beasts.as_ref().map_or(HOME_TILES, |b| {
+            i32::try_from(b.camp_tiles).unwrap_or(i32::MAX)
+        });
+        let mut news = Vec::new();
+        for b in world.bodies() {
+            if b.carried_by().is_some()
+                || b.condition().vitality.points() == 0
+                || world.is_infant(b, rules)
+            {
+                continue;
+            }
+            let Some(mind) = self.minds.get_mut(&b.id()) else {
+                continue;
+            };
+            let (here, camp) = (b.pos(), mind.ways.home);
+            if within(here, camp, reach) || !mind.learner.beliefs.iter().any(|h| h.kind == kind) {
+                continue;
+            }
+            let alone = super::worth::night_here(world, rules, (b.id(), mind), here).others == 0;
+            let far = super::weigh::night_far(world, rules, (b, here, camp), mind);
+            occasion(
+                world,
+                rules,
+                (b.id(), mind, &self.memory),
+                (kind, false),
+                |suspects| {
+                    let (counted, holding) = super::weigh::out_holding(
+                        world,
+                        rules,
+                        suspects,
+                        (&|| alone, &|| far),
+                        here,
+                    );
+                    counted > 0 && holding == counted
+                },
+                &mut news,
+            );
+        }
+        self.news.extend(news);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::Mind;
+    use super::super::learning::Held;
+    use super::*;
+    use crate::map::{Map, Terrain};
+    use crate::memory::{Access, Sign};
+    use crate::time::Calendar;
+    use crate::{Pos, World};
+
+    fn rules() -> Content {
+        let mut rules = crate::crops::tests::content();
+        rules.needs = ron::from_str(include_str!("../../../../content/needs.ron")).unwrap();
+        rules
+    }
+
+    /// A mind holding a belief of `problem` accusing `suspects`, with
+    /// `count`.
+    fn holding(
+        rules: &Content,
+        problem: &str,
+        suspects: Vec<Suspect>,
+        count: Tally,
+    ) -> (Mind, Store, u8) {
+        let kind = rules.needs.problems.kind_of(problem).unwrap();
+        let mut memory = Store::new();
+        let (record, _) = memory.intern(Record::Belief {
+            body: BodyId(1),
+            day: 0,
+            kind,
+            sign: Sign::Fear,
+            suspects,
+        });
+        let mut mind = Mind::new(Pos::new(5, 5));
+        mind.learner.beliefs.push(Held {
+            kind,
+            access: Access {
+                record,
+                by: BodyId(1),
+                day: 0,
+            },
+            renewed: 0,
+            against: 0,
+            credit: 100,
+            fresh: false,
+            tradition: true,
+            strength: 30,
+            lesson: false,
+            count,
+        });
+        (mind, memory, kind)
+    }
+
+    fn dark_walk() -> Vec<Suspect> {
+        vec![Suspect {
+            clue: Clue::SetOffLight(3),
+            kind: 0,
+        }]
+    }
+
+    #[test]
+    fn a_fear_of_the_dark_grows_with_each_walk_lost_and_fades_with_each_walk_home() {
+        // P (the night weighed, 12 December 2026): the fear of the dark
+        // is its count, the share of its walks in the dark that ended
+        // lost, lived and heard, × what being lost costs; no strength.
+        let rules = rules();
+        let world = World::empty(
+            Calendar::new(1, 2400).unwrap(),
+            Map::filled(8, 8, Terrain::Grass),
+        );
+        // The founders' tradition: one walk in four lost.
+        let tradition = tradition(&rules, (1, 3));
+        assert_eq!(chance_permille(&tradition), Some(250));
+        let (mut mind, memory, kind) = holding(&rules, "lost_dark", dark_walk(), tradition);
+        let mut news = Vec::new();
+        let walk = |mind: &mut Mind, news: &mut Vec<News>, set_off_light: u8, bad: bool| {
+            let clues = [Clue::SetOffLight(set_off_light)];
+            occasion(
+                &world,
+                &rules,
+                (BodyId(1), mind, &memory),
+                (kind, bad),
+                |s| among(s, &clues),
+                news,
+            );
+        };
+        let chance = |mind: &Mind| chance_permille(&mind.learner.beliefs[0].count).unwrap();
+        // Lost, set off in the dark: it grows.
+        walk(&mut mind, &mut news, 3, true);
+        let after_lost = chance(&mind);
+        assert!(after_lost > 250, "{after_lost}");
+        // Home safe, set off in the dark, again and again: it fades.
+        for _ in 0..6 {
+            walk(&mut mind, &mut news, 3, false);
+        }
+        let after_safe = chance(&mind);
+        assert!(after_safe < after_lost && after_safe < 250, "{after_safe}");
+        // A walk set off in the light it does not accuse: nothing moves.
+        walk(&mut mind, &mut news, 0, true);
+        assert_eq!(chance(&mind), after_safe);
+        assert!(news.iter().any(|n| matches!(
+            n,
+            News::Night {
+                what: NightLived::Fear {
+                    beast: false,
+                    done: false,
+                    bad: true
+                },
+                ..
+            }
+        )));
+        // Its weight is the chance × the price of being lost.
+        let held = mind.learner.beliefs[0];
+        assert_eq!(weight(&world, &rules, &held, 400), after_safe * 400 / 1000);
+    }
+
+    #[test]
+    fn a_fear_told_carries_its_count_at_the_heard_share_and_the_credit() {
+        // Told at the fire, the count is heard at `causes.heard_percent`
+        // (30) × the credit in the teller (D66, Yaniv 2004): the chance it
+        // tells is kept, its weight against what the listener lives is
+        // less.
+        let rules = rules();
+        let mut told = Tally::default();
+        told.lived[DONE_BAD] = 2;
+        told.lived[DONE_GOOD] = 6;
+        told.heard[DONE_GOOD] = 100;
+        let heard = heard(&rules, &told, 50);
+        // 2 lived × 100 × 30 % × 50 %, and 7 × 100 likewise.
+        assert_eq!(heard.heard[DONE_BAD], 30);
+        assert_eq!(heard.heard[DONE_GOOD], 105);
+        assert_eq!(heard.lived, [0; 4], "heard, not lived");
+        assert_eq!(chance_permille(&heard), Some(222));
+        // The beasts: a death weighs a cycle of days of need, as a loss.
+        let world = World::empty(
+            Calendar::new(1, 2400).unwrap(),
+            Map::filled(8, 8, Terrain::Grass),
+        );
+        let days = i64::from(world.calendar().days_per_cycle());
+        let loss = i64::from(rules.needs.moving.loss_percent.max(100));
+        assert_eq!(death_permille(&world, &rules), days * 1000 * loss / 100);
+        // The tradition of the beasts: the world's own rate, 1 in 290.
+        assert_eq!(chance_permille(&tradition(&rules, (1, 289))), Some(3));
+    }
+}

@@ -165,6 +165,10 @@ pub(super) struct Held {
     pub(super) strength: u8,
     /// A trial from it was kept: told as a lesson at the next fire.
     pub(super) lesson: bool,
+    /// Its count, for a fear of the night learnt by it ([`super::fears`]):
+    /// its occasions in the circumstances it accuses or not, gone well or
+    /// badly, lived and heard; empty for any other.
+    pub(super) count: super::causes::Tally,
 }
 
 impl Held {
@@ -713,6 +717,7 @@ pub(super) fn hold_own(
         tradition: false,
         strength,
         lesson: false,
+        count: super::causes::Tally::default(),
     });
     record
 }
@@ -900,6 +905,21 @@ pub(super) fn lost_mark(
         (id, body, mind),
         (kind, access, 1, GRAVE_OWN),
         memory,
+        news,
+    );
+    // A walk ended in the dark gone badly: an occasion of the fear of the
+    // dark (P), in the circumstances its belief accuses if they are among
+    // what it perceived.
+    let clues = match memory.get(record) {
+        Some(Record::Episode { clues, .. }) => clues.clone(),
+        _ => Vec::new(),
+    };
+    super::fears::occasion(
+        world,
+        rules,
+        (id, mind, memory),
+        (kind, true),
+        |suspects| super::fears::among(suspects, &clues),
         news,
     );
 }
@@ -1090,6 +1110,20 @@ pub(super) fn beast_mark(
         (id, body, mind),
         (kind, access, 1, GRAVE_DEATH),
         memory,
+        news,
+    );
+    // A night out gone badly, seen: an occasion of the fear of the beasts
+    // (P), read on the scene.
+    let clues = match memory.get(record) {
+        Some(Record::Episode { clues, .. }) => clues.clone(),
+        _ => Vec::new(),
+    };
+    super::fears::occasion(
+        world,
+        rules,
+        (id, mind, memory),
+        (kind, true),
+        |suspects| super::fears::among(suspects, &clues),
         news,
     );
 }
@@ -1429,6 +1463,12 @@ impl Brains {
                 tradition: true,
                 strength: u8::try_from(drawn.min(100)).unwrap_or(100),
                 lesson: false,
+                // The tradition's count of a fear of the night (P).
+                count: start
+                    .count
+                    .filter(|_| super::fears::night_kind(rules, kind).is_some())
+                    .map(|c| super::fears::tradition(rules, c))
+                    .unwrap_or_default(),
             });
             self.news.push(News::Learning {
                 body: id,
@@ -1947,6 +1987,10 @@ impl Brains {
     /// December 2026: before, any retelling renewed it, and a belief
     /// could live on its own echo). A belief taken or renewed so is
     /// dated by the teller's renewal, not by the night heard.
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one reading of a belief heard: renewed, replaced or taken, with its count"
+    )]
     fn hear_belief(
         &mut self,
         world: &World,
@@ -2000,6 +2044,14 @@ impl Brains {
                 let again = &mut mind.learner.beliefs[at];
                 again.strength = again.strength_on(learning, dawn32, cycle).max(heard);
                 again.renewed = told.renewed;
+                // A fear of the night: the count heard replaced (one
+                // source, D66), its own lived kept (P).
+                if let Some(count) = super::fears::told_count(rules, told.kind, &told.count, credit)
+                {
+                    again.count.heard = count.heard;
+                    self.news
+                        .push(super::fears::news(id, super::NightLived::FearHeard, now));
+                }
                 self.news.push(News::Learning {
                     body: id,
                     will,
@@ -2029,6 +2081,7 @@ impl Brains {
             return;
         }
         self.memory.hold(record);
+        let count = super::fears::told_count(rules, told.kind, &told.count, credit);
         mind.learner.beliefs.push(Held {
             kind: told.kind,
             access: Access {
@@ -2043,7 +2096,13 @@ impl Brains {
             tradition: !carries && child,
             strength: heard,
             lesson: false,
+            // A fear of the night carries its count (P).
+            count: count.unwrap_or_default(),
         });
+        if count.is_some() {
+            self.news
+                .push(super::fears::news(id, super::NightLived::FearHeard, now));
+        }
         self.news.push(News::Learning {
             body: id,
             will,
@@ -2358,6 +2417,7 @@ pub(super) mod tests {
                 tradition: false,
                 strength: 0,
                 lesson: false,
+                count: super::super::causes::Tally::default(),
             }];
             record
         };
@@ -2504,6 +2564,7 @@ pub(super) mod tests {
             tradition: false,
             strength: 0,
             lesson: false,
+            count: super::super::causes::Tally::default(),
         }];
     }
 

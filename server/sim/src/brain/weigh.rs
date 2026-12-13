@@ -161,8 +161,10 @@ pub(super) fn plans(
     let walk_min = worth::walk_minutes(world, rules, body, tiles);
     // The risk its belief of the dark puts on its walk home now: a walk
     // that ends past the light, set off in the light it sees.
-    let dark_risk_walk = if walk_min > light_min {
-        dark_walk_risk(world, rules, (body, here, camp), mind, memory)
+    let walk_dark = walk_min > light_min;
+    let counted = super::fears::on(rules);
+    let dark_risk_walk = if walk_dark && !counted {
+        dark_walk_risk(world, rules, (body, here, camp), mind, memory, 0)
     } else {
         0
     };
@@ -219,11 +221,36 @@ pub(super) fn plans(
     // home in the morning, after the walk `trip_worth` prices; going home
     // now only eats it sooner, and a meal sooner is no more food. What it
     // sees here it eats besides, its hunger the bound of both.
-    let lie =
-        tw.out.value() + meal(sight_kj + lying_kj + seen.hearth_kj) - lie_risk * caution / 100;
+    // The cold of the night left, weighed as any lack (the night weighed,
+    // 12 December 2026): lying here, as much as the fires near it spare it
+    // of it; at home, whole (no fire it knows warms its home). Priced as
+    // D66 prices the cold felt, the time it takes to undo.
+    let cold = night_cold_ahead(world, rules, mind);
+    let lie_cold = cold * i64::from(1000 - world.warmth_permille(id)) / 1000;
+    let lie = tw.out.value() + meal(sight_kj + lying_kj + seen.hearth_kj)
+        - lie_risk * caution / 100
+        - lie_cold;
     let home = seen.home_tiles.map(|_| {
-        tw.home.value() + meal(seen.hearth_kj) - home_risk * caution / 100
-            + gathered(rate_here, light_min.saturating_sub(walk_min))
+        let base = tw.home.value()
+            + meal(seen.hearth_kj)
+            + gathered(rate_here, light_min.saturating_sub(walk_min));
+        // Its fear of the dark learnt by its count (P, the night weighed,
+        // 12 December 2026): the share of its walks so that ended lost ×
+        // what being lost costs it, the night out it would then lie, as
+        // this weighing prices lying out against home.
+        let lost = if walk_dark && counted {
+            dark_walk_risk(
+                world,
+                rules,
+                (body, here, camp),
+                mind,
+                memory,
+                (base - lie).max(0),
+            )
+        } else {
+            0
+        };
+        base - (home_risk + lost) * caution / 100 - cold
     });
     let stay = (seen.sighted && seen.wanted_kj > 0 && light_min > 0).then(|| {
         let picked = pm(i64::try_from(lying_kj.min(seen.wanted_kj)).unwrap_or(i64::MAX));
@@ -246,16 +273,39 @@ pub(super) fn plans(
     }
 }
 
+/// The cold the night left will raise in a body out of every warmth, in
+/// per mille of its day of need (the night weighed, 12 December 2026): the
+/// night's cold of the season (`cold_per_day_at_night` ×
+/// `cold_season_percent`) over the share of the night left, at most a
+/// full gauge, priced as D66 prices the cold felt: the time its relief
+/// takes (a point of the gauge is `1,000 / cold_relief_per_day` per mille
+/// of a day). 0 without a cold of the night or its relief.
+pub(super) fn night_cold_ahead(world: &World, rules: &Content, mind: &Mind) -> i64 {
+    let needs = &rules.needs;
+    let relief = i64::from(needs.cold_relief_per_day);
+    if relief == 0 {
+        return 0;
+    }
+    let (left, whole) = night_ahead(world, mind);
+    let per_day = world.calendar().ticks_per_day().max(1);
+    let rise = u64::from(crate::night_cold(needs, world.time().season));
+    let points = (rise * left.min(whole) / per_day).min(100);
+    i64::try_from(points).unwrap_or(100) * 1000 / relief
+}
+
 /// The risk, in per mille of its day of need, its belief of the dark puts
 /// on a walk home set off now from `here` (1 December 2026, D61's risk): the
 /// belief's strength × `acting.fear_tenths`, if every suspect holds of the
 /// walk as it perceives it ([`walk_accused`]); none without the belief.
+/// Learnt by its count (P, 12 December 2026): the share of its walks so
+/// that ended lost × `lost_price`, what being lost would cost it.
 pub(super) fn dark_walk_risk(
     world: &World,
     rules: &Content,
     (body, here, camp): (&Body, Pos, Pos),
     mind: &Mind,
     memory: &Store,
+    lost_price: i64,
 ) -> i64 {
     let Some(learning) = rules.needs.learning.as_ref() else {
         return 0;
@@ -268,6 +318,9 @@ pub(super) fn dark_walk_risk(
         if walk_accused(world, rules, (body, here, camp), suspects, Some(light)));
     if !accused {
         return 0;
+    }
+    if super::fears::night_kind(rules, held.kind).is_some() {
+        return super::fears::weight(world, rules, held, lost_price);
     }
     let cycle = world.calendar().days_per_cycle();
     dark_risk(rules, held.strength_on(learning, today_u32(world), cycle))
@@ -328,30 +381,62 @@ pub(super) fn night_out_risk(
         else {
             continue;
         };
-        let (mut counted, mut holding) = (0_i64, 0_i64);
-        for s in suspects {
-            let holds = match s.clue {
-                Clue::SetOffLight(_) | Clue::Loaded => continue,
-                Clue::Alone => alone(),
-                Clue::Walk(w) => {
-                    *far.get_or_init(|| night_far(world, rules, (body, here, camp), mind))
-                        == (w == 1)
-                }
-                Clue::Woods => world.map().get(here) == Some(crate::map::Terrain::Forest),
-                Clue::Moon => world.moon_lights(rules),
-                Clue::Season(season) => super::season_of_day(world, super::today(world)) == season,
-                _ => false,
-            };
-            counted += 1;
-            holding += i64::from(holds);
-        }
+        let (counted, holding) = out_holding(
+            world,
+            rules,
+            suspects,
+            (&alone, &|| {
+                *far.get_or_init(|| night_far(world, rules, (body, here, camp), mind))
+            }),
+            here,
+        );
         if counted == 0 || holding == 0 {
             continue;
         }
-        let strength = held.strength_on(learning, day, cycle);
-        risk += dark_risk(rules, strength) * holding / counted;
+        // Learnt by its count (P, the night weighed, 12 December 2026):
+        // the share of its nights out so that ended in a death × its own
+        // death; before, its strength × `fear_tenths`.
+        let weight = if super::fears::night_kind(rules, held.kind).is_some() {
+            super::fears::weight(
+                world,
+                rules,
+                held,
+                super::fears::death_permille(world, rules),
+            )
+        } else {
+            dark_risk(rules, held.strength_on(learning, day, cycle))
+        };
+        risk += weight * holding / counted;
     }
     risk
+}
+
+/// Of a belief of a night out's `suspects`, how many a night lain at
+/// `here` is judged by (`counted`: neither the light set off in nor the
+/// load) and how many hold there (`alone`: nobody with it; `far`: its walk
+/// home far).
+pub(super) fn out_holding(
+    world: &World,
+    rules: &Content,
+    suspects: &[crate::memory::Suspect],
+    (alone, far): (&dyn Fn() -> bool, &dyn Fn() -> bool),
+    here: Pos,
+) -> (i64, i64) {
+    let (mut counted, mut holding) = (0_i64, 0_i64);
+    for s in suspects {
+        let holds = match s.clue {
+            Clue::SetOffLight(_) | Clue::Loaded => continue,
+            Clue::Alone => alone(),
+            Clue::Walk(w) => far() == (w == 1),
+            Clue::Woods => world.map().get(here) == Some(crate::map::Terrain::Forest),
+            Clue::Moon => world.moon_lights(rules),
+            Clue::Season(season) => super::season_of_day(world, super::today(world)) == season,
+            _ => false,
+        };
+        counted += 1;
+        holding += i64::from(holds);
+    }
+    (counted, holding)
 }
 
 /// Whether lying at `here` is far from its camp: its walk home there is

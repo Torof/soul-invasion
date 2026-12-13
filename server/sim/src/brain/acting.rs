@@ -787,6 +787,7 @@ mod tests {
                 tradition: false,
                 strength,
                 lesson: false,
+                count: super::super::causes::Tally::default(),
             });
         record
     }

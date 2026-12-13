@@ -8,6 +8,12 @@
 //! Later lots take each act out of the rank into the valued weighing, one
 //! act a lot (block 4 of the plan); nothing here changes what a body does.
 //!
+//! The first lot out (the night weighed, 12 December 2026): J3, the hungry
+//! told to sleep on their hunger, and J4, the way « sleep out », a goal or
+//! a search laying a body down where it stands, are gone from [`hunger`]
+//! and [`lie_down`]; by night their acts are the dark's weighing
+//! ([`dark_turn`], `weigh::plans`): home, lie here, or what the hand reaches.
+//!
 //! The study's three conditions:
 //! 1. the proposers are read in the rank's order, and the first that
 //!    answers is taken ([`decide_own`]);
@@ -23,17 +29,17 @@ use std::collections::BTreeMap;
 
 use super::{
     Body, BodyId, Content, DarkFear, Decision, Doing, Food, Goal, Going, Group, HOME_TILES,
-    Intention, Land, Means, Mind, News, Origin, Placed, Pos, RouteStep, Store, TripChoice,
-    TripWhen, Turn, Wake, Way, Why, World, at_place, barred_food_detour, carer, carried_believed,
-    carried_food, carried_kj, carte, clear_line, dark_turn, detour_step, end_goal, far, feet_clear,
-    follow_or_wait, food_to_go_for, found_again, go_back, go_for, go_looking, goal, goal_ends,
-    group_turn, handwork, hears_camp, holds_dark, hollow_to_drink, home_ground, home_reason,
-    home_walk_stopped, in_the_dark, keep_obstacle, knows_camp, lies_rather, light_left_umin,
-    look_out, lost_in_the_dark, move_turn, need_kj_per_day, nothing_home, objective, on_the_way,
-    pasts, place_of, place_side, planned, point_reached, pooling, problems, ripe_known, search,
-    see_mates_gone, seen_on_line, set_off, setting_off, sight_at, skirted_on_line, stand_on,
-    stopped_short, store, today, too_dark, trip_turn, water_by, way_back, way_remembered, weigh,
-    within,
+    Intention, Land, Means, Mind, News, NightLived, Origin, Placed, Pos, RouteStep, Store,
+    TripChoice, TripWhen, Turn, Wake, Way, Why, World, at_place, barred_food_detour, carer,
+    carried_believed, carried_food, carried_kj, carte, clear_line, dark_turn, detour_step,
+    end_goal, far, fears, feet_clear, follow_or_wait, food_to_go_for, found_again, go_back, go_for,
+    go_looking, goal, goal_ends, group_turn, handwork, hears_camp, holds_dark, hollow_to_drink,
+    home_ground, home_reason, home_walk_stopped, in_the_dark, keep_obstacle, knows_camp,
+    lies_rather, light_left_umin, look_out, lost_in_the_dark, move_turn, need_kj_per_day,
+    nothing_home, objective, on_the_way, pasts, place_of, place_side, planned, point_reached,
+    pooling, problems, ripe_known, search, see_mates_gone, seen_on_line, set_off, setting_off,
+    sight_at, skirted_on_line, stand_on, stopped_short, store, today, too_dark, trip_turn,
+    water_by, way_back, way_remembered, weigh, within,
 };
 use crate::Condition;
 
@@ -304,6 +310,10 @@ impl<'t> Thought<'t> {
 
 /// What `id` decides by its own rules: it looks, then its proposers are
 /// read in the [`RANK`], the first that answers taken.
+#[allow(
+    clippy::too_many_lines,
+    reason = "what a body perceives before its proposers, read once, top to bottom"
+)]
 pub(super) fn decide_own(
     world: &World,
     rules: &Content,
@@ -341,6 +351,7 @@ pub(super) fn decide_own(
     // full (D57).
     mind.room_g = body.food_room_g(&rules.movement);
     mind.light_umin = light_left_umin(world, rules);
+    mind.out_kj = weigh::out_kj(world, rules, (id, body, here), mind, memory);
     let held = holds_dark(rules, mind).copied();
     DarkFear::refresh(
         &mut mind.dark_fear,
@@ -348,8 +359,8 @@ pub(super) fn decide_own(
         rules,
         (body, here),
         (held.as_ref(), memory),
+        mind.out_kj,
     );
-    mind.out_kj = weigh::out_kj(world, rules, (id, body, here), mind, memory);
     let can_carry = mind.room_g > 0;
     // Night is the dark it perceives, not an hour (1 December 2026): too
     // dark to see fruit within a hand's reach. Drowsy, it is its body's
@@ -362,6 +373,9 @@ pub(super) fn decide_own(
         mind.astray = None;
     }
     let now = world.tick().0;
+    // Home, its walk home ends: in the dark, an occasion of its fear of
+    // the dark gone well (P, the night weighed).
+    fears::walk_home_ended(world, rules, (id, body, here), (mind, memory), news);
     // The close ones it sees, and the infant it carries home (D56,
     // amended 27 November 2026).
     if !asleep {
@@ -796,12 +810,22 @@ fn keep_to_carer(t: &mut Thought<'_>, mind: &mut Mind) -> Option<Offer> {
     }
 }
 
-/// Hungry by night, it sleeps on it unless its reserve is weak: the
-/// night's gathering gave crumbs and cost the sleep.
+/// Hungry: food in its hand's reach, food it goes for, or a gathering;
+/// by night only what its hand reaches, the walk weighed against the light.
 fn hunger(t: &mut Thought<'_>, mind: &mut Mind) -> Option<Offer> {
     let (world, rules, id, here, night, seed) = (t.world, t.rules, t.id, t.here, t.night, t.seed);
     let (fed, going_home) = (t.fed, t.going_home);
-    if !(t.hungry && (!night || t.c.is_weak(&rules.needs))) {
+    // J3 gone (the night weighed, 12 December 2026): hungry in its night
+    // (the dark, or drowsy), a body is no longer told to sleep on its
+    // hunger, weak or not. What its hand reaches it eats; a walk for food
+    // is weighed against the same walk at first light, and loses: in the
+    // dark a trip is worth at most what it is in the light
+    // ([`worth_bound`]'s proof: the dark only slows the walk and adds its
+    // risk), the food waits for it, and the pain of a hungry night is not
+    // priced (named in [`weigh`]). So it sleeps on its hunger because the
+    // walk is not worth it, not by a gate; and a gathering waits for the
+    // light that shows the fruit (a law of the world).
+    if !t.hungry {
         return None;
     }
     // Food lying beyond an obstacle it keeps is out of reach from here
@@ -844,6 +868,10 @@ fn hunger(t: &mut Thought<'_>, mind: &mut Mind) -> Option<Offer> {
     );
     if let Some((item, pos)) = nearest {
         if (pos.x - here.x).abs() <= 1 && (pos.y - here.y).abs() <= 1 {
+            if night {
+                t.news
+                    .push(fears::news(id, NightLived::AteInTheDark, t.now));
+            }
             return Some(
                 Offer::of(decided(Intention::Eat { body: id, item }, Why::Hunger))
                     .doing(Doing::Nothing)
@@ -855,6 +883,10 @@ fn hunger(t: &mut Thought<'_>, mind: &mut Mind) -> Option<Offer> {
             // Stopped short of it: what barred it is kept where it
             // stands (lot 2); it thinks again.
             return Some(Offer::of(None).doing(Doing::Nothing).wake(Wake::Again));
+        }
+        // In its night the walk waits for the light (above).
+        if night {
+            return None;
         }
         return Some(
             Offer::of(decided(
@@ -868,10 +900,17 @@ fn hunger(t: &mut Thought<'_>, mind: &mut Mind) -> Option<Offer> {
             .say(Means::ToFoodSeen),
         );
     }
-    // Going home by its choice, it gathers nor looks no more.
+    // Going home by its choice, it gathers nor looks no more. In its night
+    // it eats what lies at its hand; staying out to gather is the night's
+    // weighing (`weigh::plans`, « stay and gather »), never a step of the
+    // rank before it (a gathering groped on in the dark took the night
+    // from the weighing, and in the valley of
+    // `every_step_of_the_old_cascade_is_reached_through_its_proposer` no
+    // young was fed any more).
     if t.can_carry
         && !fed
         && !going_home
+        && !night
         && let (Some(goal), _) = t.what_to_gather(mind)
     {
         let decision = go_for(
@@ -1159,17 +1198,20 @@ fn sleep_here(t: &Thought<'_>, offer: Offer) -> Offer {
 fn lie_down(t: &mut Thought<'_>, mind: &mut Mind) -> Option<Offer> {
     let (here, camp) = (t.here, t.camp);
     let home = (here.x - camp.x).abs() <= HOME_TILES && (here.y - camp.y).abs() <= HOME_TILES;
-    // Its way is to sleep out (D50): at night it lies down where it
-    // stands, as if the camp were under its feet.
-    // Holding a goal, it lies down where it stands too (D56, amended 24
-    // November 2026): the night interrupts the walk. And out on a trip
-    // (amended 25 November 2026).
+    // Out on a trip it chose, it lies down where it stands (amended 25
+    // November 2026).
     // No walk of no choice around home (J5, the whisper audit, 12
     // December 2026; the project lead on 7 December: « c'est une règle
     // écrite… soufflé »): its trip's weighing at the hour decides
     // ([`trip_turn`]), a short walk home winning by itself.
-    let lies_out = mind.ways.sleep_out || mind.on_trip(t.day) || mind.lay_out == Some(t.day);
-    if home || (t.night && (lies_out || mind.goal.is_some() || search::halts_at_night(mind))) {
+    // J4 gone (the night weighed, 12 December 2026): its way « sleep out »
+    // (D50), a goal held or a search stopped by the night no longer lay it
+    // down where it stands by themselves; in the dark it weighs its walk
+    // home (for a goal held, its walk on: its home is where it goes)
+    // against lying here ([`way_home`], [`dark_turn`]). A night out it
+    // chose by its weighing already (its trip's, or the dark's) holds.
+    let lies_out = mind.on_trip(t.day) || mind.lay_out == Some(t.day);
+    if home || (t.night && lies_out) {
         return Some(sleep_or_idle(t, Offer::of(None).doing(Doing::Nothing)));
     }
     None

@@ -1966,6 +1966,13 @@ pub struct Sleep {
     /// body lying down falls asleep, at the upper threshold. Exhaustion.
     #[serde(default = "upright_collapse_points")]
     pub upright_collapse_points: u32,
+    /// The cold keeps a body awake as hunger and thirst do (the night
+    /// weighed, 12 December 2026): the need of [`Sleep::need_points`] is
+    /// the highest of hunger, thirst and cold. A cold body falls asleep
+    /// later and wakes sooner, near the coldest of the night (Yetish et
+    /// al. 2015; Haskell et al. 1981). Absent: false, the cold not read.
+    #[serde(default)]
+    pub cold_keeps_awake: bool,
     /// The need's part at each of its points, 0 to [`NEED_SLOTS`] − 1
     /// ([`ReadOnce`]): never in the content's files.
     #[serde(skip)]
@@ -1991,6 +1998,14 @@ pub struct SleepHour<'a> {
 }
 
 impl SleepHour<'_> {
+    /// The need that keeps a body awake, in points: the highest of its
+    /// hunger and thirst, and of its cold when the law reads it
+    /// ([`Sleep::cold_keeps_awake`]).
+    #[must_use]
+    pub fn need_of(&self, hunger: u32, thirst: u32, cold: u32) -> u32 {
+        self.sleep.need_of(hunger, thirst, cold)
+    }
+
     /// The need's part, in tenths of a point.
     fn need(&self, need: u32) -> u64 {
         self.sleep.need_tenths(need)
@@ -2013,6 +2028,17 @@ impl SleepHour<'_> {
 }
 
 impl Sleep {
+    /// The need that keeps a body awake, in points ([`SleepHour::need_of`]).
+    #[must_use]
+    pub fn need_of(&self, hunger: u32, thirst: u32, cold: u32) -> u32 {
+        let need = hunger.max(thirst);
+        if self.cold_keeps_awake {
+            need.max(cold)
+        } else {
+            need
+        }
+    }
+
     /// The placeholders of `content/needs.ron` (D30).
     #[must_use]
     pub fn placeholders() -> Self {
@@ -2043,6 +2069,7 @@ impl Sleep {
             toil_points: 30,
             need_points: vec![(0, 0), (50, 0), (100, 20)],
             upright_collapse_points: upright_collapse_points(),
+            cold_keeps_awake: true,
             needs: ReadOnce::default(),
         }
     }
@@ -2524,6 +2551,32 @@ pub struct Learning {
     /// drawn for it between the two, in thousandths. Absent: exactly.
     #[serde(default)]
     pub starting_spread_permille: Option<(u32, u32)>,
+    /// The fears of the night learnt by their count (P, the night weighed,
+    /// 12 December 2026; the project lead's yes of 8 December): the
+    /// beliefs of the dark (`lost`) and of the beasts (`beast`) weigh the
+    /// share of their occasions that went badly, lived and heard (D66's
+    /// count), times what the bad costs, instead of a strength ×
+    /// `acting.fear_tenths`. Absent: as before.
+    #[serde(default, deserialize_with = "present")]
+    pub fears: Option<Fears>,
+}
+
+/// The fears of the night learnt by their count ([`Learning::fears`]).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Fears {
+    /// What its own death weighs to a body, in cycles of days of need
+    /// (a cycle of the calendar's journées × 1,000 per mille). RÉGLÉ
+    /// (12 December 2026, the coordinator: a game rule for the project
+    /// lead): no field figure prices a life.
+    pub death_cycles: u32,
+}
+
+impl Fears {
+    /// The placeholders of `content/needs.ron` (D30).
+    #[must_use]
+    pub fn placeholders() -> Self {
+        Self { death_cycles: 1 }
+    }
 }
 
 /// Lost in the dark lived as a problem (1 December 2026; the study
@@ -2663,6 +2716,11 @@ pub struct StartingBelief {
     pub suspects: Vec<(String, String)>,
     /// Its strength, in points, drawn for each holder between these two.
     pub strength: (u32, u32),
+    /// The count the tradition tells of it, for a fear learnt by its count
+    /// ([`Learning::fears`]): occasions in its circumstances gone badly,
+    /// and gone well, held as heard (`acting.heard_percent`). Absent: none.
+    #[serde(default)]
+    pub count: Option<(u32, u32)>,
     /// The founders of this age or older hold it, in years.
     pub from_years: u32,
 }
@@ -2844,6 +2902,7 @@ impl Learning {
                     problem: "lost_dark".to_owned(),
                     suspects: vec![("set_off_light".to_owned(), "dark".to_owned())],
                     strength: (30, 60),
+                    count: None,
                     from_years: 16,
                 },
                 StartingBelief {
@@ -2853,10 +2912,12 @@ impl Learning {
                         ("walk".to_owned(), "far".to_owned()),
                     ],
                     strength: (30, 60),
+                    count: None,
                     from_years: 16,
                 },
             ],
             starting_spread_permille: Some((700, 1300)),
+            fears: None,
         }
     }
 

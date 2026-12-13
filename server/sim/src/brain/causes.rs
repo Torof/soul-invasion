@@ -63,10 +63,10 @@ use crate::{BodyId, World};
 
 /// The four cells of a count: done and good, done and bad, not done and
 /// good, not done and bad.
-const DONE_GOOD: usize = 0;
-const DONE_BAD: usize = 1;
-const NOT_GOOD: usize = 2;
-const NOT_BAD: usize = 3;
+pub(super) const DONE_GOOD: usize = 0;
+pub(super) const DONE_BAD: usize = 1;
+pub(super) const NOT_GOOD: usize = 2;
+pub(super) const NOT_BAD: usize = 3;
 
 /// Hundredths of an occasion in a whole one: the heard counts are kept
 /// in hundredths.

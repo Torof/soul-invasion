@@ -116,6 +116,7 @@ mod dependence;
 mod doubt;
 mod ears;
 mod effort;
+mod fears;
 mod going;
 #[cfg(test)]
 mod going_tests;
@@ -2439,6 +2440,31 @@ pub enum RouteStep {
     Failed,
 }
 
+/// What a body lived of the night ([`News::Night`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NightLived {
+    /// Woken by the law of sleep in the dark, its cold at
+    /// `problems.cold_woke_points` or more: it lives the cold there.
+    WokeCold,
+    /// Hungry in the dark, it ate the food at its hand.
+    AteInTheDark,
+    /// An occasion of a fear of the night counted (D66's count): of the
+    /// dark (`beast` false: a walk ended in the dark) or of the beasts (a
+    /// night out lived through, or a body a beast killed seen); in the
+    /// circumstances the belief accuses (`done`) or not; gone `bad` or
+    /// well.
+    Fear {
+        /// Of the beasts; else of the dark.
+        beast: bool,
+        /// In the circumstances accused.
+        done: bool,
+        /// Gone badly.
+        bad: bool,
+    },
+    /// A count of a fear of the night heard at the fire with its belief.
+    FearHeard,
+}
+
 /// What the brain tells of its trials (D50), drained with
 /// [`Brains::news`] after each turn: the vivarium's chronicle reads it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -2884,6 +2910,16 @@ pub enum News {
         body: BodyId,
         /// How far, in tiles.
         tiles: u32,
+        /// When.
+        at: u64,
+    },
+    /// What `body` lived of the night (the night weighed, 12 December
+    /// 2026). A measure.
+    Night {
+        /// Who.
+        body: BodyId,
+        /// What.
+        what: NightLived,
         /// When.
         at: u64,
     },
@@ -7368,6 +7404,13 @@ pub struct Brains {
     /// sleep, lying by its carer): at night at its camp, it is at the
     /// fire.
     fell_asleep: Vec<BodyId>,
+    /// Who the law of sleep woke this turn in the dark with its cold at
+    /// `problems.cold_woke_points` or more (the night weighed, 12
+    /// December 2026): it lives the cold there.
+    woke_cold: Vec<BodyId>,
+    /// The bodies that lived the cold woken in the dark this night (the
+    /// night weighed, 12 December 2026): their dawn does not live it again.
+    cold_woken: BTreeSet<BodyId>,
     /// The minds whose body goes on with what it is about this turn,
     /// with no thought (the light brain, lot 3; [`going::piece`]).
     goers: Vec<BodyId>,
@@ -8505,6 +8548,8 @@ impl Brains {
             ears: ears::Ears::default(),
             evening: None,
             fell_asleep: Vec::new(),
+            woke_cold: Vec::new(),
+            cold_woken: BTreeSet::new(),
             goers: Vec::new(),
             groups: BTreeMap::new(),
             accounts: Vec::new(),
@@ -8920,6 +8965,15 @@ impl Brains {
         let memory = &mut self.memory;
         let groups = &self.groups;
         let fell_asleep = &mut self.fell_asleep;
+        let woke_cold = &mut self.woke_cold;
+        // In the night only: a body the law of sleep wakes before the dawn
+        // woke in the night.
+        let cold_line = rules
+            .needs
+            .problems
+            .kind_of("cold")
+            .filter(|_| world.is_night(rules))
+            .map(|_| rules.needs.problems.cold_woke_points);
         let goers = &mut self.goers;
         goers.clear();
         // The law of sleep at this tick's hour, read once for all.
@@ -8984,6 +9038,16 @@ impl Brains {
             if past != mind.past {
                 if past.3 && !mind.past.3 {
                     fell_asleep.push(id);
+                }
+                // Woken by the law of sleep in the dark, cold: the cold
+                // lived there and then (the night weighed, 12 December
+                // 2026; before, only at the dawn).
+                if mind.past.3
+                    && !past.3
+                    && cold_line.is_some_and(|line| body.condition().cold.points() >= line)
+                    && !infant
+                {
+                    woke_cold.push(id);
                 }
                 // A gauge past a threshold: in its own tick too, as the
                 // dawn (a tribe born at once grows hungry at once).
@@ -9071,6 +9135,7 @@ impl Brains {
         let swept = Instant::now();
         let mut due = self.sweep_minds(world, rules, now);
         self.cost.nanos.sweep += cost::since(swept);
+        self.live_cold_woken(world, rules);
         self.cost.mind_ticks += u64::try_from(self.minds.len()).unwrap_or(u64::MAX);
         self.sync_camps(world, rules);
         if std::mem::take(&mut self.dusk) {
@@ -9096,6 +9161,7 @@ impl Brains {
                 mind.sky.lightened(now);
             }
             self.wake_cold(world, rules);
+            self.fears_at_dawn(world, rules);
             self.fade_counts(world, rules);
             self.vigil(world, rules);
             self.evening = None;
@@ -14806,6 +14872,7 @@ impl DarkFear {
         rules: &Content,
         (body, here): (&Body, Pos),
         (held, memory): (Option<&learning::Held>, &Store),
+        out_kj: u64,
     ) {
         let found = (|| {
             let held = held?;
@@ -14814,11 +14881,25 @@ impl DarkFear {
             let Some(Record::Belief { suspects, .. }) = memory.get(held.access.record) else {
                 return None;
             };
-            let cycle = world.calendar().days_per_cycle();
-            let strength = held.strength_on(learning, today_u32(world), cycle);
-            let permille = u64::try_from(dark_risk(rules, strength))
-                .ok()
-                .filter(|&r| r > 0)?;
+            // Learnt by its count (P, the night weighed, 12 December
+            // 2026): the share of its walks so that ended lost × the night
+            // out it would then lie: lost, it lies out where it is, and a
+            // night out costs it `out_kj` against home ([`weigh::out_kj`];
+            // a day of need with no home to weigh).
+            let risk = if fears::night_kind(rules, held.kind).is_some() {
+                let need = need_kj_per_day(rules, body).max(1);
+                let lost = i64::try_from(out_kj.saturating_mul(1000) / need).unwrap_or(i64::MAX);
+                fears::weight(
+                    world,
+                    rules,
+                    held,
+                    if out_kj == u64::MAX { 1000 } else { lost },
+                )
+            } else {
+                let cycle = world.calendar().days_per_cycle();
+                dark_risk(rules, held.strength_on(learning, today_u32(world), cycle))
+            };
+            let permille = u64::try_from(risk).ok().filter(|&r| r > 0)?;
             let risk_kj = permille * need_kj_per_day(rules, body) / 1000;
             let has = |clue: memory::Clue| suspects.iter().any(|s| s.clue == clue);
             let can = u64::from(body.capacity_g(&rules.movement));
@@ -20101,9 +20182,16 @@ fn dark_turn(
     // Forced out by the dark with no night out chosen today: a return
     // that overran, its margin learns it (step 3 of the core refound,
     // [`clock::caught`]).
+    // A goal held through the nights, a search or its way « sleep out »
+    // (D50) set out with no return before the night planned: not caught
+    // (the night weighed, 12 December 2026, J4: before, they lay down by
+    // themselves and never came here).
     let chosen_out = mind
         .out
-        .is_some_and(|(d, c)| d == day && c != TripChoice::Home);
+        .is_some_and(|(d, c)| d == day && c != TripChoice::Home)
+        || mind.goal.is_some()
+        || mind.ways.sleep_out
+        || search::halts_at_night(mind);
     if lie && !chosen_out && !within(here, camp, HOME_TILES) {
         clock::caught(world, rules, body, mind, here);
     }
@@ -24900,9 +24988,15 @@ mod tests {
     }
 
     #[test]
-    fn hungry_by_night_it_sleeps_unless_its_reserve_is_weak() {
+    fn hungry_by_night_weak_or_not_its_walk_for_food_waits_for_the_light() {
+        // J3 gone (the night weighed, 12 December 2026): no body is told to
+        // sleep on its hunger by night, weak or not. What its hand reaches
+        // it eats, the plant it was at it gropes for; a walk for food is
+        // weighed against the same walk at first light and loses, weak or
+        // not (before: only the weak, under a fifth of its reserve, went
+        // for food by night, and gathered the bramble beside it).
         use crate::crops::tests::{body_by, run_to, valley_with};
-        let night_by_the_bramble = |deficit_percent: u64| {
+        let night_by_the_bramble = |deficit_percent: u64, away: i32| {
             let (mut world, rules, _, bramble) = valley_with("bramble");
             run_to(&mut world, &rules, 28);
             let mut events = Vec::new();
@@ -24915,8 +25009,6 @@ mod tests {
             }
             assert!(world.is_night(&rules), "night fell");
             let id = body_by(&mut world, &bramble);
-            // The night it perceives is the dark, after the twilight (1
-            // December 2026).
             let at = world.body(id).unwrap().pos();
             while !too_dark(&world, &rules, at) {
                 events.clear();
@@ -24929,33 +25021,35 @@ mod tests {
             let mut brains = Brains::new(7);
             brains.adopt(&world, &rules, id);
             near_sighted(&mut brains, id);
+            if away > 0 {
+                // It knows the bramble, out of its hand's reach.
+                let to = (1..=away)
+                    .map(|d| Pos::new(at.x + d, at.y))
+                    .rfind(|&p| world.map().is_passable(p))
+                    .expect("open ground");
+                let body = world.bodies.iter_mut().find(|b| b.id() == id).unwrap();
+                body.at = to.centre();
+            }
             let ticks = hour(&world);
             let (_, decided) = run_valley(&mut world, &rules, &mut brains, ticks);
             decided
         };
-        // Hungry with half its reserve left: it sleeps on it.
-        let decided = night_by_the_bramble(50);
-        assert!(
-            !decided.iter().any(|(_, d)| d.why == Why::Hunger),
-            "no gathering by night: {decided:?}"
-        );
-        // It sleeps (`Why::Night`) or walks home: since 1 December 2026
-        // the walk home in the dark is its own choice, `Why::Home`.
-        assert!(
-            decided
-                .iter()
-                .any(|(_, d)| d.why == Why::Night || d.why == Why::Home),
-            "it goes home or sleeps: {decided:?}"
-        );
-        // Weak, under a fifth of its reserve: it gathers the bramble by night.
-        let decided = night_by_the_bramble(90);
-        assert!(
-            decided
-                .iter()
-                .any(|(_, d)| d.why == Why::Hunger
-                    && matches!(d.intention, Intention::Gather { .. })),
-            "weak, it gathers by night: {decided:?}"
-        );
+        for deficit in [50, 90] {
+            // By the bramble it did not find before the dark: the dark
+            // hides it, weak or not.
+            let decided = night_by_the_bramble(deficit, 0);
+            assert!(
+                !decided.iter().any(|(_, d)| d.why == Why::Hunger),
+                "{deficit} % short, nothing seen at its hand: {decided:?}"
+            );
+            // Out of reach: no walk for food by night.
+            let decided = night_by_the_bramble(deficit, 12);
+            assert!(
+                !decided.iter().any(|(_, d)| d.why == Why::Hunger
+                    && matches!(d.intention, Intention::MoveTo { .. })),
+                "{deficit} % short, the walk waits for the light: {decided:?}"
+            );
+        }
     }
 
     #[test]
@@ -29464,6 +29558,7 @@ mod tests {
             tradition: false,
             strength,
             lesson: false,
+            count: super::causes::Tally::default(),
         }];
     }
 
@@ -31218,7 +31313,7 @@ mod tests {
     }
 
     #[test]
-    fn the_same_seed_gives_the_same_trials_and_a_sleeper_out_lies_down_where_it_stands() {
+    fn the_same_seed_gives_the_same_trials_and_a_sleeper_out_weighs_its_night_as_the_others() {
         let rules = trials_at(60);
         let twice = || {
             let mut world = field(200, 150, Pos::new(5, 5));
@@ -31268,13 +31363,20 @@ mod tests {
                 why: Why::Home
             })
         );
+        // J4 gone (the night weighed, 12 December 2026): its way to sleep
+        // out no longer lays it down where night finds it by itself; it
+        // weighs its walk home against lying here as the others do, and
+        // the walk home, short, wins.
         let mut mind = Mind::new(Pos::new(5, 5));
         mind.ways.sleep_out = true;
         assert_eq!(
             decide_alone(&world, &rules, id, &mut mind),
             Some(Decision {
-                intention: Intention::Sleep { body: id },
-                why: Why::Night
+                intention: Intention::MoveTo {
+                    body: id,
+                    target: Pos::new(5, 5)
+                },
+                why: Why::Home
             })
         );
     }
