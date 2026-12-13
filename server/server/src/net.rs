@@ -1382,6 +1382,15 @@ impl Shared {
         )
     }
 
+    /// Records a natural item come back to its place (the dead wood,
+    /// block 2, lot B1): no longer taken, it shows again among its
+    /// chunk's natural items, at its chunk's version right after it.
+    pub fn natural_back(&self, item: ItemId, at: Pos, version: Version) {
+        let mut items = self.items.lock().unwrap_or_else(PoisonError::into_inner);
+        items.taken.remove(&item);
+        items.changed(at.chunk(), version);
+    }
+
     /// Forgets an item that was on the ground, and records its chunk's
     /// version right after it.
     pub fn item_removed(&self, item: ItemId, at: Pos, version: Version) {
@@ -2055,7 +2064,13 @@ impl Shared {
         let Some((spawns, seed)) = &self.natural else {
             return Vec::new();
         };
-        sim::items::natural_items(&self.map, spawns, *seed, chunk)
+        let reach = sim::items::Crowns::reach(spawns);
+        let crowns = if reach == 0 {
+            sim::items::Crowns::none()
+        } else {
+            sim::items::Crowns::of(chunk, &self.trees_around(chunk), reach)
+        };
+        sim::items::natural_items(&self.map, spawns, (*seed, &crowns), chunk)
             .into_iter()
             .filter_map(|i| {
                 let pos = i.pos()?;
@@ -4284,7 +4299,10 @@ mod tests {
         // version, so the banks of every world change), then for the other
         // stones and the big leaves lying about (789,231 bytes before, D57
         // amended 27 November 2026), then for the flint lying as nodules,
-        // another material of the same bytes (the same day).
+        // another material of the same bytes (the same day), then for the
+        // dead wood at its density by habitat (789,834 bytes before, block 2
+        // lot B1, 13 December 2026: more branches lie in the woods, none in
+        // the meadows).
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content");
         let content = crate::content::load(&dir).expect("repository content");
         let map = Map::valley_by(sim::map::FIRST_GENERATOR, 768, 768, sim::VALLEY_SEED);
@@ -4300,7 +4318,7 @@ mod tests {
                 }
             }
         }
-        assert_eq!((print, bytes), (0x5a35_030e_ddb7_ddff, 789_834));
+        assert_eq!((print, bytes), (0x1a84_4ff3_a8ca_d801, 961_983));
     }
 
     #[test]

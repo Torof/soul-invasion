@@ -550,13 +550,13 @@ pub struct Fires {
     /// The thousandths of the night's cold each body is spared now.
     warmth: BTreeMap<BodyId, u32>,
     /// The flammable natural items of the chunks where something burns,
-    /// as drawn for the count of the chunk's natural items taken: drawn
-    /// again only when one more was taken (lesson 5). They hang on
-    /// nothing else that moves (the map, the seed and the spawn rules
-    /// are fixed while it burns), and a taken item never comes back, so
-    /// the count tells a change, where the chunk's version moved at every
-    /// pick and drop of a camp.
-    natural: BTreeMap<ChunkPos, (usize, Vec<Lying>)>,
+    /// as drawn for the chunk's natural items taken
+    /// ([`crate::changes::ChunkChanges::taken_key`]): drawn again only
+    /// when one more was taken or one came back (lesson 5; block 2, lot
+    /// B1). They hang on nothing else that moves (the map, the seed and
+    /// the spawn rules are fixed while it burns), where the chunk's
+    /// version moved at every pick and drop of a camp.
+    natural: BTreeMap<ChunkPos, (u64, Vec<Lying>)>,
     /// What fire did.
     log: FireLog,
 }
@@ -1734,7 +1734,7 @@ impl World {
                 .filter(|i| rules.material(&i.material).is_some_and(|m| m.flammable))
                 .filter_map(|i| Some((i.id, i.pos()?, i.mass_g)))
                 .collect();
-            let taken = self.changes.get(chunk).map_or(0, |c| c.taken.len());
+            let taken = self.changes.get(chunk).map_or(0, |c| c.taken_key());
             if self
                 .fires
                 .natural

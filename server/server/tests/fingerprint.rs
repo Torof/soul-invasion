@@ -104,14 +104,16 @@ fn the_768_valley_is_pinned() {
     // 24 November 2026, denser on the 25th), then for the other stones and
     // the big leaves (D57, amended 27 November 2026); the trees re-pinned for the
     // birch on the banks (D37, amended 25 November 2026: the trees have no
-    // generator version, every world's banks change); the tiles unchanged.
+    // generator version, every world's banks change); the items re-pinned
+    // for the dead wood at its density by habitat (block 2 lot B1, 13
+    // December 2026); the tiles and the trees unchanged.
     let world = World::with_valley(Calendar::default(), &content(), 768);
     let print = world_print(&world);
     assert_eq!(
         print,
         (
             0x69d7_839f_7a2f_8794,
-            0xd13d_efe8_d3fe_66a8,
+            0x7102_61f0_ebaf_7420,
             0xd069_a159_6f50_05dd
         ),
         "{print:#x?}"

@@ -48,7 +48,9 @@ pub const SNAPSHOT_FORMAT_VERSION: u32 = 26;
 /// with it): the marks on the trunks (D57), a sixth: each tree's notch,
 /// its bark lifted, the journée of the last mark and how long they take
 /// to heal.
-pub const CHUNK_CHANGES_FORMAT_VERSION: u32 = 3;
+/// 4 (13 December 2026, block 2, lot B1): the journée each natural item
+/// was taken, a seventh list, so that the dead wood comes back.
+pub const CHUNK_CHANGES_FORMAT_VERSION: u32 = 4;
 
 /// Snapshots kept: the latest and two before it. Every one used to be
 /// kept, a full copy of the world each game day (18 MB on the valley).
@@ -451,9 +453,10 @@ impl Storage for Sqlite {
     }
 }
 
-/// A chunk's changes as stored, format 3: six lists, each its length
+/// A chunk's changes as stored, format 4: seven lists, each its length
 /// then its entries, every number a LEB128 varint (a byte under 128).
-/// Format 1 was the first four, format 2 the first five.
+/// Format 1 was the first four, format 2 the first five, format 3 the
+/// first six.
 /// The taken slots and the felled trees' keys ([`TreeKey::bits`]) in
 /// order, each as its distance from the one before: about a byte an
 /// entry. A planted tree: its key, its species' id (length, then UTF-8),
@@ -467,7 +470,9 @@ impl Storage for Sqlite {
 /// trunk (D57, amended 27 and 28 November 2026), in the keys' order: the
 /// tree's key, the square millimetres of its trunk's section cut
 /// through, the pieces of bark lifted, the journée of the last mark, and
-/// the journées from it to the one by which the marks have healed.
+/// the journées from it to the one by which the marks have healed. The
+/// journée each natural item was taken (block 2, lot B1), in the taken
+/// slots' order.
 fn encode_changes(chunk: ChunkPos, changes: &ChunkChanges, crops: &[Crop]) -> Vec<u8> {
     fn varint(out: &mut Vec<u8>, mut value: u64) {
         while value >= 0x80 {
@@ -489,7 +494,7 @@ fn encode_changes(chunk: ChunkPos, changes: &ChunkChanges, crops: &[Crop]) -> Ve
         out.extend_from_slice(text.as_bytes());
     }
     let mut out = Vec::new();
-    ascending(&mut out, changes.taken.iter().copied());
+    ascending(&mut out, changes.taken.keys().copied());
     let mut felled: Vec<u16> = changes.felled.iter().map(|k| k.bits()).collect();
     felled.sort_unstable();
     ascending(&mut out, felled.into_iter());
@@ -553,12 +558,18 @@ fn encode_changes(chunk: ChunkPos, changes: &ChunkChanges, crops: &[Crop]) -> Ve
         varint(&mut out, scar.day);
         varint(&mut out, scar.whole_day.saturating_sub(scar.day));
     }
+    varint(&mut out, changes.taken.len() as u64);
+    for &day in changes.taken.values() {
+        varint(&mut out, day);
+    }
     out
 }
 
 /// The changes [`encode_changes`] wrote for `chunk` at `version`, in
-/// `format` (1 to 3); `None` if the bytes are damaged or the format
-/// unknown. An older format has no marked trunk: none is read. A pick of
+/// `format` (1 to 4); `None` if the bytes are damaged or the format
+/// unknown. An older format has no marked trunk: none is read; nor the
+/// journées the natural items were taken: they read as taken on the
+/// world's first journée (their draw to come back keyed on it). A pick of
 /// a material no crop of `crops` gives is read no more, and let go.
 #[allow(
     clippy::too_many_lines,
@@ -622,7 +633,11 @@ fn decode_changes(
     let mut bytes = Bytes(data);
     let mut changes = ChunkChanges {
         version,
-        taken: bytes.ascending()?.into_iter().collect(),
+        taken: bytes
+            .ascending()?
+            .into_iter()
+            .map(|slot| (slot, 0))
+            .collect(),
         ..ChunkChanges::default()
     };
     for bits in bytes.ascending()? {
@@ -703,6 +718,15 @@ fn decode_changes(
             {
                 return None;
             }
+        }
+    }
+    if format >= 4 {
+        // As many journées as slots taken, in their order.
+        if bytes.count()? != changes.taken.len() {
+            return None;
+        }
+        for day in changes.taken.values_mut() {
+            *day = bytes.varint()?;
         }
     }
     bytes.0.is_empty().then_some(changes)
@@ -1687,13 +1711,64 @@ mod tests {
         sim::crops::pick_number_of(&crops(), gives).unwrap()
     }
 
+    #[test]
+    fn the_journees_the_dead_wood_was_taken_survive_a_save_and_a_load() {
+        // Block 2, lot B1: each mark keeps the journée it was taken
+        // through the database, so that a piece comes back on the same
+        // journée in the world loaded as in the world saved.
+        let (dir, path) = temp_db("taken-days");
+        let mut world = world_at(6);
+        let chunk = ChunkPos::new(2, 3);
+        let changes = ChunkChanges {
+            version: 3,
+            taken: [(5 << 6, 0), (300 << 6, 41), (1000 << 6, 7_000)].into(),
+            ..ChunkChanges::default()
+        };
+        world.restore_changes(chunk, changes.clone());
+        Sqlite::open(&path, content())
+            .unwrap()
+            .save_world(&world)
+            .unwrap();
+        let back = Sqlite::open(&path, content())
+            .unwrap()
+            .latest_world()
+            .unwrap()
+            .unwrap();
+        assert_eq!(back.changes_in(chunk), Some(&changes));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// `changes`' bytes as format 3 wrote them, without the journées
+    /// the natural items were taken (format 4's seventh list, at the
+    /// end), and the changes as format 3 reads them: each taken on the
+    /// world's first journée.
+    fn as_format_3(chunk: ChunkPos, changes: &ChunkChanges) -> (Vec<u8>, ChunkChanges) {
+        let len = |mut v: u64| {
+            let mut n = 1;
+            while v >= 0x80 {
+                v >>= 7;
+                n += 1;
+            }
+            n
+        };
+        let mut bytes = encode_changes(chunk, changes, &crops());
+        let seventh = len(changes.taken.len() as u64)
+            + changes.taken.values().map(|&d| len(d)).sum::<usize>();
+        bytes.truncate(bytes.len() - seventh);
+        let mut read = changes.clone();
+        for day in read.taken.values_mut() {
+            *day = 0;
+        }
+        (bytes, read)
+    }
+
     fn every_kind_of_change() -> Vec<(ChunkPos, ChunkChanges)> {
         let key = |bits| TreeKey::from_bits(bits).expect("a key");
         let east = ChunkPos::new(5, 3);
         let west = ChunkPos::new(-1, 2);
         let mut a = ChunkChanges {
             version: 4,
-            taken: [3, 70, 4000, u16::MAX].into(),
+            taken: [(3, 0), (70, 12), (4000, 300), (u16::MAX, 1_000_000)].into(),
             felled: [key(0), key(0x0888), key(1 << 11 | 0x7f8)].into(),
             ..ChunkChanges::default()
         };
@@ -1768,7 +1843,7 @@ mod tests {
         for (chunk, mut changes) in every_kind_of_change() {
             changes.picked = sim::changes::Picks::default();
             changes.scars.clear();
-            let mut bytes = encode_changes(chunk, &changes, &crops());
+            let (mut bytes, changes) = as_format_3(chunk, &changes);
             assert_eq!(bytes.pop(), Some(0), "an empty sixth list");
             assert_eq!(bytes.pop(), Some(0), "an empty fifth list");
             let back = decode_changes(chunk, changes.version, 1, &bytes, &crops());
@@ -1785,7 +1860,7 @@ mod tests {
             0,
             1,
         );
-        let mut bytes = encode_changes(ChunkPos::new(0, 0), &far, &crops());
+        let (mut bytes, _) = as_format_3(ChunkPos::new(0, 0), &far);
         assert_eq!(bytes.pop(), Some(0), "an empty sixth list");
         assert_eq!(
             decode_changes(ChunkPos::new(0, 0), 1, 2, &bytes, &crops()),
@@ -1803,9 +1878,9 @@ mod tests {
                 chunk.x < 0 || !changes.scars.is_empty(),
                 "a marked trunk among the changes"
             );
-            let with = encode_changes(chunk, &changes, &crops());
+            let (with, _) = as_format_3(chunk, &changes);
             changes.scars.clear();
-            let mut bytes = encode_changes(chunk, &changes, &crops());
+            let (mut bytes, changes) = as_format_3(chunk, &changes);
             assert_eq!(bytes.pop(), Some(0), "an empty sixth list");
             let back = decode_changes(chunk, changes.version, 2, &bytes, &crops());
             assert_eq!(back.as_ref(), Some(&changes));
@@ -1822,7 +1897,7 @@ mod tests {
         let key = TreeKey::from_bits(0x0888).unwrap();
         let mut felled = ChunkChanges::default();
         felled.felled.insert(key);
-        let mut bytes = encode_changes(ChunkPos::new(0, 0), &felled, &crops());
+        let (mut bytes, _) = as_format_3(ChunkPos::new(0, 0), &felled);
         assert_eq!(bytes.pop(), Some(0));
         let (lo, hi) = (0x08_u8 | 0x80, 0x11_u8);
         bytes.extend([1, lo, hi, 5, 0, 3, 9]);
@@ -1830,7 +1905,7 @@ mod tests {
             decode_changes(ChunkPos::new(0, 0), 1, 3, &bytes, &crops()),
             None
         );
-        let mut twice = encode_changes(ChunkPos::new(0, 0), &ChunkChanges::default(), &crops());
+        let (mut twice, _) = as_format_3(ChunkPos::new(0, 0), &ChunkChanges::default());
         assert_eq!(twice.pop(), Some(0));
         let empty = twice.clone();
         twice.extend([2, lo, hi, 5, 0, 3, 9, lo, hi, 6, 0, 3, 9]);
@@ -1933,15 +2008,28 @@ mod tests {
             longer.push(0);
             assert_eq!(decode_changes(chunk, 1, format, &longer, &crops()), None);
             assert_eq!(
-                decode_changes(chunk, 1, 4, &bytes, &crops()),
+                decode_changes(chunk, 1, 5, &bytes, &crops()),
                 None,
                 "unknown format"
             );
+            // Format 3, before the journées taken: each read as taken on
+            // the world's first journée (block 2, lot B1).
+            let (old, read) = as_format_3(chunk, &changes);
+            assert_eq!(
+                decode_changes(chunk, changes.version, 3, &old, &crops()).as_ref(),
+                Some(&read)
+            );
+            // As many journées as slots taken, or the bytes are damaged.
+            if !changes.taken.is_empty() {
+                let mut fewer = old.clone();
+                fewer.push(0);
+                assert_eq!(decode_changes(chunk, 1, format, &fewer, &crops()), None);
+            }
         }
         let none = ChunkChanges::default();
         assert_eq!(
             encode_changes(ChunkPos::new(0, 0), &none, &crops()),
-            [0, 0, 0, 0, 0, 0]
+            [0, 0, 0, 0, 0, 0, 0]
         );
         // Through a database file, closed and opened again.
         let (dir, path) = temp_db("round-trip");
@@ -2644,7 +2732,7 @@ mod tests {
         }
         let later = ChunkChanges {
             version: 1,
-            taken: [7].into(),
+            taken: [(7, 2)].into(),
             ..ChunkChanges::default()
         };
         world.restore_changes(ChunkPos::new(5, 5), later);

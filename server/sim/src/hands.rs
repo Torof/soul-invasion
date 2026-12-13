@@ -188,8 +188,8 @@ impl World {
     /// The things lying within `tiles` of `pos` on each axis, stored and
     /// natural, in no order (D57): what a body sees around it to try a
     /// gesture on; never the heaps of a hearth's reserve (D58, amended 26
-    /// November 2026). The natural ones are found tile by tile, not chunk by
-    /// chunk: a few tiles cost a few tiles.
+    /// November 2026). The natural ones are read from each chunk's spots,
+    /// drawn once and kept, in the order of their tiles, rows first.
     #[must_use]
     pub fn items_near(&self, pos: Pos, tiles: i32) -> Vec<Item> {
         let near = |p: Pos| (p.x - pos.x).abs() <= tiles && (p.y - pos.y).abs() <= tiles;
@@ -213,25 +213,25 @@ impl World {
         if !self.natural {
             return out;
         }
-        for y in pos.y - tiles..=pos.y + tiles {
-            for x in pos.x - tiles..=pos.x + tiles {
-                let tile = Pos::new(x, y);
-                let taken = self.changes.get(&tile.chunk()).map(|c| &c.taken);
-                for rule in 0..self.spawns.len() {
-                    let Some(id) = items::natural_id(tile, rule) else {
-                        continue;
-                    };
-                    if taken.is_some_and(|t| t.contains(&items::slot_of(id))) {
-                        continue;
-                    }
-                    if let Some(item) =
-                        items::natural_item(&self.map, &self.spawns, self.seed(), id)
-                    {
-                        out.push(item);
-                    }
-                }
+        // The things the ground drops, from each chunk's spots drawn once
+        // and kept ([`World::naturals_of`]), in the order of their tiles,
+        // rows first, and rules.
+        let mut natural: Vec<items::Spot> = Vec::new();
+        for y in low.y..=high.y {
+            for x in low.x..=high.x {
+                let chunk = ChunkPos::new(x, y);
+                let taken = self.changes.get(&chunk).map(|c| &c.taken);
+                natural.extend(self.naturals_of(chunk).iter().filter(|&&(id, at, _)| {
+                    near(at) && !taken.is_some_and(|t| t.contains_key(&items::slot_of(id)))
+                }));
             }
         }
+        natural.sort_unstable_by_key(|&(_, at, rule)| (at.y, at.x, rule));
+        out.extend(
+            natural
+                .into_iter()
+                .map(|spot| items::item_of(&self.spawns, spot)),
+        );
         out
     }
 
@@ -291,13 +291,11 @@ impl World {
             for x in low.x..=high.x {
                 let chunk = ChunkPos::new(x, y);
                 let taken = self.changes.get(&chunk).map(|c| &c.taken);
-                let spots = self.ground_cache.naturals_in(chunk, || {
-                    items::natural_spots(&self.map, &self.spawns, self.seed(), chunk)
-                });
+                let spots = self.naturals_of(chunk);
                 natural.extend(spots.iter().filter(|&&(id, at, rule)| {
                     near(at)
                         && rules.contains(&rule)
-                        && !taken.is_some_and(|t| t.contains(&items::slot_of(id)))
+                        && !taken.is_some_and(|t| t.contains_key(&items::slot_of(id)))
                 }));
             }
         }

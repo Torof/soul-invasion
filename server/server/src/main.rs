@@ -665,6 +665,28 @@ fn publish(shared: &Shared, world: &World, rules: &Content, event: &Event) {
             version,
             by,
         } => item_removed(shared, *item, (*at, *version), *by),
+        // The ground's own come back (block 2, lot B1): told to the
+        // clients as an item lying, none laid it.
+        Event::CameBack {
+            item,
+            material,
+            mass_g,
+            at,
+            version,
+        } => {
+            shared.natural_back(*item, *at, *version);
+            shared.publish(&Published::ItemAdded {
+                item: protocol::ItemState {
+                    id: item.0,
+                    x: at.x,
+                    y: at.y,
+                    material: material.clone(),
+                    mass_g: *mass_g,
+                },
+                version: *version,
+                by: None,
+            });
+        }
         // A thing lying that grew (a heap joined) or lightened (a bite, a
         // handful) goes as removed and added again, heavier or lighter
         // (N1: the protocol's way for a thing that changed where it lies).

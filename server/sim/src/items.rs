@@ -1,14 +1,18 @@
 //! Natural items: what the ground itself drops (dead wood under the trees,
 //! pebbles by the water), made per chunk from the seed and the content's
 //! spawn rules, never stored (D31). Only what a body touches becomes a
-//! stored item; the natural ones taken are remembered, so they do not come
-//! back. A chunk's natural items depend on its tiles and their
-//! neighbourhood alone: any chunk, in any order, gives the same items.
+//! stored item; the natural ones taken are remembered, with the journée
+//! they were taken, so they do not come back before their rule's law
+//! brings them back (the dead wood, block 2, lot B1). A chunk's natural
+//! items depend on its tiles, their neighbourhood and the meadow trees
+//! around ([`Crowns`]) alone: any chunk, in any order, gives the same
+//! items.
 
-use crate::content::Spawn;
+use crate::content::{ByHabitat, Spawn};
 use crate::r#gen::hash;
 use crate::r#gen::scatter::purpose;
 use crate::map::{CHUNK_SIZE, ChunkPos, Map, Pos, Terrain};
+use crate::woods::Habitat;
 use crate::{Item, ItemId, Place, Tick};
 
 /// The bit that marks a natural item's id; below it, the chunk (two
@@ -89,33 +93,24 @@ pub fn natural_in_slot(chunk: ChunkPos, slot: u16) -> Option<ItemId> {
 
 /// The natural items of `chunk` on `map`, under the `spawns` rules and the
 /// world's `seed`, in slot order: on each tile, for each rule of its
-/// terrain whose `near` holds, a piece with the rule's chance.
+/// terrain (or habitat, [`Spawn::by_habitat`]) whose `near` holds, a
+/// piece with the rule's chance; `crowns` the meadow trees' around.
 #[must_use]
-pub fn natural_items(map: &Map, spawns: &[Spawn], seed: u64, chunk: ChunkPos) -> Vec<Item> {
-    let mut out = Vec::new();
-    let origin = chunk.origin();
-    let side = i32::try_from(CHUNK_SIZE).expect("small chunk");
-    let mut near = NearChunk::new(map, spawns, origin);
-    for dy in 0..side {
-        for dx in 0..side {
-            let tile = Pos::new(origin.x + dx, origin.y + dy);
-            let Some(terrain) = map.get(tile) else {
-                continue;
-            };
-            for (rule, spawn) in spawns.iter().enumerate() {
-                if spawn.terrain != terrain || !near.holds(tile, spawn) {
-                    continue;
-                }
-                if roll(seed, tile, rule) >= u64::from(spawn.per_thousand) {
-                    continue;
-                }
-                if let Some(id) = natural_id(tile, rule) {
-                    out.push(Item::natural(id, spawn, tile));
-                }
-            }
-        }
-    }
-    out
+pub fn natural_items(
+    map: &Map,
+    spawns: &[Spawn],
+    (seed, crowns): (u64, &Crowns),
+    chunk: ChunkPos,
+) -> Vec<Item> {
+    natural_spots(map, spawns, (seed, crowns), chunk)
+        .into_iter()
+        .map(|spot| item_of(spawns, spot))
+        .collect()
+}
+
+/// The item a spot of [`natural_spots`] names.
+pub(crate) fn item_of(spawns: &[Spawn], (id, tile, rule): Spot) -> Item {
+    Item::natural(id, &spawns[rule], tile)
 }
 
 /// Where the ground drops a thing in a chunk ([`natural_spots`]): the
@@ -127,7 +122,12 @@ pub type Spot = (ItemId, Pos, usize);
 /// after rule, without making the items: what a body's hands read near it
 /// (lesson 3, 7 December 2026).
 #[must_use]
-pub fn natural_spots(map: &Map, spawns: &[Spawn], seed: u64, chunk: ChunkPos) -> Vec<Spot> {
+pub fn natural_spots(
+    map: &Map,
+    spawns: &[Spawn],
+    (seed, crowns): (u64, &Crowns),
+    chunk: ChunkPos,
+) -> Vec<Spot> {
     let mut out = Vec::new();
     let origin = chunk.origin();
     let side = i32::try_from(CHUNK_SIZE).expect("small chunk");
@@ -139,9 +139,8 @@ pub fn natural_spots(map: &Map, spawns: &[Spawn], seed: u64, chunk: ChunkPos) ->
                 continue;
             };
             for (rule, spawn) in spawns.iter().enumerate() {
-                if spawn.terrain != terrain
-                    || roll(seed, tile, rule) >= u64::from(spawn.per_thousand)
-                {
+                let chance = chance(map, spawn, (tile, terrain), crowns);
+                if chance == 0 || roll(seed, tile, rule) >= u64::from(chance) {
                     continue;
                 }
                 if near.holds(tile, spawn)
@@ -153,6 +152,120 @@ pub fn natural_spots(map: &Map, spawns: &[Spawn], seed: u64, chunk: ChunkPos) ->
         }
     }
     out
+}
+
+/// The pieces a thousand tiles `spawn` drops on `tile`, of `terrain`: its
+/// `per_thousand` on its terrain; for a rule by habitat, its habitat's
+/// stock, or a meadow tree's under its crown, on grass or forest. A map
+/// with no woods (a filled one) counts its forest as wood.
+fn chance(map: &Map, spawn: &Spawn, (tile, terrain): (Pos, Terrain), crowns: &Crowns) -> u32 {
+    let Some(by) = &spawn.by_habitat else {
+        return if spawn.terrain == terrain {
+            spawn.per_thousand
+        } else {
+            0
+        };
+    };
+    if !matches!(terrain, Terrain::Grass | Terrain::Forest) {
+        return 0;
+    }
+    let habitat = match map.habitat(tile) {
+        Habitat::None if terrain == Terrain::Forest => Habitat::Wood,
+        habitat => habitat,
+    };
+    let kg = by.kg_per_ha.get(&habitat).copied().unwrap_or(0);
+    let kg = if crowns.holds(tile) {
+        kg.max(by.lone_kg_per_ha)
+    } else {
+        kg
+    };
+    ByHabitat::per_thousand(kg, spawn.piece_g)
+}
+
+/// The tiles of a chunk under the crown of a tree standing in the meadow
+/// (a lone tree, a group by the water), where a rule by habitat drops its
+/// `lone_kg_per_ha` ([`crate::content::ByHabitat`]): made from the
+/// trees of the chunk and of the eight around, as the seed placed them
+/// (a felled tree's wood still lies where it fell). Empty for a world
+/// whose rules drop nothing under meadow trees.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Crowns {
+    origin: Pos,
+    /// A bit a tile of the chunk, rows first; empty: none.
+    under: Vec<u64>,
+}
+
+impl Crowns {
+    /// No tile under a meadow tree.
+    #[must_use]
+    pub fn none() -> Self {
+        Self {
+            origin: Pos::new(0, 0),
+            under: Vec::new(),
+        }
+    }
+
+    /// How far the crowns of `spawns`' rules reach, in tiles; 0 when no
+    /// rule drops anything under a meadow tree.
+    #[must_use]
+    pub fn reach(spawns: &[Spawn]) -> i32 {
+        spawns
+            .iter()
+            .filter_map(|s| s.by_habitat.as_ref())
+            .filter(|b| b.lone_kg_per_ha > 0)
+            .map(|b| i32::try_from(b.crown_tiles).unwrap_or(0))
+            .max()
+            .unwrap_or(0)
+    }
+
+    /// The tiles of `chunk` within `reach` tiles (a disc) of the trunk of
+    /// a meadow tree among `trees` (the chunk's and its neighbours').
+    #[must_use]
+    pub fn of(chunk: ChunkPos, trees: &[crate::trees::Tree], reach: i32) -> Self {
+        let side = i32::try_from(CHUNK_SIZE).expect("small chunk");
+        let origin = chunk.origin();
+        let mut under = Vec::new();
+        if reach <= 0 {
+            return Self { origin, under };
+        }
+        for trunk in trees
+            .iter()
+            .filter(|t| t.key.grid == crate::trees::TreeGrid::Meadow)
+            .map(|t| t.at.tile())
+        {
+            let (x0, y0) = (trunk.x - origin.x, trunk.y - origin.y);
+            if x0 + reach < 0 || y0 + reach < 0 || x0 - reach >= side || y0 - reach >= side {
+                continue;
+            }
+            if under.is_empty() {
+                under = vec![0; usize::try_from(side * side / 64).expect("small")];
+            }
+            for y in (y0 - reach).max(0)..=(y0 + reach).min(side - 1) {
+                for x in (x0 - reach).max(0)..=(x0 + reach).min(side - 1) {
+                    if (x - x0).pow(2) + (y - y0).pow(2) <= reach * reach {
+                        let i = usize::try_from(y * side + x).expect("in the chunk");
+                        under[i / 64] |= 1 << (i % 64);
+                    }
+                }
+            }
+        }
+        Self { origin, under }
+    }
+
+    /// Whether `tile`, of this chunk, lies under a meadow tree's crown.
+    #[must_use]
+    pub fn holds(&self, tile: Pos) -> bool {
+        if self.under.is_empty() {
+            return false;
+        }
+        let side = i32::try_from(CHUNK_SIZE).expect("small chunk");
+        let (x, y) = (tile.x - self.origin.x, tile.y - self.origin.y);
+        if !(0..side).contains(&x) || !(0..side).contains(&y) {
+            return false;
+        }
+        let i = usize::try_from(y * side + x).expect("in the chunk");
+        self.under[i / 64] & (1 << (i % 64)) != 0
+    }
 }
 
 /// The tile a natural item's id names, read from the id alone, with no
@@ -177,12 +290,17 @@ pub fn tile_of(id: ItemId) -> Option<Pos> {
 
 /// The natural item `id` names, if the ground drops it: the very piece
 /// [`natural_items`] lists for its chunk, found alone in a few hundred
-/// nanoseconds instead of making the whole chunk's. `None` for an id
-/// that is not a natural item's, that names no rule or no tile, or
-/// whose roll fails.
+/// nanoseconds instead of making the whole chunk's; `crowns` its
+/// chunk's. `None` for an id that is not a natural item's, that names no
+/// rule or no tile, or whose roll fails.
 #[must_use]
-pub fn natural_item(map: &Map, spawns: &[Spawn], seed: u64, id: ItemId) -> Option<Item> {
-    let (tile, spawn) = natural_lies(map, spawns, seed, id)?;
+pub fn natural_item(
+    map: &Map,
+    spawns: &[Spawn],
+    (seed, crowns): (u64, &Crowns),
+    id: ItemId,
+) -> Option<Item> {
+    let (tile, spawn) = natural_lies(map, spawns, (seed, crowns), id)?;
     Some(Item::natural(id, spawn, tile))
 }
 
@@ -192,7 +310,7 @@ pub fn natural_item(map: &Map, spawns: &[Spawn], seed: u64, id: ItemId) -> Optio
 pub(crate) fn natural_lies<'s>(
     map: &Map,
     spawns: &'s [Spawn],
-    seed: u64,
+    (seed, crowns): (u64, &Crowns),
     id: ItemId,
 ) -> Option<(Pos, &'s Spawn)> {
     if !is_natural(id) {
@@ -206,13 +324,43 @@ pub(crate) fn natural_lies<'s>(
     // The roll first: cheap, and most tiles drop nothing; the water around
     // is read only for a tile whose roll holds (the light brain, lot 4:
     // the same answer, 81 tiles read less often).
-    if spawn.terrain != terrain
-        || roll(seed, tile, rule) >= u64::from(spawn.per_thousand)
+    if roll(seed, tile, rule) >= u64::from(chance(map, spawn, (tile, terrain), crowns))
         || !near_enough(map, tile, spawn)
     {
         return None;
     }
     Some((tile, spawn))
+}
+
+/// Whether the piece taken from `slot` of `chunk` comes back on the
+/// journée `today`, taken on the journée `day` (block 2, lot B1): each
+/// journée, a draw from the seed at the rule's chance a cycle spread over
+/// the cycle's `days_per_cycle` journées, so a piece comes back after
+/// `1000 / permille` cycles on average (5 at 200): the stock rots at that
+/// share a year and as much falls again.
+#[must_use]
+pub fn comes_back(
+    seed: u64,
+    (chunk, slot): (ChunkPos, u16),
+    (day, today): (u64, u64),
+    (permille, days_per_cycle): (u32, u32),
+) -> bool {
+    if permille == 0 || today <= day {
+        return false;
+    }
+    #[allow(
+        clippy::cast_sign_loss,
+        reason = "a chunk's coordinates as the hash's words, the sign kept in the bits"
+    )]
+    let draw = hash(&[
+        seed ^ purpose::NATURAL_BACK,
+        chunk.x as u64,
+        chunk.y as u64,
+        u64::from(slot),
+        day,
+        today,
+    ]);
+    draw % (1000 * u64::from(days_per_cycle.max(1))) < u64::from(permille)
 }
 
 impl Item {
@@ -360,6 +508,8 @@ mod tests {
                 terrain: Terrain::Forest,
                 per_thousand: 60,
                 near: None,
+                by_habitat: None,
+                back_permille_per_cycle: 0,
                 piece_g: 1500,
             },
             Spawn {
@@ -370,6 +520,8 @@ mod tests {
                     terrain: Terrain::Water,
                     within: 4,
                 }),
+                by_habitat: None,
+                back_permille_per_cycle: 0,
                 piece_g: 600,
             },
         ]
@@ -391,6 +543,8 @@ mod tests {
             terrain: on,
             per_thousand: 1000,
             near: Some(Near { terrain, within }),
+            by_habitat: None,
+            back_permille_per_cycle: 0,
             piece_g: 1,
         })
         .collect();
@@ -412,6 +566,31 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_piece_taken_comes_back_after_five_cycles_on_average_never_before_it_was_taken() {
+        // Block 2, lot B1: 200 thousandths a cycle (k = 0.2 a year), a
+        // cycle of 64 journées: 320 journées on average, the draw keyed
+        // on the journée taken and the journée now.
+        let (per_cycle, mut total, n) = (64_u32, 0_u64, 2000_u64);
+        for slot in 0..n {
+            let (chunk, slot) = (ChunkPos::new(3, -2), u16::try_from(slot).unwrap());
+            let day = 10 + u64::from(slot % 7);
+            assert!(!comes_back(9, (chunk, slot), (day, day), (200, per_cycle)));
+            let back = (day + 1..day + 100_000)
+                .find(|&today| comes_back(9, (chunk, slot), (day, today), (200, per_cycle)))
+                .unwrap();
+            total += back - day;
+        }
+        let mean = total / n;
+        assert!((290..=350).contains(&mean), "{mean} journées");
+        assert!(!comes_back(
+            9,
+            (ChunkPos::new(0, 0), 1),
+            (0, 500),
+            (0, per_cycle)
+        ));
     }
 
     #[test]
@@ -449,14 +628,16 @@ mod tests {
         for cy in 0..8 {
             for cx in 0..8 {
                 let chunk = ChunkPos::new(cx, cy);
-                let items: Vec<(ItemId, Pos, String)> = natural_items(&map, &spawns, 4, chunk)
-                    .into_iter()
-                    .map(|i| (i.id, i.pos().expect("lies"), i.material))
-                    .collect();
-                let spots: Vec<(ItemId, Pos, String)> = natural_spots(&map, &spawns, 4, chunk)
-                    .into_iter()
-                    .map(|(id, at, rule)| (id, at, spawns[rule].material.clone()))
-                    .collect();
+                let items: Vec<(ItemId, Pos, String)> =
+                    natural_items(&map, &spawns, (4, &Crowns::none()), chunk)
+                        .into_iter()
+                        .map(|i| (i.id, i.pos().expect("lies"), i.material))
+                        .collect();
+                let spots: Vec<(ItemId, Pos, String)> =
+                    natural_spots(&map, &spawns, (4, &Crowns::none()), chunk)
+                        .into_iter()
+                        .map(|(id, at, rule)| (id, at, spawns[rule].material.clone()))
+                        .collect();
                 assert_eq!(spots, items, "{chunk:?}");
             }
         }
@@ -470,10 +651,13 @@ mod tests {
         for cy in 0..8 {
             for cx in 0..8 {
                 let chunk = ChunkPos::new(cx, cy);
-                let items = natural_items(&map, &spawns, 4, chunk);
+                let items = natural_items(&map, &spawns, (4, &Crowns::none()), chunk);
                 let ids: std::collections::BTreeSet<ItemId> = items.iter().map(|i| i.id).collect();
                 for item in &items {
-                    assert_eq!(natural_item(&map, &spawns, 4, item.id).as_ref(), Some(item));
+                    assert_eq!(
+                        natural_item(&map, &spawns, (4, &Crowns::none()), item.id).as_ref(),
+                        Some(item)
+                    );
                     listed += 1;
                 }
                 // Every other slot of the chunk names nothing.
@@ -483,7 +667,7 @@ mod tests {
                         let tile = Pos::new(origin.x + index % 32, origin.y + index / 32);
                         let id = natural_id(tile, rule).expect("in range");
                         assert_eq!(
-                            natural_item(&map, &spawns, 4, id).is_some(),
+                            natural_item(&map, &spawns, (4, &Crowns::none()), id).is_some(),
                             ids.contains(&id)
                         );
                     }
@@ -492,11 +676,14 @@ mod tests {
         }
         assert!(listed > 100, "{listed} items");
         assert_eq!(
-            natural_item(&map, &spawns, 4, ItemId(12)),
+            natural_item(&map, &spawns, (4, &Crowns::none()), ItemId(12)),
             None,
             "a stored id"
         );
-        assert_eq!(natural_item(&map, &spawns, 5, ItemId(12)), None);
+        assert_eq!(
+            natural_item(&map, &spawns, (5, &Crowns::none()), ItemId(12)),
+            None
+        );
     }
 
     #[test]
@@ -506,14 +693,20 @@ mod tests {
         let mut all = Vec::new();
         for cy in 0..8 {
             for cx in 0..8 {
-                all.extend(natural_items(&map, &spawns, 4, ChunkPos::new(cx, cy)));
+                all.extend(natural_items(
+                    &map,
+                    &spawns,
+                    (4, &Crowns::none()),
+                    ChunkPos::new(cx, cy),
+                ));
             }
         }
         // In reverse order, each chunk alone: the same items.
         let mut again = Vec::new();
         for cy in (0..8).rev() {
             for cx in (0..8).rev() {
-                let mut chunk = natural_items(&map, &spawns, 4, ChunkPos::new(cx, cy));
+                let mut chunk =
+                    natural_items(&map, &spawns, (4, &Crowns::none()), ChunkPos::new(cx, cy));
                 chunk.extend(again);
                 again = chunk;
             }

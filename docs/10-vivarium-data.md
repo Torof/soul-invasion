@@ -1306,6 +1306,13 @@ clock, the only field no seed decides.
 | `inventory.taken[].lists.mind/handwork/practised/bytes`, `mind/handwork/tried_heard/bytes`, `mind/handwork/seen/bytes` | Summed over the minds, the bytes those three lists hold, their room used or not (7 December 2026) | `[bytes, per person]` |
 | `inventory.taken[].lists.mind/carte/landmarks`, `mind/carte/obstacles`, `mind/carte/routes`, `mind/carte/route_elbows`, `mind/carte/thread` | Summed over the minds, its mental map: landmarks (obstacles apart), obstacles, routes and their elbows, the day's thread | `[total, per person]` |
 | `inventory.taken[].lists.mind/stores/keeps`, `mind/learner/ate_today`, `mind/learner/episodes`, `mind/learner/beliefs`, `mind/slot/waiting`, `mind/slot/quenched`, `mind/bed/pending`, `mind/bed/mate_pending`, `mind/bed/own`, `mind/bed/saw` | Summed over the minds: the stores it believes (N3); what it ate since dawn, its episodes and beliefs (D50); its objectives waiting and the places its thirst ceased (D60); the nights by the sick not judged yet, its own sought at night, and the ones it saw lying or sick tonight (D70, amended 9 December 2026) | `[total, per person]` |
+| `wood.near_tiles`, `wood.far_tiles` | The two reaches around a campement's fire the dead wood is counted within: the camp (20) and the walk for wood (100) (block 2, lot B1, 13 December 2026; `vivarium/src/wood.rs`, read by block 2's `feu.py`; it changes nothing in the run) | tiles |
+| `wood.rows[]` | The dead wood counted at each season's end and at the run's end | list of objects |
+| `wood.rows[].day` | Journées elapsed by then | journées |
+| `wood.rows[].taken` | The natural items taken off the ground and not come back, over the world (`World::taken_count`) | count |
+| `wood.rows[].branches.lying_away`, `.lying_camp`, `.carried` | The branches kept as items: lying farther than 20 tiles from every campement's fire, lying within 20 tiles of one, carried | count |
+| `wood.rows[].camps[]` | Each campement then | list of objects |
+| `wood.rows[].camps[].id`, `.fire`, `.people`, `.g20`, `.g100` | Its number, its fire (`[x, y]`), its members, and the grams of dead wood (`branch`) lying within 20 and 100 tiles of its fire, the ground's own and the branches laid (`World::lying_g_within`) | count, tiles, count, grams |
 
 ## What the inventory does not count, and why
 

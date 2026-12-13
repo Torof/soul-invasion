@@ -54,6 +54,7 @@ pub mod cost;
 pub mod hands;
 pub mod illness;
 pub mod inventory;
+pub mod wood;
 // --- learning causes (27 November 2026): their own module ---
 pub mod learning;
 // --- end of learning causes ---
@@ -2423,6 +2424,9 @@ pub struct Report {
     /// What grows, counted at the start, each cycle's end and the end
     /// ([`inventory::InventoryProbe`], 7 December 2026).
     pub inventory: inventory::InventoryProbe,
+    /// The dead wood counted at each season's end and the end
+    /// ([`wood::WoodProbe`], block 2, lot B1).
+    pub wood: wood::WoodProbe,
     /// The well counted at each season's end, with `--count-well`
     /// ([`well::WellProbe`], 9 December 2026).
     pub well: well::WellProbe,
@@ -3268,6 +3272,7 @@ pub fn run_watched(
     // end and at the end.
     let days_per_cycle = u64::from(calendar.days_per_cycle());
     let mut inventory = inventory::InventoryProbe::default();
+    let mut wood_probe = wood::WoodProbe::default();
     inventory.take((&world, &brains), "start", (0, 0, days_per_cycle));
     // The well, lot 1 (9 December 2026): counted at each season's end.
     let mut well_probe = well::WellProbe::new(settings.count_well);
@@ -3312,6 +3317,9 @@ pub fn run_watched(
                 .flat_map(|c| c.members.iter().map(move |&m| (m, c.id, c.fire)))
                 .collect();
             world.set_camps(camps);
+            // The things the minds remember (block 2, lot B1): a piece of
+            // dead wood none remembers goes back into the ground at dawn.
+            world.set_remembered(brains.remembered_things());
         }
         // --- the conceptions (25 November 2026) ---
         conception.before(&world, content, &people);
@@ -3416,6 +3424,7 @@ pub fn run_watched(
             well_probe.season_ended((&world, &brains), (tick / ticks_per_day, alive), season);
             trust_probe.season_ended((&world, &brains, content), tick / ticks_per_day);
             circles.push((tick / ticks_per_day, brains.circles_held(&world, content)));
+            wood_probe.take((&world, &brains), tick / ticks_per_day);
         }
         // The age-year whose ticks are elapsing, from 1 (D57's measures).
         let age_year = (tick - 1) / ticks_per_age_year + 1;
@@ -4503,6 +4512,7 @@ pub fn run_watched(
         "end",
         (ticks / per_year, ticks / ticks_per_day, days_per_cycle),
     );
+    wood_probe.take((&world, &brains), ticks / ticks_per_day);
     let wall_s = started.elapsed().as_secs_f64();
     cost.loop_ns = elapsed_ns(looping);
     brains.take_map_costs();
@@ -4593,6 +4603,7 @@ pub fn run_watched(
         search: search_probe,
         cost,
         inventory,
+        wood: wood_probe,
         well: well_probe,
         trust: trust_probe,
         circles,

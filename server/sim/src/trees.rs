@@ -1540,7 +1540,13 @@ mod tests {
                 let own = trees_in(&map, &kinds, &open(), seed, chunk);
                 alone += started.elapsed();
                 let started = std::time::Instant::now();
-                items += crate::items::natural_items(&map, &spawns, seed, chunk).len();
+                items += crate::items::natural_items(
+                    &map,
+                    &spawns,
+                    (seed, &crate::items::Crowns::none()),
+                    chunk,
+                )
+                .len();
                 let around: Vec<Tree> = (-1..=1)
                     .flat_map(|dy| (-1..=1).map(move |dx| ChunkPos::new(cx + dx, cy + dy)))
                     .flat_map(|c| trees_in(&map, &kinds, &open(), seed, c))
