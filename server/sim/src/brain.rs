@@ -22428,8 +22428,52 @@ fn own_food_in(rules: &Content, mind: &Mind, to: Pos, any: bool) -> Option<i64> 
         }
         let l = *view.iter().find(|l| l.place == key && l.grove == grove)?;
         let food = fare_detail(&l, &view, sides, None, walk).2;
+        // What was not looked for is not absent (block 2, lot L3, round 3,
+        // 13 December 2026; the project lead: « elles sont arrivées à un
+        // endroit. Il y avait peut-être des arbres pleins de fruits. Mais
+        // comme elles ne l'ont pas cherché, elles ne l'ont pas vu. »): a
+        // visit that gathered nothing there, only drank, says of its food
+        // what it saw there ([`seen_there`]).
+        if food == 0 && l.gains[Sense::Food as usize] == 0 {
+            return match seen_there(mind, (key, grove), sides) {
+                Some(false) => Some(0),
+                Some(true) | None => None,
+            };
+        }
         Some(i64::try_from(food).unwrap_or(i64::MAX))
     })
+}
+
+/// What `mind` saw of food in the square of a note (`key`, a place or a
+/// grove, `sides` their sides), by the places it keeps there
+/// ([`Mind::places`], every look fills them, a drink's too): `Some(true)`
+/// one seen bearing now, « there is food », how much it does not know (a
+/// tale's figure stands); `Some(false)` all it keeps there seen bare; `None`
+/// none kept (seen in the dark, or forgotten): it says nothing. Trial 3 of
+/// 12 December 2026 (#570) read a note of days only drunk there as a place
+/// that feeds nothing, and it outweighed the tale told that evening: on
+/// 733, journée 22, the wives who had gone to drink at the water stayed
+/// behind when their husbands moved there.
+fn seen_there(
+    mind: &Mind,
+    (key, grove): (PlaceKey, bool),
+    (side, grove_side): (i32, i32),
+) -> Option<bool> {
+    let inside = |p: &PlaceKey| {
+        if grove {
+            place_of(place_centre(*p, side), grove_side) == key
+        } else {
+            *p == key
+        }
+    };
+    let mut seen = false;
+    for (_, place) in mind.places.iter().filter(|(p, _)| inside(p)) {
+        if place.bearing(&mind.seasons).is_some() {
+            return Some(true);
+        }
+        seen = true;
+    }
+    seen.then_some(false)
 }
 
 /// A hundredth of a day of need, in per mille: the margin a home tried
@@ -22575,17 +22619,24 @@ fn lived_best(world: &World, rules: &Content, memory: &Store, mind: &Mind) -> Op
         ..walk
     };
     // What it tells the place holds: its notes of this season first
-    // ([`own_food_now`]), else what its weighing read.
-    let holds = own_food_now(rules, mind, at).unwrap_or_else(|| {
-        i64::try_from(fare_detail(best, &merged, sides, home_note, all).2).unwrap_or(0)
+    // ([`own_food_now`]), else what its weighing read; of a place it only
+    // drank at, what it saw there ([`seen_there`]): seen bare, nothing;
+    // seen bearing or not seen, it tells nothing of its food (block 2,
+    // lot L3, round 3: before, 0).
+    let holds = own_food_now(rules, mind, at).or_else(|| {
+        let food = fare_detail(best, &merged, sides, home_note, all).2;
+        if food == 0 && best.gains[Sense::Food as usize] == 0 {
+            seen_there(mind, (best.place, best.grove), sides)
+                .filter(|bearing| !bearing)
+                .map(|_| 0)
+        } else {
+            Some(i64::try_from(food).unwrap_or(0))
+        }
     });
     Some(Candidate {
         at,
         gain,
-        told: Told {
-            rest,
-            holds: Some(holds),
-        },
+        told: Told { rest, holds },
         worth,
         frame,
         water,
@@ -38829,6 +38880,57 @@ mod tests {
         )
         .unwrap();
         assert_eq!((w.doubt, w.doubted), (0, Doubted::Off));
+    }
+
+    #[test]
+    fn a_place_only_drunk_at_says_of_its_food_what_was_seen_there() {
+        // Block 2, lot L3, round 3: a note of days only drunk at a place
+        // says nothing of its food unless a look there saw it; seen
+        // bearing, the tale's figure stands; seen bare, nothing; gathered
+        // there, what was gathered.
+        let rules = rules();
+        let side = place_side(&rules);
+        let to = Pos::new(side * 10 + 1, side * 10 + 1);
+        let key = place_of(to, side);
+        let mut mind = Mind::new(Pos::new(5, 5));
+        let mut drunk = Lived {
+            place: key,
+            grove: false,
+            season: mind.season,
+            days: 2000,
+            last: 20,
+            ..Lived::default()
+        };
+        drunk.gains[Sense::Water as usize] = 1_500_000;
+        mind.lived.push(drunk);
+        // Nothing kept of what it saw there: it says nothing.
+        assert_eq!(own_food_now(&rules, &mind, to), None);
+        // Seen bare: nothing to eat there.
+        let mut place = Place::default();
+        place.kinds.push(Seen {
+            kind: 1,
+            plants: 3,
+            holding: 0,
+            best_kj: 0,
+            looked: None,
+        });
+        mind.places.insert(key, place.clone());
+        assert_eq!(own_food_now(&rules, &mind, to), Some(0));
+        // Seen bearing: « there is food », how much the tale says.
+        let bears = Bears {
+            crop: 3,
+            year: 1,
+            kj: 100,
+            per_hour_g: 100,
+        };
+        mind.seasons.learn(1, Some(bears), 0, false);
+        place.kinds[0].holding = 2;
+        place.kinds[0].best_kj = 900;
+        mind.places.insert(key, place);
+        assert_eq!(own_food_now(&rules, &mind, to), None);
+        // Gathered there: what it gathered.
+        mind.lived[0].gains[Sense::Food as usize] = 2_000_000;
+        assert!(own_food_now(&rules, &mind, to).is_some_and(|f| f > 0));
     }
 
     #[test]
