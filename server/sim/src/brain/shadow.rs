@@ -1186,4 +1186,80 @@ mod tests {
         assert_eq!(shade.moment, Moment::Take, "{shade:?}");
         assert!(!shade.frozen);
     }
+    /// The shade of `choose` for what it held and one rival, the rank's
+    /// step given.
+    fn chosen_shade(
+        world: &World,
+        rules: &Content,
+        brains: &mut super::super::Brains,
+        id: BodyId,
+        (hold, rival, step): (Option<Piece>, Piece, Step),
+    ) -> Shade {
+        let mind = brains.minds.get_mut(&id).expect("its mind");
+        mind.home_seen = (0, 10_000);
+        let body = world.body(id).expect("its body");
+        let laws = Laws::of(world, rules, body, mind);
+        match choose(
+            world,
+            rules,
+            (id, body),
+            mind,
+            (laws, hold, Some(rival)),
+            (rival.key, step, 0),
+        ) {
+            Shadowed::Weighed(shade) => shade,
+            other => panic!("weighed: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn going_on_won_by_the_double_loss_alone_is_stubbornness() {
+        // Barely thirsty, the water a step away, two hours of gathering
+        // held: drinking first would win without the double loss of the
+        // gathering's delay; with it, going on wins.
+        let (world, rules, mut brains, id) = one(2);
+        let here = world.bodies[0].pos();
+        let held = gathering(here).piece;
+        let water = Piece {
+            key: Key {
+                kind: Kind::Drink,
+                at: Pos::new(here.x + 1, here.y),
+            },
+            minutes: 2,
+            stop: 2,
+            kj: 0,
+            done: 0,
+            doubt: 0,
+        };
+        let shade = chosen_shade(&world, &rules, &mut brains, id, (held, water, Step::Thirst));
+        assert_eq!(shade.moment, Moment::Continue, "{shade:?}");
+        assert!(shade.stubborn, "{shade:?}");
+        assert!(!shade.frozen && !shade.cut_nothing);
+    }
+
+    #[test]
+    fn enduring_over_a_rival_for_a_felt_need_is_frozen() {
+        // Hungry, nothing held, the only food it knows a plant three
+        // kilometres off giving next to nothing: the walk costs more than
+        // it brings, it endures. Its hunger felt and the rival food: the
+        // shade says frozen, a fair choice here (no rival worth the way).
+        let (mut world, rules, mut brains, id) = one(0);
+        world.bodies[0].condition.hunger = Gauge::at(10);
+        let here = world.bodies[0].pos();
+        let plant = Piece {
+            key: Key {
+                kind: Kind::Eat,
+                at: Pos::new(here.x + 3000, here.y),
+            },
+            minutes: 20,
+            stop: 20,
+            kj: 0,
+            done: 0,
+            doubt: 0,
+        };
+        let shade = chosen_shade(&world, &rules, &mut brains, id, (None, plant, Step::Hunger));
+        assert_eq!(shade.moment, Moment::Endure, "{shade:?}");
+        assert!(shade.frozen, "{shade:?}");
+        assert!(!shade.cut_nothing, "nothing held");
+    }
 }
