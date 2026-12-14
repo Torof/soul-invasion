@@ -704,7 +704,7 @@ struct Sequence {
 /// rank (`step`, `decision`), from what it held before (`held`).
 #[allow(
     clippy::too_many_lines,
-    reason = "the six sequences formed, projected and compared, top to bottom"
+    reason = "the sequences formed, projected and compared, top to bottom"
 )]
 pub(super) fn weigh(
     world: &World,
@@ -755,7 +755,7 @@ pub(super) fn weigh(
 /// projected and compared; `rank` what the rank did first.
 #[allow(
     clippy::too_many_lines,
-    reason = "the six sequences formed, projected and compared, top to bottom"
+    reason = "the sequences formed, projected and compared, top to bottom"
 )]
 fn choose(
     world: &World,
