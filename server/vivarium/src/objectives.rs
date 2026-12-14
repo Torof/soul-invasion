@@ -11,6 +11,8 @@ use sim::brain::{Brains, Means, News, ObjectiveStep};
 use sim::content::Content;
 use sim::{BodyId, World};
 
+mod thought;
+
 /// A felt thing left unanswered, by person: the last day it was, the
 /// days in a row it has been, and the longest row.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -96,6 +98,8 @@ pub struct ObjectivesProbe {
     cold: Borne,
     /// The water memory at the run's end, with the new way of thirst.
     water: Option<WaterMemory>,
+    /// The counters of the thought's moments (lot P0 of the thought).
+    thought: thought::Thoughts,
 }
 
 /// Who holds a place where its thirst ceased, at the run's end (D60,
@@ -157,6 +161,7 @@ impl ObjectivesProbe {
             return;
         }
         self.last_day = day;
+        self.thought.day_ticks(world.calendar().ticks_per_day());
         let living = world
             .bodies()
             .iter()
@@ -174,6 +179,7 @@ impl ObjectivesProbe {
     /// The brain's news of a turn.
     pub fn news(&mut self, batch: &[News]) {
         for news in batch {
+            self.thought.news(news);
             match news {
                 News::Objective { body, id, step, .. } => match step {
                     ObjectiveStep::Born {
@@ -226,6 +232,7 @@ impl ObjectivesProbe {
                 _ => {}
             }
         }
+        self.thought.end_of_batch();
     }
 
     /// The run's last tick: who holds a place where its thirst ceased.
@@ -295,6 +302,7 @@ impl ObjectivesProbe {
                 "children": water.children,
                 "children_holding": water.children_holding,
             },
+            "thought": self.thought.json((self.interrupted, self.resumed), &self.ends),
             "unanswered": {
                 "thirst": self.thirst.json(),
                 "hunger": self.hunger.json(),

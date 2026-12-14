@@ -138,6 +138,7 @@ mod rank_tests;
 mod search;
 #[cfg(test)]
 mod search_tests;
+mod shadow;
 mod store;
 pub mod trusted;
 #[cfg(test)]
@@ -173,6 +174,7 @@ pub use objective::{
 pub use pooling::FireMoves;
 pub use problems::{Problem, ProblemAim, ProblemStep};
 pub use search::{Quiet, SearchStep, Stayed, Tie};
+pub use shadow::{Idea, Key as ShadowKey, Kind as ShadowKind, Moment, Shade, Shadowed};
 pub use store::{How as KeepHow, Keep, Stores, StoresLearnt, StoresMeasure};
 
 /// Thirst from which a body goes to drink: half a game day without
@@ -2473,6 +2475,23 @@ pub enum NightLived {
 /// [`Brains::news`] after each turn: the vivarium's chronicle reads it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum News {
+    /// A thought of `body` at `at` (lot P0 of the thought, 14 December
+    /// 2026; a measure, with [`Brains::count_thoughts`]): what woke it,
+    /// the game minutes of a gesture it cut (the world loses a cut
+    /// gesture whole), and what the weighing by sequences would have
+    /// chosen beside the rank ([`Shadowed`]).
+    Thought {
+        /// Who thought.
+        body: BodyId,
+        /// What woke it.
+        cause: Wake,
+        /// The game minutes put into a gesture its decision cut.
+        gesture_cut: Option<u64>,
+        /// What the weighing by sequences would have chosen.
+        shadow: Shadowed,
+        /// The tick.
+        at: u64,
+    },
     /// `body` changed what it believes of `kind`'s season (no telepathy,
     /// amended 1 December 2026): now bearing (`on`) or bearing nothing,
     /// by seeing a plant of it or `told` at the fire; `after` ticks since
@@ -3827,6 +3846,11 @@ pub struct Mind {
     /// The grams of food its arms and containers could still take at its
     /// last thought: the load of its next trip ([`load`]).
     room_g: u32,
+    /// The rank's proposer that answered at its last thought, and what
+    /// home held for it then: read by the shadow weighing (lot P0 of the
+    /// thought), by no rule.
+    ranked: Option<rank::Step>,
+    home_seen: (u64, u64),
     /// Its fire (block 2, lot L3): the wood it holds for it, the warmth it
     /// felt by flames, the fire as it last saw it from home.
     fire: fire::Kept,
@@ -4349,6 +4373,8 @@ impl Mind {
             effort_j: (0, 0),
             effort: effort::Effort::default(),
             room_g: 0,
+            ranked: None,
+            home_seen: (0, 0),
             fire: fire::Kept::default(),
             light_umin: u64::MAX,
             dark_fear: None,
@@ -7440,6 +7466,11 @@ pub struct Brains {
     /// Whether nightfall tells why each stopped gathering
     /// ([`News::Stopped`]): a measure the vivarium asks for (lot 5b).
     measure_stops: bool,
+    /// Each thought told ([`News::Thought`]): the counters of the
+    /// thought's moments (lot P0 of the thought), a measure.
+    /// `Some(true)`: with the weighing by sequences run in shadow beside
+    /// the rank, deciding nothing ([`shadow`]).
+    count_thoughts: Option<bool>,
     /// Each hearth's reserve of food (D58).
     reserves: pooling::Reserves,
     /// The infants each carrier carries, with a mind, as of the last
@@ -8535,6 +8566,14 @@ impl Brains {
         self.measure_stops = true;
     }
 
+    /// Asks each thought to be told ([`News::Thought`]): what woke it, the
+    /// gesture it cut, and with `shadow`, what the weighing by sequences
+    /// would have chosen beside the rank, deciding nothing (lot P0 of the
+    /// thought, 14 December 2026).
+    pub fn count_thoughts(&mut self, shadow: bool) {
+        self.count_thoughts = Some(shadow);
+    }
+
     /// No minds yet; `seed` chooses where they go looking.
     pub fn new(seed: u64) -> Self {
         Self {
@@ -8571,6 +8610,7 @@ impl Brains {
             groups: BTreeMap::new(),
             accounts: Vec::new(),
             measure_stops: false,
+            count_thoughts: None,
             reserves: pooling::Reserves::default(),
             carried: BTreeMap::new(),
             learning_nanos: 0,
@@ -9272,6 +9312,16 @@ impl Brains {
             }
             mind.handwork.idle = false;
             mind.slot.begin();
+            // What it held before its proposers write its mind, for the
+            // weighing in shadow; the gesture it is at (lot P0 of the
+            // thought, a measure).
+            let held = if self.count_thoughts == Some(true) {
+                shadow::held(world, rules, land.food, (id, body), mind)
+            } else {
+                shadow::Held::default()
+            };
+            let making = body.making().map(|m| m.until.0);
+            mind.ranked = None;
             let decision = decide_with_arms(world, rules, &mut land, (id, body), mind, self.seed);
             // The place a body takes, and its spot (D70).
             let decision = bed::place(
@@ -9294,6 +9344,39 @@ impl Brains {
                 .and_then(|d| carer::leashed(world, rules, (body.pos(), mind), Some(d)))
                 .and_then(|d| not_again(world, rules, (id, body), mind, d));
             let now = world.tick().0;
+            if let Some(shadowing) = self.count_thoughts {
+                let shadow = if shadowing {
+                    shadow::weigh(
+                        world,
+                        rules,
+                        land.food,
+                        (id, body),
+                        mind,
+                        (held, mind.ranked, decision.as_ref()),
+                    )
+                } else {
+                    Shadowed::Off
+                };
+                let per_minute = (world.calendar().ticks_per_day() / 1_440).max(1);
+                let gesture_cut = making
+                    .filter(|&until| {
+                        until > now
+                            && decision
+                                .as_ref()
+                                .is_some_and(|d| !matches!(d.intention, Intention::Gather { .. }))
+                    })
+                    .map(|until| {
+                        u64::from(rules.needs.hands.gesture_minutes)
+                            .saturating_sub((until - now) / per_minute)
+                    });
+                land.news.push(News::Thought {
+                    body: id,
+                    cause: why,
+                    gesture_cut,
+                    shadow,
+                    at: now,
+                });
+            }
             land.news
                 .extend(mind.detour_news.drain(..).map(|step| News::Detour {
                     body: id,

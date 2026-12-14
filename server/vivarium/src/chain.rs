@@ -731,6 +731,7 @@ mod tests {
             journal: None,
             count_well: false,
             count_trust: false,
+            shadow: false,
         }
     }
 

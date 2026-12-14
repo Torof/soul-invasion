@@ -92,6 +92,33 @@ pub(super) enum Step {
     HomeByDay,
 }
 
+impl Step {
+    /// Its name in the report (the shadow weighing, lot P0 of the thought).
+    pub(super) fn name(self) -> &'static str {
+        match self {
+            Step::Trip => "trip",
+            Step::Continue => "continue",
+            Step::Asleep => "asleep",
+            Step::GoalHeld => "goal_held",
+            Step::Thirst => "thirst",
+            Step::FeedYoung => "feed_young",
+            Step::EatAtHearth => "eat_at_hearth",
+            Step::EatCarried => "eat_carried",
+            Step::PutDown => "put_down",
+            Step::Carer => "carer",
+            Step::Hunger => "hunger",
+            Step::SearchKin => "search_kin",
+            Step::Hands => "hands",
+            Step::FirePlan => "fire_plan",
+            Step::GatherStore => "gather_store",
+            Step::NothingWorth => "nothing_worth",
+            Step::LieDown => "lie_down",
+            Step::WayHome => "way_home",
+            Step::HomeByDay => "home_by_day",
+        }
+    }
+}
+
 /// The order the proposers are read in: the old cascade's, written by us,
 /// not weighed (study N3, § 4). It shrinks as each act leaves it for the
 /// valued weighing, and goes with the last one.
@@ -396,6 +423,7 @@ pub(super) fn decide_own(
         let carried = carried_believed(world, rules, id, mind);
         (share, store.saturating_sub(carried.saturating_add(share)))
     };
+    mind.home_seen = home_seen;
     let mut t = Thought {
         world,
         rules,
@@ -445,6 +473,7 @@ pub(super) fn decide_own(
             }
             #[cfg(test)]
             trace::answered(offer.from);
+            mind.ranked = Some(offer.from);
             return act(offer, mind);
         }
     }

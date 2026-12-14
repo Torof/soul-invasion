@@ -938,6 +938,52 @@ clock, the only field no seed decides.
 | `objectives.water_memory.places_lived` | Of those places, the ones their holder drank at; the others are founders' starting memories never lived | count |
 | `objectives.water_memory.children` | The living under sixteen, infants aside | count |
 | `objectives.water_memory.children_holding` | Of them, those holding at least one place: nothing was given to them, they drank there | count |
+| `objectives.thought` | The counters of the thought's moments (lot P0 of the thought, 14 December 2026; the study `pensee-faisable` § 4): what the rank did (`rank`, what happened: on main, the « before ») and what the weighing by sequences would have chosen at the same thoughts (`shadow`, with `--shadow`; it decides nothing). A moment the rank does not have is 0 there by construction. The thoughts by cause of waking are `meta.timing.brain.by_wake` | object |
+| `objectives.thought.rank` | What the rank did, read from the slot's news and each thought's | object |
+| `objectives.thought.rank.idea_now` | An objective of another root took the slot at the tick the one it held left it: an idea taken now | count |
+| `objectives.thought.rank.idea_later` | An idea kept for after what it holds: 0, nothing keeps it | count |
+| `objectives.thought.rank.replace` | Of `idea_now`, those where the one it held ended (« dropped ») rather than waited | count |
+| `objectives.thought.rank.finish_first` | Finish what it holds to its stopping point, then the idea: 0, it does not exist | count |
+| `objectives.thought.rank.set_aside_label` | Times one was set to wait (`objectives.interrupted`): a label, nothing keeps it | count |
+| `objectives.thought.rank.let_go` | The objectives ended, by cause: `need_gone` (ceased), `impossible` (refused by the world), `pushed_out_of_the_basket` (replaced, the waiting list full), `without_root` (dropped: the cascade moved on), `worth_less_than_enduring` (0: endure does not exist) | object |
+| `objectives.thought.rank.let_go.*` | One cause | count |
+| `objectives.thought.rank.taken_up_again` | A waiting one taking the slot again: `from_plan` (0: no plan holds it) and `by_chance` (the rank fell on it again, `objectives.resumed`) | object |
+| `objectives.thought.rank.taken_up_again.*` | One way | count |
+| `objectives.thought.rank.stale_idea` | The good error of the stale idea: an objective ended refused, the world saying no where it went (a plant bare, a water gone) | count |
+| `objectives.thought.rank.stubborn` | Stubbornness: 0, the rank weighs no loss | count |
+| `objectives.thought.rank.loop_cut` | The bug of the loop: an objective that took the slot and left it at the same tick or the next | count |
+| `objectives.thought.rank.loop_taken_again` | Of them, those taken again at the person's next taking of the slot | count |
+| `objectives.thought.rank.back_and_forth` | The bug of the back-and-forth: A, then B, then A within one journée, B neither ceased, reached nor refused, the thought back to A woken only by `again`, `timer` or `other` (nothing seen, heard, arrived at, no need past a line) | count |
+| `objectives.thought.rank.cut_with_nothing` | The bug of the cut with nothing: an objective left the slot (set to wait or dropped) and nothing took it at that tick, or a decision no branch named | count |
+| `objectives.thought.rank.frozen` | The bug of the frozen: 0, endure does not exist (`objectives.unanswered` counts the needs left unanswered) | count |
+| `objectives.thought.rank.gestures_cut` | Gestures not done when the body took another intention (the world loses a cut gesture whole) | count |
+| `objectives.thought.rank.gesture_minutes_lost` | The minutes those gestures had taken | game minutes |
+| `objectives.thought.shadow` | What the weighing by sequences would have chosen (`--shadow`): at each thought it forms at most six sequences of what the body held (`H`), one rival (`R`: the rank's choice, or when the rank went on, the best of its known water, what it carries, its hearth's share by its bound) and endure, worth what they relieve less the walk, the price of time (each need by its own curve, summed) and twice what they lose, to one horizon; a change must beat going on by more than the doubt of the two (`sim::brain::shadow`) | object |
+| `objectives.thought.shadow.on` | Whether the shadow ran | boolean |
+| `objectives.thought.shadow.weighed` | Thoughts it weighed | count |
+| `objectives.thought.shadow.outside_the_group` | Thoughts it did not: neither what the body held nor the rank's choice is of its group (gathering, the gesture, a walk to gather, drink or eat; thirst, eating carried or at the hearth, gathering to eat or for the store) | count |
+| `objectives.thought.shadow.by_moment` | The winning sequences, by moment | object |
+| `objectives.thought.shadow.by_moment.*` | One moment: `continue` (H, then R), `finish_first` (H to its stopping point, R, the rest of H), `set_aside` (R, then H), `on_the_way` (the same, R nearer H's goal than where it stands), `replace` (R alone), `endure` (neither), `take` (nothing held: R) | count |
+| `objectives.thought.shadow.otherwise` | Thoughts where its first step is not the rank's | count |
+| `objectives.thought.shadow.otherwise_permille` | The same, over the thoughts weighed | per mille |
+| `objectives.thought.shadow.otherwise_by_step_and_moment` | The same, by the rank's proposer that answered and the moment that won, `step>moment` | object |
+| `objectives.thought.shadow.otherwise_by_step_and_moment.*` | One pair | count |
+| `objectives.thought.shadow.otherwise_by_hour` | The same, by the game hour of the thought (24) | array |
+| `objectives.thought.shadow.idea` | With H held and a rival: `now` (the winner starts with R), `later` (H first, R after), `left` (endure) | object |
+| `objectives.thought.shadow.idea.*` | One | count |
+| `objectives.thought.shadow.finish_first_minutes` | The minutes to H's stopping point, summed over the finish-firsts | game minutes |
+| `objectives.thought.shadow.replace_above_margin_permille` | How far a replace beat going on above the margin, on average | per mille of a day of need |
+| `objectives.thought.shadow.stubborn` | The good error of stubbornness: going on wins with the double loss, and would lose without it | count |
+| `objectives.thought.shadow.frozen` | The bug of the frozen: endure wins over a rival that answers a need it feels (water for its thirst, food for its hunger) | count |
+| `objectives.thought.shadow.cut_with_nothing` | The bug of the cut with nothing: endure wins while H is held | count |
+| `objectives.thought.shadow.taken_up_again_planned` | Winners taking H up again after R (finish first, set aside, on the way): the planned resumptions | count |
+| `objectives.thought.shadow.taken_up_again_after_minutes` | Their minutes before H is taken up again, on average | game minutes |
+| `objectives.thought.shadow.loop_cut` | Its loop: its first step changed at a thought at most a tick after the last | count |
+| `objectives.thought.shadow.loop_taken_again` | Of them, the first chosen again at the next change | count |
+| `objectives.thought.shadow.back_and_forth` | Its back-and-forth: firsts A, B, A within one journée, the thought back to A woken only by `again`, `timer` or `other` | count |
+| `objectives.thought.shadow.sequences_per_thought_milli` | Its sequences per thought weighed (all computed whole), in thousandths | thousandths |
+| `objectives.thought.shadow.sequences_max` | The most at one thought | count |
+| `objectives.thought.shadow.paths_searched` | Searches of a way made while it weighed: must be 0 | count |
 | `objectives.unanswered` | The felt things left unanswered, by felt thing: `thirst` (thirsty, awake, and not after water), `hunger` (hungry, awake, and after neither food nor water), `cold` (cold to the full, awake or asleep) | object |
 | `objectives.unanswered.*.person_days` | Person-days with a thought that left it unanswered | person-days |
 | `objectives.unanswered.*.again_the_day_after` | Of them, those that followed such a day for the same person: the same ones, day after day | person-days |

@@ -151,6 +151,10 @@ vivarium [options]   runs a world of the simulation headless and accelerated,
                            reads it, with what it rests on, at each season's
                            end, and the calls and verifications by outcome,
                            in the report's trust
+  --shadow                 run the weighing by sequences in shadow beside the
+                           rank: it decides nothing, and the report's
+                           objectives.thought.shadow tells what it would
+                           have chosen
   --no-continent-cache     bear the vivarium's continent anew instead of
                            reading it from ${XDG_CACHE_HOME:-~/.cache}/soul-sim/
                            continents/ (where a run keeps it; same pages)
@@ -288,6 +292,7 @@ fn parse(args: &[String]) -> Result<Option<Options>, String> {
             "--written-judge" => settings.written_judge = true,
             "--count-well" => settings.count_well = true,
             "--count-trust" => settings.count_trust = true,
+            "--shadow" => settings.shadow = true,
             "--journal" => settings.journal = Some(PathBuf::from(value(&mut i, "--journal")?)),
             "--no-continent-cache" => settings.continents = None,
             "--no-land-cache" => settings.lands = None,
