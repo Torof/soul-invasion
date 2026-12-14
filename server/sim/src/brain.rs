@@ -25795,6 +25795,33 @@ mod tests {
     }
 
     #[test]
+    fn a_fire_remembered_alive_at_a_home_it_left_is_not_its_fire_to_bring_wood_to() {
+        // Block 2, lot L4, after trial 7: its fire is at its home, as
+        // `my_fire` holds it (L3). Remembered alive at the home it left,
+        // it weighs no wood for it from the new one; at that home, it does.
+        let (mut world, rules, id, mut brains) = on_wet_grass();
+        while !world.is_night(&rules) {
+            world.advance(10, &rules, &mut Vec::new());
+        }
+        let here = world.body(id).unwrap().pos();
+        world.spawn_item("branch", 1500, Pos::new(here.x, here.y + 1));
+        let old = Pos::new(here.x + 40, here.y);
+        brains.teach_fire(&world, &rules, id);
+        let mind = brains.minds.get_mut(&id).unwrap();
+        mind.fire.held = Some(old);
+        mind.fire.seen = Some(fire::Seen {
+            at: old,
+            alive: true,
+            stack: 0,
+        });
+        let gather = |mind: &mut Mind, camp: Pos| {
+            fire::gather(&world, &rules, (id, here, camp, 7), mind, &mut Vec::new())
+        };
+        assert!(gather(mind, here).is_none(), "a fire left behind");
+        assert!(gather(mind, old).is_some(), "its fire at its home");
+    }
+
+    #[test]
     fn far_past_its_home_ground_in_the_dark_it_knows_its_camp_by_the_glow_of_its_fire() {
         // Block 2, lot L4: the 200 m circle's sight replaced by the glow
         // of its own fire, seen by D62's perception; none burning, the

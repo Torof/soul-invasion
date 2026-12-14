@@ -197,7 +197,7 @@ fn my_fire(
     (here, camp, lying): (Pos, Pos, bool),
     mind: &mut Mind,
 ) -> Option<(Pos, ItemId, bool, u16)> {
-    let home = |p: Pos| (p.x - camp.x).abs() <= HOME_TILES && (p.y - camp.y).abs() <= HOME_TILES;
+    let home = |p: Pos| at_home(p, camp);
     let held = if let Some(at) = mind
         .fire
         .held
@@ -563,10 +563,17 @@ fn then(world: &World, mind: &mut Mind, decision: &Decision) {
     }
 }
 
+/// Whether `p` lies within its home's reach of `camp`: where its fire is
+/// (block 2, lot L3).
+fn at_home(p: Pos, camp: Pos) -> bool {
+    (p.x - camp.x).abs() <= HOME_TILES && (p.y - camp.y).abs() <= HOME_TILES
+}
+
 /// Taking that wood (block 2, B3), weighed as it sets off home: a branch
 /// within its hands' sight, or a detour by a place it remembers wood at,
-/// worth more than its walk. Its fire as it last saw it alive: a dead or
-/// unknown fire makes wood worth nothing. The decision, or `None`.
+/// worth more than its walk. Its fire as it last saw it alive, at its
+/// home: a dead or unknown fire, or one at a home it left, makes wood
+/// worth nothing. The decision, or `None`.
 pub(super) fn gather(
     world: &World,
     rules: &Content,
@@ -577,10 +584,13 @@ pub(super) fn gather(
     // Its fire: the one it sees burn now ([`my_fire`], as [`tend`] reads
     // it), else the one it last saw alive (block 2, lot L4). Before, the
     // fire last seen alone was read: seen out, a fire burning again since
-    // was not its fire (trial 5, seed 611).
+    // was not its fire (trial 5, seed 611). Its fire is at its home, as
+    // [`my_fire`] holds it (L3); before, one remembered alive at a home it
+    // left was fed from the new one every journée (trial 7, seed 733: 86 %
+    // of the wood taken home).
     let body = world.body(id)?;
     let burns = my_fire(world, rules, (here, camp, body.is_lying()), mind).is_some();
-    let known = mind.fire.seen.filter(|s| s.alive);
+    let known = mind.fire.seen.filter(|s| s.alive && at_home(s.at, camp));
     if !burns && known.is_none() {
         return None;
     }
@@ -739,9 +749,7 @@ pub(super) fn glow_seen(
     let Some(at) = mind.fire.held else {
         return false;
     };
-    (at.x - camp.x).abs() <= HOME_TILES
-        && (at.y - camp.y).abs() <= HOME_TILES
-        && world.glow_seen(here, at, rules)
+    at_home(at, camp) && world.glow_seen(here, at, rules)
 }
 
 impl super::Brains {
