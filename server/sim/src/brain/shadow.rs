@@ -173,7 +173,7 @@ pub struct Shade {
     pub above_margin: i64,
     /// Going on wins with the double loss, and would lose without it.
     pub stubborn: bool,
-    /// Endure wins while a need rises and an answer to it is known.
+    /// Endure wins over a rival that answers a need it feels.
     pub frozen: bool,
     /// Endure wins while `H` is held: cut with nothing in its place.
     pub cut_nothing: bool,
@@ -1001,8 +1001,13 @@ fn choose(
         }
         _ => None,
     };
-    let known_answer = (c.thirst.points() > 0 && !mind.water_memory().is_empty())
-        || (c.hunger.points() > 0 && (start.carried > 0 || start.share > 0));
+    // Frozen: enduring wins over a rival that answers a need it feels
+    // (water for its thirst, food for its hunger).
+    let answers = rival.is_some_and(|r| match r.key.kind {
+        Kind::Drink => c.thirst.points() > 0,
+        Kind::Eat | Kind::EatCarried | Kind::EatHearth => c.hunger.points() > 0,
+        _ => false,
+    });
     Shadowed::Weighed(Shade {
         step: step.name(),
         rank,
@@ -1016,7 +1021,7 @@ fn choose(
         },
         above_margin: above,
         stubborn: moment == Moment::Continue && seqs[win_free].moment != Moment::Continue,
-        frozen: moment == Moment::Endure && known_answer,
+        frozen: moment == Moment::Endure && answers,
         cut_nothing: moment == Moment::Endure && hold.is_some(),
         resume_after,
         sequences: u8::try_from(seqs.len()).unwrap_or(u8::MAX),

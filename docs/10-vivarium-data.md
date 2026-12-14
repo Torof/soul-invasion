@@ -974,7 +974,7 @@ clock, the only field no seed decides.
 | `objectives.thought.shadow.finish_first_minutes` | The minutes to H's stopping point, summed over the finish-firsts | game minutes |
 | `objectives.thought.shadow.replace_above_margin_permille` | How far a replace beat going on above the margin, on average | per mille of a day of need |
 | `objectives.thought.shadow.stubborn` | The good error of stubbornness: going on wins with the double loss, and would lose without it | count |
-| `objectives.thought.shadow.frozen` | The bug of the frozen: endure wins while a need rises and it knows an answer (a water for thirst; food carried or at its hearth for hunger) | count |
+| `objectives.thought.shadow.frozen` | The bug of the frozen: endure wins over a rival that answers a need it feels (water for its thirst, food for its hunger) | count |
 | `objectives.thought.shadow.cut_with_nothing` | The bug of the cut with nothing: endure wins while H is held | count |
 | `objectives.thought.shadow.taken_up_again_planned` | Winners taking H up again after R (finish first, set aside, on the way): the planned resumptions | count |
 | `objectives.thought.shadow.taken_up_again_after_minutes` | Their minutes before H is taken up again, on average | game minutes |
