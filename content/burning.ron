@@ -138,11 +138,16 @@
     // minute in flames is a grave burn, ten kill a body from full health.
     // A body standing on a tile where something burns loses these points
     // of vitality (of 100) each minute of the clock; one holding a thing
-    // burnt down to embers (the fire reached the hand) loses the embers'
+    // burnt down to the hand (the fire reached it) loses the embers'
     // and lets it go. A thing in flames is held by its cold end. The
     // pain wakes a sleeper and the body steps off a burning tile: reflexes,
     // not ideas. No limb, no scar: vitality comes back as after any harm.
-    hurt: Some((flames_points: 10, embers_points: 4)),
+    // The hand holds a thing by its cold end, 15 % of its mass (« réglé »,
+    // block 2 lot L4, 13 December 2026: no field figure): the fire reaches
+    // it when what is left falls to that, in flames or in embers; a brand
+    // is carried glowing, as a real firebrand. The hand lets go of all that
+    // burns it at once.
+    hurt: Some((flames_points: 10, embers_points: 4, held_end_percent: Some(15))),
     // What a burn leaves to eat (piece 3 of fire, approved by the project
     // lead on 2 December 2026; the study
     // lot-5/etude-feu-garde-2026-12-02.md). A litter fire is low and slow:

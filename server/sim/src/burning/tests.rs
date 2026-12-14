@@ -3,7 +3,7 @@
 use super::*;
 use crate::map::Map;
 use crate::time::Calendar;
-use crate::{Intention, Pos};
+use crate::{Intention, ItemId, Pos};
 
 /// The repository's content, with its laws of fire.
 fn rules() -> Content {
@@ -111,7 +111,7 @@ fn wood_laid_on_embers_catches_and_flames_again() {
 }
 
 #[test]
-fn a_brand_burns_on_in_the_hand_then_burns_the_hand_and_is_let_go() {
+fn a_brand_burns_on_in_the_hand_glowing_till_its_fire_reaches_the_hand_and_is_let_go() {
     let rules = rules();
     // Rock cannot be walked: a body stands on a strip of grass.
     let mut map = Map::filled(8, 8, Terrain::Rock);
@@ -134,8 +134,15 @@ fn a_brand_burns_on_in_the_hand_then_burns_the_hand_and_is_let_go() {
         "held by its cold end, its flames do not burn"
     );
     assert_eq!(w.body(body).unwrap().condition().vitality.points(), 100);
-    // At 37 minutes it is embers: the fire has reached the hand.
-    let events = run(&mut w, &rules, minutes(20));
+    // At 37 minutes it is embers, carried glowing by its cold end (block
+    // 2, lot L4: a real firebrand); the hand is not reached yet.
+    let events = run(&mut w, &rules, minutes(30));
+    assert_eq!(w.burning(branch), Some(false), "glowing in the hand");
+    assert!(w.body(body).unwrap().has(branch));
+    assert!(!events.iter().any(|e| matches!(e, Event::Burnt { .. })));
+    // Some half hour into its embers, what is left falls to the share the
+    // hand holds (15 %): the fire has reached the hand.
+    let events = run(&mut w, &rules, minutes(30));
     assert!(
         events.iter().any(|e| matches!(
             e,
@@ -733,4 +740,111 @@ fn a_burn_wounds_the_foot_fills_the_gauge_of_pain_and_heals_with_it() {
         w.body(body).unwrap().condition().limp_percent(&rules.needs),
         100
     );
+}
+
+#[test]
+fn the_glow_of_a_fire_is_seen_at_its_distance_by_night_flames_far_embers_close() {
+    // Block 2, lot L4: one tile's glow, read as D62's perception reads
+    // every fire: by night flames under an open sky far off, under trees
+    // as far as the forest lets one see; embers only close.
+    let rules = rules();
+    let mut w = world_of(Terrain::Rock, 400);
+    run(&mut w, &rules, minutes(1300));
+    assert!(w.is_night(&rules));
+    let at = Pos::new(10, 10);
+    let branch = w.spawn_item("branch", 1500, at);
+    w.set_burning(branch, &rules);
+    run(&mut w, &rules, minutes(2));
+    assert!(
+        w.glow_seen(Pos::new(390, 390), at, &rules),
+        "flames, open sky"
+    );
+    assert!(
+        !w.glow_seen(Pos::new(390, 390), Pos::new(11, 10), &rules),
+        "that tile only"
+    );
+    // Its 37 minutes of flames spent: embers, seen close only.
+    run(&mut w, &rules, minutes(40));
+    assert_eq!(w.burning(branch), Some(false));
+    let reach = i32::try_from(rules.burning.as_ref().unwrap().light.ember_seen_tiles).unwrap();
+    assert!(w.glow_seen(Pos::new(10 + reach - 1, 10), at, &rules));
+    assert!(!w.glow_seen(Pos::new(10 + reach + 3, 10), at, &rules));
+    // Under trees, flames as far as the forest's sight.
+    let mut f = world_of(Terrain::Forest, 200);
+    run(&mut f, &rules, minutes(1300));
+    let branch = f.spawn_item("branch", 1500, at);
+    f.set_burning(branch, &rules);
+    run(&mut f, &rules, minutes(2));
+    let sight = i32::try_from(rules.movement.sight_tiles(Terrain::Forest)).unwrap();
+    assert!(f.glow_seen(Pos::new(10 + sight - 2, 10), at, &rules));
+    assert!(!f.glow_seen(Pos::new(10 + sight + 10, 10), at, &rules));
+}
+
+#[test]
+fn the_hand_lets_go_of_every_thing_that_burns_it_at_once() {
+    // Block 2, lot L4: the withdrawal reflex lets go of all that burns the
+    // hand in one minute (before, one thing a minute, the rest burning on
+    // in the arms).
+    let rules = rules();
+    let mut map = Map::filled(8, 8, Terrain::Rock);
+    map.set(Pos::new(2, 2), Terrain::Grass);
+    map.set(Pos::new(3, 2), Terrain::Grass);
+    let mut w = World::empty(calendar(), map);
+    let body = w.spawn_body(Pos::new(2, 2));
+    let pieces: Vec<ItemId> = (0..3)
+        .map(|_| w.spawn_item("branch", 300, Pos::new(2, 2)))
+        .collect();
+    for &p in &pieces {
+        w.set_burning(p, &rules);
+    }
+    for &p in &pieces {
+        w.queue(Intention::PickUp { body, item: p });
+    }
+    run(&mut w, &rules, 1);
+    assert!(pieces.iter().all(|&p| w.body(body).unwrap().has(p)));
+    let events = run(&mut w, &rules, minutes(60));
+    let burns = events
+        .iter()
+        .filter(|e| matches!(e, Event::Burnt { held: Some(_), .. }))
+        .count();
+    assert_eq!(burns, 1, "one burn, all let go at once");
+    assert!(pieces.iter().all(|&p| !w.body(body).unwrap().has(p)));
+}
+
+#[test]
+fn a_thing_caught_lying_in_a_fire_has_no_cold_end_and_burns_the_hand_that_takes_it_at_once() {
+    // Block 2, lot L4, after trial 4: a branch that caught lying where
+    // something burns burns along its whole length; one set alight at a
+    // point keeps a cold end to hold it by.
+    let rules = rules();
+    let mut map = Map::filled(8, 8, Terrain::Rock);
+    map.set(Pos::new(2, 2), Terrain::Grass);
+    map.set(Pos::new(3, 2), Terrain::Grass);
+    let mut w = World::empty(calendar(), map);
+    let fire = w.spawn_item("branch", 3000, Pos::new(2, 2));
+    assert!(w.set_burning(fire, &rules));
+    assert!(
+        w.hand_end(fire, &rules).is_some(),
+        "set at a point: a cold end"
+    );
+    let lying = w.spawn_item("branch", 300, Pos::new(2, 2));
+    let mut waited = 0;
+    while w.burning(lying).is_none() {
+        assert!(waited < 600, "the branch lying in the fire catches");
+        run(&mut w, &rules, minutes(1));
+        waited += 1;
+    }
+    assert_eq!(w.hand_end(lying, &rules), None, "caught lying: no cold end");
+    let body = w.spawn_body(Pos::new(2, 2));
+    w.queue(Intention::PickUp { body, item: lying });
+    run(&mut w, &rules, 1);
+    assert!(w.body(body).unwrap().has(lying));
+    let events = run(&mut w, &rules, minutes(1));
+    assert!(
+        events
+            .iter()
+            .any(|e| matches!(e, Event::Burnt { held: Some(_), .. })),
+        "the hand burnt at once"
+    );
+    assert!(!w.body(body).unwrap().has(lying), "and let go");
 }

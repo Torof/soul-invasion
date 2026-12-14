@@ -55,8 +55,14 @@ pub enum FireAct {
     Take,
     /// It set off to a place it remembers wood at, on its way home.
     ToWood,
-    /// It came home with a branch it took for its fire.
-    Brought,
+    /// It came home with a branch it took for its fire: its grams, and
+    /// how far it carried it, in tiles (a measure only).
+    Brought {
+        /// The branch's grams.
+        grams: u32,
+        /// From where it lay to home, in tiles.
+        tiles: u32,
+    },
 }
 
 /// What a mind holds of its fire (block 2, lot L3).
@@ -64,6 +70,9 @@ pub enum FireAct {
 pub struct Kept {
     /// The branches its hands hold for its fire: not let go while away.
     pub wood: Vec<ItemId>,
+    /// Where it took each of them up, for the measure of the wood brought
+    /// home (block 2, lot L4): nothing reads it.
+    pub taken: Vec<(ItemId, Pos)>,
     /// The warmth it felt by flames lying at home at night, in
     /// thousandths of what it needs; `None` never felt, read as whole: the
     /// effect it knows.
@@ -174,19 +183,26 @@ fn fire_on(world: &World, tile: Pos) -> Option<(ItemId, bool, u16)> {
 }
 
 /// Its fire (block 2, lot L3): the one it holds, read on its tile alone,
-/// flames, embers or out; never a neighbour's. None held at this home
-/// yet, the fire burning within its home's reach that it sees nearest its
-/// bed (where it lies, else tonight's spot, else its home) becomes its
-/// fire. Its tile, a thing burning there, flames, pieces; `None` when
-/// none is held or its fire is out (the gap L4 fills: embers borrowed).
+/// flames or embers; never a neighbour's while it burns. None held at
+/// this home yet, or its fire out (block 2, lot L4: a fire out is no
+/// fire; before, the dead tile stayed its fire, its wood weighed for a
+/// fire out while another burnt a tile off), the fire burning within its
+/// home's reach that it sees
+/// nearest its bed (where it lies, else tonight's spot, else its home)
+/// becomes its fire, by the same choice. Its tile, a thing burning there,
+/// flames, pieces; `None` when nothing burns at home.
 fn my_fire(
     world: &World,
     rules: &Content,
     (here, camp, lying): (Pos, Pos, bool),
     mind: &mut Mind,
 ) -> Option<(Pos, ItemId, bool, u16)> {
-    let home = |p: Pos| (p.x - camp.x).abs() <= HOME_TILES && (p.y - camp.y).abs() <= HOME_TILES;
-    let held = if let Some(at) = mind.fire.held.filter(|&p| home(p)) {
+    let home = |p: Pos| at_home(p, camp);
+    let held = if let Some(at) = mind
+        .fire
+        .held
+        .filter(|&p| home(p) && fire_on(world, p).is_some())
+    {
         at
     } else {
         let bed = if lying {
@@ -350,6 +366,34 @@ fn walk(world: &World, rules: &Content, body: &Body, tiles: i64) -> u64 {
     super::worth::walk_minutes(world, rules, body, u64::try_from(tiles).unwrap_or(0))
 }
 
+/// Home with wood it took for its fire: each branch still in its arms
+/// told, its grams and how far it carried it (a measure).
+fn brought(
+    world: &World,
+    (id, here): (BodyId, Pos),
+    carried: &[ItemId],
+    mind: &mut Mind,
+    news: &mut Vec<News>,
+) {
+    let taken = std::mem::take(&mut mind.fire.taken);
+    for item in std::mem::take(&mut mind.fire.wood) {
+        if carried.contains(&item) {
+            let from = taken
+                .iter()
+                .find(|(i, _)| *i == item)
+                .map_or(here, |&(_, p)| p);
+            news.push(News::Fire {
+                body: id,
+                act: FireAct::Brought {
+                    grams: world.item(item).map_or(0, crate::Item::mass_g),
+                    tiles: u32::try_from(far(from, here).isqrt()).unwrap_or(u32::MAX),
+                },
+                at: world.tick().0,
+            });
+        }
+    }
+}
+
 /// Laying a branch on its fire, weighed against bearing it (block 2, lot
 /// L3): at home, by night lying down or woken, or idle by day. Its fire
 /// seen is noted ([`Kept::seen`]), and the warmth it feels by flames. The
@@ -365,16 +409,7 @@ pub(super) fn tend(
     let body = world.body(id)?;
     let night = world.is_night(rules);
     let carried = wood_carried(world, body);
-    // Home with wood it took for its fire.
-    for item in std::mem::take(&mut mind.fire.wood) {
-        if carried.contains(&item) {
-            news.push(News::Fire {
-                body: id,
-                act: FireAct::Brought,
-                at: world.tick().0,
-            });
-        }
-    }
+    brought(world, (id, here), &carried, mind, news);
     // Its fire still in its kit: none lit to hold yet.
     if world.holds_kit_fire(id) {
         return None;
@@ -479,6 +514,7 @@ fn set_about(
     let wood = handwork::material_kind(rules, WOOD)?;
     let (target, deed, act) = if let Some(p) = fetch {
         mind.fire.wood.push(branch);
+        mind.fire.taken.push((branch, p));
         let deed = Deed {
             gesture: Gesture::PickUp,
             on: wood,
@@ -527,10 +563,17 @@ fn then(world: &World, mind: &mut Mind, decision: &Decision) {
     }
 }
 
+/// Whether `p` lies within its home's reach of `camp`: where its fire is
+/// (block 2, lot L3).
+fn at_home(p: Pos, camp: Pos) -> bool {
+    (p.x - camp.x).abs() <= HOME_TILES && (p.y - camp.y).abs() <= HOME_TILES
+}
+
 /// Taking that wood (block 2, B3), weighed as it sets off home: a branch
 /// within its hands' sight, or a detour by a place it remembers wood at,
-/// worth more than its walk. Its fire as it last saw it alive: a dead or
-/// unknown fire makes wood worth nothing. The decision, or `None`.
+/// worth more than its walk. Its fire as it last saw it alive, at its
+/// home: a dead or unknown fire, or one at a home it left, makes wood
+/// worth nothing. The decision, or `None`.
 pub(super) fn gather(
     world: &World,
     rules: &Content,
@@ -538,15 +581,26 @@ pub(super) fn gather(
     mind: &mut Mind,
     news: &mut Vec<News>,
 ) -> Option<Decision> {
-    let known = mind.fire.seen.filter(|s| s.alive)?;
+    // Its fire: the one it sees burn now ([`my_fire`], as [`tend`] reads
+    // it), else the one it last saw alive (block 2, lot L4). Before, the
+    // fire last seen alone was read: seen out, a fire burning again since
+    // was not its fire (trial 5, seed 611). Its fire is at its home, as
+    // [`my_fire`] holds it (L3); before, one remembered alive at a home it
+    // left was fed from the new one every journée (trial 7, seed 733: 86 %
+    // of the wood taken home).
     let body = world.body(id)?;
+    let burns = my_fire(world, rules, (here, camp, body.is_lying()), mind).is_some();
+    let known = mind.fire.seen.filter(|s| s.alive && at_home(s.at, camp));
+    if !burns && known.is_none() {
+        return None;
+    }
     let carried = wood_carried(world, body);
     mind.fire.wood.retain(|w| carried.contains(w));
     let fire = Fire {
         flames: true,
         pieces: 1,
         wood: known
-            .stack
+            .map_or(0, |k| k.stack)
             .saturating_add(u16::try_from(carried.len()).unwrap_or(0)),
     };
     // Tonight's worth of one more branch, as it will lie down.
@@ -567,6 +621,7 @@ pub(super) fn gather(
         let detour = far(here, p).isqrt() + far(p, camp).isqrt() - home;
         if worth > cost(world, rules, body, walk(world, rules, body, detour.max(0))) {
             mind.fire.wood.push(item);
+            mind.fire.taken.push((item, p));
             news.push(News::Fire {
                 body: id,
                 act: FireAct::Take,
@@ -677,6 +732,24 @@ pub(super) fn see_wood(world: &World, rules: &Content, (here, day): (Pos, u32), 
         return;
     }
     mind.places.entry(key).or_default().wood = Some((n, day));
+}
+
+/// Whether `mind`, at `here`, sees the glow of its fire by its home at
+/// `camp` (block 2, lot L4): the tile of its fire it holds, something
+/// burning there, seen by D62's perception from where it stands
+/// ([`World::glow_seen`]: flames by night under an open sky for
+/// kilometres, under trees as far as the forest lets it see, embers and a
+/// hearth's bed close).
+pub(super) fn glow_seen(
+    world: &World,
+    rules: &Content,
+    mind: &Mind,
+    (here, camp): (Pos, Pos),
+) -> bool {
+    let Some(at) = mind.fire.held else {
+        return false;
+    };
+    at_home(at, camp) && world.glow_seen(here, at, rules)
 }
 
 impl super::Brains {

@@ -58,7 +58,7 @@ use crate::time::Season;
 use crate::{BodyId, Event, ItemId, Place, World, crops};
 
 /// The eight tiles around one, in a fixed order.
-const AROUND_EIGHT: [(i32, i32); 8] = [
+pub(crate) const AROUND_EIGHT: [(i32, i32); 8] = [
     (0, -1),
     (1, 0),
     (0, 1),
@@ -166,6 +166,14 @@ pub struct Hurt {
     /// Points a minute standing on embers, or holding a thing in embers
     /// (the fire has reached the hand: a brand burnt down to it).
     pub embers_points: u32,
+    /// The share of a carried thing's mass, in percent, the hand holds at
+    /// its cold end (block 2, lot L4, 13 December 2026, « réglé »: no
+    /// field figure; a hand's grip of a branch some metre long): the fire
+    /// reaches the hand when what is left of the thing falls to it, flames
+    /// or embers. A brand is carried glowing, as a real firebrand.
+    /// Absent: the hand burns as soon as the thing's flames end (before).
+    #[serde(default)]
+    pub held_end_percent: Option<u32>,
 }
 
 /// How a ground's fuel burns.
@@ -508,6 +516,12 @@ struct Burn {
     fire: u32,
     /// Caught by hands: laid on the fire, or caught from only such things.
     fed: bool,
+    /// Caught along its whole length (block 2, lot L4, after trial 4):
+    /// lying where something burns, a hearth or the ground; no end of it
+    /// is cold. Caught at a point (a thing laid on or held against it, a
+    /// fire set by hands), its fire spreads from there, and the other end
+    /// stays cold till the fire reaches the hand ([`hand_end`]).
+    whole: bool,
     lit: u64,
     start_g: u32,
     flames_end: u64,
@@ -846,6 +860,73 @@ impl World {
         seen
     }
 
+    /// Whether a body standing on `pos` sees something burn on the tile
+    /// `at` now, by the perception of [`World::burning_seen_from`] (the
+    /// same reaches), read for that one tile: the glow of its own fire
+    /// seen from afar (block 2, lot L4), a test of one tile rather than a
+    /// list of every fire.
+    #[must_use]
+    pub fn glow_seen(&self, pos: Pos, at: Pos, rules: &Content) -> bool {
+        let Some(law) = rules.burning.as_ref() else {
+            return false;
+        };
+        if self.fires.light.is_empty() {
+            return false;
+        }
+        let night = self.is_night(rules);
+        let here_forest = self.map.get(pos) == Some(Terrain::Forest);
+        let (bx, by) = (f64::from(pos.x) + 0.5, f64::from(pos.y) + 0.5);
+        self.fires.light.iter().any(|s| {
+            if Pos::new(s.x.floor() as i32, s.y.floor() as i32) != at {
+                return false;
+            }
+            let reach = if !s.flames {
+                f64::from(law.light.ember_seen_tiles)
+            } else if !night {
+                f64::from(self.sight_tiles_at(pos, rules))
+            } else if here_forest || s.forest {
+                f64::from(rules.movement.sight_tiles(Terrain::Forest))
+            } else {
+                f64::INFINITY
+            };
+            dist(s.x - bx, s.y - by) <= reach
+        })
+    }
+
+    /// The tick the fire of `item`, carried, reaches the hand that holds
+    /// it ([`Hurt::held_end_percent`]), while it burns: how much of it is
+    /// left is evident, as the length of wood still unburnt (block 2, lot
+    /// L4: a brand seen to burn down towards the hand).
+    #[must_use]
+    pub fn hand_end(&self, item: ItemId, rules: &Content) -> Option<u64> {
+        let law = rules.burning.as_ref()?;
+        let hurt = law.hurt?;
+        self.fires
+            .things
+            .get(&item)
+            .map(|b| hand_end(b, law, hurt))
+            .filter(|&end| self.tick.0 < end)
+    }
+
+    /// How many tiles a thing lying burns on now (block 2, lot L4): the
+    /// fires alive, a measure only.
+    #[must_use]
+    pub fn fires_lying(&self) -> usize {
+        let mut tiles: Vec<Pos> = self
+            .fires
+            .things
+            .keys()
+            .filter_map(|id| self.items.get(id))
+            .filter_map(|i| match i.place {
+                Place::Ground { pos } => Some(pos),
+                Place::Carried { .. } => None,
+            })
+            .collect();
+        tiles.sort_unstable_by_key(|p| (p.y, p.x));
+        tiles.dedup();
+        tiles.len()
+    }
+
     /// Whether anything burning lights the ground now: else
     /// [`World::lit`] adds nothing anywhere.
     pub(crate) fn lights_burn(&self) -> bool {
@@ -914,7 +995,7 @@ impl World {
             None => return false,
         };
         let fire = self.new_fire(Cause::Set, at, false);
-        self.ignite_thing(item, fire, law, rules)
+        self.ignite_thing(item, (fire, false), law, rules)
     }
 
     /// Two things against each other `minutes` minutes of the clock (a
@@ -1059,7 +1140,7 @@ impl World {
         let Some(law) = rules.burning.as_ref() else {
             return false;
         };
-        self.ignite_thing(item, fire, law, rules)
+        self.ignite_thing(item, (fire, false), law, rules)
     }
 
     /// Whether `other`, flammable, catches from fire `fire` against it
@@ -1084,7 +1165,7 @@ impl World {
         let dice = self.life_dice();
         let caught =
             (0..minutes.max(1)).any(|m| throw(dice, &[11, other.0, now, m]).is_multiple_of(per));
-        caught && self.ignite_thing(other, fire, law, rules)
+        caught && self.ignite_thing(other, (fire, false), law, rules)
     }
 
     /// Opens the record of a new fire at `at`; its number.
@@ -1201,13 +1282,19 @@ impl World {
         }
         let item = self.spawn_item(&law.tree.drop_material, law.tree.drop_g, tile);
         let fire = self.new_fire(Cause::Kit, tile, false);
-        self.ignite_thing(item, fire, law, rules);
+        self.ignite_thing(item, (fire, false), law, rules);
     }
 
     /// Sets the item `id` burning, for fire `fire`: a flammable thing not
     /// burning yet, lying or carried. A natural item becomes a stored one
     /// first. Whether it caught.
-    fn ignite_thing(&mut self, id: ItemId, fire: u32, law: &Burning, rules: &Content) -> bool {
+    fn ignite_thing(
+        &mut self,
+        id: ItemId,
+        (fire, whole): (u32, bool),
+        law: &Burning,
+        rules: &Content,
+    ) -> bool {
         if self.fires.things.contains_key(&id) {
             return false;
         }
@@ -1234,6 +1321,7 @@ impl World {
             Burn {
                 fire,
                 fed: false,
+                whole,
                 lit: now,
                 start_g: grams,
                 flames_end: now + flames,
@@ -1449,7 +1537,7 @@ impl World {
                 continue;
             }
             let id = self.spawn_item(&law.tree.drop_material, law.tree.drop_g, p);
-            self.ignite_thing(id, fire, law, rules);
+            self.ignite_thing(id, (fire, false), law, rules);
         }
     }
 
@@ -1725,9 +1813,9 @@ impl World {
     /// burns: a body standing on a tile where something burns (the
     /// ground, a thing lying in flames or embers) loses the vitality of
     /// [`Hurt`] for flames or embers; a body carrying a thing burnt down
-    /// to embers (the fire has reached the hand) loses the embers' and
-    /// lets it go at its feet. A thing in flames is held by its cold end
-    /// and does not burn. The body's reflexes, not ideas: the pain wakes
+    /// to the hand ([`Hurt::held_end_percent`]) loses the embers' for each
+    /// and lets them all go at its feet. Held by its cold end, a thing
+    /// burning does not burn the hand before. The body's reflexes, not ideas: the pain wakes
     /// it, and it steps off a burning tile to the nearest open tile
     /// around where nothing burns. A burn told by [`Event::Burnt`]; one
     /// that empties its vitality kills ([`crate::Death::Burnt`]).
@@ -1747,7 +1835,9 @@ impl World {
                 Some(Place::Ground { pos }) => {
                     *tiles.entry(pos).or_default() |= now < b.flames_end;
                 }
-                Some(Place::Carried { body }) if now >= b.flames_end => held.push((body, *id)),
+                Some(Place::Carried { body }) if now >= hand_end(b, law, hurt) => {
+                    held.push((body, *id));
+                }
                 _ => {}
             }
         }
@@ -1755,7 +1845,7 @@ impl World {
             return;
         }
         let day = self.time().day;
-        let mut burnt: BTreeMap<BodyId, (u32, bool, Option<ItemId>, u32)> = BTreeMap::new();
+        let mut burnt: BTreeMap<BodyId, (u32, bool, Vec<ItemId>, u32)> = BTreeMap::new();
         for body in &self.bodies {
             if let Some(&flames) = tiles.get(&body.pos()) {
                 let points = if flames {
@@ -1763,25 +1853,27 @@ impl World {
                 } else {
                     hurt.embers_points
                 };
-                burnt.insert(body.id, (points, flames, None, 0));
+                burnt.insert(body.id, (points, flames, Vec::new(), 0));
             }
         }
         for (body, item) in held {
-            let e = burnt.entry(body).or_insert((0, false, None, 0));
+            let e = burnt.entry(body).or_insert((0, false, Vec::new(), 0));
             e.3 += hurt.embers_points;
-            e.2.get_or_insert(item);
+            e.2.push(item);
         }
         let mut dead = Vec::new();
-        for (id, (tile_points, flames, item, hand_points)) in burnt {
+        for (id, (tile_points, flames, items, hand_points)) in burnt {
+            let item = items.first().copied();
             let points = tile_points + hand_points;
             let Some(index) = self.index_of(id) else {
                 continue;
             };
             let asleep = self.bodies[index].condition.asleep;
             let deepest = self.burn_wounds(index, (tile_points, hand_points), rules);
-            if let Some(item) = item {
-                // The hand lets go what burns it: the thing falls at its
-                // feet, as a thing laid down.
+            // The hand lets go what burns it, every thing that burns it at
+            // once (the withdrawal reflex; block 2, lot L4: before, one a
+            // minute): each falls at its feet, as a thing laid down.
+            for item in items {
                 if self
                     .items
                     .get(&item)
@@ -2005,7 +2097,7 @@ impl World {
             .natural
             .retain(|chunk, _| by_chunk.contains_key(chunk));
         for (id, (fire, fed)) in caught {
-            if self.ignite_thing(id, fire, law, rules) && fed {
+            if self.ignite_thing(id, (fire, true), law, rules) && fed {
                 if let Some(burn) = self.fires.things.get_mut(&id) {
                     burn.fed = true;
                 }
@@ -2379,6 +2471,36 @@ fn centre(pos: Pos) -> (f64, f64) {
 
 /// What is left of a thing burning by `burn` at `now`, in grams: the
 /// flames burn their share of it evenly, then the embers the rest.
+/// The tick the fire of a carried thing reaches the hand: what is left of
+/// it falls to the share the hand holds ([`Hurt::held_end_percent`]), its
+/// mass falling as it burns ([`left_g`]); without that share, the end of
+/// its flames (before block 2, lot L4). A thing caught along its whole
+/// length ([`Burn::whole`]) has no cold end: the hand is reached as soon
+/// as it holds it.
+fn hand_end(burn: &Burn, law: &Burning, hurt: Hurt) -> u64 {
+    if burn.whole {
+        return burn.lit;
+    }
+    let Some(percent) = hurt.held_end_percent else {
+        return burn.flames_end;
+    };
+    let at = u32::try_from(u64::from(burn.start_g) * u64::from(percent) / 100).unwrap_or(u32::MAX);
+    // `left_g` falls with time: the first tick it is at or under `at`.
+    let (mut lo, mut hi) = (burn.lit, burn.embers_end.max(burn.lit));
+    if left_g(burn, law, hi) > at {
+        return hi;
+    }
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2;
+        if left_g(burn, law, mid) <= at {
+            hi = mid;
+        } else {
+            lo = mid + 1;
+        }
+    }
+    lo
+}
+
 fn left_g(burn: &Burn, law: &Burning, now: u64) -> u32 {
     let start = u64::from(burn.start_g);
     let flamed = start * u64::from(law.wood.flame_mass_percent) / 100;

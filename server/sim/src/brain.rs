@@ -18956,7 +18956,7 @@ fn in_the_dark(
         || mind.detour.is_some_and(|d| d.goal == camp)
         || !feet_clear(world, (id, here, camp));
     let sees = within(camp, here, sight) && clear_line(world.map(), here, camp)
-        || target == camp && knows_camp(world, rules, (here, camp));
+        || target == camp && knows_camp(world, rules, mind, (here, camp));
     let heard = target == camp && hears_camp(world, rules, (id, here, camp));
     if !barred && (sees || heard) {
         mind.astray = None;
@@ -19017,14 +19017,18 @@ fn home_ground(rules: &Content, here: Pos, camp: Pos) -> bool {
     known > 0 && far(here, camp) <= known * known
 }
 
-/// Whether a body at `here` knows where its `camp` lies, in the dark too
-/// (6 December 2026; the project lead: « si moi je suis à 200 mètres d'une
-/// maison… je vois la maison, je sais où elle est. Même la nuit »): its
-/// home ground, known by heart, within the content's `camp_known_m`, and
-/// nothing between to bar the straight walk (water across, it keeps to its
-/// way round). A simplification, named.
-fn knows_camp(world: &World, rules: &Content, (here, camp): (Pos, Pos)) -> bool {
-    home_ground(rules, here, camp) && clear_line(world.map(), here, camp)
+/// Whether a body at `here` knows where its `camp` lies, in the dark too:
+/// it sees the glow of its own fire by it (block 2, lot L4, replacing the
+/// 200 m circle's sight of 6 December 2026, the project lead: « si moi je
+/// suis à 200 mètres d'une maison… je vois la maison, je sais où elle
+/// est. Même la nuit »): the tile of its fire its mind holds, something
+/// burning there, seen by D62's perception from `here`
+/// ([`fire::glow_seen`]); and nothing between to bar the straight walk
+/// (water across, it keeps to its way round). Its home ground known by
+/// heart ([`home_ground`], `camp_known_m`) stays apart, PROVISIONAL until
+/// block 2's lot L6.
+fn knows_camp(world: &World, rules: &Content, mind: &Mind, (here, camp): (Pos, Pos)) -> bool {
+    fire::glow_seen(world, rules, mind, (here, camp)) && clear_line(world.map(), here, camp)
 }
 
 /// Whether `id`, in the dark at `here`, hears its `camp` answer its call
@@ -23756,19 +23760,16 @@ mod tests {
         world.advance(midnight + (2400 - midnight) / 2, &rules, &mut events);
         let (camp, here, far_off) = (Pos::new(500, 500), Pos::new(600, 500), Pos::new(800, 500));
         let id = world.spawn_body(here);
-        assert!(knows_camp(&world, &rules, (here, camp)));
         let mut mind = Mind::new(camp);
+        // No fire of its own glows there: the camp is not seen (block 2,
+        // lot L4); its home ground known by heart still leads it.
+        assert!(!knows_camp(&world, &rules, &mind, (here, camp)));
         assert_eq!(
             in_the_dark(&world, &rules, (id, here, camp, camp), &mut mind),
             camp
         );
-        assert!(!knows_camp(&world, &rules, (far_off, camp)), "too far");
-        let mut wet = world.map().clone();
-        for y in 400..600 {
-            wet.set(Pos::new(550, y), Terrain::Water);
-        }
-        let world = World::empty(Calendar::new(1, 2400).unwrap(), wet);
-        assert!(!knows_camp(&world, &rules, (here, camp)), "water across");
+        assert!(home_ground(&rules, here, camp));
+        assert!(!home_ground(&rules, far_off, camp), "too far");
     }
 
     #[test]
@@ -25716,6 +25717,146 @@ mod tests {
         let flame = world.spawn_item("branch", 1500, at);
         world.set_burning(flame, &rules);
         assert!(tend(&mut brains, &world).0.is_none());
+    }
+
+    /// A body alone on wet grass, on a day of 14,400 ticks (ten a minute
+    /// of the clock: a branch flames some 370 ticks), its mind adopted,
+    /// the fire's laws on: the scenes of the ember (block 2, lot L4).
+    fn on_wet_grass() -> (World, Content, BodyId, Brains) {
+        let mut rules = crate::crops::tests::content()
+            .with_burning(include_str!("../../../content/burning.ron"))
+            .unwrap();
+        let law = rules.burning.as_mut().unwrap();
+        law.dry_permille = crate::content::BySeason {
+            spring: 0,
+            summer: 0,
+            autumn: 0,
+            winter: 0,
+        };
+        let mut world = World::empty(
+            Calendar::new(10, 1440).unwrap(),
+            Map::filled(200, 200, Terrain::Grass),
+        );
+        let at = Pos::new(100, 100);
+        let id = world.spawn_body(at);
+        let mut brains = Brains::new(7);
+        brains.adopt_at(&world, &rules, id, at);
+        (world, rules, id, brains)
+    }
+
+    #[test]
+    fn its_fire_out_the_fire_burning_at_home_nearest_its_bed_becomes_its_fire() {
+        // Block 2, lot L4: a fire out is no fire; the fire burning at home
+        // nearest its bed becomes its own by L3's choice, to feed.
+        let (mut world, rules, id, mut brains) = on_wet_grass();
+        while !world.is_night(&rules) {
+            world.advance(10, &rules, &mut Vec::new());
+        }
+        let here = world.body(id).unwrap().pos();
+        let old = Pos::new(here.x + 1, here.y);
+        world.spawn_item("branch", 1500, Pos::new(here.x, here.y + 1));
+        let next = Pos::new(here.x - 2, here.y);
+        let b = world.spawn_item("branch", 1500, next);
+        world.set_burning(b, &rules);
+        world.advance(20, &rules, &mut Vec::new());
+        brains.teach_fire(&world, &rules, id);
+        let mind = brains.minds.get_mut(&id).unwrap();
+        mind.fire.held = Some(old);
+        let mut news = Vec::new();
+        fire::tend(&world, &rules, (id, here, here, 7), mind, &mut news);
+        assert_eq!(mind.fire.held, Some(next), "its fire now");
+    }
+
+    #[test]
+    fn its_fire_seen_out_but_seen_burning_now_is_read_as_it_burns_on_its_way_home() {
+        // Block 2, lot L4, after trial 5: the wood gathered on the way
+        // home reads the fire it sees burn now, as its tending does, not
+        // its memory of it out: burning, it is its fire, and wood is
+        // weighed for it (seed 611: one's own fire burning, remembered
+        // out, was weighed as no fire).
+        let (mut world, rules, id, mut brains) = on_wet_grass();
+        while !world.is_night(&rules) {
+            world.advance(10, &rules, &mut Vec::new());
+        }
+        let here = world.body(id).unwrap().pos();
+        world.spawn_item("branch", 1500, Pos::new(here.x, here.y + 1));
+        let at = Pos::new(here.x + 1, here.y);
+        let own = world.spawn_item("branch", 1500, at);
+        world.set_burning(own, &rules);
+        world.advance(20, &rules, &mut Vec::new());
+        brains.teach_fire(&world, &rules, id);
+        let mind = brains.minds.get_mut(&id).unwrap();
+        mind.fire.held = Some(at);
+        if let Some(seen) = mind.fire.seen.as_mut() {
+            seen.alive = false;
+        }
+        let decision = fire::gather(&world, &rules, (id, here, here, 7), mind, &mut Vec::new());
+        assert!(decision.is_some(), "wood weighed for the fire it sees burn");
+    }
+
+    #[test]
+    fn a_fire_remembered_alive_at_a_home_it_left_is_not_its_fire_to_bring_wood_to() {
+        // Block 2, lot L4, after trial 7: its fire is at its home, as
+        // `my_fire` holds it (L3). Remembered alive at the home it left,
+        // it weighs no wood for it from the new one; at that home, it does.
+        let (mut world, rules, id, mut brains) = on_wet_grass();
+        while !world.is_night(&rules) {
+            world.advance(10, &rules, &mut Vec::new());
+        }
+        let here = world.body(id).unwrap().pos();
+        world.spawn_item("branch", 1500, Pos::new(here.x, here.y + 1));
+        let old = Pos::new(here.x + 40, here.y);
+        brains.teach_fire(&world, &rules, id);
+        let mind = brains.minds.get_mut(&id).unwrap();
+        mind.fire.held = Some(old);
+        mind.fire.seen = Some(fire::Seen {
+            at: old,
+            alive: true,
+            stack: 0,
+        });
+        let gather = |mind: &mut Mind, camp: Pos| {
+            fire::gather(&world, &rules, (id, here, camp, 7), mind, &mut Vec::new())
+        };
+        assert!(gather(mind, here).is_none(), "a fire left behind");
+        assert!(gather(mind, old).is_some(), "its fire at its home");
+    }
+
+    #[test]
+    fn far_past_its_home_ground_in_the_dark_it_knows_its_camp_by_the_glow_of_its_fire() {
+        // Block 2, lot L4: the 200 m circle's sight replaced by the glow
+        // of its own fire, seen by D62's perception; none burning, the
+        // camp is not seen.
+        let mut rules = crate::crops::tests::content()
+            .with_burning(include_str!("../../../content/burning.ron"))
+            .unwrap();
+        rules.movement.light = Some(crate::content::Light::placeholders());
+        let map = Map::filled(1300, 1000, Terrain::Grass);
+        let mut world = World::empty(Calendar::new(1, 2400).unwrap(), map);
+        let mut events = Vec::new();
+        let midnight = 24 * u64::from(rules.needs.night_from_percent.get(world.time().season));
+        world.advance(midnight + (2400 - midnight) / 2, &rules, &mut events);
+        assert!(world.is_night(&rules));
+        let (camp, here) = (Pos::new(500, 500), Pos::new(900, 500));
+        let mut mind = Mind::new(camp);
+        let at = Pos::new(501, 500);
+        mind.fire.held = Some(at);
+        assert!(!home_ground(&rules, here, camp));
+        assert!(
+            !knows_camp(&world, &rules, &mind, (here, camp)),
+            "nothing burns"
+        );
+        let branch = world.spawn_item("branch", 1500, at);
+        world.set_burning(branch, &rules);
+        world.advance(4, &rules, &mut events);
+        assert!(
+            knows_camp(&world, &rules, &mind, (here, camp)),
+            "its glow, 400 m off"
+        );
+        let id = world.spawn_body(here);
+        assert_eq!(
+            in_the_dark(&world, &rules, (id, here, camp, camp), &mut mind),
+            camp
+        );
     }
 
     #[test]

@@ -25,16 +25,23 @@ pub struct Hearth {
     pub acts: [u32; 4],
     /// Who woke of the cold in the night, and the journée of that night.
     pub woke_cold: BTreeSet<(BodyId, u64)>,
+    /// The branches brought home: who, when, grams, tiles carried.
+    pub brought: Vec<(BodyId, u64, u32, u32)>,
+    /// The tiles a lying thing burns on at each dawn: journée, count.
+    pub dawns: Vec<(u64, usize)>,
 }
 
 impl Hearth {
-    /// Counts `act`.
-    pub fn act(&mut self, act: FireAct) {
+    /// Counts `act` of `body` at tick `at`.
+    pub fn act(&mut self, body: BodyId, act: FireAct, at: u64) {
         let i = match act {
             FireAct::Lay => 0,
             FireAct::Take => 1,
             FireAct::ToWood => 2,
-            FireAct::Brought => 3,
+            FireAct::Brought { grams, tiles } => {
+                self.brought.push((body, at, grams, tiles));
+                3
+            }
         };
         self.acts[i] += 1;
     }
@@ -197,6 +204,8 @@ pub fn json(
             "brought": hearth.acts[3],
             "warmed_nights": log.warmed_nights.iter().map(|(b, d)| [u64::from(b.0), *d]).collect::<Vec<_>>(),
             "woke_cold": hearth.woke_cold.iter().map(|(b, d)| [u64::from(b.0), *d]).collect::<Vec<_>>(),
+            "brought_list": hearth.brought.iter().map(|(b, t, g, n)| [u64::from(b.0), *t, u64::from(*g), u64::from(*n)]).collect::<Vec<_>>(),
+            "alive_at_dawn": hearth.dawns.iter().map(|(d, n)| [*d, *n as u64]).collect::<Vec<_>>(),
         },
         "hands": hands(log, &kept),
         "feeds": feeds(log, meals),

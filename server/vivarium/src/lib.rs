@@ -3367,6 +3367,14 @@ pub fn run_watched(
         conception.after(&world, content, &events);
         // --- end of the conceptions ---
         let tick = world.tick().0;
+        // The fires alive at each dawn (block 2, lot L4): the tiles where
+        // a thing lying burns.
+        if world.time().is_day_start() {
+            tally
+                .hearth
+                .dawns
+                .push((world.time().day, world.fires_lying()));
+        }
         if let Some(placer) = &placer
             && tick.is_multiple_of(FOLLOW_EVERY_TICKS)
         {
@@ -5660,8 +5668,8 @@ fn way_home_news(
                 .lost_in_dark += 1;
             true
         }
-        News::Fire { act, .. } => {
-            tally.hearth.act(*act);
+        News::Fire { body, act, at } => {
+            tally.hearth.act(*body, *act, *at);
             true
         }
         News::Night { body, what, at } => {
