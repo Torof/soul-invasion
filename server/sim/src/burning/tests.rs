@@ -781,44 +781,6 @@ fn the_glow_of_a_fire_is_seen_at_its_distance_by_night_flames_far_embers_close()
 }
 
 #[test]
-fn a_branch_held_against_a_brand_in_the_other_hand_catches_and_nothing_is_set_down() {
-    // D63 amended (block 2, lot L4): « lay on » between two things held,
-    // the same law of contact.
-    let rules = rules();
-    let mut w = world_of(Terrain::Grass, 16);
-    let id = w.spawn_body(Pos::new(5, 5));
-    let brand = w.spawn_item("branch", 1500, Pos::new(5, 5));
-    let spare = w.spawn_item("branch", 1500, Pos::new(5, 5));
-    w.queue(Intention::PickUp {
-        body: id,
-        item: brand,
-    });
-    run(&mut w, &rules, 1);
-    w.queue(Intention::PickUp {
-        body: id,
-        item: spare,
-    });
-    run(&mut w, &rules, 1);
-    w.set_burning(brand, &rules);
-    let mut caught = false;
-    for _ in 0..6 {
-        w.queue(Intention::LayOn {
-            body: id,
-            item: spare,
-            on: brand,
-        });
-        run(&mut w, &rules, minutes(11));
-        if w.burning(spare).is_some() {
-            caught = true;
-            break;
-        }
-    }
-    assert!(caught);
-    let body = w.body(id).unwrap();
-    assert!(body.has(spare) && body.has(brand), "both still held");
-}
-
-#[test]
 fn the_hand_lets_go_of_every_thing_that_burns_it_at_once() {
     // Block 2, lot L4: the withdrawal reflex lets go of all that burns the
     // hand in one minute (before, one thing a minute, the rest burning on

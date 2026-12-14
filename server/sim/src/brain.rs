@@ -25681,13 +25681,7 @@ mod tests {
         let tend = |brains: &mut Brains, world: &World| {
             let mind = brains.minds.get_mut(&id).unwrap();
             let mut news = Vec::new();
-            let decision = fire::tend(
-                world,
-                &rules,
-                (id, here, here, 7),
-                mind,
-                (&brains.memory, &mut news),
-            );
+            let decision = fire::tend(world, &rules, (id, here, here, 7), mind, &mut news);
             (decision, news)
         };
         // Not known: nothing weighed.
@@ -25716,45 +25710,13 @@ mod tests {
             &rules,
             (id, near_other, here, 7),
             mind,
-            (&brains.memory, &mut Vec::new()),
+            &mut Vec::new(),
         );
         assert!(decision.is_some(), "its own fire, in embers, still weighed");
         // In flames, its fire needs nothing yet.
         let flame = world.spawn_item("branch", 1500, at);
         world.set_burning(flame, &rules);
         assert!(tend(&mut brains, &world).0.is_none());
-    }
-
-    /// Drives `id`'s ember with the world for at most `ticks` ticks, a
-    /// thought each tick it is at no gesture, as its wakes would: the news
-    /// it gave.
-    fn drive_ember(
-        world: &mut World,
-        rules: &Content,
-        brains: &mut Brains,
-        id: BodyId,
-        ticks: u64,
-    ) -> Vec<News> {
-        let mut all = Vec::new();
-        for _ in 0..ticks {
-            let body = world.body(id).unwrap();
-            let here = body.pos();
-            let mind = brains.minds.get_mut(&id).unwrap();
-            if mind.fire.ember.is_none() {
-                break;
-            }
-            if body.making().is_none() {
-                let mut news = Vec::new();
-                if let Some(fire::Carrying::Does(d)) =
-                    fire::carry(world, rules, (id, here), mind, &mut news)
-                {
-                    world.queue(d.intention);
-                }
-                all.extend(news);
-            }
-            world.advance(1, rules, &mut Vec::new());
-        }
-        all
     }
 
     /// A body alone on wet grass, on a day of 14,400 ticks (ten a minute
@@ -25783,68 +25745,9 @@ mod tests {
     }
 
     #[test]
-    fn its_fire_dead_an_ember_is_taken_from_whatever_burns_and_its_fire_burns_again() {
-        // Block 2, lot L4 (the project lead, 13 December 2026: « Ça peut
-        // être une braise par terre… chez mon voisin »): its fire out, a
-        // branch burning on the ground that is nobody's fire is taken up,
-        // carried home and laid on the branch it chose by its bed; its
-        // fire burns again there, and its mind holds it.
-        let (mut world, rules, id, mut brains) = on_wet_grass();
-        while !world.is_night(&rules) {
-            world.advance(10, &rules, &mut Vec::new());
-        }
-        let here = world.body(id).unwrap().pos();
-        // Its fire was there, beside its bed: out, nothing left.
-        let old = Pos::new(here.x + 1, here.y);
-        // Wood by its bed, and a branch burning nine tiles off, past its
-        // home (within it, a fire burning would be its fire, to feed).
-        let wood = world.spawn_item("branch", 1500, Pos::new(here.x, here.y + 1));
-        let lone = world.spawn_item("branch", 1500, Pos::new(here.x - 9, here.y));
-        world.set_burning(lone, &rules);
-        world.advance(20, &rules, &mut Vec::new());
-        brains.teach_fire(&world, &rules, id);
-        let mind = brains.minds.get_mut(&id).unwrap();
-        mind.fire.held = Some(old);
-        let mut news = Vec::new();
-        let decision = fire::tend(
-            &world,
-            &rules,
-            (id, here, here, 7),
-            mind,
-            (&brains.memory, &mut news),
-        );
-        assert!(decision.is_some(), "an ember weighed");
-        assert!(news.iter().any(|n| matches!(
-            n,
-            News::Fire {
-                act: fire::FireAct::Ember { own: false, .. },
-                ..
-            }
-        )));
-        world.queue(decision.unwrap().intention);
-        let news = drive_ember(&mut world, &rules, &mut brains, id, 20_000);
-        assert!(
-            news.iter().any(|n| matches!(
-                n,
-                News::Fire {
-                    act: fire::FireAct::Relit { .. },
-                    ..
-                }
-            )),
-            "{news:?}"
-        );
-        let hearth = world.item(wood).unwrap().pos().unwrap();
-        assert!(fire::fire_burns_on(&world, hearth));
-        let mind = brains.minds.get(&id).unwrap();
-        assert_eq!(mind.fire.held, Some(hearth));
-        assert!(mind.fire.ember.is_none());
-    }
-
-    #[test]
     fn its_fire_out_the_fire_burning_at_home_nearest_its_bed_becomes_its_fire() {
         // Block 2, lot L4: a fire out is no fire; the fire burning at home
-        // nearest its bed becomes its own by L3's choice, to feed, and no
-        // ember is taken from it to light a second one beside it.
+        // nearest its bed becomes its own by L3's choice, to feed.
         let (mut world, rules, id, mut brains) = on_wet_grass();
         while !world.is_night(&rules) {
             world.advance(10, &rules, &mut Vec::new());
@@ -25860,193 +25763,17 @@ mod tests {
         let mind = brains.minds.get_mut(&id).unwrap();
         mind.fire.held = Some(old);
         let mut news = Vec::new();
-        fire::tend(
-            &world,
-            &rules,
-            (id, here, here, 7),
-            mind,
-            (&brains.memory, &mut news),
-        );
+        fire::tend(&world, &rules, (id, here, here, 7), mind, &mut news);
         assert_eq!(mind.fire.held, Some(next), "its fire now");
-        assert!(mind.fire.ember.is_none());
-        assert!(!news.iter().any(|n| matches!(
-            n,
-            News::Fire {
-                act: fire::FireAct::Ember { .. },
-                ..
-            }
-        )));
-    }
-
-    #[test]
-    fn an_ember_fetched_in_the_dark_is_priced_as_the_one_weighing_prices_a_night_walk() {
-        // Block 2, lot L4, after trial 4: the walk to an ember and back in
-        // the dark is priced by the one weighing's terms
-        // ([`weigh::dark_walk_price`]): the risk its beliefs put on a
-        // night out, by the walk's share of the night; before, its
-        // fatigue alone. Afraid of the beasts, the same ember is worth
-        // less.
-        let (mut world, mut rules, id, mut brains) = on_wet_grass();
-        rules.needs.learning = Some(crate::content::Learning::placeholders());
-        rules.needs.problems = crate::content::Problems::placeholders();
-        rules.movement.light = Some(crate::content::Light::placeholders());
-        let here = world.body(id).unwrap().pos();
-        while !world.is_night(&rules) || !too_dark(&world, &rules, here) {
-            world.advance(10, &rules, &mut Vec::new());
-        }
-        world.spawn_item("branch", 1500, Pos::new(here.x, here.y + 1));
-        let lone = world.spawn_item("branch", 1500, Pos::new(here.x - 90, here.y));
-        world.set_burning(lone, &rules);
-        world.advance(20, &rules, &mut Vec::new());
-        brains.teach_fire(&world, &rules, id);
-        let mind = brains.minds.get_mut(&id).unwrap();
-        mind.fire.held = Some(Pos::new(here.x + 1, here.y));
-        // Slow in the dark, as it learnt, and no light left as it knows
-        // it (the fire it sees lights where it stands): its walk is in the
-        // dark.
-        mind.night_pace = Some(100);
-        mind.light_umin = 0;
-        let calm = mind.clone();
-        let (plain, ..) =
-            fire::best_ember(&world, &rules, (id, here, here, 7), (&calm, &Store::new()))
-                .expect("an ember weighed");
-        let mut afraid = calm.clone();
-        let mut memory = Store::new();
-        hold_belief(
-            &rules,
-            (&mut afraid, &mut memory),
-            id,
-            ("beast", vec![memory::Clue::Alone], 100),
-        );
-        let body = world.body(id).unwrap();
-        let night_risk = weigh::night_out_risk(
-            &world,
-            &rules,
-            (id, body, here, here),
-            &afraid,
-            &memory,
-            None,
-        );
-        assert!(night_risk > 0, "the belief accuses its night out alone");
-        let (fearful, ..) =
-            fire::best_ember(&world, &rules, (id, here, here, 7), (&afraid, &memory))
-                .expect("an ember weighed");
-        assert!(fearful < plain, "{fearful} {plain}");
-    }
-
-    #[test]
-    fn an_ember_beyond_water_it_was_barred_by_is_not_weighed_from_here() {
-        // Block 2, lot L4, after trial 4: the source of an ember is asked
-        // of its map as every goal is ([`Mind::barred`]); the water it was
-        // barred by kept across the line, it is out of reach from here
-        // (seed 733: a fire seen across a lake, walked at 5,775 times).
-        let (_, rules, _, _) = on_wet_grass();
-        let here = Pos::new(100, 100);
-        let mut map = Map::filled(200, 200, Terrain::Grass);
-        for y in 0..200 {
-            map.set(Pos::new(here.x - 3, y), Terrain::Water);
-        }
-        let mut world = World::empty(Calendar::new(10, 1440).unwrap(), map);
-        let id = world.spawn_body(here);
-        let mut brains = Brains::new(7);
-        brains.adopt_at(&world, &rules, id, here);
-        while !world.is_night(&rules) {
-            world.advance(10, &rules, &mut Vec::new());
-        }
-        world.spawn_item("branch", 1500, Pos::new(here.x, here.y + 1));
-        let source = Pos::new(here.x - 9, here.y);
-        let lone = world.spawn_item("branch", 1500, source);
-        world.set_burning(lone, &rules);
-        world.advance(20, &rules, &mut Vec::new());
-        brains.teach_fire(&world, &rules, id);
-        let mind = brains.minds.get_mut(&id).unwrap();
-        mind.fire.held = Some(Pos::new(here.x + 1, here.y));
-        let memory = Store::new();
-        assert!(
-            fire::best_ember(&world, &rules, (id, here, here, 7), (mind, &memory)).is_some(),
-            "nothing kept: weighed, straight"
-        );
-        let kept = mind.keep_obstacle(&world, &rules, (here, source), Blockage::Water);
-        assert!(kept.is_some_and(|k| k.new));
-        assert!(fire::best_ember(&world, &rules, (id, here, here, 7), (mind, &memory)).is_none());
-    }
-
-    #[test]
-    fn an_ember_errand_is_held_as_a_gesture_is_and_dropped_when_hunger_breaks_it_off() {
-        // Block 2, lot L4, after trial 4: the errand goes on as a gesture
-        // does (D57), broken off by thirst, hunger, the night, its choice
-        // to go home or its carer; before, thirst alone (seed 733: Nari
-        // carried hers 19 journées and died of hunger). After trial 5: an
-        // errand broken off is dropped, as a gesture broken is; nothing
-        // waits in its mind unweighed (seed 733: 20 errands of 21 waited
-        // till the fire they went to died).
-        let (mut world, rules, id, mut brains) = on_wet_grass();
-        while world.is_night(&rules) {
-            world.advance(10, &rules, &mut Vec::new());
-        }
-        let here = world.body(id).unwrap().pos();
-        world.spawn_item("branch", 1500, Pos::new(here.x, here.y + 1));
-        let lone = world.spawn_item("branch", 1500, Pos::new(here.x - 9, here.y));
-        world.set_burning(lone, &rules);
-        world.advance(20, &rules, &mut Vec::new());
-        brains.teach_fire(&world, &rules, id);
-        let mind = brains.minds.get_mut(&id).unwrap();
-        mind.fire.held = Some(Pos::new(here.x + 1, here.y));
-        let mut news = Vec::new();
-        let decision = fire::tend(
-            &world,
-            &rules,
-            (id, here, here, 7),
-            mind,
-            (&brains.memory, &mut news),
-        )
-        .expect("an ember weighed");
-        assert!(mind.fire.ember.is_some());
-        world.queue(decision.intention);
-        world.advance(1, &rules, &mut Vec::new());
-        // Its decisions over the next game hour: the errand's (its hands)
-        // or others.
-        let whys = |mut world: World, mut brains: Brains| {
-            let mut whys = Vec::new();
-            let mut events = Vec::new();
-            let mut dropped = false;
-            for _ in 0..600 {
-                for (b, d) in brains.think(&world, &rules, &events) {
-                    if b == id {
-                        whys.push(d.why);
-                    }
-                    world.queue(d.intention);
-                }
-                dropped |= brains.minds[&id].fire.ember.is_none();
-                events.clear();
-                world.advance(1, &rules, &mut events);
-            }
-            (whys, dropped)
-        };
-        let (fed, _) = whys(world.clone(), brains.clone());
-        assert!(
-            !fed.is_empty() && fed.iter().all(|&w| w == Why::Hands),
-            "fed, it goes on: {fed:?}"
-        );
-        let i = world.bodies.iter().position(|b| b.id() == id).unwrap();
-        world.bodies[i].condition.deficit_j =
-            u64::from(HUNGRY + 30) * u64::from(rules.needs.kj_per_hunger_point) * 1000;
-        world.bodies[i].condition.hunger = Gauge::at(HUNGRY + 30);
-        let (hungry, dropped) = whys(world, brains);
-        assert!(
-            hungry.iter().any(|&w| w != Why::Hands),
-            "hungry, it breaks off: {hungry:?}"
-        );
-        assert!(dropped, "the errand broken off is dropped");
     }
 
     #[test]
     fn its_fire_seen_out_but_seen_burning_now_is_read_as_it_burns_on_its_way_home() {
         // Block 2, lot L4, after trial 5: the wood gathered on the way
         // home reads the fire it sees burn now, as its tending does, not
-        // its memory of it out; burning, it is its fire, and the weighing
-        // has no ember to weigh (seed 611: 12 embers of 23 were weighed
-        // from one's own fire burning, remembered out).
+        // its memory of it out: burning, it is its fire, and wood is
+        // weighed for it (seed 611: one's own fire burning, remembered
+        // out, was weighed as no fire).
         let (mut world, rules, id, mut brains) = on_wet_grass();
         while !world.is_night(&rules) {
             world.advance(10, &rules, &mut Vec::new());
@@ -26063,137 +25790,8 @@ mod tests {
         if let Some(seen) = mind.fire.seen.as_mut() {
             seen.alive = false;
         }
-        let mut news = Vec::new();
-        fire::gather(
-            &world,
-            &rules,
-            (id, here, here, 7),
-            mind,
-            (&brains.memory, &mut news),
-        );
-        assert!(mind.fire.ember.is_none());
-        assert!(!news.iter().any(|n| matches!(
-            n,
-            News::Fire {
-                act: fire::FireAct::Ember { .. },
-                ..
-            }
-        )));
-    }
-
-    #[test]
-    fn its_fire_dead_beside_a_fire_that_warms_its_bed_whole_it_takes_no_ember() {
-        // Block 2, lot L4: a fire relit adds at its bed only what the
-        // fires burning there do not already give it (D62's warmth,
-        // summed, whole at most); its bed warmed whole by a fire beside
-        // it, its own regained adds nothing, and no ember is taken.
-        let (mut world, rules, id, mut brains) = on_wet_grass();
-        while !world.is_night(&rules) {
-            world.advance(10, &rules, &mut Vec::new());
-        }
-        let here = world.body(id).unwrap().pos();
-        let old = Pos::new(here.x + 1, here.y);
-        world.spawn_item("branch", 1500, Pos::new(here.x, here.y + 1));
-        let next = Pos::new(here.x - 1, here.y);
-        for _ in 0..8 {
-            let b = world.spawn_item("branch", 1500, next);
-            world.set_burning(b, &rules);
-        }
-        world.advance(20, &rules, &mut Vec::new());
-        assert_eq!(world.warmth_at(here, &rules), 1000, "its bed warmed whole");
-        brains.teach_fire(&world, &rules, id);
-        let mind = brains.minds.get_mut(&id).unwrap();
-        mind.fire.held = Some(old);
-        let mut news = Vec::new();
-        fire::tend(
-            &world,
-            &rules,
-            (id, here, here, 7),
-            mind,
-            (&brains.memory, &mut news),
-        );
-        assert!(
-            !news.iter().any(|n| matches!(
-                n,
-                News::Fire {
-                    act: fire::FireAct::Ember { .. },
-                    ..
-                }
-            )),
-            "{news:?}"
-        );
-        assert!(mind.fire.ember.is_none());
-    }
-
-    #[test]
-    fn a_brand_carried_far_is_relayed_to_a_branch_held_against_it_before_its_fire_reaches_the_hand()
-    {
-        // Block 2, lot L4: a brand burns in the hand, flames then glowing,
-        // till its fire reaches the hand (what is left falls to the share
-        // the hand holds); carried farther, a branch of its arms is held
-        // against it as it burns down (D63 amended), the spent brand let
-        // go, and the fire laid at home all the same.
-        let (mut world, rules, id, mut brains) = on_wet_grass();
-        let per_day = world.calendar().ticks_per_day();
-        let here = world.body(id).unwrap().pos();
-        let brand = world.spawn_item("branch", 1500, here);
-        let spare = world.spawn_item("branch", 1500, here);
-        world.queue(Intention::PickUp {
-            body: id,
-            item: brand,
-        });
-        world.advance(1, &rules, &mut Vec::new());
-        world.queue(Intention::PickUp {
-            body: id,
-            item: spare,
-        });
-        world.advance(1, &rules, &mut Vec::new());
-        world.set_burning(brand, &rules);
-        // Most of its time in the hand spent: some 15 minutes left.
-        let end = world.hand_end(brand, &rules).unwrap();
-        let left = (15 * per_day).div_ceil(1440);
-        world.advance(end - left - world.tick().0, &rules, &mut Vec::new());
-        assert!(world.burning(brand).is_some());
-        // Its wood 40 tiles off, walkable.
-        let far_at = (1..=40)
-            .map(|d| Pos::new(here.x + d, here.y))
-            .rev()
-            .find(|&p| {
-                world
-                    .map()
-                    .get(p)
-                    .is_some_and(|t| rules.movement.cost(t).is_some())
-            })
-            .unwrap();
-        let wood = world.spawn_item("branch", 1500, far_at);
-        brains.teach_fire(&world, &rules, id);
-        let mind = brains.minds.get_mut(&id).unwrap();
-        mind.fire.ember = Some(fire::Ember {
-            source: here,
-            wood,
-            hearth: far_at,
-            brand: Some(brand),
-            down: Vec::new(),
-            done: false,
-            laying: None,
-            spent: None,
-            from: None,
-        });
-        let news = drive_ember(&mut world, &rules, &mut brains, id, 20_000);
-        let has = |want: fn(&fire::FireAct) -> bool| {
-            news.iter()
-                .any(|n| matches!(n, News::Fire { act, .. } if want(act)))
-        };
-        assert!(has(|a| matches!(a, fire::FireAct::Relay)), "{news:?}");
-        assert!(
-            has(|a| matches!(a, fire::FireAct::Relit { .. })),
-            "{news:?}"
-        );
-        assert!(fire::fire_burns_on(&world, far_at));
-        assert!(
-            !world.body(id).unwrap().has(brand),
-            "the spent brand let go"
-        );
+        let decision = fire::gather(&world, &rules, (id, here, here, 7), mind, &mut Vec::new());
+        assert!(decision.is_some(), "wood weighed for the fire it sees burn");
     }
 
     #[test]

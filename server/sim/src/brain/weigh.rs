@@ -159,6 +159,15 @@ pub(super) fn plans(
     let dark = too_dark(world, rules, here);
     let light_min = if dark { 0 } else { mind.light_umin / 1_000_000 };
     let walk_min = worth::walk_minutes(world, rules, body, tiles);
+    // The risk its belief of the dark puts on its walk home now: a walk
+    // that ends past the light, set off in the light it sees.
+    let walk_dark = walk_min > light_min;
+    let counted = super::fears::on(rules);
+    let dark_risk_walk = if walk_dark && !counted {
+        dark_walk_risk(world, rules, (body, here, camp), mind, memory, 0)
+    } else {
+        0
+    };
     // A night out, its beliefs say, is dangerous by the hour out in it:
     // lying here, the night it has left; walking home, the part of its walk
     // in the dark, at its learnt pace there, out at night all the same (the
@@ -167,6 +176,13 @@ pub(super) fn plans(
     // camp read as here).
     let night_risk = night_out_risk(world, rules, (id, body, here, camp), mind, memory, None);
     let (night_left, night_whole) = night_ahead(world, mind);
+    // Its belief of the dark prices the walk by its minutes in the dark, as
+    // the night out is priced by the hours out in it (6 December 2026: a
+    // flat price laid bodies down a minute from their fire, to dodge a small
+    // chance of the very night out they chose; measured, the lost grow with
+    // the walk: 1 in 288 under 3 minutes, 11 % beyond half an hour).
+    let walk_share = dark_share(world, mind, dark_minutes(mind, (walk_min, light_min)));
+    let home_risk = (dark_risk_walk + night_risk) * walk_share / 1000;
     let lie_risk =
         night_risk * i64::try_from(night_left * 1000 / night_whole.max(1)).unwrap_or(1000) / 1000;
     // Hungry, a meal tonight: at its hearth, or what it sees here; at most
@@ -218,17 +234,23 @@ pub(super) fn plans(
         let base = tw.home.value()
             + meal(seen.hearth_kj)
             + gathered(rate_here, light_min.saturating_sub(walk_min));
-        // Being lost costs it the night out it would then lie, as this
-        // weighing prices lying out against home.
-        let walk = dark_walk_price(
-            world,
-            rules,
-            (body, here, camp),
-            (mind, memory),
-            (walk_min, light_min),
-            (night_risk, (base - lie).max(0)),
-        );
-        base - walk - cold
+        // Its fear of the dark learnt by its count (P, the night weighed,
+        // 12 December 2026): the share of its walks so that ended lost ×
+        // what being lost costs it, the night out it would then lie, as
+        // this weighing prices lying out against home.
+        let lost = if walk_dark && counted {
+            dark_walk_risk(
+                world,
+                rules,
+                (body, here, camp),
+                mind,
+                memory,
+                (base - lie).max(0),
+            )
+        } else {
+            0
+        };
+        base - (home_risk + lost) * caution / 100 - cold
     });
     let stay = (seen.sighted && seen.wanted_kj > 0 && light_min > 0).then(|| {
         let picked = pm(i64::try_from(lying_kj.min(seen.wanted_kj)).unwrap_or(i64::MAX));
@@ -249,47 +271,6 @@ pub(super) fn plans(
         lie,
         felt: tw.felt,
     }
-}
-
-/// What a walk of `walk_min` minutes from `here`, `light_min` minutes of
-/// light left, costs it in the dark, in per mille of its day of need, by
-/// its will's caution ([`caution_percent`]): the walk's share of the night
-/// ([`dark_share`] of its [`dark_minutes`]) out at night, at
-/// `night_risk`, the risk its beliefs put on a night out
-/// ([`night_out_risk`]), and its belief of the dark ([`dark_walk_risk`]);
-/// learnt by its count (P, the night weighed, 12 December 2026), the
-/// share of its walks so far that ended lost × `lost_price`, what being
-/// lost would cost it. Its belief of the dark prices the walk by its
-/// minutes in the dark, as the night out is priced by the hours out in it
-/// (6 December 2026: a flat price laid bodies down a minute from their
-/// fire, to dodge a small chance of the very night out they chose;
-/// measured, the lost grow with the walk: 1 in 288 under 3 minutes, 11 %
-/// beyond half an hour). The walk home of [`plans`] and an ember fetched
-/// (block 2, lot L4) are priced by it alike.
-pub(super) fn dark_walk_price(
-    world: &World,
-    rules: &Content,
-    (body, here, camp): (&Body, Pos, Pos),
-    (mind, memory): (&Mind, &Store),
-    (walk_min, light_min): (u64, u64),
-    (night_risk, lost_price): (i64, i64),
-) -> i64 {
-    // A walk that ends past the light, set off in the light it sees.
-    let walk_dark = walk_min > light_min;
-    let counted = super::fears::on(rules);
-    let dark_risk_walk = if walk_dark && !counted {
-        dark_walk_risk(world, rules, (body, here, camp), mind, memory, 0)
-    } else {
-        0
-    };
-    let walk_share = dark_share(world, mind, dark_minutes(mind, (walk_min, light_min)));
-    let lost = if walk_dark && counted {
-        dark_walk_risk(world, rules, (body, here, camp), mind, memory, lost_price)
-    } else {
-        0
-    };
-    ((dark_risk_walk + night_risk) * walk_share / 1000 + lost) * caution_percent(rules, mind.will)
-        / 100
 }
 
 /// The cold the night left will raise in a body out of every warmth, in

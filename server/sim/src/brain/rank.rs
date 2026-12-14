@@ -467,13 +467,7 @@ fn leaving(t: &mut Thought<'_>, mind: &mut Mind, offer: &Offer) -> Option<Decisi
     if t.night || !within(t.here) || within(target) {
         return None;
     }
-    fire::tend(
-        t.world,
-        t.rules,
-        (t.id, t.here, home, t.seed),
-        mind,
-        (&*t.memory, &mut *t.news),
-    )
+    fire::tend(t.world, t.rules, (t.id, t.here, home, t.seed), mind, t.news)
 }
 
 /// The proposer of `step`.
@@ -535,20 +529,6 @@ fn go_on(t: &mut Thought<'_>, mind: &mut Mind) -> Option<Offer> {
     // a place it knew, home, the place again, some twenty times in an
     // evening where the trees darken before the open ground.
     t.held_home = mind.doing == Doing::Home;
-    // An ember it takes home goes on, a gesture or a walk a thought, till
-    // its fire burns or it gives up (block 2, lot L4, [`fire::carry`]),
-    // held as a gesture is (D57): thirst, hunger, the night, its choice to
-    // go home or its carer breaks it off, and an errand broken off is
-    // dropped ([`fire::drop_errand`]): its next choice weighs it again
-    // with everything else.
-    if thirsty || hungry || night || going_home || mind.carer.called {
-        fire::drop_errand(world, id, mind, t.news);
-    } else if let Some(next) = fire::carry(world, rules, (id, here), mind, t.news) {
-        return Some(Offer::of(match next {
-            fire::Carrying::GoesOn => None,
-            fire::Carrying::Does(decision) => Some(decision),
-        }));
-    }
     if let Doing::Gathering(_) = mind.doing {
         if body.work().is_some() {
             // At work: it goes on unless thirst, hunger, night, its
@@ -1068,13 +1048,7 @@ fn hands(t: &mut Thought<'_>, mind: &mut Mind) -> Option<Offer> {
     let home = (here.x - t.camp.x).abs() <= HOME_TILES && (here.y - t.camp.y).abs() <= HOME_TILES;
     if home
         && !t.night
-        && let Some(decision) = fire::tend(
-            world,
-            rules,
-            (id, here, t.camp, seed),
-            mind,
-            (&*t.memory, &mut *t.news),
-        )
+        && let Some(decision) = fire::tend(world, rules, (id, here, t.camp, seed), mind, t.news)
     {
         return Some(Offer::of(decision));
     }
@@ -1276,13 +1250,8 @@ fn lie_down(t: &mut Thought<'_>, mind: &mut Mind) -> Option<Offer> {
     // At home, a branch laid on its fire is weighed against bearing it
     // (block 2, lot L3): by night lying down or woken, or idle by day.
     if home
-        && let Some(decision) = fire::tend(
-            t.world,
-            t.rules,
-            (t.id, here, camp, t.seed),
-            mind,
-            (&*t.memory, &mut *t.news),
-        )
+        && let Some(decision) =
+            fire::tend(t.world, t.rules, (t.id, here, camp, t.seed), mind, t.news)
     {
         return Some(Offer::of(decision));
     }
@@ -1306,13 +1275,7 @@ fn way_home(t: &mut Thought<'_>, mind: &mut Mind) -> Option<Offer> {
         // On its way by day, a branch it sees is weighed for its fire: on
         // its path, nearly no walk (block 2, B3).
         if !night
-            && let Some(decision) = fire::gather(
-                world,
-                rules,
-                (id, here, camp, seed),
-                mind,
-                (&*t.memory, &mut *t.news),
-            )
+            && let Some(decision) = fire::gather(world, rules, (id, here, camp, seed), mind, t.news)
         {
             return Some(Offer::of(decision));
         }
@@ -1623,13 +1586,7 @@ fn home_by_day(t: &mut Thought<'_>, mind: &mut Mind) -> Option<Offer> {
     let (world, rules, id, here, camp) = (t.world, t.rules, t.id, t.here, t.camp);
     // Setting off home, wood for its fire is weighed: a branch at hand, or
     // a place it remembers wood at, by the walk's detour (block 2, B3).
-    if let Some(decision) = fire::gather(
-        world,
-        rules,
-        (id, here, camp, t.seed),
-        mind,
-        (&*t.memory, &mut *t.news),
-    ) {
+    if let Some(decision) = fire::gather(world, rules, (id, here, camp, t.seed), mind, t.news) {
         return Some(Offer::of(decision));
     }
     let Some((target, by_way)) = set_off(world, rules, mind, (id, here, camp)) else {

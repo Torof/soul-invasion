@@ -1246,10 +1246,6 @@ clock, the only field no seed decides.
 | `burning.hearth.lay`, `take`, `to_wood`, `brought` | Branches a body decided to lay on its fire's embers; to take up for its fire (lying at hand or on its way home); walks it took to a place where it saw wood; branches it came home carrying for its fire | count |
 | `burning.hearth.warmed_nights` | Each body a fire warmed at night to a quarter of the warmth it needs or more, by the journée of the night's dawn | [body, journée] |
 | `burning.hearth.woke_cold` | Each body the cold woke at night, by the journée of the night's dawn | [body, journée] |
-| `burning.hearth.embers[].*` | Each ember a body set out to take (block 2, lot L4): who, when, `own` (at its own fire's tile), the `fire` it burns for, the `tiles` it meant to carry it | list |
-| `burning.hearth.relays` | Each relay: a branch held against a brand as its flames ran low | [body, tick] |
-| `burning.hearth.dropped` | Each errand for an ember broken off (thirst, hunger, night, going home, carer) and dropped | [body, tick] |
-| `burning.hearth.relit` | Each fire relit by a brand laid on wood | [body, tick, tiles carried] |
 | `burning.hearth.alive_at_dawn` | The tiles a lying thing burns on at each dawn: the fires alive | [journée, count] |
 | `burning.hearth.brought_list` | Each branch brought home for the fire: its grams and the tiles from where it lay | [body, tick, grams, tiles] |
 | `burning.hands` | What bodies did with fire (2 December 2026, D63, `etude-feu-vecu-2026-12-02.md`) | |
