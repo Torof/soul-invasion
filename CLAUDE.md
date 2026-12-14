@@ -120,9 +120,10 @@ a special loss for the spouse who leaves.
   twice only made the project lead wait. Pedantic clippy is on. `unsafe` is
   forbidden.
 - GDScript: typed, static analysis warnings fixed, tests in `client/tests/`.
-- Tests: every rule of the simulation has a test; every protocol message has
-  a round-trip test; scenario tests run the world accelerated and check
-  invariants.
+- Tests: each lot of the simulation has one small-world test showing its laws
+  together, and a separate test only for a case the runs cannot show (an
+  edge, a bound); every protocol message has a round-trip test; scenario
+  tests run the world accelerated and check invariants.
 
 ## Local toolchain
 
