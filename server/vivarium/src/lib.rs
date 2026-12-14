@@ -372,6 +372,11 @@ pub struct Settings {
     /// verifications by outcome, in the report's `trust`. Off, the
     /// default: nothing is read and the run is as it was.
     pub count_trust: bool,
+    /// Run the weighing by sequences in shadow beside the rank (lot P0 of
+    /// the thought, 14 December 2026): it decides nothing, and the
+    /// report's `objectives.thought.shadow` tells what it would have
+    /// chosen. Off, the default.
+    pub shadow: bool,
 }
 
 /// How a camp's people are born at the start.
@@ -459,6 +464,7 @@ impl Default for Settings {
             journal: None,
             count_well: false,
             count_trust: false,
+            shadow: false,
         }
     }
 }
@@ -2827,6 +2833,11 @@ pub fn run_watched(
     let mut chronicle = Vec::new();
     let mut brains = Brains::new(settings.seed);
     brains.measure_stops();
+    // Each thought told, for the counters of the thought's moments (lot P0
+    // of the thought), with the objectives' probe.
+    if content.needs.objective.is_some() {
+        brains.count_thoughts(settings.shadow);
+    }
     // The ground's caches (trees, rocks, bearers) widened from four views
     // to the world's chunks (D51 amended): over a long run the bodies see
     // more land than four views, and at the cap the caches thrashed from
@@ -4182,6 +4193,7 @@ pub fn run_watched(
                 | News::Aside { .. }
                 | News::Named { .. }
                 | News::Stopped { .. }
+                | News::Thought { .. }
                 | News::Asked { .. }
                 | News::Company { .. }
                 | News::Route { .. }
@@ -8088,6 +8100,7 @@ mod tests {
             journal: None,
             count_well: false,
             count_trust: false,
+            shadow: false,
         }
     }
 

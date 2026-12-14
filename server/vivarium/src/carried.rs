@@ -753,6 +753,7 @@ mod tests {
             journal: None,
             count_well: false,
             count_trust: false,
+            shadow: false,
         };
         let mut content = content().clone();
         content.needs.reserve_kj = 60_000;
