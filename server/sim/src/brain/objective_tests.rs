@@ -239,9 +239,11 @@ fn the_place_where_its_thirst_ceased_is_walked_to_out_of_sight() {
     );
     lived(&mut brains, id, by_the_river(150));
     let ran = run(&mut world, &rules, &mut brains, 3000);
+    // Its first thirst (lot S1: it drinks again as its thirst, felt,
+    // comes back).
     assert_eq!(
-        ran.thirsts(id),
-        vec![(0, Means::ToRememberedWater, Origin::OwnMemory)]
+        ran.thirsts(id)[..1],
+        [(0, Means::ToRememberedWater, Origin::OwnMemory)]
     );
     assert!(matches!(
         ran.decided[0].1,
@@ -251,7 +253,7 @@ fn the_place_where_its_thirst_ceased_is_walked_to_out_of_sight() {
         } if target == by_the_river(150).stand
     ));
     assert!(ran.drank(), "it drank there again");
-    assert_eq!(brains.mind(id).unwrap().water_memory()[0].times, 2);
+    assert!(brains.mind(id).unwrap().water_memory()[0].times >= 2);
 }
 
 #[test]
@@ -266,9 +268,11 @@ fn a_founder_starts_with_the_memory_of_its_camps_water_and_makes_it_its_own_by_d
     assert!(!memory.is_empty(), "its own waters, remembered (O66)");
     assert!(memory.iter().all(|m| m.given && m.times == 0));
     let ran = run(&mut world, &rules, &mut brains, 3000);
+    // Its first thirst (lot S1: it drinks again as its thirst, felt,
+    // comes back).
     assert_eq!(
-        ran.thirsts(id),
-        vec![(0, Means::ToStartWater, Origin::StartingMemory)]
+        ran.thirsts(id)[..1],
+        [(0, Means::ToStartWater, Origin::StartingMemory)]
     );
     assert!(ran.drank());
     let memory = brains.mind(id).unwrap().water_memory();

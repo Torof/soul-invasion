@@ -331,6 +331,17 @@ impl Default for Glance {
 }
 
 impl Glance {
+    /// A glance at its needs `at` (thirst, hunger) where only `need`'s
+    /// answer lacks `lack` to win: no weighing behind it.
+    pub(super) fn lacking(at: [u32; 2], need: usize, lack: i64) -> Self {
+        let mut glance = Glance {
+            at,
+            ..Glance::default()
+        };
+        glance.lack[need] = lack;
+        glance
+    }
+
     /// Whether its needs now (thirst, hunger) wake it, a drink at a thirst
     /// of `p` points relieving `thirst_relief(p)`.
     pub(super) fn wakes(&self, now: [u32; 2], thirst_relief: impl Fn(u32) -> i64) -> bool {

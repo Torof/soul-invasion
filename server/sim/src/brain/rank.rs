@@ -815,14 +815,26 @@ fn weigh_now(t: &mut Thought<'_>, mind: &mut Mind, store: bool) -> Option<shadow
         let caution = weigh::caution_percent(rules, mind.will);
         (walk * caution / 100, night * caution / 100)
     };
-    let mut weighed = shadow::weigh(
+    let Some(mut weighed) = shadow::weigh(
         world,
         rules,
         (id, body),
         mind,
         (hold, &rivals),
         (life, &after, &dark_of, night),
-    )?;
+    ) else {
+        // Nothing held and nothing offered yet: its thirst, felt, keeps
+        // what its answer lacks on its glance, and its rise wakes the
+        // thought (lot S1, 15 December 2026: before, nothing weighed left
+        // no glance, and a body at its camp went most of a journée
+        // without a thought while its thirst rose).
+        if let Some(lack) = unweighed {
+            let c = body.condition();
+            mind.need_glance =
+                shadow::Glance::lacking([c.thirst.points(), c.hunger.points()], 0, lack);
+        }
+        return None;
+    };
     if let Some(lack) = unweighed {
         weighed.unweighed(0, lack);
     }

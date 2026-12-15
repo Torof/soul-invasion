@@ -28608,14 +28608,22 @@ mod tests {
                 _ => None,
             })
             .collect();
-        assert_eq!(drank.len(), 1, "one drink from the hollow: {drank:?}");
+        // Its thirst drunk from the hollow; then sips as it comes back,
+        // felt from its first drop in the sample (lot S1).
+        assert!(
+            !drank.is_empty() && drank[1..].iter().all(|ml| *ml < drank[0] / 10),
+            "its thirst drunk from the hollow: {drank:?}"
+        );
         assert!(world.bodies[0].condition.thirst.points() < THIRSTY);
         assert!(
             world.bodies[0].pos().x < 12,
             "it did not walk to the river: {:?}",
             world.bodies[0].pos()
         );
-        assert_eq!(world.water_ml(bark, &rules), 3000 - drank[0]);
+        assert_eq!(
+            world.water_ml(bark, &rules),
+            3000 - drank.iter().sum::<u32>()
+        );
     }
 
     #[test]
@@ -29582,6 +29590,39 @@ mod tests {
                 ..
             }
         )));
+    }
+
+    #[test]
+    fn a_thirst_felt_with_its_water_too_far_yet_wakes_the_thought_as_it_rises() {
+        // Lot S1 (15 December 2026): at its camp, nothing in hand, its
+        // water 125 tiles off is not worth the walk at a thirst barely
+        // felt, and nothing is weighed; its need keeps its lack on its
+        // glance, and its rise wakes the thought that sends it to drink
+        // (before, it went most of a journée without a thought).
+        let mut rules = rules();
+        rules.needs = ron::from_str(include_str!("../../../content/needs.ron")).unwrap();
+        // Its thirst alone rising.
+        rules.needs.hunger_per_day = 0;
+        let from = rules.needs.worth.thirst_felt_from + 1;
+        let mut world = field(140, 130, Pos::new(5, 5));
+        let per_day = world.calendar().ticks_per_day();
+        world.tick.0 = per_day * 10 + per_day * 7 / 24;
+        thirst(&mut world, from);
+        let mut brains = piloted(&world);
+        let id = world.bodies[0].id();
+        let mut set_off = None;
+        for _ in 0..per_day / 2 {
+            let (_, decided) = run_under(&mut world, &mut brains, &rules, 1);
+            if decided.iter().any(|(_, d)| d.why == Why::Thirst) {
+                set_off = Some(world.body(id).unwrap().condition().thirst.points());
+                break;
+            }
+        }
+        let set_off = set_off.expect("its rise woke it to drink");
+        assert!(
+            set_off < rules.needs.thirst_weak_from,
+            "it set off at {set_off}, before the water lost slowed it"
+        );
     }
 
     #[test]
