@@ -1929,8 +1929,8 @@ pub enum Event {
         /// (vitality, hunger, thirst, cold, fatigue, asleep).
         summary: (u32, u32, u32, u32, u32, bool),
     },
-    /// A body ate a meal off an item: all of it, which is gone, or a
-    /// meal's grams ([`content::Needs::meal_g`]), the rest staying.
+    /// A body ate a meal off an item: all of it, which is gone, or what
+    /// it had room for ([`Condition::room_j`]), the rest staying.
     BodyAte {
         /// Who.
         body: BodyId,
@@ -3580,8 +3580,10 @@ impl World {
     }
 
     /// The thousandths of the night's cold `body` is spared by the fires
-    /// near it now (D62): the warmth it feels where it stands.
-    pub(crate) fn warmth_permille(&self, body: BodyId) -> u32 {
+    /// near it now (D62): the warmth it feels where it stands (public for
+    /// the vivarium's measure of the nights).
+    #[must_use]
+    pub fn warmth_permille(&self, body: BodyId) -> u32 {
         self.fires.warmth_of(body).min(1000)
     }
 
@@ -5519,9 +5521,11 @@ impl World {
         }
     }
 
-    /// Eats a meal off `item`: all of it when it weighs no more than a
-    /// meal ([`content::Needs::meal_g`]), which is then gone; else a
-    /// meal's grams, the rest staying where it is.
+    /// Eats a meal off `item`, in one act until its body has no room left
+    /// ([`Condition::room_j`]): all of it, which is then gone, or what it
+    /// had room for, the rest staying where it is (lot P2 of the thought:
+    /// before, an act ate at most `meal_g`, 300 g « réglé », and a thought
+    /// came after each).
     /// Begins to gather ([`Intention::Gather`]): refused unless the tree
     /// or plant is there, within reach ([`GATHER_REACH_MM`]), bears that
     /// crop now, and the body can carry more. The body stops where it
@@ -6181,9 +6185,7 @@ impl World {
         let needs = &rules.needs;
         let room_g =
             self.bodies[eater].condition.room_j(needs) / u64::from(food.energy_kj_per_kg).max(1);
-        let grams = mass_g
-            .min(needs.meal_g)
-            .min(u32::try_from(room_g).unwrap_or(u32::MAX));
+        let grams = mass_g.min(u32::try_from(room_g).unwrap_or(u32::MAX));
         if grams == 0 {
             return Self::refuse(events, id, ItemAct::Eat, item, Refusal::Sated);
         }
@@ -10637,92 +10639,6 @@ mod tests {
         rules.needs.walk_j_per_m = 0;
         c.walked(1000 * 1000, 0, &rules.needs);
         assert_eq!(c.deficit_j, 65);
-    }
-
-    #[test]
-    fn a_meal_takes_at_most_its_grams_and_leaves_the_rest() {
-        let mut w = fed_world();
-        let mut events = Vec::new();
-        // Room to eat it all: a reserve short of 5,000 kJ, no ceiling to
-        // speak of.
-        let rules = || {
-            let mut rules = rules();
-            rules.needs.reserve_kj = 100_000;
-            rules.needs.intake_ceiling_percent = 10_000;
-            rules
-        };
-        w.advance(1000, &rules(), &mut events);
-        w.bodies[0].condition.deficit_j = 5_000_000;
-        let meal = rules().needs.meal_g;
-        assert_eq!(meal, 300);
-        // A heap on the ground: a meal off it, the rest stays, told as
-        // the same heap, lighter (N1).
-        let heap = w.spawn_item("berries", 350, Pos::new(2, 2));
-        let before = condition(&w).deficit_j;
-        events.clear();
-        w.queue(Intention::Eat {
-            body: BodyId(1),
-            item: heap,
-        });
-        w.step(&rules(), &mut events);
-        assert_eq!(w.item(heap).map(Item::mass_g), Some(50));
-        // 300 g at 2,500 kJ a kilogram: 750 kJ back in the reserve, a
-        // tick's need (825 J) out.
-        assert_eq!(condition(&w).deficit_j, before + 825 - 750_000);
-        assert!(events.contains(&Event::BodyAte {
-            body: BodyId(1),
-            item: heap,
-            material: "berries".to_owned(),
-            grams: 300,
-            energy_kj: 750,
-        }));
-        assert!(
-            events.iter().any(|e| matches!(
-                e,
-                Event::ItemChanged { item, mass_g: 50, lost_g: 300, by: Some(BodyId(1)), .. }
-                    if *item == heap
-            )),
-            "{events:?}"
-        );
-        assert_eq!(w.items_in(ChunkPos::new(0, 0)).len(), 1);
-        // The rest is less than a meal: eaten whole, gone.
-        w.queue(Intention::Eat {
-            body: BodyId(1),
-            item: heap,
-        });
-        w.step(&rules(), &mut events);
-        assert!(w.item(heap).is_none());
-        // Carried in hand: a meal at a time, the load lighter each time,
-        // the hand empty once it is all eaten.
-        let carried = w.spawn_item("berries", 700, Pos::new(1, 1));
-        w.queue(Intention::PickUp {
-            body: BodyId(1),
-            item: carried,
-        });
-        w.step(&rules(), &mut events);
-        let mut left = Vec::new();
-        for _ in 0..3 {
-            events.clear();
-            w.queue(Intention::Eat {
-                body: BodyId(1),
-                item: carried,
-            });
-            w.step(&rules(), &mut events);
-            left.push(w.body(BodyId(1)).unwrap().load_g());
-            assert!(
-                !events
-                    .iter()
-                    .any(|e| matches!(e, Event::ItemRemoved { .. } | Event::ItemAdded { .. })),
-                "{events:?}"
-            );
-        }
-        assert_eq!(left, vec![400, 100, 0]);
-        assert!(w.item(carried).is_none());
-        assert_eq!(w.body(BodyId(1)).unwrap().held(), None);
-        assert!(events.contains(&Event::BodyHolds {
-            body: BodyId(1),
-            item: None,
-        }));
     }
 
     /// The repository's needs (`content/needs.ron`) on the sample's

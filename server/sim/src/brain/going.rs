@@ -62,7 +62,7 @@ use super::cost::CornerEnd;
 use super::{
     Aim, Bears, Decision, Doing, ELBOW_TILES, Land, Mind, PlaceKey, Target, TripChoice, Why, carer,
     carried_believed, carried_food, carte, clock, far, go_gather, handwork, kj_of_an_hour, load,
-    on_the_way, pasts, pays, place_centre, place_of, place_open, place_side, pooling, read_place,
+    on_the_way, pays, place_centre, place_of, place_open, place_side, pooling, read_place,
     seen_at_work, store, today, too_dark, way_back, within,
 };
 use crate::content::Content;
@@ -201,8 +201,11 @@ pub(super) fn piece(
 ) -> Option<Decision> {
     let going = mind.going?;
     let here = body.pos();
-    let (thirsty, _, hungry, asleep, _) = pasts(world, rules, id, mind.past.2);
-    if asleep || mind.resting.is_some() || mind.lost_dark.is_some() {
+    // No line of thirst or hunger ends a piece (lot P2 of the thought): a
+    // need that rises wakes it by its value ([`super::shadow::Glance`]).
+    // Eating or looking for food goes on while its hunger lasts.
+    let sated = body.condition().hunger.points() == 0;
+    if body.condition().asleep || mind.resting.is_some() || mind.lost_dark.is_some() {
         return ended(mind, CornerEnd::AsleepOrResting);
     }
     // Past the hour it set itself for its outing and not yet weighed (the
@@ -224,13 +227,13 @@ pub(super) fn piece(
         clock::going_to(world, rules, body, mind, here);
     }
     let decision = match going {
-        Going::Corner(why) => corner(world, rules, land, (id, body), mind, why, (thirsty, hungry))?,
+        Going::Corner(why) => corner(world, rules, land, (id, body), mind, why, sated)?,
         // Its meal and the food it lays at its hearth pass through #576's
         // lever as every walk does (lot D2, 13 December 2026: before, they
         // returned before it, and a body learnt in the burn walked onto
         // the embers of its reserve's tile each time it laid food there).
         Going::Meal => {
-            let d = meal(world, rules, land, (id, body), mind, (thirsty, hungry))?;
+            let d = meal(world, rules, land, (id, body), mind)?;
             return Some(super::off_flames(
                 world,
                 rules,
@@ -240,13 +243,8 @@ pub(super) fn piece(
             ));
         }
         Going::Lay => {
-            if thirsty || hungry {
-                return None;
-            }
-            let camp = mind.ways.home;
-            let at_home =
-                within(here, camp, super::HOME_TILES) || pooling::at_reserve_walked_to(here, mind);
-            if !at_home {
+            // At camp, as the rank's laying reads it ([`pooling::at_camp`]).
+            if !pooling::at_camp(rules, land.reserves, here, mind) {
                 return None;
             }
             let night =
@@ -268,29 +266,19 @@ pub(super) fn piece(
             ));
         }
         Going::Feed => {
-            if thirsty {
-                return None;
-            }
             return pooling::feed_young(world, rules, land.reserves, (id, body, here), mind);
         }
         Going::Leg(why) => leg(world, rules, (id, here), mind, why)?,
         Going::Follow => {
-            if thirsty || hungry || too_dark(world, rules, here) {
+            if too_dark(world, rules, here) {
                 return None;
             }
             let fed = pooling::fed_by_hearth(world, rules, land.reserves, body);
-            return carer::behind_again(world, rules, (id, body, here), mind, fed);
+            let in_camp = pooling::camp_reach(rules, land.reserves, mind);
+            return carer::behind_again(world, rules, (id, body, here), &in_camp, mind, fed);
         }
-        Going::Hands => hands(world, rules, land, (id, body), mind, (thirsty, hungry))?,
-        Going::Look => look(
-            world,
-            rules,
-            land,
-            (id, body),
-            mind,
-            (thirsty, hungry),
-            seed,
-        )?,
+        Going::Hands => hands(world, rules, land, (id, body), mind)?,
+        Going::Look => look(world, rules, land, (id, body), mind, !sated, seed)?,
     };
     let passed = passes(world, rules, land, (id, body), mind, decision);
     if passed.is_none() {
@@ -321,9 +309,11 @@ fn meal(
     land: &mut Land<'_>,
     (id, body): (BodyId, &Body),
     mind: &mut Mind,
-    (thirsty, hungry): (bool, bool),
 ) -> Option<Decision> {
-    if !hungry || thirsty {
+    // A meal is one act its body goes on with until it has no room left
+    // (lot P2 of the thought): no line of hunger ends it, nor one of
+    // thirst; a thirst that rises wakes it by its value.
+    if body.condition().room_j(&rules.needs) == 0 {
         return None;
     }
     let here = body.pos();
@@ -378,7 +368,6 @@ fn hands(
     land: &mut Land<'_>,
     (id, body): (BodyId, &Body),
     mind: &mut Mind,
-    (thirsty, hungry): (bool, bool),
 ) -> Option<Decision> {
     let here = body.pos();
     if !super::hands_hold(
@@ -387,7 +376,7 @@ fn hands(
         land.reserves,
         (id, body, here),
         mind,
-        (thirsty, hungry),
+        (false, false),
     ) {
         return None;
     }
@@ -416,10 +405,10 @@ fn look(
     land: &mut Land<'_>,
     (id, body): (BodyId, &Body),
     mind: &mut Mind,
-    (thirsty, hungry): (bool, bool),
+    hungry: bool,
     seed: u64,
 ) -> Option<Decision> {
-    if !super::look_on(world, rules, land, (id, body), mind, (thirsty, hungry)) {
+    if !super::look_on(world, rules, land, (id, body), mind, (false, hungry)) {
         return None;
     }
     let here = body.pos();
@@ -486,15 +475,14 @@ fn corner(
     (id, body): (BodyId, &Body),
     mind: &mut Mind,
     why: Why,
-    (thirsty, hungry): (bool, bool),
+    sated: bool,
 ) -> Option<Decision> {
     let here = body.pos();
     let to_eat = why == Why::Hunger;
     // Each gate in its turn, the first closed telling why the run ended
     // (step 0 of gathering by patch: before, one test of them all).
     let gates = [
-        (thirsty, CornerEnd::Thirst),
-        (hungry != to_eat, CornerEnd::Hunger),
+        (to_eat && sated, CornerEnd::Hunger),
         (
             body.work().is_some() || body.making().is_some(),
             CornerEnd::AtWork,
@@ -618,7 +606,10 @@ pub(super) fn corner_next<'a>(
 }
 
 /// [`corner_next`], and when it gives none, why (step 0 of gathering by
-/// patch): the half rule, the zero line or no plant of its kind.
+/// patch): the zero line or no plant of its kind. The half rule (a corner
+/// left when it held less than half what it held) is gone (lot P1 of the
+/// thought): going on here against the best corner elsewhere is weighed
+/// by sequences, Charnov's rule itself.
 fn corner_next_why<'a>(
     rules: &'a Content,
     mind: &mut Mind,
@@ -629,11 +620,6 @@ fn corner_next_why<'a>(
         .corner
         .filter(|c| c.key == key)
         .ok_or(CornerEnd::LeftTheSquare)?;
-    let held: u64 = picks
-        .iter()
-        .filter(|p| p.0.kind == c.kind)
-        .map(|p| u64::from(p.2))
-        .sum();
     let next = picks
         .iter()
         .filter(|p| p.0.kind == c.kind)
@@ -646,11 +632,10 @@ fn corner_next_why<'a>(
         pays(load(Some(bears), kj, mind.room_g), tiles, mind.trip_now())
     };
     let end = match next {
-        Some(&(aim, bears, g)) if held * 2 >= c.held_g && pays_its_way(&(aim, bears, g)) => {
+        Some(&(aim, bears, g)) if pays_its_way(&(aim, bears, g)) => {
             let gives = rules.crops[bears.crop].gives.as_str();
             return Ok((Target { aim, gives }, c.worth));
         }
-        Some(_) if held * 2 < c.held_g => CornerEnd::Half,
         Some(_) => CornerEnd::ZeroLine,
         None => CornerEnd::NoPlant,
     };

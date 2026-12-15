@@ -229,8 +229,15 @@ impl Campements {
     /// sync read as another campement's).
     #[must_use]
     pub fn fire_by_chain(&self, spot: Pos, chain_tiles: u32) -> Option<Pos> {
-        if let Some(fire) = self.fire_of_home(spot) {
-            return Some(fire);
+        self.camp_by_chain(spot, chain_tiles).map(|c| c.fire)
+    }
+
+    /// The campement a home set at `spot` is of by the chain (D64), as
+    /// [`Campements::fire_by_chain`] reads it.
+    #[must_use]
+    pub fn camp_by_chain(&self, spot: Pos, chain_tiles: u32) -> Option<&Camp> {
+        if let Some(camp) = self.camp_of_home(spot) {
+            return Some(camp);
         }
         // The homes of the columns within reach only: the cost is the
         // band's, not the world's.
@@ -244,7 +251,6 @@ impl Campements {
             .filter(|&(d, _)| d <= reach * reach)
             .min_by_key(|&(d, _)| d)
             .and_then(|(_, camp)| self.camps.get(camp))
-            .map(|c| c.fire)
     }
 
     /// The campement a home at `home` is of.

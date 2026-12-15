@@ -788,9 +788,6 @@ pub struct Needs {
     pub vitality_regain_per_day: u32,
     /// Kilojoules of food that relieve one point of hunger.
     pub kj_per_hunger_point: u32,
-    /// Grams a body eats at most in one act: a meal (D35); the rest of
-    /// the item stays.
-    pub meal_g: u32,
     /// The fat reserve of a body, full, in kilojoules (lot 3): what it
     /// burns comes out of it, what it eats goes back in. 60,000 when
     /// absent.
@@ -2378,12 +2375,18 @@ pub struct Worth {
     /// this per cent in a choice and in the judge.
     #[serde(default)]
     pub company_percent: u32,
-    /// A minute sat to rest, its hunger or its thirst felt (the greater,
-    /// 0 to 100 points), weighs this per cent of a minute more at 100
-    /// points, in proportion below: the rest postpones the need (D61,
-    /// amended 1 December 2026). 0: a minute sat is a minute.
+    /// A minute sat to rest, its thirst felt (0 to 100 points), weighs
+    /// this per cent of a minute more at 100 points, in proportion below,
+    /// its hunger's urgency added (D61, amended 1 December 2026, then 14
+    /// December 2026: summed, no longer the greater). 0: a minute sat is a
+    /// minute.
     #[serde(default)]
     pub need_percent: u32,
+    /// The thirst, in points, from which a body feels it (15 December
+    /// 2026, the osmotic threshold): below, nothing; above, felt in a
+    /// straight line to the gauge's top. 0: felt from the first point.
+    #[serde(default)]
+    pub thirst_felt_from: u32,
     /// The weight of a risk in the one weighing by the body's will, in
     /// per cent: (will, per cent), in a straight line between, the will
     /// rising (D61, amended 5 December 2026; the project lead: the
@@ -2410,6 +2413,7 @@ impl Worth {
             family_percent: 100,
             company_percent: 100,
             need_percent: 100,
+            thirst_felt_from: 29,
             risk_percent_by_will: vec![(0, 150), (100, 50)],
         }
     }
@@ -2469,6 +2473,7 @@ impl Worth {
             || curve.iter().any(|p| p.1.abs() > 100)
             || (!curve.is_empty() && self.shift_percent(0) != 0)
             || self.drowsy_from > 100
+            || self.thirst_felt_from >= 100
             || self.walk_permille_per_hour > 1000
             || self.tired_permille_per_hour > 1000
             || self.food_percent > 1000
@@ -2486,8 +2491,8 @@ impl Worth {
         {
             return Err(ContentError::Needs(
                 "worth: shift_percent_by_permille's balance rising, its points within 100 \
-                 either way, through (0, 0); drowsy_from at most 100; every weight at most \
-                 1000",
+                 either way, through (0, 0); drowsy_from at most 100; thirst_felt_from under \
+                 100; every weight at most 1000",
             ));
         }
         Ok(())
@@ -6930,8 +6935,12 @@ impl Content {
         if self.needs.kj_per_hunger_point == 0 {
             return Err(ContentError::Needs("kj_per_hunger_point must be positive"));
         }
-        if self.needs.meal_g == 0 {
-            return Err(ContentError::Needs("meal_g must be positive"));
+        // A body burns (C, 15 December 2026): the day of need is the
+        // yardstick every price of the weighing is read in.
+        if self.needs.hunger_per_day == 0 {
+            return Err(ContentError::Needs(
+                "hunger_per_day is a body's burn: at least 1",
+            ));
         }
         self.needs.validate_reserve()?;
         self.needs.validate_sections()
@@ -7006,7 +7015,6 @@ impl Content {
             ("dehydration_per_day", needs.dehydration_per_day),
             ("vitality_regain_per_day", needs.vitality_regain_per_day),
             ("kj_per_hunger_point", needs.kj_per_hunger_point),
-            ("meal_g", needs.meal_g),
         ] {
             at_most("needs.ron", field, value, MILLION)?;
         }
@@ -7459,6 +7467,11 @@ pub const SAMPLE_MOVEMENT: &str = r"(
 /// Needs rules of [`Content::sample`]: the valley's own.
 pub const SAMPLE_NEEDS: &str = r"(
     night_from_percent: (spring: 58, summer: 64, autumn: 58, winter: 56),
+    // A need felt (E, 15 December 2026): since the weighing prices a meal
+    // and a thirst by the minutes of discomfort they spare, a body with
+    // `worth.need_percent` 0 feels no need and answers none; the real
+    // need of `content/needs.ron` (100), the frame itself left off.
+    worth: (shift_percent_by_permille: [], drowsy_from: 0, need_percent: 100),
     hunger_per_day: 33,
     thirst_per_day: 100,
     cold_per_day_at_night: 300,
@@ -7470,7 +7483,6 @@ pub const SAMPLE_NEEDS: &str = r"(
     dehydration_per_day: 50,
     vitality_regain_per_day: 50,
     kj_per_hunger_point: 25,
-    meal_g: 300,
     reserve_kj: 3300,
     intake_ceiling_percent: 400,
     carte: (landmarks: 128, routes: 128),
@@ -7709,20 +7721,17 @@ mod tests {
             Content::from_ron(SAMPLE_MATERIALS, SAMPLE_SPAWNS, SAMPLE_MOVEMENT, &free).unwrap_err(),
             ContentError::Needs("kj_per_hunger_point must be positive")
         ));
-        let starved = SAMPLE_NEEDS.replacen("meal_g: 300", "meal_g: 0", 1);
-        assert!(matches!(
-            Content::from_ron(SAMPLE_MATERIALS, SAMPLE_SPAWNS, SAMPLE_MOVEMENT, &starved)
-                .unwrap_err(),
-            ContentError::Needs("meal_g must be positive")
-        ));
         for (from, to) in [
             ("reserve_kj: 3300", "reserve_kj: 0"),
             ("intake_ceiling_percent: 400", "intake_ceiling_percent: 99"),
             (
-                "meal_g: 300,",
-                "meal_g: 300, thin_percent: 10, weak_percent: 20,",
+                "reserve_kj: 3300,",
+                "reserve_kj: 3300, thin_percent: 10, weak_percent: 20,",
             ),
-            ("meal_g: 300,", "meal_g: 300, weak_pace_percent: 0,"),
+            (
+                "reserve_kj: 3300,",
+                "reserve_kj: 3300, weak_pace_percent: 0,",
+            ),
         ] {
             let bad = SAMPLE_NEEDS.replacen(from, to, 1);
             assert!(
@@ -8081,6 +8090,19 @@ mod bounds_tests {
         .unwrap()
         .validate_bounds()
         .unwrap();
+    }
+
+    #[test]
+    fn a_body_that_burns_nothing_is_refused() {
+        // C (15 December 2026): the day of need is the yardstick every
+        // price of the weighing is read in; a body burns.
+        let none = SAMPLE_NEEDS.replacen("hunger_per_day: 33", "hunger_per_day: 0", 1);
+        assert_ne!(none, SAMPLE_NEEDS);
+        let err = Content::from_ron(SAMPLE_MATERIALS, SAMPLE_SPAWNS, SAMPLE_MOVEMENT, &none);
+        assert!(
+            matches!(err, Err(ContentError::Needs(m)) if m.contains("a body's burn")),
+            "{err:?}"
+        );
     }
 
     #[test]

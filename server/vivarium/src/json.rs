@@ -640,6 +640,8 @@ impl Report {
         value["fire_presence"] = self.fire_presence.json();
         value["campements"] = self.campements.json();
         value["place"] = self.place.json();
+        value["night_classes"] = self.night_classes.json();
+        value["thirst_spells"] = self.thirst_spells_json();
         value["walks"] = self.walks.json();
         value["gathering_measure"] = self.gathering_measure.clone();
         // --- the children (3 December 2026) ---
@@ -660,6 +662,10 @@ impl Report {
     /// and birth seconds, and the run's date from the OS clock, the one
     /// field no seed decides), laid out by `layout`, ending in a newline.
     #[must_use]
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one block a line, in the file's order"
+    )]
     pub fn json(&self) -> String {
         let mut value = self.json_value();
         let now = std::time::SystemTime::now()
@@ -752,6 +758,11 @@ impl Report {
         // --- where one lies (D70, 3 December 2026): last ---
         out.push_str(",\n  \"place\": ");
         layout(&value["place"], 1, &mut out);
+        // --- the nights, counted (15 December 2026): last ---
+        out.push_str(",\n  \"night_classes\": ");
+        layout(&value["night_classes"], 1, &mut out);
+        out.push_str(",\n  \"thirst_spells\": ");
+        layout(&value["thirst_spells"], 1, &mut out);
         // --- the walks as they were (4 December 2026): last ---
         out.push_str(",\n  \"walks\": ");
         layout(&value["walks"], 1, &mut out);

@@ -1052,7 +1052,7 @@ impl Brains {
             let seen = mind.kin.get(&who)?;
             let to = seen.searched_at();
             // Out of its own home's reach (F1: no camp's fire).
-            (!within(to, mind.ways.home, HOME_TILES)).then_some((child, to))
+            (!super::fire::at_home(mind, to)).then_some((child, to))
         });
         let Some((child, to)) = said else {
             return Err(Stayed::Camp);
@@ -1189,7 +1189,7 @@ impl Brains {
                 for &(tie, p) in &by {
                     let (care, hunger) = moved(self, p);
                     let stays = self.stays(world, rules, p);
-                    let home = self.minds.get(&p).map(|m| m.ways.home);
+                    let home = self.minds.get(&p).map(super::fire::home_reach);
                     let Some(seen) = self.minds.get_mut(&p).and_then(|m| m.kin.get_mut(&who))
                     else {
                         continue;
@@ -1202,7 +1202,7 @@ impl Brains {
                     }
                     // Searched at its own home (F1: no camp's fire).
                     let stays = stays.or(home
-                        .is_some_and(|h| within(to, h, HOME_TILES))
+                        .is_some_and(|at_home| at_home(to))
                         .then_some(Stayed::Camp));
                     if stays.is_some() {
                         why = why.or(stays);
@@ -1408,7 +1408,7 @@ pub(super) fn homeward(world: &World, here: Pos, mind: &mut Mind) {
         }
         _ => false,
     };
-    if home && !within(here, mind.ways.home, HOME_TILES) {
+    if home && !super::fire::at_home(mind, here) {
         mind.out = Some((today(world), TripChoice::Home));
     }
 }
@@ -1556,7 +1556,7 @@ pub(super) fn turn(
             return end(mind);
         }
         mind.search = Some(search);
-        if !within(here, mind.ways.home, HOME_TILES) {
+        if !super::fire::at_home(mind, here) {
             // Its choice of the day from now on: it thinks again with it.
             let home = Some((today(world), TripChoice::Home));
             if mind.out != home {

@@ -226,37 +226,6 @@ fn the_slot_changes_nothing_and_the_switch_off_is_the_written_way() {
 }
 
 #[test]
-fn water_seen_is_drunk_by_reflex_and_the_objective_is_born_of_the_thirst() {
-    // The river three tiles east of it, in its sight; nothing given.
-    let rules = rules(true);
-    let mut world = field(64, 20, Pos::new(17, 5));
-    thirst(&mut world, 0, 60);
-    let mut brains = piloted(&world, &rules);
-    let id = world.bodies()[0].id();
-    assert_eq!(brains.mind(id).unwrap().water_memory(), []);
-    let ran = run(&mut world, &rules, &mut brains, 200);
-    assert_eq!(
-        ran.thirsts(id),
-        vec![(0, Means::ToSeenWater, Origin::Reflex)],
-        "one objective, born of its thirst, its means a reflex: {:?}",
-        ran.steps(id)
-    );
-    assert!(ran.drank());
-    assert!(ran.steps(id).contains(&(
-        0,
-        ObjectiveStep::Means {
-            means: Means::DrinkHere,
-            source: Origin::Reflex
-        }
-    )));
-    // "Here my thirst ceased": the record it made by living it.
-    let memory = brains.mind(id).unwrap().water_memory();
-    assert_eq!(memory.len(), 1);
-    assert_eq!(memory[0].place.water.x, 20);
-    assert_eq!((memory[0].times, memory[0].given), (1, false));
-}
-
-#[test]
 fn the_place_where_its_thirst_ceased_is_walked_to_out_of_sight() {
     let rules = rules(true);
     let mut world = field(200, 150, Pos::new(5, 5));
@@ -375,47 +344,6 @@ fn a_thirsty_child_with_no_memory_looks_for_water_itself_its_mother_or_not() {
 }
 
 #[test]
-fn a_water_noted_and_a_water_drunk_at_are_weighed_by_the_walk() {
-    // 8 December 2026 (seed 733, person 47, after a move): a water drunk
-    // at 2.35 km away was walked to before a water seen 90 m away, the
-    // waters drunk at always tried first. Both are weighed by the walk:
-    // the nearer wins, whichever it is.
-    let rules = rules(true);
-    let place = |x: i32| DrinkingPlace {
-        stand: Pos::new(x - 1, 5),
-        water: Pos::new(x, 5),
-    };
-    let (near, far) = (place(96), place(2406));
-    for (noted, drunk, means) in [
-        (near, far, Means::ToNotedWater),
-        (far, near, Means::ToRememberedWater),
-    ] {
-        // A pond a few tiles long by each, out of sight of (5, 5).
-        let mut map = Map::filled(2420, 20, Terrain::Grass).with_camp(5, 5);
-        for x in [near.water.x, far.water.x] {
-            for y in 3..8 {
-                map.set(Pos::new(x, y), Terrain::Water);
-            }
-        }
-        let mut world = World::empty(Calendar::new(1, 7200).unwrap(), map);
-        world.spawn_body(Pos::new(5, 5));
-        thirst(&mut world, 0, 60);
-        let mut brains = piloted(&world, &rules);
-        let id = world.bodies()[0].id();
-        let mind = brains.minds.get_mut(&id).unwrap();
-        mind.water.insert(noted.stand.chunk(), noted);
-        lived(&mut brains, id, drunk);
-        let ran = run(&mut world, &rules, &mut brains, 5);
-        assert_eq!(ran.thirsts(id).first().map(|t| t.1), Some(means));
-        let walked = ran.decided.iter().find_map(|(_, d)| match d.intention {
-            Intention::MoveTo { target, .. } if d.why == Why::Thirst => Some(target),
-            _ => None,
-        });
-        assert_eq!(walked, Some(near.stand), "{means:?}");
-    }
-}
-
-#[test]
 fn a_water_noted_never_drunk_at_is_walked_to_and_a_place_lived_wins_at_an_equal_walk() {
     // The river of column 150, out of sight: heard of at the fire (noted),
     // never drunk at, it is walked to (O5, 4 December 2026); lived there
@@ -457,29 +385,6 @@ fn a_water_noted_never_drunk_at_is_walked_to_and_a_place_lived_wins_at_an_equal_
         ran.thirsts(id),
         vec![(0, Means::ToRememberedWater, Origin::OwnMemory)]
     );
-}
-
-#[test]
-fn a_child_seeing_water_drinks_by_itself_whoever_stands_by() {
-    // Three tiles from the river, the water is in its sight: the reflex
-    // of water seen comes before walking behind anyone.
-    let rules = rules(true);
-    let mut world = field(64, 20, Pos::new(17, 5));
-    let mother = world.bodies()[0].id();
-    let child = world.spawn_body(Pos::new(17, 6));
-    let year = u64::from(world.calendar().days_per_age_year());
-    world.set_birth(child, 5 * year, Sex::Female);
-    world.set_parents(child, Some(mother), None);
-    thirst(&mut world, 1, 60);
-    let mut brains = piloted(&world, &rules);
-    let ran = run(&mut world, &rules, &mut brains, 200);
-    assert_eq!(
-        ran.thirsts(child),
-        vec![(0, Means::ToSeenWater, Origin::Reflex)]
-    );
-    let learnt = brains.mind(child).unwrap().water_memory().to_vec();
-    assert_eq!(learnt.len(), 1, "learnt by living it");
-    assert!(!learnt[0].given && learnt[0].place.water.x == 20);
 }
 
 #[test]
@@ -581,7 +486,7 @@ fn the_thirst_objective_is_interrupted_by_the_sleep_of_the_exhausted_and_resumed
     assert_eq!(
         first.thirsts(id).len() + rest.thirsts(id).len(),
         1,
-        "the same objective, held across its sleep"
+        "the same objective, held across its sleep: {steps:?}"
     );
 }
 

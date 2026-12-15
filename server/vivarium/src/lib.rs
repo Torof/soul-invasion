@@ -78,7 +78,9 @@ pub mod json;
 pub mod land_food;
 pub mod lands;
 // --- the hearth's pooling (25 November 2026): its own module ---
+pub mod nights;
 pub mod place;
+mod thirst_spells;
 // --- the walks as they were (4 December 2026) ---
 pub mod pooling;
 pub mod trust;
@@ -233,9 +235,13 @@ pub struct Settings {
     /// the first to the second (18 to 40 by default; (20, 20) for a couple
     /// of twenty, lot 3 C's first trial).
     pub adult_years: (u32, u32),
-    /// Food without limit (lot 3 C, trial 1): hunger a day is set to 0, so
-    /// nobody grows thin or weak and the births are read apart from the
-    /// food (F1). A named factor of the run, shown in the report.
+    /// Food without limit (lot 3 C, trial 1): what each body burns is
+    /// given back every tick, its reserve full, so nobody grows thin or
+    /// weak and the births are read apart from the food (F1). A named
+    /// factor of the run, shown in the report. Since 15 December 2026 the
+    /// food is given, the burn kept: before, hunger a day was set to 0,
+    /// and every price the weighing reads in days of need, a walk's
+    /// first, broke (C, the study of the reaches).
     pub fed: bool,
     /// The brains try, judge and copy their ways (D50); false is the
     /// control run beside each trial run (`--no-trials`): the content's
@@ -2402,6 +2408,9 @@ pub struct Report {
     /// sleepers, spouses, a mother and her small child, families; the
     /// tiles shared; the wakings by a neighbour.
     pub place: place::PlaceProbe,
+    /// The nights, counted (15 December 2026): each grown body's night in
+    /// one of the project lead's seven classes, and the couples'.
+    pub night_classes: nights::NightsProbe,
     /// The walks as they were (4 December 2026): each body's turning
     /// points, written beside the JSON, and the map seen, the walks with
     /// no way found, the metres the grown walked.
@@ -2719,9 +2728,6 @@ pub fn run_watched(
         || settings.written_judge
     {
         let mut own = content.clone();
-        if settings.fed {
-            own.needs.hunger_per_day = 0;
-        }
         if !settings.trials {
             // The wills stay as the content draws them (the fire's credit
             // reads them); nobody tries nor copies.
@@ -3214,6 +3220,7 @@ pub fn run_watched(
     water_probe.founders(&world, &brains);
     let mut fatigue_probe = fatigue::FatigueProbe::default();
     let mut place_probe = place::PlaceProbe::default();
+    let mut nights_probe = nights::NightsProbe::default();
     let mut walks_probe = walks::WalksProbe::new(&world, content);
     world.note_plans();
     let mut gathering_probe = gathering::GatheringProbe::new(&world);
@@ -3373,6 +3380,12 @@ pub fn run_watched(
         }
         let stepped = Instant::now();
         world.step(content, &mut events);
+        if settings.fed {
+            let ids: Vec<BodyId> = world.bodies().iter().map(sim::Body::id).collect();
+            for id in ids {
+                world.set_reserve_percent(id, 100, content);
+            }
+        }
         cost.step_ns += elapsed_ns(stepped);
         // --- the conceptions (25 November 2026) ---
         conception.after(&world, content, &events);
@@ -3769,6 +3782,7 @@ pub fn run_watched(
         }
         // --- the scarcity chain (24 November 2026) ---
         chain.tick((&world, &brains, content), &events, &people, (tick, year));
+        nights_probe.tick((&world, &brains, content), &events);
         // --- end of the scarcity chain ---
         // The brain lets a mind go once its body's vitality is under a
         // point, a little before the body dies: what it thought is read
@@ -4648,6 +4662,7 @@ pub fn run_watched(
         children: children_probe,
         fire_presence: fire_probe,
         place: place_probe,
+        night_classes: nights_probe,
         walks: {
             walks_probe.finish(&world);
             walks_probe
@@ -9323,16 +9338,17 @@ mod tests {
     #[test]
     fn with_the_brain_nobody_dies_of_thirst_beside_the_river() {
         // The plan's small trial: five people, the 50 × 50 patch, ten days.
-        // Thirst alone: the patch bears nothing in spring (and hunger is
-        // off here, so the fat reserve, 300 MJ since 22 November 2026, is
-        // not even drawn on).
+        // Thirst alone: the patch bears nothing in spring, and the fat
+        // reserve, 300 MJ since 22 November 2026, carries ten days of
+        // hunger. Hunger stays on: since the weighing by sequences decides
+        // (lot P1 of the thought, 15 December 2026), every price is read in
+        // days of need, and a body needing nothing would read any walk to
+        // water as priceless.
         let settings = Settings {
             days: 10,
             ..small()
         };
-        let mut content = content().clone();
-        content.needs.hunger_per_day = 0;
-        let report = run_checked(&settings, &content);
+        let report = run_checked(&settings, content());
         for (id, person) in &report.people {
             assert!(
                 !matches!(person.death, Some((_, Death::Dehydrated, _))),
@@ -9475,11 +9491,14 @@ mod tests {
                 continue;
             }
             // Its home is where it lay (D70): each dawn it may move as far
-            // as [`HOME_TILES`] from the last, so as many times over as
-            // dawns in the run.
+            // as [`HOME_TILES`] from tonight's bed, chosen within its
+            // campement's reach of its home (`camps.chain_tiles`, D70
+            // amended 15 December 2026: by its spouse and its young), so
+            // as many times over as dawns in the run.
             let dawns = i32::try_from(settings.days).unwrap();
+            let chain = i32::try_from(content().needs.camps.chain_tiles).unwrap();
             assert!(
-                far(lives, home) <= sim::brain::HOME_TILES * dawns,
+                far(lives, home) <= (sim::brain::HOME_TILES + chain) * dawns,
                 "it lives at its own camp: {lives:?}, its camp {home:?}"
             );
         }

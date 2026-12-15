@@ -28,8 +28,8 @@
 //! `turn_due`).
 
 use super::{
-    Body, Content, Doing, HOME_TILES, Mind, PlaceKey, Pos, World, light_left_ticks, paced_cm,
-    place_of, place_side, today, within,
+    Body, Content, Doing, Mind, PlaceKey, Pos, World, light_left_ticks, paced_cm, place_of,
+    place_side, today,
 };
 
 /// How many of its last returns a body keeps to read its margin from
@@ -92,7 +92,7 @@ pub(super) fn reckon(
 ) -> Option<Clock> {
     if rules.needs.trips.is_none()
         || light_left_ticks(world, rules) == 0
-        || within(from, mind.ways.home, HOME_TILES)
+        || super::fire::at_home(mind, from)
     {
         return None;
     }
@@ -131,7 +131,7 @@ pub(super) fn going_to(world: &World, rules: &Content, body: &Body, mind: &mut M
         .is_some_and(|(d, c)| d == day && c == super::TripChoice::Home)
         || mind.goal.is_some()
         || super::search::walking(mind)
-        || within(to, mind.ways.home, HOME_TILES)
+        || super::fire::at_home(mind, to)
     {
         return;
     }
@@ -163,13 +163,12 @@ pub(super) fn ring(mind: &mut Mind, now: u64) -> bool {
 /// way, the walk is no return: forgotten.
 pub(super) fn homeward(world: &World, rules: &Content, body: &Body, mind: &mut Mind, now: u64) {
     let here = body.pos();
-    let home = mind.ways.home;
     match mind.homeward {
-        None if mind.doing == Doing::Home && !within(here, home, HOME_TILES) => {
+        None if mind.doing == Doing::Home && !super::fire::at_home(mind, here) => {
             let walk = walk_ticks(world, rules, body, mind.walk_home(rules, here));
             mind.homeward = Some((now, walk));
         }
-        Some((from, walk)) if within(here, home, HOME_TILES) => {
+        Some((from, walk)) if super::fire::at_home(mind, here) => {
             mind.homeward = None;
             overran(mind, now.saturating_sub(from.saturating_add(walk)));
         }

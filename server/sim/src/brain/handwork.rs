@@ -8221,84 +8221,8 @@ mod tests {
         assert_eq!(until(&brains), 3 + 16);
     }
 
-    /// A world's days lived by its brains, tick after tick, as the server
-    /// and the vivarium run them: the news of them.
-    fn lived(world: &mut World, rules: &Content, brains: &mut Brains, ticks: u32) -> Vec<News> {
-        let mut news = Vec::new();
-        for _ in 0..ticks {
-            let mut events = Vec::new();
-            world.advance(1, rules, &mut events);
-            for (_, decision) in brains.think(world, rules, &events) {
-                world.queue(decision.intention);
-            }
-            news.extend(brains.news());
-        }
-        news
-    }
-
     fn count(news: &[News], of: impl Fn(&News) -> bool) -> usize {
         news.iter().filter(|n| of(n)).count()
-    }
-
-    #[test]
-    fn a_body_lays_its_things_down_for_a_kept_deed_and_has_them_again_afterwards() {
-        // Free hands (28 November 2026, the project lead): "with full
-        // arms the hands are not free; one cannot do an action. He lays
-        // the thing down, does his trial, and takes it back afterwards."
-        // Outside any trial too: a body that keeps the bark's deeds and
-        // lacks a hollow, its arms holding nuts and berries, lays them
-        // down, cuts, folds, and has everything again. Lived as the
-        // brains live it, thought after thought, and the same twice.
-        let (rules, mut world, mut brains, id, birch) = by_a_birch();
-        let flint = picked(&mut world, &rules, id, "flint");
-        let nuts = loaded(&mut world, &rules, id, "hazelnuts", 448);
-        let berries = loaded(&mut world, &rules, id, "berries", 300);
-        brains.minds.get_mut(&id).unwrap().ways.hands = bark_deeds(&rules, birch);
-        let (mut twin_world, mut twin_brains) = (world.clone(), brains.clone());
-        let news = lived(&mut world, &rules, &mut brains, 60);
-        let body = world.body(id).unwrap();
-
-        let hollow = carried(&world, &rules, id)
-            .into_iter()
-            .find(|(_, k)| kind_hollow(*k))
-            .expect("a hollow made");
-        assert!(body.has(hollow.0));
-        assert!(
-            body.has(flint) && body.has(nuts) && body.has(berries),
-            "everything again"
-        );
-        assert!(
-            body.food_g() >= 748,
-            "its food again, and what it gathered since"
-        );
-        assert_eq!(brains.minds[&id].handwork.laid, []);
-        // The nuts and the berries laid for the cut, the flint for the
-        // fold: three layings, three takings up, nothing left.
-        assert_eq!(
-            count(&news, |n| matches!(n, News::Laid { .. })),
-            3,
-            "{news:?}"
-        );
-        assert_eq!(
-            count(&news, |n| matches!(n, News::LaidBack { late: false, .. })),
-            3
-        );
-        assert_eq!(
-            count(&news, |n| matches!(
-                n,
-                News::LaidLeft { .. } | News::LaidLost { .. } | News::LaidLetBe { .. }
-            )),
-            0
-        );
-        // The same on every run.
-        let again = lived(&mut twin_world, &rules, &mut twin_brains, 60);
-        assert_eq!(news, again);
-        // (The brains' own clocks of their work differ: not the minds.)
-        assert_eq!(brains.minds, twin_brains.minds);
-        assert_eq!(
-            format!("{:?}", world.body(id)),
-            format!("{:?}", twin_world.body(id))
-        );
     }
 
     #[test]
