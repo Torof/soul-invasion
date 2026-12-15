@@ -38,9 +38,8 @@
 //! has nowhere to aim.
 
 use super::{
-    Body, BodyId, Content, Mind, Pos, Store, World, best_in_sight_kj, dark_risk, holds_dark,
-    light_seen, need_kj_per_day, octant, plant_sight_at, today_u32, too_dark, walk_accused, within,
-    worth,
+    Body, BodyId, Content, Mind, Pos, Store, World, best_in_sight_kj, dark_risk, light_seen,
+    need_kj_per_day, octant, plant_sight_at, today_u32, too_dark, within, worth,
 };
 use crate::memory::{Clue, Record, Sign};
 
@@ -159,30 +158,18 @@ pub(super) fn plans(
     let dark = too_dark(world, rules, here);
     let light_min = if dark { 0 } else { mind.light_umin / 1_000_000 };
     let walk_min = worth::walk_minutes(world, rules, body, tiles);
-    // The risk its belief of the dark puts on its walk home now: a walk
-    // that ends past the light, set off in the light it sees.
+    // A walk that ends past the light, set off in the light it sees.
     let walk_dark = walk_min > light_min;
-    let counted = super::fears::on(rules);
-    let dark_risk_walk = if walk_dark && !counted {
-        dark_walk_risk(world, rules, (body, here, camp), mind, memory, 0)
-    } else {
-        0
-    };
-    // A night out, its beliefs say, is dangerous by the hour out in it:
-    // lying here, the night it has left; walking home, the part of its walk
-    // in the dark, at its learnt pace there, out at night all the same (the
-    // belief says « out at night », lying or walking), read as it perceives
-    // here (alone, far...: a simplification, named, the walk nearing its
-    // camp read as here).
+    // Its fears of a night lying here, the night it has left; of its walk
+    // home, by the unit of their count (D, 15 December 2026: one reading
+    // of beliefs, [`fear_parts`]), its minutes in the dark at its learnt
+    // pace there (6 December 2026: a flat price laid bodies down a minute
+    // from their fire, to dodge a small chance of the very night out they
+    // chose; measured, the lost grow with the walk: 1 in 288 under 3
+    // minutes, 11 % beyond half an hour).
     let night_risk = night_out_risk(world, rules, (id, body, here, camp), mind, memory, None);
     let (night_left, night_whole) = night_ahead(world, mind);
-    // Its belief of the dark prices the walk by its minutes in the dark, as
-    // the night out is priced by the hours out in it (6 December 2026: a
-    // flat price laid bodies down a minute from their fire, to dodge a small
-    // chance of the very night out they chose; measured, the lost grow with
-    // the walk: 1 in 288 under 3 minutes, 11 % beyond half an hour).
-    let walk_share = dark_share(world, mind, dark_minutes(mind, (walk_min, light_min)));
-    let home_risk = (dark_risk_walk + night_risk) * walk_share / 1000;
+    let dark_min = dark_minutes(mind, (walk_min, light_min));
     let lie_risk =
         night_risk * i64::try_from(night_left * 1000 / night_whole.max(1)).unwrap_or(1000) / 1000;
     // Hungry, a meal tonight: at its hearth, or what it sees here; at most
@@ -216,61 +203,124 @@ pub(super) fn plans(
         let net = (rate - burn).max(0) * i64::try_from(minutes).unwrap_or(0) / 60;
         pm(net.min(i64::try_from(seen.wanted_kj).unwrap_or(i64::MAX)))
     };
-    let rate_here = i64::try_from(sight_kj).unwrap_or(0);
+    // Its hope of the unknown, seeing nothing to gather here (On).
+    let hope = (!seen.sighted && seen.wanted_kj > 0 && light_min > 0)
+        .then(|| {
+            let (dx, dy) = (here.x - camp.x, here.y - camp.y);
+            let dir = u8::try_from(octant(dx, dy)).unwrap_or(0);
+            mind.hope_of_unknown(world, rules, (id, dir))
+        })
+        .filter(|&hope| hope > 0);
+    // The looking it would do today, wherever it sleeps (the forager's
+    // day, 15 December 2026): what it sees here, else its hope of the
+    // unknown. Looking on and walking home before dark is a plan as much
+    // as looking on and lying out: before, home gathered only what it saw
+    // here, so going on looking always meant a night out.
+    let rate_here = hope.map_or(i64::try_from(sight_kj).unwrap_or(0), |h| h + burn);
     // Its hearth's share waits for it: lying out, it eats it when it is
     // home in the morning, after the walk `trip_worth` prices; going home
     // now only eats it sooner, and a meal sooner is no more food. What it
     // sees here it eats besides, its hunger the bound of both.
     // The cold of the night left, weighed as any lack (the night weighed,
     // 12 December 2026): lying here, as much as the fires near it spare it
-    // of it; at home, whole (no fire it knows warms its home). Priced as
+    // of it; at its camp, as much as the fire it believes nearest its home
+    // spares it (lot P3). Priced as
     // D66 prices the cold felt, the time it takes to undo.
     let cold = night_cold_ahead(world, rules, mind);
     let lie_cold = cold * i64::from(1000 - world.warmth_permille(id)) / 1000;
+    // Tonight's bed held as a goal (B, 15 December 2026): lying here, it
+    // loses the warmth it expects of it, weighed at its aversion to a loss
+    // (`moving.loss_percent`, Tversky and Kahneman 1992), as the weighing
+    // by sequences weighs letting a goal held go.
+    let held_loss = if mind.bed.held {
+        let bed_cold = cold * i64::from(1000 - super::bed::tonight(mind).1.min(1000)) / 1000;
+        (lie_cold - bed_cold).max(0) * i64::from(rules.needs.moving.loss_percent) / 100
+    } else {
+        0
+    };
     let lie = tw.out.value() + meal(sight_kj + lying_kj + seen.hearth_kj)
         - lie_risk * caution / 100
-        - lie_cold;
-    let home = seen.home_tiles.map(|_| {
+        - lie_cold
+        - held_loss;
+    let go_home = seen.home_tiles.map(|_| {
         let base = tw.home.value()
             + meal(seen.hearth_kj)
             + gathered(rate_here, light_min.saturating_sub(walk_min));
-        // Its fear of the dark learnt by its count (P, the night weighed,
-        // 12 December 2026): the share of its walks so that ended lost ×
-        // what being lost costs it, the night out it would then lie, as
-        // this weighing prices lying out against home.
-        let lost = if walk_dark && counted {
-            dark_walk_risk(
+        // Its fears of its walk home ([`walk_fear`]): being lost costs it
+        // the night out it would then lie, as this weighing prices lying
+        // out against home (P, the night weighed, 12 December 2026).
+        let walk_risk = if walk_dark {
+            walk_fear(
                 world,
                 rules,
-                (body, here, camp),
+                (id, body, here, camp),
                 mind,
                 memory,
-                (base - lie).max(0),
+                (dark_min, (base - lie).max(0)),
             )
         } else {
             0
         };
-        base - (home_risk + lost) * caution / 100 - cold
+        // At its camp, by the fire it believes alive nearest its home,
+        // whoever's (lot P3, « tout feu réchauffe »: before, whole, no fire
+        // it knew warming its home); its minutes walking there in the dark,
+        // at its learnt pace, out of every warmth and lost to its sleep
+        // (15 December 2026, the law the weighing by sequences applies to
+        // its walks: before, the walk home in the dark cost its belief's
+        // risk alone, timed at the day's pace).
+        let (walked, sleep_lost) = dark_walk_cost(world, rules, body, mind, dark_min);
+        let warmth = i64::from(super::bed::tonight(mind).1);
+        let home_cold =
+            cold * walked / 1000 + cold * (1000 - walked) / 1000 * (1000 - warmth) / 1000;
+        base - walk_risk * caution / 100 - home_cold - sleep_lost
     });
     let stay = (seen.sighted && seen.wanted_kj > 0 && light_min > 0).then(|| {
         let picked = pm(i64::try_from(lying_kj.min(seen.wanted_kj)).unwrap_or(i64::MAX));
         lie + gathered(rate_here, light_min).max(picked)
     });
-    let on = (!seen.sighted && seen.wanted_kj > 0 && light_min > 0)
-        .then(|| {
-            let (dx, dy) = (here.x - camp.x, here.y - camp.y);
-            let dir = u8::try_from(octant(dx, dy)).unwrap_or(0);
-            mind.hope_of_unknown(world, rules, (id, dir))
-        })
-        .filter(|&hope| hope > 0)
-        .map(|hope| lie + gathered(hope + burn, light_min));
+    let on = hope.map(|_| lie + gathered(rate_here, light_min));
     Plans {
-        home,
+        home: go_home,
         stay,
         on,
         lie,
         felt: tw.felt,
     }
+}
+
+/// What `dark_min` minutes walked in the dark (at its learnt pace,
+/// [`dark_minutes`]) take from its night (15 December 2026): the share of
+/// the night left they spend, in per mille, out of every warmth; and the
+/// sleep they take, priced as the weighing by sequences prices it, the
+/// fatigue it would feel at dawn over the day's light
+/// (`worth.tired_permille_per_hour`, D61), against lying now.
+fn dark_walk_cost(
+    world: &World,
+    rules: &Content,
+    body: &Body,
+    mind: &Mind,
+    dark_min: u64,
+) -> (i64, i64) {
+    let (left, _) = night_ahead(world, mind);
+    let per_minute = (world.calendar().ticks_per_day() / 1440).max(1);
+    let walked = (dark_min * per_minute).min(left) * 1000 / left.max(1);
+    let n = &rules.needs;
+    let c = body.condition();
+    let left_min = left / per_minute;
+    let walk = (dark_min).min(left_min);
+    let deep = u32::try_from(c.spent().deep / crate::content::SPENT_POINT).unwrap_or(100);
+    let sleep = u64::from(c.fatigue.points());
+    let down = u64::from(n.rest_per_day_asleep);
+    let up = u64::from(n.fatigue_per_day_awake);
+    let lie = sleep.saturating_sub(left_min * down / 1440);
+    let home = (sleep.saturating_sub((left_min - walk) * down / 1440) + walk * up / 1440).min(100);
+    let felt = |s: u64| i64::from(n.worth.felt(u32::try_from(s).unwrap_or(100), deep));
+    let day_light = i64::from(n.night_from_percent.get(world.time().season)) * 1440 / 100;
+    let price =
+        day_light * i64::from(n.worth.tired_permille_per_hour) * (felt(home) - felt(lie)).max(0)
+            / 100
+            / 60;
+    (i64::try_from(walked).unwrap_or(1000), price)
 }
 
 /// The cold the night left will raise in a body out of every warmth, in
@@ -293,49 +343,177 @@ pub(super) fn night_cold_ahead(world: &World, rules: &Content, mind: &Mind) -> i
     i64::try_from(points).unwrap_or(100) * 1000 / relief
 }
 
-/// The risk, in per mille of its day of need, its belief of the dark puts
-/// on a walk home set off now from `here` (1 December 2026, D61's risk): the
-/// belief's strength × `acting.fear_tenths`, if every suspect holds of the
-/// walk as it perceives it ([`walk_accused`]); none without the belief.
-/// Learnt by its count (P, 12 December 2026): the share of its walks so
-/// that ended lost × `lost_price`, what being lost would cost it.
-pub(super) fn dark_walk_risk(
-    world: &World,
-    rules: &Content,
-    (body, here, camp): (&Body, Pos, Pos),
-    mind: &Mind,
-    memory: &Store,
-    lost_price: i64,
-) -> i64 {
-    let Some(learning) = rules.needs.learning.as_ref() else {
-        return 0;
-    };
-    let Some(held) = holds_dark(rules, mind) else {
-        return 0;
-    };
-    let light = light_seen(world, rules, here);
-    let accused = matches!(memory.get(held.access.record), Some(Record::Belief { suspects, .. })
-        if walk_accused(world, rules, (body, here, camp), suspects, Some(light)));
-    if !accused {
-        return 0;
-    }
-    if super::fears::night_kind(rules, held.kind).is_some() {
-        return super::fears::weight(world, rules, held, lost_price);
-    }
-    let cycle = world.calendar().days_per_cycle();
-    dark_risk(rules, held.strength_on(learning, today_u32(world), cycle))
+/// A night out as a body perceives it, for its fears (D, 15 December
+/// 2026): walking (set off in the light it sees, loaded or not) or lying;
+/// alone or not, its walk home far or not, under trees or not.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct Out {
+    /// Walking: the light it set off in ([`crate::memory::LIGHTS`]) and
+    /// whether it is loaded; `None`, lying.
+    pub(super) walk: Option<(u8, bool)>,
+    pub(super) alone: bool,
+    pub(super) far: bool,
+    pub(super) woods: bool,
 }
 
-/// The risk, in per mille of its day of need, its beliefs put on a night
-/// lying out at `here` (5 December 2026): each belief it holds of a harm that
-/// comes to a body lying out ([`night_out_kinds`]), by its strength ×
-/// `acting.fear_tenths` (as any fear), in the share of its suspects that
-/// hold of this night as it perceives it (alone or not, far from its camp
-/// or not, under trees, the moon, the season): lighter in company and
-/// near its camp when the belief accuses being alone and far. A suspect of
-/// the light one sets off in, or of a load, says nothing of a night lying
-/// down and is not counted. No such belief, no risk: the ignorant make the
-/// error.
+/// Whether a fear's `suspects` accuse `out` (D, 15 December 2026): every
+/// suspect that says something of it holds, as its count counts an
+/// occasion ([`super::fears::occasion`]); the light one set off in and a
+/// load say nothing of a night lying. A belief that suspects nothing
+/// accuses every night out of its kind. Before, three readings: a walk in
+/// the dark judged by every suspect, a night lying by the share of them
+/// that held, and a trip's walk home by its own.
+pub(super) fn accuses(
+    world: &World,
+    rules: &Content,
+    suspects: &[crate::memory::Suspect],
+    out: Out,
+) -> bool {
+    let mut counted = 0;
+    for s in suspects {
+        let holds = match s.clue {
+            Clue::SetOffLight(l) => match out.walk {
+                Some((light, _)) => light >= l,
+                None => continue,
+            },
+            Clue::Loaded => match out.walk {
+                Some((_, loaded)) => loaded,
+                None => continue,
+            },
+            Clue::Alone => out.alone,
+            Clue::Walk(w) => out.far == (w == 1),
+            Clue::Woods => out.woods,
+            Clue::Moon => world.moon_lights(rules),
+            Clue::Season(season) => super::season_of_day(world, super::today(world)) == season,
+            _ => false,
+        };
+        if !holds {
+            return false;
+        }
+        counted += 1;
+    }
+    counted > 0 || suspects.is_empty()
+}
+
+/// The risk its fears put on a night out, in per mille of its day of need
+/// (D, 15 December 2026, the project lead: one reading of beliefs): each
+/// fear it holds accuses the night out as it perceives it ([`accuses`]),
+/// walking or lying, weighed by its count ([`super::fears::weight`]):
+/// the share of its occasions so that went badly × what the bad costs.
+/// Returned apart by the unit of their count: (by the walk, by the night).
+/// The dark counts walks ending in the dark, lost or home: a walk pays it
+/// whole, at `lost_price`, the night out it would then lie; a night lain
+/// says nothing of it. The beasts count nights out, lived through or
+/// killed: a night pays it whole, a walk by the share of the night its
+/// minutes in the dark are ([`dark_share`]), at its own death. Before, a
+/// walk in the dark read the dark's belief alone, a night out the beasts'
+/// alone, each by its own reading of the suspects; and a trip's walk home
+/// the dark's alone. No count (the fears not counted), the belief's
+/// strength × `acting.fear_tenths` ([`dark_risk`]). No belief, nothing:
+/// the ignorant make the error.
+pub(super) fn fear_parts(
+    world: &World,
+    rules: &Content,
+    mind: &Mind,
+    memory: &Store,
+    (out, lost_price): (&Out, i64),
+) -> (i64, i64) {
+    let Some(learning) = rules.needs.learning.as_ref() else {
+        return (0, 0);
+    };
+    let lost = learning
+        .lost
+        .as_ref()
+        .and_then(|l| rules.needs.problems.kind_of(&l.problem));
+    let beasts = night_out_kinds(rules);
+    let cycle = world.calendar().days_per_cycle();
+    let day = today_u32(world);
+    let (mut by_walk, mut by_night) = (0, 0);
+    for held in &mind.learner.beliefs {
+        let of_walk = Some(held.kind) == lost;
+        if (!of_walk || out.walk.is_none()) && !beasts.contains(&held.kind) {
+            continue;
+        }
+        let Some(Record::Belief {
+            sign: Sign::Fear,
+            suspects,
+            ..
+        }) = memory.get(held.access.record)
+        else {
+            continue;
+        };
+        if !accuses(world, rules, suspects, *out) {
+            continue;
+        }
+        let weight = if super::fears::night_kind(rules, held.kind).is_some() {
+            let price = if of_walk {
+                lost_price
+            } else {
+                super::fears::death_permille(world, rules)
+            };
+            super::fears::weight(world, rules, held, price)
+        } else {
+            dark_risk(rules, held.strength_on(learning, day, cycle))
+        };
+        if of_walk {
+            by_walk += weight;
+        } else {
+            by_night += weight;
+        }
+    }
+    (by_walk, by_night)
+}
+
+/// [`fear_parts`] of a walk home set off now from `here`, `dark_min` of
+/// its minutes in the dark: the whole of its risk, in per mille of its day
+/// of need, before its caution.
+pub(super) fn walk_fear(
+    world: &World,
+    rules: &Content,
+    (id, body, here, camp): (BodyId, &Body, Pos, Pos),
+    mind: &Mind,
+    memory: &Store,
+    (dark_min, lost_price): (u64, i64),
+) -> i64 {
+    if dark_min == 0 {
+        return 0;
+    }
+    let out = walk_out(world, rules, (id, body, here, camp), mind);
+    let (walk, night) = fear_parts(world, rules, mind, memory, (&out, lost_price));
+    walk + night * dark_share(world, mind, dark_min) / 1000
+}
+
+/// A walk home set off now from `here` as it perceives it ([`Out`]): the
+/// light it sees, its load, nobody in its sight, its walk home far, its way
+/// mostly under trees.
+pub(super) fn walk_out(
+    world: &World,
+    rules: &Content,
+    (id, body, here, camp): (BodyId, &Body, Pos, Pos),
+    mind: &Mind,
+) -> Out {
+    let loaded = rules
+        .needs
+        .learning
+        .as_ref()
+        .and_then(|l| l.lost.as_ref())
+        .is_some_and(|l| {
+            let can = u64::from(body.capacity_g(&rules.movement));
+            can > 0 && u64::from(body.load_g()) * 100 >= can * u64::from(l.loaded_percent)
+        });
+    let seen = super::set_off_seen(world, rules, (id, here, camp));
+    Out {
+        walk: Some((light_seen(world, rules, here), loaded)),
+        alone: super::sees_nobody(world, rules, (id, here)),
+        far: night_far(world, rules, (body, here, camp), mind),
+        woods: seen.woods,
+    }
+}
+
+/// The risk its fears put on a night lying out at `here`, in per mille of
+/// its day of need, the whole night ([`fear_parts`], by the night; 5
+/// December 2026, one reading since D): alone (nobody lying with it), its
+/// walk home far, under trees, as it perceives it here.
 ///
 /// `night`: whom it would lie with here ([`worth::night_here`]), when the
 /// caller counted it already; else counted here, once (the cost study of
@@ -348,95 +526,17 @@ pub(super) fn night_out_risk(
     memory: &Store,
     night: Option<worth::Night>,
 ) -> i64 {
-    let Some(learning) = rules.needs.learning.as_ref() else {
-        return 0;
-    };
-    let kinds = night_out_kinds(rules);
-    if kinds.is_empty() {
+    if rules.needs.learning.is_none() || night_out_kinds(rules).is_empty() {
         return 0;
     }
-    let cycle = world.calendar().days_per_cycle();
-    let day = today_u32(world);
-    let night = std::cell::Cell::new(night);
-    let alone = || {
-        let n = night
-            .get()
-            .unwrap_or_else(|| worth::night_here(world, rules, (id, mind), here));
-        night.set(Some(n));
-        n.others == 0
+    let night = night.unwrap_or_else(|| worth::night_here(world, rules, (id, mind), here));
+    let out = Out {
+        walk: None,
+        alone: night.others == 0,
+        far: night_far(world, rules, (body, here, camp), mind),
+        woods: world.map().get(here) == Some(crate::map::Terrain::Forest),
     };
-    let far = std::cell::OnceCell::new();
-    let mut risk = 0;
-    for held in mind
-        .learner
-        .beliefs
-        .iter()
-        .filter(|h| kinds.contains(&h.kind))
-    {
-        let Some(Record::Belief {
-            sign: Sign::Fear,
-            suspects,
-            ..
-        }) = memory.get(held.access.record)
-        else {
-            continue;
-        };
-        let (counted, holding) = out_holding(
-            world,
-            rules,
-            suspects,
-            (&alone, &|| {
-                *far.get_or_init(|| night_far(world, rules, (body, here, camp), mind))
-            }),
-            here,
-        );
-        if counted == 0 || holding == 0 {
-            continue;
-        }
-        // Learnt by its count (P, the night weighed, 12 December 2026):
-        // the share of its nights out so that ended in a death × its own
-        // death; before, its strength × `fear_tenths`.
-        let weight = if super::fears::night_kind(rules, held.kind).is_some() {
-            super::fears::weight(
-                world,
-                rules,
-                held,
-                super::fears::death_permille(world, rules),
-            )
-        } else {
-            dark_risk(rules, held.strength_on(learning, day, cycle))
-        };
-        risk += weight * holding / counted;
-    }
-    risk
-}
-
-/// Of a belief of a night out's `suspects`, how many a night lain at
-/// `here` is judged by (`counted`: neither the light set off in nor the
-/// load) and how many hold there (`alone`: nobody with it; `far`: its walk
-/// home far).
-pub(super) fn out_holding(
-    world: &World,
-    rules: &Content,
-    suspects: &[crate::memory::Suspect],
-    (alone, far): (&dyn Fn() -> bool, &dyn Fn() -> bool),
-    here: Pos,
-) -> (i64, i64) {
-    let (mut counted, mut holding) = (0_i64, 0_i64);
-    for s in suspects {
-        let holds = match s.clue {
-            Clue::SetOffLight(_) | Clue::Loaded => continue,
-            Clue::Alone => alone(),
-            Clue::Walk(w) => far() == (w == 1),
-            Clue::Woods => world.map().get(here) == Some(crate::map::Terrain::Forest),
-            Clue::Moon => world.moon_lights(rules),
-            Clue::Season(season) => super::season_of_day(world, super::today(world)) == season,
-            _ => false,
-        };
-        counted += 1;
-        holding += i64::from(holds);
-    }
-    (counted, holding)
+    fear_parts(world, rules, mind, memory, (&out, 0)).1
 }
 
 /// Whether lying at `here` is far from its camp: its walk home there is
@@ -590,4 +690,61 @@ fn figure_away(world: &World, rules: &Content, (mind, here): (&Mind, Pos)) -> bo
         .map(crate::Body::pos)
         .or(mind.figure_seen)
         .is_some_and(|at| !within(at, here, reach))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::map::{Map, Terrain};
+    use crate::memory::Suspect;
+    use crate::time::Calendar;
+
+    #[test]
+    fn a_fear_accuses_a_night_out_when_all_it_suspects_that_says_something_holds() {
+        // D (15 December 2026, one reading of beliefs): as its count counts
+        // an occasion. A belief of beasts suspecting « alone » and « far »
+        // accuses a night lying alone and far, not one in company or near;
+        // the light one set off in says nothing of a night lying, and does
+        // of a walk; a belief that suspects nothing accuses every night.
+        let rules = Content::sample();
+        let world = World::empty(
+            Calendar::new(1, 2400).unwrap(),
+            Map::filled(8, 8, Terrain::Grass),
+        );
+        let suspect = |clue| Suspect { clue, kind: 0 };
+        let lying = |alone, far| Out {
+            walk: None,
+            alone,
+            far,
+            woods: false,
+        };
+        let beasts = [suspect(Clue::Alone), suspect(Clue::Walk(1))];
+        assert!(accuses(&world, &rules, &beasts, lying(true, true)));
+        assert!(
+            !accuses(&world, &rules, &beasts, lying(false, true)),
+            "in company"
+        );
+        assert!(
+            !accuses(&world, &rules, &beasts, lying(true, false)),
+            "near"
+        );
+        let dark = [suspect(Clue::Alone), suspect(Clue::SetOffLight(2))];
+        assert!(
+            accuses(&world, &rules, &dark, lying(true, true)),
+            "the light says nothing of lying"
+        );
+        let walking = |light| Out {
+            walk: Some((light, false)),
+            ..lying(true, true)
+        };
+        assert!(accuses(&world, &rules, &dark, walking(2)));
+        assert!(
+            !accuses(&world, &rules, &dark, walking(1)),
+            "set off in more light"
+        );
+        assert!(
+            accuses(&world, &rules, &[], lying(false, false)),
+            "suspects nothing"
+        );
+    }
 }

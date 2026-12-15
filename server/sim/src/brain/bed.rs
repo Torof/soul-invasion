@@ -173,6 +173,15 @@ pub(super) struct Bed {
     /// seen, the flames, its fire): kept until something new seen says
     /// otherwise; forgotten at dawn.
     spot: Option<(Pos, bool, Pos)>,
+    /// Tonight's bed is a goal it holds (B, 15 December 2026): its
+    /// evening's plan chose to sleep there, or it chose its spot there;
+    /// lying elsewhere loses what it expects of it, at its aversion to a
+    /// loss ([`super::weigh::plans`]). Forgotten at dawn.
+    pub(super) held: bool,
+    /// Tonight's bed as an idea (B, 15 December 2026): the place it chose
+    /// to lie at for its reasons ([`choose_tonight`]), before it chose its
+    /// spot there; forgotten at dawn.
+    pub(super) idea: Option<Pos>,
 }
 
 /// One it saw tonight, lying or sick, and where (9 December 2026).
@@ -182,6 +191,113 @@ struct Saw {
     at: Pos,
     lying: bool,
     sick: bool,
+}
+
+/// Tonight's bed and the warmth it believes there (B, 15 December 2026):
+/// one idea read by the weighing, the evening's plans and the lying down.
+/// The spot it chose there tonight ([`place`]), else the place it chose
+/// for its reasons ([`choose_tonight`]), else its bed by the fire it
+/// believes alive nearest its home ([`super::fire::camp_bed`]); warmed as
+/// it believes by the fires it knows ([`super::fire::warmth_at`]). Before,
+/// the weighing read that camp bed while [`place`] laid it by the flames
+/// it saw or by its own, a few metres off: two beds for one night, and a
+/// drink or a meal « on the way » to the one it was not going to.
+pub(super) fn tonight(mind: &Mind) -> (Pos, u32) {
+    let camp = super::fire::camp_bed(mind);
+    let at = mind.bed.idea.unwrap_or(camp.0);
+    let spot = mind
+        .bed
+        .spot
+        .map(|(s, ..)| s)
+        .filter(|&s| within(s, at, HOME_TILES));
+    match (spot, mind.bed.idea) {
+        (Some(s), _) => (s, super::fire::warmth_at(mind, s)),
+        (None, Some(i)) => (i, super::fire::warmth_at(mind, i)),
+        (None, None) => camp,
+    }
+}
+
+/// Tonight's bed chosen for its reasons and held (B, 15 December 2026;
+/// the project lead: « Si je suis à 60 mètres de mon conjoint, je rejoins
+/// mon conjoint, je dors avec »): among its camp bed, its home, and where
+/// it sees its spouse and its young children within its campement's
+/// reach (`camps.chain_tiles` of its camp bed or its home, D64), the
+/// place whose night is worth most: the night's cold the fires it knows
+/// spare it there ([`super::fire::warmth_at`], priced as D66 prices the
+/// cold felt, [`super::weigh::night_cold_ahead`]), and the company and
+/// family it would lack lying there (D61's weights,
+/// [`super::worth::night_ties`] of [`super::worth::night_here`]). The
+/// place it holds is left only for one better by more than what it
+/// expects of it over its home, at its aversion to a loss
+/// (`moving.loss_percent`, Tversky and Kahneman 1992), as the weighing
+/// by sequences holds a goal. Its spot is then sought there ([`place`]).
+pub(super) fn choose_tonight(
+    world: &World,
+    rules: &Content,
+    (id, here): (BodyId, Pos),
+    mind: &mut Mind,
+) {
+    let Some(body) = world.body(id) else {
+        return;
+    };
+    let cold = super::weigh::night_cold_ahead(world, rules, mind);
+    let worth = |c: Pos| -> i64 {
+        let warm = i64::from(super::fire::warmth_at(mind, c).min(1000));
+        let night = super::worth::night_here(world, rules, (id, mind), c);
+        let ties = super::worth::night_ties(rules, mind.sociable, night);
+        -(cold * (1000 - warm) / 1000) - i64::try_from(ties).unwrap_or(i64::MAX)
+    };
+    let camp = super::fire::camp_bed(mind).0;
+    let home = mind.ways.home;
+    let chain = i32::try_from(rules.needs.camps.chain_tiles).unwrap_or(i32::MAX);
+    let sight = sight_at(world, rules, here);
+    let spouse = body.spouse();
+    let young = |b: &crate::Body| {
+        if rules.needs.dependence.decides() {
+            mind.dependence.given_to(b.id()) > 0
+        } else {
+            world.age_milli(b) < 16_000
+        }
+    };
+    let mut places = vec![camp, home];
+    places.extend(
+        world
+            .bodies()
+            .iter()
+            .filter(|b| {
+                b.id() != id
+                    && b.condition().vitality.points() > 0
+                    && b.carried_by().is_none()
+                    && (Some(b.id()) == spouse
+                        || ((b.mother() == Some(id) || b.father() == Some(id)) && young(b)))
+                    && within(b.pos(), here, sight)
+                    && (within(b.pos(), camp, chain) || within(b.pos(), home, chain))
+            })
+            .map(crate::Body::pos),
+    );
+    let Some((best, best_worth)) = places.iter().map(|&c| (c, worth(c))).fold(
+        None,
+        |acc: Option<(Pos, i64)>, (c, w)| match acc {
+            Some((_, bw)) if bw >= w => acc,
+            _ => Some((c, w)),
+        },
+    ) else {
+        return;
+    };
+    let chosen = match mind.bed.idea {
+        Some(held) => {
+            let kept = worth(held);
+            let expected = (kept - worth(home)).max(0);
+            let loss = i64::from(rules.needs.moving.loss_percent);
+            if best_worth - kept > expected * loss / 100 {
+                best
+            } else {
+                held
+            }
+        }
+        None => best,
+    };
+    mind.bed.idea = Some(chosen);
 }
 
 impl Bed {
@@ -492,12 +608,19 @@ pub(super) fn place(
         // Woken where it lay, it lies on there.
         return Some(d);
     }
-    let home = mind.ways.home;
+    // Its bed at its camp is by the fire it believes alive nearest its
+    // home, any fire of its campement (D70 amended 15 December 2026, the
+    // project lead: « tout feu réchauffe »), else its home: its home's
+    // reach around it.
+    let home = mind
+        .bed
+        .idea
+        .unwrap_or_else(|| super::fire::camp_bed(mind).0);
     let by_carer = mind
         .carer
         .watch
         .is_some_and(|(_, w)| w == super::carer::Watch::Near);
-    let at_home = !by_carer && mind.blocked.is_none() && within(home, here, HOME_TILES);
+    let at_home = !by_carer && mind.blocked.is_none() && super::fire::at_home(mind, here);
     mind.bed.own = world
         .body(id)
         .map(|b| own_ones(world, rules, b, mind))
@@ -601,6 +724,7 @@ pub(super) fn place(
     if kept.is_none() {
         let served = at_home && seen.serves(world, spot, &mind.bed);
         mind.bed.spot = Some((spot, served, anchor.unwrap_or(here)));
+        mind.bed.held = at_home;
     }
     if spot != here {
         return Some(Decision {
@@ -649,6 +773,8 @@ pub(super) fn dawn(
     // A new day: what it saw last night, and its spot, are of last night.
     bed.saw.clear();
     bed.spot = None;
+    bed.held = false;
+    bed.idea = None;
     let tonight = bed.tonight.take();
     let woken = bed.woken.take();
     let stirred = std::mem::take(&mut bed.stirred);
@@ -1271,5 +1397,71 @@ mod tests {
         dawn(&rules, &mut mind, (3, 0), (false, true, None), None);
         assert_eq!(mind.bed.shun, 2, "one tile from the sick, then two");
         assert_eq!(mind.bed.sick.lived[NOT_BAD], 1);
+    }
+
+    #[test]
+    fn tonight_it_beds_by_its_spouse_seen_within_its_campement_and_holds_that_bed() {
+        // B (15 December 2026, the project lead: « Si je suis à 60 mètres de
+        // mon conjoint, je rejoins mon conjoint, je dors avec »): its spouse
+        // seen 20 m off, within its campement's reach, its night there
+        // lacks no family; no fire anywhere, the cold the same. Its spouse
+        // then out of its sight, nowhere is better than the bed it holds.
+        let mut rules = crate::crops::tests::content();
+        rules.needs = ron::from_str(include_str!("../../../../content/needs.ron")).unwrap();
+        let home = Pos::new(10, 10);
+        let there = Pos::new(30, 10);
+        let mut w = World::empty(
+            Calendar::new(1, 2400).unwrap(),
+            Map::filled(64, 64, Terrain::Grass),
+        );
+        w.tick.0 = w.calendar().ticks_per_day() / 2;
+        let me = w.spawn_body(home);
+        let spouse = w.spawn_body(there);
+        w.bodies[0].spouse = Some(spouse);
+        w.bodies[1].spouse = Some(me);
+        let mut mind = Mind::new(home);
+        choose_tonight(&w, &rules, (me, home), &mut mind);
+        assert_eq!(mind.bed.idea, Some(there), "by its spouse");
+        assert_eq!(tonight(&mind), (there, 0), "no fire it knows");
+        w.bodies[1].at = Pos::new(63, 63).centre();
+        choose_tonight(&w, &rules, (me, home), &mut mind);
+        assert_eq!(mind.bed.idea, Some(there), "held");
+        // A, one reach of « at home », read everywhere: its home, and the
+        // bed it chose tonight.
+        assert!(
+            super::super::fire::at_home(&mind, Pos::new(31, 10)),
+            "by tonight's bed"
+        );
+        assert!(
+            super::super::fire::at_home(&mind, Pos::new(11, 10)),
+            "by its home"
+        );
+        assert!(
+            !super::super::fire::at_home(&mind, Pos::new(20, 30)),
+            "neither"
+        );
+    }
+
+    #[test]
+    fn a_fire_warms_by_the_inverse_square_of_its_distance() {
+        // P3 (15 December 2026): the warmth a believed fire gives a place
+        // is what it felt by flames over the square of the distance, the
+        // world's law of warmth; the nearest fire counts.
+        let mut mind = Mind::new(Pos::new(0, 0));
+        mind.fire.felt = Some(800);
+        mind.fire.alive = vec![(Pos::new(10, 10), 0), (Pos::new(40, 10), 0)];
+        assert_eq!(super::super::fire::warmth_at(&mind, Pos::new(11, 10)), 800);
+        assert_eq!(super::super::fire::warmth_at(&mind, Pos::new(12, 10)), 200);
+        assert_eq!(
+            super::super::fire::warmth_at(&mind, Pos::new(10, 10)),
+            800,
+            "on it"
+        );
+        mind.fire.alive.clear();
+        assert_eq!(
+            super::super::fire::warmth_at(&mind, Pos::new(11, 10)),
+            0,
+            "none believed"
+        );
     }
 }

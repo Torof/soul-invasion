@@ -89,6 +89,12 @@ pub struct Kept {
     /// The place and journée it last looked for wood lying: once a place
     /// a journée, known to its notebook or not.
     pub looked: Option<(super::PlaceKey, u32)>,
+    /// The fires of its campement it saw burning or glowing with its own
+    /// eyes, each tile with the journée it last saw it so (lot P3, 15
+    /// December 2026, the project lead: « tout feu réchauffe », whoever's
+    /// fire it is): forgotten when it sees the tile and nothing burns
+    /// there, or the tile leaves its campement.
+    pub alive: Vec<(Pos, u32)>,
 }
 
 /// Its fire as last seen from home.
@@ -197,7 +203,7 @@ fn my_fire(
     (here, camp, lying): (Pos, Pos, bool),
     mind: &mut Mind,
 ) -> Option<(Pos, ItemId, bool, u16)> {
-    let home = |p: Pos| at_home(p, camp);
+    let home = |p: Pos| by_home(p, camp);
     let held = if let Some(at) = mind
         .fire
         .held
@@ -563,9 +569,9 @@ fn then(world: &World, mind: &mut Mind, decision: &Decision) {
     }
 }
 
-/// Whether `p` lies within its home's reach of `camp`: where its fire is
-/// (block 2, lot L3).
-fn at_home(p: Pos, camp: Pos) -> bool {
+/// Whether a fire at `p` is its own, by its home at `camp` (block 2, lot
+/// L3): a fire's place, not where the body stands ([`at_home`]).
+fn by_home(p: Pos, camp: Pos) -> bool {
     (p.x - camp.x).abs() <= HOME_TILES && (p.y - camp.y).abs() <= HOME_TILES
 }
 
@@ -590,7 +596,7 @@ pub(super) fn gather(
     // of the wood taken home).
     let body = world.body(id)?;
     let burns = my_fire(world, rules, (here, camp, body.is_lying()), mind).is_some();
-    let known = mind.fire.seen.filter(|s| s.alive && at_home(s.at, camp));
+    let known = mind.fire.seen.filter(|s| s.alive && by_home(s.at, camp));
     if !burns && known.is_none() {
         return None;
     }
@@ -734,6 +740,103 @@ pub(super) fn see_wood(world: &World, rules: &Content, (here, day): (Pos, u32), 
     mind.places.entry(key).or_default().wood = Some((n, day));
 }
 
+/// The fires `mind` sees from `here` (lot P3, 15 December 2026): each
+/// one burning or glowing within its campement (D64's chain, `camps`, as
+/// its home is of it) kept with the journée, D62's perception
+/// ([`World::burning_seen_from`]); a fire it believed that it now stands
+/// near enough to see (its sight for plants) and does not, forgotten.
+/// Nothing without the content's fire.
+pub(super) fn see_fires(
+    world: &World,
+    rules: &Content,
+    camps: &crate::campement::Campements,
+    here: Pos,
+    mind: &mut Mind,
+) {
+    if rules.burning.is_none() {
+        return;
+    }
+    let chain = rules.needs.camps.chain_tiles;
+    let Some(own) = camps.fire_by_chain(mind.ways.home, chain) else {
+        mind.fire.alive.clear();
+        return;
+    };
+    let ours = |p: Pos| camps.fire_by_chain(p, chain) == Some(own);
+    let glows = world.burning_seen_from(here, rules);
+    let sight = super::plant_sight_at(world, rules, here);
+    mind.fire.alive.retain(|&(at, _)| {
+        ours(at)
+            && (glows.iter().any(|g| g.at == at)
+                || (at.x - here.x).abs() > sight
+                || (at.y - here.y).abs() > sight)
+    });
+    let day = super::today_u32(world);
+    for g in glows.iter().filter(|g| ours(g.at)) {
+        match mind.fire.alive.iter_mut().find(|(at, _)| *at == g.at) {
+            Some(seen) => seen.1 = day,
+            None => mind.fire.alive.push((g.at, day)),
+        }
+    }
+}
+
+/// Where it believes it lies warmest at its camp tonight and the warmth
+/// it believes there, in thousandths of the night's cold spared (lot P3,
+/// amended 15 December 2026, the project lead: « tout feu réchauffe »):
+/// by the fire of its campement it believes alive nearest its home
+/// ([`see_fires`]; its own as it last saw it from home, a fire still in
+/// its kit burning at home tonight), at the
+/// warmth it felt lying by flames (never felt: whole, the effect it
+/// knows); with none, its home and nothing. Before, its own fire alone.
+pub(super) fn camp_bed(mind: &Mind) -> (Pos, u32) {
+    let home = mind.ways.home;
+    let own = mind.fire.seen.filter(|s| s.alive).map(|s| s.at);
+    own.into_iter()
+        .chain(mind.fire.alive.iter().map(|&(at, _)| at))
+        .min_by_key(|&at| (far(at, home), at.y, at.x))
+        .map_or((home, 0), |at| {
+            (at, u32::from(mind.fire.felt.unwrap_or(1000)).min(1000))
+        })
+}
+
+/// The warmth it believes a bed at `at` finds tonight, in thousandths of
+/// the night's cold spared (B, 15 December 2026): the warmth it felt lying
+/// by flames ([`camp_bed`]'s) over the square of its distance in tiles
+/// from the nearest fire it believes alive at its camp, the inverse square
+/// law the world's warmth follows ([`World::warmth_permille`]); none
+/// believed, nothing.
+pub(super) fn warmth_at(mind: &Mind, at: Pos) -> u32 {
+    let felt = u32::from(mind.fire.felt.unwrap_or(1000)).min(1000);
+    let own = mind.fire.seen.filter(|s| s.alive).map(|s| s.at);
+    own.into_iter()
+        .chain(mind.fire.alive.iter().map(|&(f, _)| f))
+        .map(|f| u32::try_from(far(at, f).max(1)).map_or(0, |d2| felt / d2))
+        .max()
+        .unwrap_or(0)
+}
+
+/// Whether `here` is at home (D70 amended 15 December 2026): within its
+/// home's reach, or within its camp bed's ([`camp_bed`]), or within the
+/// reach of the bed it chose tonight ([`super::bed::choose_tonight`]);
+/// the one reach
+/// read wherever « at home » is asked, by day or by night. Before, a bed
+/// by a fire beyond its home's reach read as away, and the body walked
+/// home and chose that bed again, all night; and each « at home » read
+/// its own reach (study of the reaches, 15 December 2026).
+pub(super) fn at_home(mind: &Mind, here: Pos) -> bool {
+    home_reach(mind)(here)
+}
+
+/// [`at_home`] read of `mind` once, for places read while its mind is
+/// borrowed elsewhere.
+pub(super) fn home_reach(mind: &Mind) -> impl Fn(Pos) -> bool + use<> {
+    let (home, bed) = (mind.ways.home, camp_bed(mind).0);
+    let idea = mind.bed.idea.unwrap_or(bed);
+    move |p: Pos| {
+        let near = |at: Pos| (p.x - at.x).abs() <= HOME_TILES && (p.y - at.y).abs() <= HOME_TILES;
+        near(home) || near(bed) || near(idea)
+    }
+}
+
 /// Whether `mind`, at `here`, sees the glow of its fire by its home at
 /// `camp` (block 2, lot L4): the tile of its fire it holds, something
 /// burning there, seen by D62's perception from where it stands
@@ -749,7 +852,7 @@ pub(super) fn glow_seen(
     let Some(at) = mind.fire.held else {
         return false;
     };
-    at_home(at, camp) && world.glow_seen(here, at, rules)
+    by_home(at, camp) && world.glow_seen(here, at, rules)
 }
 
 impl super::Brains {

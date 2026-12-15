@@ -420,6 +420,13 @@ impl Objective {
     reason = "four gauges past their thresholds or not, read together"
 )]
 pub(super) struct Felt {
+    /// Its thirst, any (P1, 14 December 2026: the judge reads the gauge,
+    /// not the old threshold `THIRSTY`).
+    pub thirst: bool,
+    /// Its hunger, any (the same).
+    pub hunger: bool,
+    /// Past the old thresholds `THIRSTY` and `HUNGRY`: the probe of what
+    /// was left unanswered reads them, nothing decides by them.
     pub thirsty: bool,
     pub hungry: bool,
     pub asleep: bool,
@@ -429,8 +436,8 @@ pub(super) struct Felt {
 impl Felt {
     fn has(self, root: Root) -> bool {
         match root {
-            Root::Thirst => self.thirsty,
-            Root::Hunger => self.hungry,
+            Root::Thirst => self.thirst,
+            Root::Hunger => self.hunger,
             Root::Fatigue => self.asleep,
             _ => true,
         }
@@ -1108,6 +1115,8 @@ mod tests {
     }
 
     const THIRSTY: Felt = Felt {
+        thirst: true,
+        hunger: false,
         thirsty: true,
         hungry: false,
         asleep: false,
@@ -1283,6 +1292,7 @@ mod tests {
         // nothing, and no hole either.
         let mut slot = Slot::default();
         let hungry = Felt {
+            hunger: true,
             hungry: true,
             ..Felt::default()
         };
@@ -1306,6 +1316,7 @@ mod tests {
         let mut slot = Slot::default();
         let mut news = Vec::new();
         let hungry = Felt {
+            hunger: true,
             hungry: true,
             ..THIRSTY
         };

@@ -104,8 +104,6 @@
 // kj_per_hunger_point:     100 — the gauge is a day's 10,000 kJ: a meal of
 //                          hazelnuts (300 g, 7,800 kJ) relieves 78 points,
 //                          a handful of berries (100 g, 250 kJ) 2.
-// meal_g:                  300 — grams eaten at most in one act; the rest
-//                          of the item stays (D35).
 // reserve_kj:              300000 — a grown adult's fat is 10 to 15 kg,
 //                          300 to 500 MJ: six to eight weeks without
 //                          food (decided 22 November 2026, D46 amended;
@@ -150,7 +148,6 @@
     dehydration_per_day: 50,
     vitality_regain_per_day: 50,
     kj_per_hunger_point: 100,
-    meal_g: 300,
     reserve_kj: 300000,
     intake_ceiling_percent: 300,
     thin_percent: 50,
@@ -1922,6 +1919,21 @@
     //                        child apart), as a move weighs them (on);
     // company_percent: 100 — the `company` weights (too few others, by
     //                        sociability), as a move weighs them (on);
+    // thirst_felt_from: 29 — thirst is felt from this many points (15
+    //                        December 2026, the project lead's yes): nothing
+    //                        below the osmotic threshold, then a straight
+    //                        line with the blood's concentration (Robertson
+    //                        1984; Thompson et al. 1986), the threshold near
+    //                        1 to 2 % of body mass in water lost; 1 % here,
+    //                        the lower bound cited, a point being 25 mL for
+    //                        an adult (D57: 100 points about 3.5 %). Felt
+    //                        whole at the gauge's top; each minute weighs
+    //                        the level felt (D61's rest law), a drink
+    //                        relieves it. Its own death is priced only past
+    //                        the full gauge, by the share of its vitality
+    //                        lost (`dehydration_per_day`). Before (P1), felt
+    //                        from the first point, and a chance of death to
+    //                        the power 4, réglé.
     // need_percent: 100 — a minute sat to rest weighs a minute more at full
     //                        hunger or thirst (the greater), in proportion
     //                        below: the rest postpones the need. Weighed
@@ -1937,6 +1949,7 @@
         family_percent: 100,
         company_percent: 100,
         need_percent: 100,
+        thirst_felt_from: 29,
         risk_percent_by_will: [(0, 150), (100, 50)],
     ),
     // The mental map, lot 1: the routes (D53, amended 4 December 2026; the

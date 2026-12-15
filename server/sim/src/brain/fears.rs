@@ -403,7 +403,7 @@ pub(super) fn walk_home_ended(
     (mind, memory): (&mut Mind, &Store),
     news: &mut Vec<News>,
 ) {
-    if !on(rules) || !within(here, mind.ways.home, HOME_TILES) {
+    if !on(rules) || !super::fire::at_home(mind, here) {
         return;
     }
     let Some(set) = mind.learner.set_off.take() else {
@@ -438,7 +438,7 @@ impl Brains {
     /// `beasts.camp_tiles` of the home its mind holds) and lived the night
     /// through counts a good occasion of its fear of the beasts, in the
     /// circumstances it accuses if they held where it lay
-    /// ([`super::weigh::out_holding`]: alone, far, under trees, the moon,
+    /// ([`super::weigh::accuses`]: alone, far, under trees, the moon,
     /// the season). Nothing unless the fears are counted.
     pub(super) fn fears_at_dawn(&mut self, world: &World, rules: &Content) {
         if !on(rules) {
@@ -479,14 +479,13 @@ impl Brains {
                 (b.id(), mind, &self.memory),
                 (kind, false, 0),
                 |suspects| {
-                    let (counted, holding) = super::weigh::out_holding(
-                        world,
-                        rules,
-                        suspects,
-                        (&|| alone, &|| far),
-                        here,
-                    );
-                    counted > 0 && holding == counted
+                    let out = super::weigh::Out {
+                        walk: None,
+                        alone,
+                        far,
+                        woods: world.map().get(here) == Some(crate::map::Terrain::Forest),
+                    };
+                    super::weigh::accuses(world, rules, suspects, out)
                 },
                 &mut news,
             );

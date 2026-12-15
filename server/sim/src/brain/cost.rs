@@ -216,10 +216,9 @@ pub const LOOKS: [&str; 6] = [
 /// [`Cost::corner_ends`]'s order: the piece's own reading
 /// (the brain's `going` module) refused the next plant for the first of these, or a
 /// thought was woken by something else while it gathered (`woken`).
-pub const CORNER_ENDS: [&str; 23] = [
+pub const CORNER_ENDS: [&str; 21] = [
     "asleep_or_resting",
     "hour_out",
-    "thirst",
     "hunger",
     "at_work",
     "carer_called",
@@ -234,7 +233,6 @@ pub const CORNER_ENDS: [&str; 23] = [
     "left_the_square",
     "place_closed",
     "no_plant_read",
-    "half",
     "zero_line",
     "no_plant",
     "passes",
@@ -248,7 +246,6 @@ pub const CORNER_ENDS: [&str; 23] = [
 pub(super) enum CornerEnd {
     AsleepOrResting,
     HourOut,
-    Thirst,
     Hunger,
     AtWork,
     CarerCalled,
@@ -263,7 +260,6 @@ pub(super) enum CornerEnd {
     LeftTheSquare,
     PlaceClosed,
     NoPlantRead,
-    Half,
     ZeroLine,
     NoPlant,
     Passes,
@@ -366,9 +362,9 @@ pub struct Cost {
     /// that many and more).
     pub corner_plants: [u64; CORNER_PLANTS_MAX + 1],
     /// The same runs by why they ended ([`CORNER_ENDS`]'s order).
-    pub corner_ends: [u64; 23],
+    pub corner_ends: [u64; 22],
     /// The plants gathered in the runs, by why the run ended.
-    pub corner_ends_plants: [u64; 23],
+    pub corner_ends_plants: [u64; 22],
     /// The thoughts woken by an arrival, by what the mind was about
     /// ([`ARRIVED_DOING`]'s order).
     pub arrived_by: [u64; 13],
@@ -472,11 +468,11 @@ mod tests {
     #[test]
     fn a_corner_run_is_counted_by_its_end_and_its_plants() {
         assert_eq!(CornerEnd::Woken as usize, CORNER_ENDS.len() - 1);
-        assert_eq!(CORNER_ENDS[CornerEnd::Half as usize], "half");
+        assert_eq!(CORNER_ENDS[CornerEnd::ZeroLine as usize], "zero_line");
         let mut cost = Cost::default();
-        cost.corner_run(3, CornerEnd::Half);
+        cost.corner_run(3, CornerEnd::ZeroLine);
         cost.corner_run(40, CornerEnd::Woken);
-        assert_eq!(cost.corner_ends[CornerEnd::Half as usize], 1);
+        assert_eq!(cost.corner_ends[CornerEnd::ZeroLine as usize], 1);
         assert_eq!(cost.corner_ends_plants[CornerEnd::Woken as usize], 40);
         assert_eq!(cost.corner_plants[3], 1);
         assert_eq!(cost.corner_plants[CORNER_PLANTS_MAX], 1);

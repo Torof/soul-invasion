@@ -128,7 +128,6 @@ fn energy_per_kilogram_gives_a_piece_what_it_gave_before() {
     }
     let foods = content.materials.iter().filter(|m| m.food.is_some());
     assert_eq!(foods.count(), before.len(), "a new food: add it here");
-    assert!(content.needs.meal_g > 0);
     // Every spawn rule knows the grams of the piece it drops.
     for spawn in &content.spawns {
         let material = content.material(&spawn.material).expect("validated");

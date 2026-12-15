@@ -55,7 +55,7 @@
 //! walks away, stops, comes into or goes out of its sight.
 
 use super::objective::Means;
-use super::{Decision, Doing, HOME_TILES, Mind, News, Turn, Why, sight_at, too_dark, within};
+use super::{Decision, Doing, Mind, News, Turn, Why, sight_at, too_dark, within};
 use crate::content::Content;
 use crate::{Body, BodyId, Intention, Pos, World};
 
@@ -156,10 +156,10 @@ fn by_attachment(
 fn stays_in_camp(
     world: &World,
     rules: &Content,
-    (id, here, camp, carer): (BodyId, Pos, Pos, BodyId),
+    (id, here, in_camp, carer): (BodyId, Pos, &dyn Fn(Pos) -> bool, BodyId),
     fed: bool,
 ) -> bool {
-    if !within(camp, here, HOME_TILES) {
+    if !in_camp(here) {
         return false;
     }
     if rules.needs.dependence.attachment_permille == 0 {
@@ -175,7 +175,7 @@ fn stays_in_camp(
             && b.carried_by().is_none()
             && b.condition().vitality.points() > 0
             && world.age_milli(b) >= grown
-            && within(camp, b.pos(), HOME_TILES)
+            && in_camp(b.pos())
             && within(here, b.pos(), sight)
             && !b.is_walking()
     })
@@ -206,6 +206,7 @@ pub(super) fn turn(
     world: &World,
     rules: &Content,
     (id, body, here, camp): (BodyId, &Body, Pos, Pos),
+    in_camp: &dyn Fn(Pos) -> bool,
     mind: &mut Mind,
     fed: bool,
     news: &mut Vec<News>,
@@ -221,9 +222,9 @@ pub(super) fn turn(
     let Some(her) = world.body(carer) else {
         return Turn::Go;
     };
-    let left_in_camp = stays_in_camp(world, rules, (id, here, camp, carer), fed);
+    let left_in_camp = stays_in_camp(world, rules, (id, here, in_camp, carer), fed);
     if !sees(world, rules, here, her) {
-        let at_camp = within(camp, here, HOME_TILES);
+        let at_camp = in_camp(here);
         return look_for(
             world,
             rules,
@@ -481,6 +482,7 @@ pub(super) fn behind_again(
     world: &World,
     rules: &Content,
     (id, body, here): (BodyId, &Body, Pos),
+    in_camp: &dyn Fn(Pos) -> bool,
     mind: &mut Mind,
     fed: bool,
 ) -> Option<Decision> {
@@ -490,7 +492,7 @@ pub(super) fn behind_again(
         .filter(|b| b.condition().vitality.points() > 0)?;
     if !sees(world, rules, here, her)
         || !walks_away(her, here)
-        || stays_in_camp(world, rules, (id, here, mind.ways.home, carer), fed)
+        || stays_in_camp(world, rules, (id, here, in_camp, carer), fed)
     {
         return None;
     }

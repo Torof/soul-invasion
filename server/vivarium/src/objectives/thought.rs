@@ -71,6 +71,9 @@ pub struct Thoughts {
     replace: u64,
     loop_cut: u64,
     loop_taken_again: u64,
+    /// Of `loop_cut`, those ended by their need gone or their want come:
+    /// an act done at once (a drink, a mouthful), not a loop (lot P1).
+    loop_cut_done: u64,
     back_and_forth: u64,
     cut_nothing: u64,
     gestures_cut: u64,
@@ -199,6 +202,9 @@ impl Thoughts {
         thread.active = None;
         if at <= since + 1 {
             self.loop_cut += 1;
+            if matches!(how, Some(ObjectiveEnd::Ceased | ObjectiveEnd::Reached)) {
+                self.loop_cut_done += 1;
+            }
             thread.cut = Some((id, at));
         }
         thread.left = Some(Left { id, root, how, at });
@@ -340,6 +346,7 @@ impl Thoughts {
                 "stubborn": 0,
                 "loop_cut": self.loop_cut,
                 "loop_taken_again": self.loop_taken_again,
+                "loop_cut_done_at_once": self.loop_cut_done,
                 "back_and_forth": self.back_and_forth,
                 "cut_with_nothing": self.cut_nothing,
                 "frozen": 0,

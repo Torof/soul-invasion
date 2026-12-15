@@ -110,7 +110,9 @@ impl Mind {
         inv.add("mind/ranks/worth", self.ranks.worth.len());
         inv.add(
             "mind/dark_fear/suspects",
-            self.dark_fear.as_ref().map_or(0, |d| d.suspects.len()),
+            self.dark_fear
+                .as_ref()
+                .map_or(0, |d| d.fears.iter().map(|f| f.suspects.len()).sum()),
         );
         inv.add("mind/arms/items", self.arms.items.len());
         inv.add("events/mind/detour_news", self.detour_news.len());
