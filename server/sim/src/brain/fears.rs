@@ -432,13 +432,7 @@ pub(super) fn born_at_instant(
     }
     suspects.sort_unstable();
     suspects.dedup();
-    super::learning::make_room(
-        learning,
-        mind,
-        (id, kind, world.tick().0),
-        memory,
-        news,
-    );
+    super::learning::make_room(learning, mind, (id, kind, world.tick().0), memory, news);
     let record = super::learning::hold_own(
         mind,
         (id, today_u32(world), kind),

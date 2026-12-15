@@ -795,7 +795,14 @@ pub(super) fn make_room(
     news: &mut Vec<News>,
 ) {
     let most = usize::try_from(learning.episodes_kept.max(1)).unwrap_or(usize::MAX);
-    while mind.learner.beliefs.iter().filter(|h| h.kind == kind).count() >= most {
+    while mind
+        .learner
+        .beliefs
+        .iter()
+        .filter(|h| h.kind == kind)
+        .count()
+        >= most
+    {
         let Some(at) = mind
             .learner
             .beliefs
@@ -2215,7 +2222,13 @@ impl Brains {
         } else if u32::from(credit) < needed {
             return;
         }
-        make_room(learning, mind, (id, told.kind, now), &mut self.memory, &mut self.news);
+        make_room(
+            learning,
+            mind,
+            (id, told.kind, now),
+            &mut self.memory,
+            &mut self.news,
+        );
         self.memory.hold(record);
         let count = super::fears::told_count(rules, told.kind, &told.count, credit);
         mind.learner.beliefs.push(Held {
@@ -2530,7 +2543,10 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn episodes_without_its_suspects_make_a_belief_fall_and_one_with_them_renews_it() {
+    fn episodes_without_its_suspects_count_as_not_done_and_one_with_them_renews_it() {
+        // Block 4, 15 December 2026 (D59 amended, Rescorla 1968): the bad
+        // come without its cause is no evidence against it; with the count
+        // kept, it is an occasion « not done, went badly » of its count.
         let (mut rules, mut world, mut brains, ids) = valley(1);
         let id = ids[0];
         let kind = gut(&rules);
@@ -2566,17 +2582,14 @@ pub(super) mod tests {
             ill(&mut world, &mut brains, &rules, id, day);
         }
         let news = steps(&mut brains);
-        assert_eq!(
-            news.iter()
-                .filter(|s| matches!(s, LearnStep::Countered { .. }))
-                .count(),
-            2
+        assert!(
+            !news
+                .iter()
+                .any(|s| matches!(s, LearnStep::Countered { .. } | LearnStep::Forgotten { .. }))
         );
-        assert!(news.contains(&LearnStep::Forgotten {
-            record,
-            why: Forgot::Countered
-        }));
-        assert_eq!(brains.beliefs(), []);
+        let held = brains.minds[&id].learner.beliefs[0];
+        assert_eq!(held.access.record, record, "still held");
+        assert_eq!(held.count.lived[super::super::causes::NOT_BAD], 3);
         let record = make(&mut brains, Clue::CampAge(0));
         ill(&mut world, &mut brains, &rules, id, 4);
         assert!(steps(&mut brains).contains(&LearnStep::Renewed {
@@ -3771,6 +3784,75 @@ pub(super) mod tests {
         rules
             .with_burning(include_str!("../../../../content/burning.ron"))
             .unwrap()
+    }
+
+    #[test]
+    fn a_burn_of_another_cause_is_believed_beside_and_the_hands_read_it() {
+        // Block 4, 15 December 2026 (D59 amended: one belief a cause; the
+        // coordinator: « the hands read the burn belief exactly as the feet
+        // already do »): a burnt hand, holding the feet's belief, holds a
+        // second one beside it, born of its count alone; the hand's burn is
+        // « not done, went badly » for the feet's, never against it; and a
+        // gesture that would have its hands hold such a thing is priced.
+        let (rules, mut world, mut brains, ids) = valley(1);
+        let rules = burning(rules);
+        let id = ids[0];
+        let kind = rules.needs.problems.kind_of("burnt").unwrap();
+        burnt_with(&mut world, &mut brains, &rules, (id, 70, 3));
+        on_day(&mut world, 4);
+        let at = world.body(id).unwrap().pos();
+        let brand = world.spawn_item("branch", 1500, at);
+        assert!(world.set_burning(brand, &rules));
+        let held =
+            super::super::handwork::kind_of(&world, &rules, world.item(brand).unwrap()).unwrap();
+        let index = world.index_of(id).unwrap();
+        world.bodies[index].condition.pain = 70;
+        let event = Event::Burnt {
+            body: id,
+            at,
+            flames: false,
+            held: Some(brand),
+            under: false,
+            asleep: false,
+        };
+        brains.learn_events(&[event], &world, &rules);
+        let beliefs: Vec<(Vec<Clue>, Held)> = brains.minds[&id]
+            .learner
+            .beliefs
+            .iter()
+            .filter(|h| h.kind == kind)
+            .map(|h| {
+                let clues = suspects(&brains, h.access.record)
+                    .iter()
+                    .map(|s| s.clue)
+                    .collect();
+                (clues, *h)
+            })
+            .collect();
+        assert_eq!(beliefs.len(), 2, "one belief a cause");
+        let (feet, hand) = (&beliefs[0], &beliefs[1]);
+        assert_eq!(feet.0, vec![Clue::Underfoot]);
+        assert_eq!(hand.0, vec![Clue::Held(held)]);
+        assert_eq!(feet.1.against, 0, "no evidence against the feet's");
+        assert_eq!(feet.1.count.lived[super::super::causes::NOT_BAD], 1);
+        assert_eq!(hand.1.count.lived[super::super::causes::DONE_BAD], 1);
+        // The hands read it, and only it.
+        let fears = super::super::fears::hands_fears(
+            &world,
+            &rules,
+            (&brains.minds[&id], &brains.memory),
+            at,
+        );
+        brains.minds.get_mut(&id).unwrap().handwork.fears = fears;
+        let branch = held & !(super::super::handwork::FLAMES | super::super::handwork::EMBERS);
+        let strike = |on: u16| super::super::Deed {
+            gesture: crate::hands::Gesture::Strike,
+            on,
+            with: branch,
+        };
+        let mind = &brains.minds[&id];
+        assert!(super::super::handwork::priced(mind, strike(held)));
+        assert!(!super::super::handwork::priced(mind, strike(branch)));
     }
 
     #[test]

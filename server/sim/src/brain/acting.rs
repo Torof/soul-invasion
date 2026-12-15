@@ -196,16 +196,19 @@ pub(super) fn after_mark(
     };
     // The belief of the problem that accuses only what was there (one a
     // cause, block 4, 15 December 2026: the first such held).
-    let Some(suspects) = mind.learner.beliefs.iter().find_map(|h| match memory
-        .get(h.access.record)
-    {
-        Some(Record::Belief { suspects, .. })
-            if h.kind == kind && suspects.iter().all(|s| clues.contains(&s.clue)) =>
-        {
-            Some(suspects)
-        }
-        _ => None,
-    }) else {
+    let Some(suspects) =
+        mind.learner
+            .beliefs
+            .iter()
+            .find_map(|h| match memory.get(h.access.record) {
+                Some(Record::Belief { suspects, .. })
+                    if h.kind == kind && suspects.iter().all(|s| clues.contains(&s.clue)) =>
+                {
+                    Some(suspects)
+                }
+                _ => None,
+            })
+    else {
         return;
     };
     let will = mind.will;

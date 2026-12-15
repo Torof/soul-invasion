@@ -539,7 +539,10 @@ pub struct Handwork {
     pub(super) last_deed: Option<Deed>,
     /// What its beliefs put on its hands, read at its last thought, and
     /// what it was in then ([`super::fears::hands_fears`]).
-    pub(super) fears: (Vec<(Vec<crate::memory::Clue>, i64)>, Vec<crate::memory::Clue>),
+    pub(super) fears: (
+        Vec<(Vec<crate::memory::Clue>, i64)>,
+        Vec<crate::memory::Clue>,
+    ),
     /// The things it could not reach or work, each with how it and the
     /// thing were then (O46, 4 December 2026): left alone while both stay
     /// so. Before, left alone till the next journée.
