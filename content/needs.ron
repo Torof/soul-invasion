@@ -17,9 +17,28 @@
 //                          10,000 kJ a day, out of its fat reserve; hunger
 //                          is the appetite, what the reserve misses and
 //                          can still be eaten today (lot 3).
-// thirst_per_day:          100 — a game day without drinking fills it
-//                          (D34, 13 November 2026), in the cool of spring,
-//                          at rest.
+// thirst_per_day:          33 — the gauge runs from no water lost (0) to the
+//                          loss that kills (100: lot S1, 15 December 2026;
+//                          the project lead: « la jauge du joueur qui va de
+//                          0 jusqu'à la mort, c'est très bien »): a day's
+//                          need loses 2.5 litres, the loss that kills is
+//                          7.5 litres, about 10.5 % of a grown body's
+//                          weight, and a body dies on the third day
+//                          without water, as before (the project lead: « 2
+//                          à 3 jours grand maximum »). A simplification,
+//                          named: Adolph 1947 has death near 15 to 20 %;
+//                          a world losing a desert's 7 to 10 litres a day
+//                          would reach it in the same days. Before, the
+//                          gauge was full at a day without drinking (D34,
+//                          13 November 2026), then vitality fell.
+// thirst_weak_from:        19 — the body weakens by the water it lost (lot
+//                          S1): whole to 2 % of its weight (Cheuvront and
+//                          Kenefick 2014: endurance and attention fall
+//                          from 2 %), then its pace falls in a straight
+//                          line to nothing at the loss that kills (Adolph
+//                          1947: from 6 to 10 % one can hardly walk; about
+//                          half its pace at 6 % here). The straight line
+//                          between is réglé.
 // thirst_heat_percent:     the same, by season: a summer's day dries
 //                          faster, a winter's slower (lot 2, D45).
 // thirst_effort_percent:   150 — walking or working, thirst comes half as
@@ -98,8 +117,6 @@
 //                          (lot 3, 16 November 2026).
 // freezing_per_day:        400 — six hours at full cold kill: a summer
 //                          night outside hurts but does not kill.
-// dehydration_per_day:     50 — two days at full thirst kill: a body dies
-//                          on the third day without water, as people do.
 // vitality_regain_per_day: 50 — two days fed, warm and rested to heal.
 // kj_per_hunger_point:     100 — the gauge is a day's 10,000 kJ: a meal of
 //                          hazelnuts (300 g, 7,800 kJ) relieves 78 points,
@@ -128,7 +145,8 @@
 (
     night_from_percent: (spring: 70, summer: 75, autumn: 70, winter: 62),
     hunger_per_day: 100,
-    thirst_per_day: 100,
+    thirst_per_day: 33,
+    thirst_weak_from: 19,
     thirst_heat_percent: (spring: 100, summer: 140, autumn: 100, winter: 80),
     thirst_effort_percent: 150,
     walk_j_per_m: 130,
@@ -145,7 +163,6 @@
     rest_per_day_asleep: 300,
     starving_per_day: 100,
     freezing_per_day: 400,
-    dehydration_per_day: 50,
     vitality_regain_per_day: 50,
     kj_per_hunger_point: 100,
     reserve_kj: 300000,
@@ -294,7 +311,8 @@
     // can eat 75 % of a healthy day (Exton 1997), and the gut loses water,
     // its thirst rising 175 % as fast (the WHO's fluids after each stool:
     // about twice a child's day, 1 to 2 L more for a grown body); a thirst
-    // of 80 at a dawn of the episode dries it, and dried it dies three
+    // of 27 at a dawn of the episode (80 before the gauge ran to death, lot
+    // S1: the same water lost) dries it, and dried it dies three
     // times as often (no own figure found, a placeholder). At the end it dies with its age's chance an episode (times 2.5 thin,
     // under half its reserve; times 5 weak, under a fifth: Pelletier et al.
     // 1995, 2.4 and 4.6 for mildly and moderately thin children), or heals
@@ -356,7 +374,7 @@
         sick_tire_percent: 150,
         sick_appetite_percent: 75,
         gut_thirst_percent: 75,
-        dry_thirst_points: 80,
+        dry_thirst_points: 27,
         dry_death_percent: 300,
     ),
     // Trials, selection and imitation (D50, decided by the project lead on
@@ -1373,12 +1391,12 @@
         //                 open box brim-full spills at the first step. A
         //                 birch bark of 16 dm2 (a hollow of 4.74 litres)
         //                 takes 3.55 litres, a big leaf 1.5.
-        //   ml_per_thirst_point: 25 — the millilitres a grown body
+        //   ml_per_thirst_point: 75 — the millilitres a grown body
         //                 drinks for a point of thirst, to its size: a
-        //                 whole journée's thirst is 2.5 litres, a drink
-        //                 at the thirst that sends a body to water (50
-        //                 points) 1.25 litres. At a bank a body drinks
-        //                 its fill, uncounted.
+        //                 whole journée's thirst (33 points) is 2.5
+        //                 litres, the loss that kills (100) 7.5 (lot S1;
+        //                 25 before, when the gauge was full at a day). At
+        //                 a bank a body drinks its fill, uncounted.
         //   stale_days:   2 — the journées after which water kept is
         //                 stale; nothing shows it to who drinks. Water
         //                 poured on older water is as old as the older.
@@ -1393,7 +1411,7 @@
             fold_seam: 1,
             leak_permille_per_day: 40,
             fill_percent: 75,
-            ml_per_thirst_point: 25,
+            ml_per_thirst_point: 75,
             stale_days: 2,
             stale_gut_percent: 300,
             seen_tiles: 6,
@@ -1831,12 +1849,16 @@
     //                        to overcome, one sitting easy (activity and
     //                        posture lengthen the time to fall asleep). A
     //                        placeholder: no figure found in points;
-    // need_points: [(0, 0), (50, 0), (100, 20)] — hunger or thirst past
+    // need_points: [(0, 0), (50, 0), (100, 20)] — hunger or cold past
     //                        half adds up to 20 points to both thresholds:
     //                        a hungry body falls asleep later and wakes
     //                        sooner (fasting shortens sleep in animals and
-    //                        men). A placeholder for its size. Company is
-    //                        not counted (not modelled yet);
+    //                        men). A placeholder for its size. Thirst is
+    //                        read as it is felt (lot S1, 15 December 2026),
+    //                        with no elbow: its felt level, 0 to 100, adds
+    //                        its share of the curve's top (20 at the
+    //                        intolerable). Company is not counted (not
+    //                        modelled yet);
     // cold_keeps_awake: true — the cold is a need of this law too (the
     //                        night weighed, 12 December 2026): the highest
     //                        of hunger, thirst and cold reads need_points,
@@ -1919,24 +1941,34 @@
     //                        child apart), as a move weighs them (on);
     // company_percent: 100 — the `company` weights (too few others, by
     //                        sociability), as a move weighs them (on);
-    // thirst_felt_from: 29 — thirst is felt from this many points (15
+    // thirst_felt_from: 10 — thirst is felt from this many points (15
     //                        December 2026, the project lead's yes): nothing
     //                        below the osmotic threshold, then a straight
     //                        line with the blood's concentration (Robertson
     //                        1984; Thompson et al. 1986), the threshold near
     //                        1 to 2 % of body mass in water lost; 1 % here,
-    //                        the lower bound cited, a point being 25 mL for
-    //                        an adult (D57: 100 points about 3.5 %). Felt
-    //                        whole at the gauge's top; each minute weighs
-    //                        the level felt (D61's rest law), a drink
-    //                        relieves it. Its own death is priced only past
-    //                        the full gauge, by the share of its vitality
-    //                        lost (`dehydration_per_day`). Before (P1), felt
-    //                        from the first point, and a chance of death to
-    //                        the power 4, réglé.
+    //                        the lower bound cited, a point being 75 mL for
+    //                        an adult (100 points about 10.5 %, lot S1).
+    // thirst_intolerable: 48 — felt whole from here to the gauge's top (lot
+    //                        S1, 15 December 2026): 5 % of body mass, the
+    //                        end of Adolph's band of « thirst, discomfort »
+    //                        (Adolph 1947, 1 to 5 %; past it, dizziness),
+    //                        the top of the cited 3 to 5 %; McGee 1906: the
+    //                        thirst never fades to the end. Its felt level
+    //                        is priced as a pain of the same level (#578:
+    //                        to the power 1.81, Price et al. 1983), a
+    //                        minute of light at the scale's top weighing so
+    //                        that the minutes of the whole unanswered road,
+    //                        from the threshold to the loss that kills,
+    //                        sum to its own death at the season's rate: a
+    //                        law, no number of its own. Before (P1, then
+    //                        the gauge to the first day), its felt level ×
+    //                        need_percent, and its death priced past the
+    //                        full gauge by its vitality lost.
     // need_percent: 100 — a minute sat to rest weighs a minute more at full
-    //                        hunger or thirst (the greater), in proportion
-    //                        below: the rest postpones the need. Weighed
+    //                        hunger, in proportion below; thirst by its own
+    //                        price (thirst_intolerable): the rest postpones
+    //                        the need. Weighed
     //                        again as the need grows, a body gets up when a
     //                        rest no longer wins, and does not sit again at
     //                        once: the same weighing.
@@ -1949,7 +1981,8 @@
         family_percent: 100,
         company_percent: 100,
         need_percent: 100,
-        thirst_felt_from: 29,
+        thirst_felt_from: 10,
+        thirst_intolerable: 48,
         risk_percent_by_will: [(0, 150), (100, 50)],
     ),
     // The mental map, lot 1: the routes (D53, amended 4 December 2026; the

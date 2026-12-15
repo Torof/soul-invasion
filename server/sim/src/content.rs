@@ -714,8 +714,15 @@ pub struct Needs {
     /// Hunger rises this much per day; with `kj_per_hunger_point`, what
     /// a body burns a day, in kilojoules: its need.
     pub hunger_per_day: u32,
-    /// Thirst rises this much per day (D34, amended 13 November 2026).
+    /// Thirst rises this much per day (D34, amended 13 November 2026); the
+    /// gauge runs from no water lost (0) to the water loss that kills
+    /// (100: lot S1, 15 December 2026).
     pub thirst_per_day: u32,
+    /// The thirst, in points, from which its body weakens (lot S1, 15
+    /// December 2026): whole below, then its pace falls in a straight line
+    /// to nothing at the gauge's top. 100 when absent: never weaker.
+    #[serde(default = "hundred")]
+    pub thirst_weak_from: u32,
     /// Thirst's rate by season, in percent of `thirst_per_day`: faster in
     /// the heat (D45). All 100 when absent.
     #[serde(default = "every_season_100")]
@@ -782,8 +789,6 @@ pub struct Needs {
     pub starving_per_day: u32,
     /// Vitality lost per day while cold is at its maximum.
     pub freezing_per_day: u32,
-    /// Vitality lost per day while thirst is at its maximum.
-    pub dehydration_per_day: u32,
     /// Vitality regained per day when fed, warm enough and rested.
     pub vitality_regain_per_day: u32,
     /// Kilojoules of food that relieve one point of hunger.
@@ -2138,42 +2143,44 @@ pub struct SleepHour<'a> {
 }
 
 impl SleepHour<'_> {
-    /// The need that keeps a body awake, in points: the highest of its
-    /// hunger and thirst, and of its cold when the law reads it
-    /// ([`Sleep::cold_keeps_awake`]).
+    /// [`Sleep::need_of`].
     #[must_use]
-    pub fn need_of(&self, hunger: u32, thirst: u32, cold: u32) -> u32 {
-        self.sleep.need_of(hunger, thirst, cold)
-    }
-
-    /// The need's part, in tenths of a point.
-    fn need(&self, need: u32) -> u64 {
-        self.sleep.need_tenths(need)
+    pub fn need_of(&self, hunger: u32, thirst_felt: u64, cold: u32) -> u64 {
+        self.sleep.need_of(hunger, thirst_felt, cold)
     }
 
     /// [`Sleep::onset_tenths`] at this hour.
-    pub fn onset_tenths(&mut self, toiling: bool, need: u32) -> u64 {
+    #[must_use]
+    pub fn onset_tenths(&self, toiling: bool, need: u64) -> u64 {
         let toil = if toiling {
             u64::from(self.sleep.toil_points) * 10
         } else {
             0
         };
-        self.hour + toil + self.need(need)
+        self.hour + toil + need
     }
 
     /// [`Sleep::wake_tenths`] at this hour.
-    pub fn wake_tenths(&mut self, need: u32) -> u64 {
-        (self.hour + self.need(need)).saturating_sub(u64::from(self.sleep.wake_gap) * 10)
+    #[must_use]
+    pub fn wake_tenths(&self, need: u64) -> u64 {
+        (self.hour + need).saturating_sub(u64::from(self.sleep.wake_gap) * 10)
     }
 }
 
 impl Sleep {
-    /// The need that keeps a body awake, in points ([`SleepHour::need_of`]).
+    /// The need that keeps a body awake, in tenths of a point: the highest
+    /// of its hunger's and its cold's (when the law reads it,
+    /// [`Sleep::cold_keeps_awake`]) through [`Sleep::need_points`], and its
+    /// thirst as felt, `thirst_felt` thousandths of a point (0 to 100,000,
+    /// [`Worth::thirst_felt`]), its share of the curve's top with no elbow
+    /// (lot S1, 15 December 2026: before, its gauge through the curve).
     #[must_use]
-    pub fn need_of(&self, hunger: u32, thirst: u32, cold: u32) -> u32 {
-        let need = hunger.max(thirst);
+    pub fn need_of(&self, hunger: u32, thirst_felt: u64, cold: u32) -> u64 {
+        let top = curve_at(&self.need_points, 100_000);
+        let thirst = top * thirst_felt.min(100_000) / 100_000;
+        let need = self.need_tenths(hunger).max(thirst);
         if self.cold_keeps_awake {
-            need.max(cold)
+            need.max(self.need_tenths(cold))
         } else {
             need
         }
@@ -2238,22 +2245,22 @@ impl Sleep {
     }
 
     /// The upper threshold at `hour` (thousandths), in tenths of a point,
-    /// for a body that toils or not, with a need of `need` points.
+    /// for a body that toils or not, with a need of `need` tenths
+    /// ([`Sleep::need_of`]).
     #[must_use]
-    pub fn onset_tenths(&self, hour: u64, toiling: bool, need: u32) -> u64 {
+    pub fn onset_tenths(&self, hour: u64, toiling: bool, need: u64) -> u64 {
         let toil = if toiling {
             u64::from(self.toil_points) * 10
         } else {
             0
         };
-        curve_at(&self.onset_by_hour, hour) + toil + self.need_tenths(need)
+        curve_at(&self.onset_by_hour, hour) + toil + need
     }
 
     /// The lower threshold at `hour`, in tenths of a point (none under 0).
     #[must_use]
-    pub fn wake_tenths(&self, hour: u64, need: u32) -> u64 {
-        (curve_at(&self.onset_by_hour, hour) + self.need_tenths(need))
-            .saturating_sub(u64::from(self.wake_gap) * 10)
+    pub fn wake_tenths(&self, hour: u64, need: u64) -> u64 {
+        (curve_at(&self.onset_by_hour, hour) + need).saturating_sub(u64::from(self.wake_gap) * 10)
     }
 
     fn need_tenths(&self, need: u32) -> u64 {
@@ -2342,7 +2349,7 @@ impl Sleep {
 /// before (the will's chance alone). The risk has no weight yet: it comes
 /// with fear (the next piece). D30 placeholders, named and explained in
 /// `content/needs.ron`.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Worth {
     /// How a choice's balance (its worth less going home's, per mille of a
     /// day of need) moves the will's chance, in per cent points:
@@ -2384,9 +2391,15 @@ pub struct Worth {
     pub need_percent: u32,
     /// The thirst, in points, from which a body feels it (15 December
     /// 2026, the osmotic threshold): below, nothing; above, felt in a
-    /// straight line to the gauge's top. 0: felt from the first point.
+    /// straight line to [`Worth::thirst_intolerable`]. 0: felt from the
+    /// first point.
     #[serde(default)]
     pub thirst_felt_from: u32,
+    /// The thirst, in points, at which it is felt whole, the intolerable
+    /// (lot S1, 15 December 2026), and on to the gauge's top. 100 when
+    /// absent: felt whole at the top.
+    #[serde(default = "hundred")]
+    pub thirst_intolerable: u32,
     /// The weight of a risk in the one weighing by the body's will, in
     /// per cent: (will, per cent), in a straight line between, the will
     /// rising (D61, amended 5 December 2026; the project lead: the
@@ -2399,7 +2412,43 @@ fn hundred() -> u32 {
     100
 }
 
+impl Default for Worth {
+    /// Every field as when absent from the content.
+    fn default() -> Self {
+        Self {
+            shift_percent_by_permille: Vec::new(),
+            walk_permille_per_hour: 0,
+            tired_permille_per_hour: 0,
+            drowsy_from: 0,
+            food_percent: 0,
+            family_percent: 0,
+            company_percent: 0,
+            need_percent: 0,
+            thirst_felt_from: 0,
+            thirst_intolerable: hundred(),
+            risk_percent_by_will: Vec::new(),
+        }
+    }
+}
+
 impl Worth {
+    /// Thirst as felt, in thousandths of a point (0 to 100,000), at
+    /// `thirst` thousandths of a point of its gauge (lot S1, 15 December
+    /// 2026): nothing below the osmotic threshold
+    /// ([`Worth::thirst_felt_from`]: Robertson 1984, Thompson et al.
+    /// 1986), then a straight line with the blood's concentration to the
+    /// intolerable ([`Worth::thirst_intolerable`], Adolph 1947), felt whole
+    /// from there to the gauge's top (`McGee` 1906).
+    #[must_use]
+    pub fn thirst_felt(&self, thirst: i64) -> i64 {
+        let from = i64::from(self.thirst_felt_from) * 1000;
+        let whole = i64::from(self.thirst_intolerable.max(self.thirst_felt_from + 1)) * 1000;
+        if thirst <= from {
+            return 0;
+        }
+        ((thirst - from) * 100_000 / (whole - from)).min(100_000)
+    }
+
     /// The placeholders of `content/needs.ron` (D30): the frame on, with
     /// the fatigue's weight, the family and the company.
     #[must_use]
@@ -2413,7 +2462,8 @@ impl Worth {
             family_percent: 100,
             company_percent: 100,
             need_percent: 100,
-            thirst_felt_from: 29,
+            thirst_felt_from: 10,
+            thirst_intolerable: 48,
             risk_percent_by_will: vec![(0, 150), (100, 50)],
         }
     }
@@ -2473,7 +2523,8 @@ impl Worth {
             || curve.iter().any(|p| p.1.abs() > 100)
             || (!curve.is_empty() && self.shift_percent(0) != 0)
             || self.drowsy_from > 100
-            || self.thirst_felt_from >= 100
+            || self.thirst_felt_from >= self.thirst_intolerable
+            || self.thirst_intolerable > 100
             || self.walk_permille_per_hour > 1000
             || self.tired_permille_per_hour > 1000
             || self.food_percent > 1000
@@ -2492,7 +2543,7 @@ impl Worth {
             return Err(ContentError::Needs(
                 "worth: shift_percent_by_permille's balance rising, its points within 100 \
                  either way, through (0, 0); drowsy_from at most 100; thirst_felt_from under \
-                 100; every weight at most 1000",
+                 thirst_intolerable, at most 100; every weight at most 1000",
             ));
         }
         Ok(())
@@ -7012,7 +7063,6 @@ impl Content {
             ("rest_per_day_asleep", needs.rest_per_day_asleep),
             ("starving_per_day", needs.starving_per_day),
             ("freezing_per_day", needs.freezing_per_day),
-            ("dehydration_per_day", needs.dehydration_per_day),
             ("vitality_regain_per_day", needs.vitality_regain_per_day),
             ("kj_per_hunger_point", needs.kj_per_hunger_point),
         ] {
@@ -7480,7 +7530,6 @@ pub const SAMPLE_NEEDS: &str = r"(
     rest_per_day_asleep: 300,
     starving_per_day: 100,
     freezing_per_day: 400,
-    dehydration_per_day: 50,
     vitality_regain_per_day: 50,
     kj_per_hunger_point: 25,
     reserve_kj: 3300,

@@ -2325,6 +2325,9 @@ fn thinned<T>(items: &[T]) -> impl Iterator<Item = &T> {
 pub struct Report {
     /// What it was given.
     pub settings: Settings,
+    /// Thirst's felt threshold, in points, and a point's millilitres for
+    /// a grown body (the content's, for the thirst spells).
+    pub thirst_scale: (u32, u32),
     /// Tiles a side of the world, and its camp.
     pub map_side: (u32, u32),
     /// The tribes' camps, A first.
@@ -4624,14 +4627,18 @@ pub fn run_watched(
             "a day's eating at most, % of the need",
             needs.intake_ceiling_percent,
         ),
-        (
-            "vitality lost a day at full thirst",
-            needs.dehydration_per_day,
-        ),
         ("vitality lost a day at full cold", needs.freezing_per_day),
     ];
     Ok(Report {
         settings: settings.clone(),
+        thirst_scale: (
+            needs.worth.thirst_felt_from,
+            needs
+                .hands
+                .water
+                .as_ref()
+                .map_or(25, |w| w.ml_per_thirst_point),
+        ),
         rates,
         food,
         trials,
@@ -9323,7 +9330,7 @@ mod tests {
         )));
         assert!(html.contains("none (the control run)"));
         assert!(
-            html.contains("thirst a day 100"),
+            html.contains("thirst a day 33"),
             "the needs' rates are named with the factors"
         );
     }

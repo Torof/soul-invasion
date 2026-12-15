@@ -118,7 +118,11 @@ use serde::{Deserialize, Serialize};
 ///   (`by`), left out when it was the world's own (a fire, rot); a thing
 ///   lying that grew or lightened (a heap joined, a bite, a handful) is
 ///   told as removed and added again, as before.
-pub const PROTOCOL_VERSION: u32 = 31;
+/// - v32: thirst runs to death (lot S1, 15 December 2026): the `thirst`
+///   gauge of a condition is the water lost, its top (100) the loss that
+///   kills, felt from the tenth of it; `vitality` no longer falls at full
+///   thirst. The layout is v31's.
+pub const PROTOCOL_VERSION: u32 = 32;
 
 /// Chunks whose frames a client keeps after they left its view, the
 /// least recently hidden forgotten first (D4): about 3 MB of frames. The
@@ -1628,7 +1632,7 @@ mod tests {
     use super::*;
 
     /// One of each client message, with its fields filled: the round
-    /// trip's list and the client's golden (`client_messages_v31.jsonl`).
+    /// trip's list and the client's golden (`client_messages_v32.jsonl`).
     fn every_client_message() -> Vec<ClientMessage> {
         vec![
             ClientMessage::Hello {
@@ -1832,7 +1836,7 @@ mod tests {
     }
 
     /// The JSON the server writes for one of each message, kept for the
-    /// client's tests (`client/tests/fixtures/*_messages_v31.jsonl`, a
+    /// client's tests (`client/tests/fixtures/*_messages_v32.jsonl`, a
     /// message a line): the client decodes every server message and reads
     /// its fields back, and builds every client message the same. A key
     /// renamed on one side only breaks this test or the client's. Written
@@ -1851,8 +1855,8 @@ mod tests {
             .map(|m| encode(m).unwrap())
             .collect();
         for (name, lines) in [
-            ("server_messages_v31.jsonl", server),
-            ("client_messages_v31.jsonl", client),
+            ("server_messages_v32.jsonl", server),
+            ("client_messages_v32.jsonl", client),
         ] {
             let path = fixtures.join(name);
             let text = lines.join("\n") + "\n";
@@ -1865,7 +1869,7 @@ mod tests {
     }
 
     /// One of each server message, with its fields filled: the round
-    /// trip's list and the client's golden (`server_messages_v31.jsonl`).
+    /// trip's list and the client's golden (`server_messages_v32.jsonl`).
     #[allow(
         clippy::too_many_lines,
         reason = "one straight reading, top to bottom; splitting it would scatter the rule"
@@ -2548,12 +2552,12 @@ mod tests {
     }
 
     /// The far view the client's tests decode
-    /// (`client/tests/fixtures/far_v31.bin`), written again as the golden
+    /// (`client/tests/fixtures/far_v32.bin`), written again as the golden
     /// chunk is (`SOUL_WRITE_GOLDEN=1`).
     #[test]
     fn the_golden_far_view_is_the_clients() {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../client/tests/fixtures/far_v31.bin");
+            .join("../../client/tests/fixtures/far_v32.bin");
         let mut cells = b"..gggg".to_vec();
         cells.extend(std::iter::repeat_n(b'f', 130));
         cells.extend(b"wobr");
@@ -2578,14 +2582,14 @@ mod tests {
     }
 
     /// The golden bytes the client's tests decode
-    /// (`client/tests/fixtures/chunk_v31.bin`): a change of the layout on
+    /// (`client/tests/fixtures/chunk_v32.bin`): a change of the layout on
     /// this side breaks this test until the file is written again
     /// (`SOUL_WRITE_GOLDEN=1`), and then the client's test until the
     /// client reads the new layout.
     #[test]
     fn the_golden_chunk_is_the_clients() {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../client/tests/fixtures/chunk_v31.bin");
+            .join("../../client/tests/fixtures/chunk_v32.bin");
         let bytes = encode_chunk(&reference_chunk()).unwrap();
         if std::env::var_os("SOUL_WRITE_GOLDEN").is_some() {
             std::fs::write(&path, &bytes).unwrap();

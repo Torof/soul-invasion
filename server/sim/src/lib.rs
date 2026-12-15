@@ -717,7 +717,8 @@ impl Condition {
     }
 
     /// Its pace as [`Condition::pace_percent`], were its fatigues from
-    /// effort `spent` (D61): rested at `Spent::default()`.
+    /// effort `spent` (D61): rested at `Spent::default()`; the slowest of
+    /// weak, tired and dried ([`Condition::dry_pace_percent`]).
     #[must_use]
     pub fn pace_at(&self, needs: &content::Needs, spent: content::Spent) -> u32 {
         let weak = if self.is_weak(needs) {
@@ -726,7 +727,32 @@ impl Condition {
             100
         };
         let tired = needs.tiredness.as_ref().map_or(100, |t| t.percent(spent));
-        weak.min(tired) * self.age_pace_percent / 100
+        weak.min(tired).min(self.dry_pace_percent(needs)) * self.age_pace_percent / 100
+    }
+
+    /// What the water it lost leaves of its pace, in percent (lot S1, 15
+    /// December 2026): whole to the content's `thirst_weak_from` (2 % of
+    /// its weight, Cheuvront and Kenefick 2014), then a straight line to
+    /// nothing at the gauge's top, the loss that kills (Adolph 1947: from
+    /// 6 to 10 % one can hardly walk).
+    #[must_use]
+    pub fn dry_pace_percent(&self, needs: &content::Needs) -> u32 {
+        let from = u64::from(needs.thirst_weak_from.min(GAUGE_MAX)) * GAUGE_SCALE;
+        let top = u64::from(GAUGE_MAX) * GAUGE_SCALE;
+        if self.thirst.0 <= from || from >= top {
+            return 100;
+        }
+        u32::try_from(100 * (top - self.thirst.0.min(top)) / (top - from)).unwrap_or(100)
+    }
+
+    /// Its thirst as it feels it, in thousandths of a point (0 to 100,000,
+    /// [`content::Worth::thirst_felt`]).
+    #[must_use]
+    pub fn thirst_felt(&self, needs: &content::Needs) -> u64 {
+        let felt = needs
+            .worth
+            .thirst_felt(i64::try_from(self.thirst.0 / (GAUGE_SCALE / 1000)).unwrap_or(i64::MAX));
+        u64::try_from(felt).unwrap_or(0)
     }
 
     /// What it can still eat today, in joules: what its reserve misses,
@@ -5038,7 +5064,7 @@ impl World {
                 // One law, the same by day and by night (D34, amended 1
                 // December 2026): the pressure against the body clock's
                 // thresholds, raised by what keeps the body awake.
-                let need = sleep.need_of(c.hunger.points(), c.thirst.points(), c.cold.points());
+                let need = sleep.need_of(c.hunger.points(), c.thirst_felt(needs), c.cold.points());
                 c.fatigue = Gauge(sleep.pressure(
                     c.fatigue.0,
                     u64::from(GAUGE_MAX) * GAUGE_SCALE,
@@ -5104,9 +5130,11 @@ impl World {
                 c.vitality.lower(step(needs.freezing_per_day));
                 cause = cause.or(Some(Death::Froze));
             }
+            // The gauge's top is the water loss that kills (lot S1, 15
+            // December 2026): its vitality is no longer thirst's buffer.
             if c.thirst.is_full() {
-                c.vitality.lower(step(needs.dehydration_per_day));
-                cause = cause.or(Some(Death::Dehydrated));
+                c.vitality = Gauge::at(0);
+                cause = Some(Death::Dehydrated);
             }
             if cause.is_none() {
                 c.vitality.raise(step(needs.vitality_regain_per_day));
@@ -7285,7 +7313,7 @@ impl World {
     #[must_use]
     pub fn sleep_holds(&self, body: &Body, rules: &Content) -> Option<bool> {
         let mut hour = self.sleep_hour(rules)?;
-        Some(Self::sleep_holds_at(body, &mut hour))
+        Some(Self::sleep_holds_at(body, &mut hour, &rules.needs))
     }
 
     /// The law of sleep at this tick's hour of the body clock, for
@@ -7302,9 +7330,13 @@ impl World {
 
     /// [`World::sleep_holds`] by the law at this tick's hour
     /// ([`World::sleep_hour`]).
-    pub fn sleep_holds_at(body: &Body, hour: &mut content::SleepHour<'_>) -> bool {
+    pub fn sleep_holds_at(
+        body: &Body,
+        hour: &mut content::SleepHour<'_>,
+        needs: &content::Needs,
+    ) -> bool {
         let c = &body.condition;
-        let need = hour.need_of(c.hunger.points(), c.thirst.points(), c.cold.points());
+        let need = hour.need_of(c.hunger.points(), c.thirst_felt(needs), c.cold.points());
         c.fatigue.0 / (GAUGE_SCALE / 10) >= hour.onset_tenths(false, need)
     }
 
@@ -9828,18 +9860,18 @@ mod tests {
     fn night_brings_cold_and_dawn_relieves_it() {
         let mut w = fed_world();
         let mut events = Vec::new();
-        w.advance(580, &rules(), &mut events); // dusk at 58 %
+        w.advance(580, &without_thirst(), &mut events); // dusk at 58 %
         assert!(
             events
                 .iter()
                 .any(|e| matches!(e, Event::NightFell { day: 1 }))
         );
-        assert!(w.is_night(&rules()));
-        w.advance(419, &rules(), &mut events); // the rest of the night: 42 % of a day
+        assert!(w.is_night(&without_thirst()));
+        w.advance(419, &without_thirst(), &mut events); // the rest of the night: 42 % of a day
         assert_eq!(condition(&w).cold.points(), 100, "{:?}", condition(&w));
-        w.step(&rules(), &mut events);
-        assert!(!w.is_night(&rules()), "dawn");
-        w.advance(200, &rules(), &mut events);
+        w.step(&without_thirst(), &mut events);
+        assert!(!w.is_night(&without_thirst()), "dawn");
+        w.advance(200, &without_thirst(), &mut events);
         assert_eq!(condition(&w).cold.points(), 0, "daylight undoes it");
     }
 
@@ -10123,10 +10155,12 @@ mod tests {
         // 2015: foragers wake near the coldest of the night).
         let law = content::Sleep::placeholders();
         assert!(law.cold_keeps_awake);
-        assert_eq!(law.need_of(10, 20, 80), 80);
+        // Hunger 10 and cold 80 through the curve, a fifth of the thirst
+        // felt a fifth of its top (lot S1: thirst as felt, no elbow).
+        assert_eq!(law.need_of(10, 20_000, 80), 120);
         let mut warm_law = content::Sleep::placeholders();
         warm_law.cold_keeps_awake = false;
-        assert_eq!(warm_law.need_of(10, 20, 80), 20);
+        assert_eq!(warm_law.need_of(10, 20_000, 80), 40);
         let woke = |cold_keeps_awake: bool| {
             let (mut w, mut rules) = under_the_law_of_sleep();
             rules
@@ -10158,12 +10192,13 @@ mod tests {
         assert_eq!(law.onset_tenths(two_pm, true, 0), rest + 300);
         // Hunger past half raises both thresholds: asleep later, awake
         // sooner.
-        assert_eq!(law.onset_tenths(two_pm, false, 100), rest + 200);
+        let (full, half) = (law.need_of(100, 0, 0), law.need_of(50, 0, 0));
+        assert_eq!(law.onset_tenths(two_pm, false, full), rest + 200);
         assert_eq!(
-            law.wake_tenths(two_pm, 100),
+            law.wake_tenths(two_pm, full),
             law.wake_tenths(two_pm, 0) + 200
         );
-        assert_eq!(law.onset_tenths(two_pm, false, 50), rest);
+        assert_eq!(law.onset_tenths(two_pm, false, half), rest);
         // At night, the lower threshold is at 0: a body sleeps on.
         assert_eq!(law.wake_tenths(3_000, 0), 0);
         // Under the law, the mind's order to sleep lies the body down;
@@ -10191,12 +10226,12 @@ mod tests {
         let mut events = Vec::new();
         go(&mut w, Pos::new(3, 3));
         // 120 per day awake: full after 5/6 of a day.
-        w.advance(840, &rules(), &mut events);
+        w.advance(840, &without_thirst(), &mut events);
         assert!(condition(&w).asleep, "{:?}", condition(&w));
         assert!(!w.body(BodyId(1)).unwrap().is_walking(), "collapsed");
         // 300 per day asleep: empty after a third of a day, then awake
         // (it is day), tiring again a little.
-        w.advance(340, &rules(), &mut events);
+        w.advance(340, &without_thirst(), &mut events);
         assert!(!condition(&w).asleep);
         assert!(condition(&w).fatigue.points() <= 1);
     }
@@ -10570,7 +10605,7 @@ mod tests {
 
     #[test]
     fn the_nights_cold_follows_the_season() {
-        let mut rules = rules();
+        let mut rules = without_thirst();
         rules.needs.cold_per_day_at_night = 300;
         rules.needs.cold_season_percent = BySeason {
             spring: 74,
@@ -11021,31 +11056,41 @@ mod tests {
     }
 
     #[test]
-    fn thirst_fills_in_a_day_and_kills_two_days_later() {
+    fn thirst_runs_from_nothing_to_death_and_weakens_the_body_on_the_way() {
+        // Lot S1 (15 December 2026): the gauge's top is the water loss
+        // that kills, vitality no buffer; past `thirst_weak_from` the body
+        // slows with the water lost, to a standstill at the top.
         let mut w = fed_world();
         let mut rules = rules();
         // Thirst alone: no hunger, no cold at night.
         rules.needs.hunger_per_day = 0;
         rules.needs.cold_per_day_at_night = 0;
+        rules.needs.thirst_weak_from = 20;
         let mut events = Vec::new();
-        w.advance(500, &rules, &mut events);
-        assert_eq!(condition(&w).thirst.points(), 50, "half a day, half full");
-        w.advance(500, &rules, &mut events);
-        assert!(
-            condition(&w).thirst.is_full(),
-            "a day without water fills it"
+        w.advance(200, &rules, &mut events);
+        assert_eq!(condition(&w).thirst.points(), 20);
+        assert_eq!(condition(&w).dry_pace_percent(&rules.needs), 100);
+        w.advance(400, &rules, &mut events);
+        assert_eq!(condition(&w).thirst.points(), 60);
+        assert_eq!(
+            condition(&w).dry_pace_percent(&rules.needs),
+            50,
+            "half way to death"
         );
-        assert_eq!(condition(&w).vitality.points(), 99, "it starts to hurt");
-        w.advance(1_000, &rules, &mut events);
-        assert_eq!(condition(&w).vitality.points(), 49, "a day at full thirst");
-        w.advance(990, &rules, &mut events);
-        assert!(w.body(BodyId(1)).is_some(), "alive on the third day");
+        assert!(condition(&w).pace_percent(&rules.needs) <= 50);
+        assert_eq!(
+            condition(&w).vitality.points(),
+            100,
+            "its vitality untouched"
+        );
+        w.advance(399, &rules, &mut events);
+        assert!(
+            w.body(BodyId(1)).is_some(),
+            "alive a point short of the top"
+        );
         events.clear();
-        w.advance(20, &rules, &mut events);
-        assert!(
-            w.body(BodyId(1)).is_none(),
-            "dead before the third day ends"
-        );
+        w.advance(2, &rules, &mut events);
+        assert!(w.body(BodyId(1)).is_none(), "dead at the top");
         assert!(events.iter().any(|e| matches!(
             e,
             Event::BodyDied {
@@ -11089,6 +11134,15 @@ mod tests {
             e,
             Event::ConditionChanged { body: BodyId(1), summary } if summary.2 == 0
         )));
+        // Standing in a brook, one drinks where one stands.
+        events.clear();
+        w.queue(Intention::Drink {
+            body: BodyId(2),
+            at: Pos::new(4, 4),
+        });
+        w.step(&rules(), &mut events);
+        let second = w.body(BodyId(2)).unwrap().condition();
+        assert_eq!(second.thirst.points(), 0);
         // At a ford, and asleep: it wakes to drink.
         w.advance(300, &rules(), &mut events);
         w.queue(Intention::Sleep { body: BodyId(1) });
@@ -11114,15 +11168,6 @@ mod tests {
             );
             assert_eq!(condition(&w).thirst.points(), 30, "still thirsty");
         }
-        // Standing in a brook, one drinks where one stands.
-        events.clear();
-        w.queue(Intention::Drink {
-            body: BodyId(2),
-            at: Pos::new(4, 4),
-        });
-        w.step(&rules(), &mut events);
-        let second = w.body(BodyId(2)).unwrap().condition();
-        assert_eq!(second.thirst.points(), 0);
     }
 
     #[test]
