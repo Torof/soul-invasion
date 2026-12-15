@@ -254,6 +254,67 @@ pub(super) fn underfoot_cost(
         .unwrap_or(0)
 }
 
+/// What its learnt beliefs put on its hands (block 4, 15 December 2026;
+/// the coordinator: « the hands read the burn belief exactly as the feet
+/// already do »): each belief, whatever its problem, that accuses a thing
+/// held, with its suspects and its weight, its count's share of occasions
+/// gone badly × what the bad cost as it felt it ([`weight`], as
+/// [`underfoot_cost`] reads it); and what the body is in now: the season,
+/// and something burning under its feet when it sees it. Read at its
+/// thought, its hands price each gesture by them ([`hands_price`]). Empty
+/// for one who has not learnt it: no ban, no lesson but the count's.
+pub(super) fn hands_fears(
+    world: &World,
+    rules: &Content,
+    (mind, memory): (&Mind, &Store),
+    here: crate::Pos,
+) -> (Vec<(Vec<Clue>, i64)>, Vec<Clue>) {
+    if !on(rules) {
+        return (Vec::new(), Vec::new());
+    }
+    let fears: Vec<(Vec<Clue>, i64)> = mind
+        .learner
+        .beliefs
+        .iter()
+        .filter(|h| h.count.felt > 0)
+        .filter_map(|h| match memory.get(h.access.record) {
+            Some(Record::Belief { suspects, .. })
+                if suspects.iter().any(|s| matches!(s.clue, Clue::Held(_))) =>
+            {
+                let w = weight(world, rules, h, i64::from(h.count.felt));
+                (w > 0).then(|| (suspects.iter().map(|s| s.clue).collect(), w))
+            }
+            _ => None,
+        })
+        .collect();
+    if fears.is_empty() {
+        return (fears, Vec::new());
+    }
+    let mut now = vec![Clue::Season(season_of_day(world, today(world)))];
+    if burning_seen(world, rules, here, here).is_some() {
+        now.push(Clue::Underfoot);
+    }
+    (fears, now)
+}
+
+/// What the beliefs of `fears` put on a gesture that has its hands hold
+/// things of the kinds `held`, the body in the circumstances `now`
+/// ([`hands_fears`]): the gravest of those whose every suspect is among
+/// them, in per mille of a day of need; 0 when none.
+pub(super) fn hands_price(fears: &[(Vec<Clue>, i64)], now: &[Clue], held: &[u16]) -> i64 {
+    fears
+        .iter()
+        .filter(|(suspects, _)| {
+            suspects.iter().all(|c| match c {
+                Clue::Held(k) => held.contains(k),
+                c => now.contains(c),
+            })
+        })
+        .map(|&(_, w)| w)
+        .max()
+        .unwrap_or(0)
+}
+
 /// Whether a body at `here` sees `tile` burning, and in flames
 /// (`Some(true)`) or embers: the ground, or a thing lying there. An
 /// evident perception (2 December 2026): flames within its sight, embers

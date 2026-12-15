@@ -1451,6 +1451,8 @@ fn hands(t: &mut Thought<'_>, mind: &mut Mind) -> Option<Offer> {
     // A gesture's time is gathering not done (O40, 4 December 2026): its
     // store not met, it draws none.
     mind.handwork.owes = !t.full;
+    // What its beliefs put on its hands, read once a thought.
+    mind.handwork.fears = fears::hands_fears(world, rules, (mind, t.memory), here);
     if !t.night
         && !t.going_home
         && !t.held_home

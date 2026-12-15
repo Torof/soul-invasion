@@ -449,6 +449,30 @@ pub(super) struct Made {
     pub(super) gave: ItemId,
 }
 
+/// The kinds of thing `deed` has its hands hold: the thing taken up,
+/// folded or taken out, the two things struck or put one in the other,
+/// the thing laid, the tool of a cut; none for a pull at a branch.
+fn held_by(deed: Deed) -> Vec<u16> {
+    let kinds = match deed.gesture {
+        Gesture::PickUp | Gesture::Fold | Gesture::TakeOut => vec![deed.on],
+        Gesture::Strike | Gesture::PutIn => vec![deed.on, deed.with],
+        Gesture::LayOn | Gesture::Cut => vec![deed.with],
+        Gesture::BreakOff => Vec::new(),
+    };
+    kinds.into_iter().filter(|&k| k != NOTHING).collect()
+}
+
+/// Whether its beliefs put a price on `deed` (block 4, 15 December 2026:
+/// the hands read the burn belief as the feet do): a thing it would hold
+/// is of a kind a belief it holds accuses, in what it is in now. A
+/// gesture whose gain it does not know, its price known, is not tried,
+/// drawn or done for what it gives; a thing it laid is let be. Its
+/// strength is its belief's count alone.
+pub(super) fn priced(mind: &Mind, deed: Deed) -> bool {
+    let (fears, now) = &mind.handwork.fears;
+    !fears.is_empty() && super::fears::hands_price(fears, now, &held_by(deed)) > 0
+}
+
 /// The things a gesture on `target` is done on and with or in.
 fn used_by(target: Option<HandTarget>) -> [Option<ItemId>; 2] {
     match target {
@@ -513,6 +537,9 @@ pub struct Handwork {
     pub(super) last: Option<HandTarget>,
     /// The gesture it last began on it, whatever came of it.
     pub(super) last_deed: Option<Deed>,
+    /// What its beliefs put on its hands, read at its last thought, and
+    /// what it was in then ([`super::fears::hands_fears`]).
+    pub(super) fears: (Vec<(Vec<crate::memory::Clue>, i64)>, Vec<crate::memory::Clue>),
     /// The things it could not reach or work, each with how it and the
     /// thing were then (O46, 4 December 2026): left alone while both stay
     /// so. Before, left alone till the next journée.
@@ -2552,7 +2579,7 @@ fn laid_choice(
             on: kind & !HOLLOW,
             with: NOTHING,
         };
-        let rank = if mind.handwork.failed(take) {
+        let rank = if mind.handwork.failed(take) || priced(mind, take) {
             out.let_be.push(laid.item);
             continue;
         } else if food && hungry {
@@ -2863,6 +2890,12 @@ impl Plausible {
         let mut back: Vec<Deed> = Vec::new();
         let asked = RefCell::new(BTreeMap::new());
         let mut remembered = asked_once(&asked, |deed: Deed| {
+            if priced(mind, deed) {
+                if !aside.contains(&deed) {
+                    aside.push(deed);
+                }
+                return true;
+            }
             if !mind.handwork.knows(deed) {
                 return false;
             }
@@ -3758,7 +3791,9 @@ fn needed(
                 }
             }
         };
-        if let Step::Do(todo, tool) = step {
+        if let Step::Do(todo, tool) = step
+            && !priced(mind, todo.1)
+        {
             return Some((todo, tool));
         }
     }
@@ -3841,6 +3876,7 @@ impl Chain<'_> {
             with: NOTHING,
         };
         if !self.mind.handwork.failed(take)
+            && !priced(self.mind, take)
             && let Some((item, pos)) = self.lying(kind)
         {
             return Step::Do((HandTarget::Item(item, pos), take), tool);
