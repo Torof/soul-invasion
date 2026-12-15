@@ -136,11 +136,46 @@ pub(super) fn chance_permille(count: &Tally) -> Option<i64> {
     (all > 0).then(|| i64::try_from(bad * 1000 / all).unwrap_or(1000))
 }
 
+/// What a fear's cause adds to its bad, in per mille (block 4, 15
+/// December 2026, D59 and D66 amended; Rescorla 1968): the share of its
+/// occasions gone badly when what it accuses was there, less the share
+/// when it was not, compared within its circumstances as D66 compares a
+/// deed ([`Tally::compared`], the count's fall reads the same contrast,
+/// [`cleared`]); with nothing compared yet, the share when it was there
+/// alone; never under zero. `None` with no occasion it accuses.
+pub(super) fn contrast_permille(count: &Tally) -> Option<i64> {
+    let chance = chance_permille(count)?;
+    // The share of good occasions done less not done: the bad's, turned.
+    Some(count.compared().map_or(chance, |good| -good).max(0))
+}
+
+/// Whether a fear's count clears its cause (block 4, 15 December 2026,
+/// D59 and D66 amended): D66's fall law read for a bad — both sides
+/// counted `causes.each_side` times or more, and the bad coming as often
+/// without what it accuses as with it, or more, within its circumstances
+/// ([`Tally::compared`]): nothing for nothing does not fall (Rescorla
+/// 1968: no contrast, no cause). A rare bad seldom met is no contrast
+/// gone: a count too small to show its difference ([`Tally::mixed`])
+/// keeps it. Before, three episodes without its suspects made it fall
+/// whatever the count.
+pub(super) fn cleared(rules: &Content, count: &Tally) -> bool {
+    let Some(causes) = rules.needs.causes.as_ref() else {
+        return false;
+    };
+    let (done, not) = count.sides();
+    let need = u64::from(causes.each_side) * WHOLE;
+    if done < need || not < need {
+        return false;
+    }
+    count.compared().is_some_and(|good| good >= 0)
+}
+
 /// What a fear `held` puts on a plan whose bad costs `price` per mille of
-/// a day of need: its chance × the price, half once its belief is older
-/// than its whole seasons (D59's fading).
+/// a day of need: what its cause adds to the bad ([`contrast_permille`])
+/// × the price, half once its belief is older than its whole seasons
+/// (D59's fading).
 pub(super) fn weight(world: &World, rules: &Content, held: &Held, price: i64) -> i64 {
-    let Some(chance) = chance_permille(&held.count) else {
+    let Some(chance) = contrast_permille(&held.count) else {
         return 0;
     };
     let w = chance * price.max(0) / 1000;
@@ -676,9 +711,13 @@ mod tests {
                 ..
             }
         )));
-        // Its weight is the chance × the price of being lost.
+        // Its weight is what its cause adds to being lost × the price
+        // (block 4, 15 December 2026, D66 amended): lost once in one walk
+        // set off in the light, once in seven set off in the dark, the
+        // dark adds nothing.
         let held = mind.learner.beliefs[0];
-        assert_eq!(weight(&world, &rules, &held, 400), after_safe * 400 / 1000);
+        assert_eq!(contrast_permille(&held.count), Some(0));
+        assert_eq!(weight(&world, &rules, &held, 400), 0);
     }
 
     #[test]

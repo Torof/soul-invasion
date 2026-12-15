@@ -35,8 +35,10 @@
 //! and by the children without having lived it (the **tradition**). It
 //! counts whole `whole_seasons` from its last renewal (a mark that
 //! agrees, or the same belief heard), at half `half_seasons` more, then
-//! is forgotten; `counter_examples` episodes without its suspects make it
-//! fall.
+//! is forgotten. It falls when its count shows the bad as often without
+//! its suspects as with them (D66's fall law, Rescorla's contrast; block
+//! 4, 15 December 2026); without the count (the fears off),
+//! `counter_examples` episodes without its suspects make it fall.
 //!
 //! **No action**: no lever, no move, no trial comes of a belief in this
 //! first step. **No hidden number**: nothing here reads a place's
@@ -72,6 +74,9 @@ pub struct Learner {
     ate_yesterday: Option<u16>,
     /// The place where it last drank.
     drank: Option<PlaceKey>,
+    /// The thing in its hand, as the world last told it: let go without
+    /// a burn, an occasion of its burn gone well ([`hand_let_go`]).
+    in_hand: Option<crate::ItemId>,
     /// The last dawn it saw someone sick at its fire.
     sick_seen: Option<u32>,
     /// The last dawn it woke near someone who coughed in the night (D68,
@@ -334,7 +339,9 @@ pub enum TrialEnd {
 pub enum Forgot {
     /// Not renewed in its seasons.
     Faded,
-    /// Too many episodes without its suspects.
+    /// Its count cleared its suspects: the bad came as often without
+    /// them as with them (D66's fall law; block 4, 15 December 2026);
+    /// without the count, too many episodes without them.
     Countered,
     /// Another, believed more, took its place.
     Replaced,
@@ -590,11 +597,19 @@ fn mark(
     }));
     mind.learner
         .keep_episode(kind, (access, grave), learning.episodes_kept, memory);
-    // The belief it holds of this problem: renewed when its suspects were
-    // all there, countered when not.
-    let clues: Vec<Clue> = match memory.get(access.record) {
-        Some(Record::Episode { clues, .. }) => clues.clone(),
-        _ => Vec::new(),
+    // What was there at this mark: what its senses read at its instant
+    // (a burn, a walk lost, a scene); else, a mark of nothing at its
+    // instant (an illness), its episode's. The episode is one a day of a
+    // kind (its record's key): read for a second mark of the day, it held
+    // the first's, and a foot burnt after a hand the same day counted as
+    // the hand again (block 4, 15 December 2026).
+    let clues: Vec<Clue> = if instant.is_empty() {
+        match memory.get(access.record) {
+            Some(Record::Episode { clues, .. }) => clues.clone(),
+            _ => Vec::new(),
+        }
+    } else {
+        instant.to_vec()
     };
     let today = u32::try_from(day).unwrap_or(u32::MAX);
     // Each belief it holds of this problem, one a cause (block 4, 15
@@ -1064,6 +1079,50 @@ pub(super) fn lost_mark(
     );
 }
 
+/// `id` let go of `gone` without a burn (block 4, 15 December 2026, D59
+/// and D66 amended): an occasion of its burn gone well, done for each
+/// belief of it that accuses the thing as it is now, not done for the
+/// others. A burn's count without it held only its bad occasions, and no
+/// contrast could be read (Rescorla 1968): a thing held without harm is
+/// what clears it. Simplified, said: the occasion is the holding, from
+/// taking to letting go, whatever its length. Nothing without a belief
+/// of the burn or without the count.
+fn hand_let_go(
+    world: &World,
+    rules: &Content,
+    (id, mind, gone): (BodyId, &mut Mind, crate::ItemId),
+    memory: &Store,
+    news: &mut Vec<News>,
+) {
+    let Some(kind) = rules
+        .needs
+        .learning
+        .as_ref()
+        .and_then(|l| l.burn.as_ref())
+        .and_then(|b| rules.needs.problems.kind_of(&b.problem))
+    else {
+        return;
+    };
+    if !mind.learner.beliefs.iter().any(|h| h.kind == kind) {
+        return;
+    }
+    let Some(held) = world
+        .item(gone)
+        .and_then(|t| super::handwork::kind_of(world, rules, t))
+    else {
+        return;
+    };
+    let clues = [Clue::Held(held)];
+    super::fears::occasion(
+        world,
+        rules,
+        (id, mind, memory),
+        (kind, false, 0),
+        |suspects| super::fears::among(suspects, &clues),
+        news,
+    );
+}
+
 /// `id` was burnt (2 December 2026, the fire lived): a mark of the
 /// problem its content's `learning.burn` names, as getting lost in the
 /// dark is ([`lost_mark`]): the episode of what it perceived then, written
@@ -1402,8 +1461,38 @@ impl Brains {
         };
         let started = Instant::now();
         let side = place_side(rules);
+        // The things that burnt a hand this tick: let go of, not well.
+        let burnt: Vec<(BodyId, crate::ItemId)> = events
+            .iter()
+            .filter_map(|e| match e {
+                Event::Burnt {
+                    body,
+                    held: Some(h),
+                    ..
+                } => Some((*body, *h)),
+                _ => None,
+            })
+            .collect();
         for event in events {
             match event {
+                Event::BodyHolds { body, item } => {
+                    let Some(mind) = self.minds.get_mut(body) else {
+                        continue;
+                    };
+                    let before = std::mem::replace(&mut mind.learner.in_hand, *item);
+                    if let Some(gone) = before
+                        && before != *item
+                        && !burnt.contains(&(*body, gone))
+                    {
+                        hand_let_go(
+                            world,
+                            rules,
+                            (*body, mind, gone),
+                            &self.memory,
+                            &mut self.news,
+                        );
+                    }
+                }
                 Event::BodyAte {
                     body,
                     material,
@@ -1669,17 +1758,27 @@ impl Brains {
             let learner = &mut mind.learner;
             let memory = &mut self.memory;
             let news = &mut self.news;
+            // A belief not renewed in its seasons fades; one whose count
+            // shows the bad as often without its cause as with it falls
+            // (block 4, 15 December 2026, D59 and D66 amended: D66's fall
+            // law, Rescorla's contrast, weighed at the night's end as D66
+            // weighs a deed's count), with the count kept.
+            let counted = super::fears::on(rules);
             learner.beliefs.retain(|h| {
-                if dawn32.saturating_sub(h.renewed) < total {
+                let why = if dawn32.saturating_sub(h.renewed) >= total {
+                    Forgot::Faded
+                } else if counted && super::fears::cleared(rules, &h.count) {
+                    Forgot::Countered
+                } else {
                     return true;
-                }
+                };
                 memory.release(h.access.record);
                 news.push(News::Learning {
                     body: id,
                     will,
                     step: LearnStep::Forgotten {
                         record: h.access.record,
-                        why: Forgot::Faded,
+                        why,
                     },
                     at: now,
                 });
@@ -3788,12 +3887,19 @@ pub(super) mod tests {
 
     #[test]
     fn a_burn_of_another_cause_is_believed_beside_and_the_hands_read_it() {
-        // Block 4, 15 December 2026 (D59 amended: one belief a cause; the
-        // coordinator: « the hands read the burn belief exactly as the feet
-        // already do »): a burnt hand, holding the feet's belief, holds a
-        // second one beside it, born of its count alone; the hand's burn is
-        // « not done, went badly » for the feet's, never against it; and a
-        // gesture that would have its hands hold such a thing is priced.
+        // Block 4, 15 December 2026 (D59 and D66 amended: one belief a
+        // cause, read by its contrast; the coordinator: « the hands read
+        // the burn belief exactly as the feet already do », « A belief
+        // falls by its own count when the bad comes as often without the
+        // cause as with it »): a burnt hand, holding the feet's belief,
+        // holds a second one beside it, born of its count alone; the
+        // hand's burn is « not done, went badly » for the feet's, never
+        // against it; a thing let go without a burn is a good occasion; a
+        // foot burnt later the same day counts for the feet, not the hand;
+        // a gesture that would have its hands hold such a thing is priced
+        // by what its cause adds to the bad; and a count that shows the
+        // bad as often without its cause as with it falls at dawn.
+        use super::super::causes::{DONE_BAD, NOT_BAD, NOT_GOOD};
         let (rules, mut world, mut brains, ids) = valley(1);
         let rules = burning(rules);
         let id = ids[0];
@@ -3853,6 +3959,75 @@ pub(super) mod tests {
         let mind = &brains.minds[&id];
         assert!(super::super::handwork::priced(mind, strike(held)));
         assert!(!super::super::handwork::priced(mind, strike(branch)));
+        // A cold stick taken and let go, no burn: a good occasion, not
+        // done, of both.
+        let stick = world.spawn_item("branch", 1500, at);
+        let holds = |item| Event::BodyHolds { body: id, item };
+        brains.learn_events(&[holds(Some(stick)), holds(None)], &world, &rules);
+        let count = |brains: &Brains, i: usize| {
+            brains.minds[&id]
+                .learner
+                .beliefs
+                .iter()
+                .filter(|h| h.kind == kind)
+                .nth(i)
+                .unwrap()
+                .count
+        };
+        assert_eq!(count(&brains, 0).lived[NOT_GOOD], 1);
+        assert_eq!(count(&brains, 1).lived[NOT_GOOD], 1);
+        // The hand's fear is what its cause adds: all its holdings burnt,
+        // none of the others; in full.
+        let price = super::super::fears::pain_price(&world, &rules, 70);
+        let fears = super::super::fears::hands_fears(
+            &world,
+            &rules,
+            (&brains.minds[&id], &brains.memory),
+            at,
+        );
+        assert_eq!(fears.0, vec![(vec![Clue::Held(held)], price)]);
+        // A foot burnt the same day: the feet's, though the day's episode
+        // was the hand's.
+        let event = Event::Burnt {
+            body: id,
+            at,
+            flames: false,
+            held: None,
+            under: true,
+            asleep: false,
+        };
+        brains.learn_events(&[event], &world, &rules);
+        assert_eq!(count(&brains, 0).lived[DONE_BAD], 2);
+        assert_eq!(count(&brains, 1).lived[NOT_BAD], 1);
+        // The hand's count, its burns as often without it as with it
+        // (four in five each side), on each side `each_side` times or
+        // more: at dawn, it falls.
+        let each = rules.needs.causes.as_ref().unwrap().each_side;
+        let tally = &mut brains.minds.get_mut(&id).unwrap().learner.beliefs[1].count;
+        let season = usize::from(season_of_day(&world, today(&world)));
+        tally.live(super::super::causes::DONE_GOOD, season);
+        for _ in 0..each {
+            tally.live_bad(DONE_BAD, season, 0);
+            tally.live_bad(NOT_BAD, season, 0);
+        }
+        let record = brains.minds[&id].learner.beliefs[1].access.record;
+        brains.learn_at_dawn(&world, &rules, (&[], &[]));
+        assert!(
+            !brains.minds[&id]
+                .learner
+                .beliefs
+                .iter()
+                .any(|h| h.access.record == record),
+            "cleared by its count"
+        );
+        assert!(
+            brains.minds[&id]
+                .learner
+                .beliefs
+                .iter()
+                .any(|h| h.kind == kind),
+            "the feet's stays"
+        );
     }
 
     #[test]

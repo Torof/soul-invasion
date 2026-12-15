@@ -186,6 +186,14 @@ impl Tally {
         self.pooled().0
     }
 
+    /// What doing it changes, in per mille, as [`Tally::effect_permille`];
+    /// `None` when no circumstance holds both sides: nothing compared yet.
+    #[must_use]
+    pub fn compared(&self) -> Option<i64> {
+        let (effect, weight) = self.pooled();
+        (weight > 0).then_some(effect)
+    }
+
     /// What the difference it shows is worth against what a count of its
     /// size can show, in percent: 100 is just shown. What a count can
     /// show is the root of one over the occasions done plus one over the
