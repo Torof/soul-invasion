@@ -33,11 +33,12 @@
 //!   still holds;
 //! - **less the price of time**: each minute, each need it does not serve
 //!   weighs by its own curve, summed (both wait during the minute): hunger
-//!   the day's hunger and thirst by D61's rest law (their felt level,
-//!   [`thirst_felt`] for thirst, times `worth.need_percent`; E, 15
-//!   December 2026: hunger before by its urgency, N9); exhaustion and
-//!   thirst past the gauge pay their share of its death; D61's rest law sums
-//!   them the same way since lot P1;
+//!   the day's hunger by D61's rest law (its level times
+//!   `worth.need_percent`; E, 15 December 2026: before by its urgency, N9);
+//!   thirst by its own price ([`ThirstLaw`], lot S1, 15 December 2026: its
+//!   felt level priced as a pain of that level, the minutes of its whole
+//!   road summing to its own death); exhaustion pays its share of its
+//!   death; D61's rest law sums them the same way since lot P1;
 //! - **the price of a minute** is what a minute brings now: the lesser of
 //!   its day's worth over the day's light and the best rate of gathering
 //!   its head offers now (Charnov 1976; Niv et al. 2007: opportunity cost
@@ -307,15 +308,16 @@ pub(super) struct Where {
 
 /// The glance between thoughts (N3 § 3.6, point 4): at its last thought,
 /// its thirst and hunger, what the best answer to each lacked to win, and
-/// what a point more of each adds to that answer, in thousandths of a per
-/// mille. A need rising wakes the mind when what it rose by pays what its
-/// answer lacked. The price of time moving meanwhile is not followed (a
+/// what a point more of hunger adds to its answer, in thousandths of a per
+/// mille (a drink's, by its law: [`ThirstLaw::relief`]). A need rising
+/// wakes the mind when what its answer gained meanwhile pays what it
+/// lacked. The price of time moving meanwhile is not followed (a
 /// simplification, named).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct Glance {
     at: [u32; 2],
     lack: [i64; 2],
-    per_point: [i64; 2],
+    hunger_per_point: i64,
 }
 
 impl Default for Glance {
@@ -323,20 +325,30 @@ impl Default for Glance {
         Glance {
             at: [0; 2],
             lack: [i64::MAX; 2],
-            per_point: [0; 2],
+            hunger_per_point: 0,
         }
     }
 }
 
 impl Glance {
-    /// Whether its needs now (thirst, hunger) wake it.
-    pub(super) fn wakes(&self, now: [u32; 2]) -> bool {
-        (0..2).any(|i| {
-            self.lack[i] != i64::MAX
-                && now[i] > self.at[i]
-                && i64::from(now[i] - self.at[i]) * self.per_point[i] >= self.lack[i]
-        })
+    /// Whether its needs now (thirst, hunger) wake it, a drink at a thirst
+    /// of `p` points relieving `thirst_relief(p)`.
+    pub(super) fn wakes(&self, now: [u32; 2], thirst_relief: impl Fn(u32) -> i64) -> bool {
+        let gain = |i: usize| {
+            if i == 0 {
+                thirst_relief(now[0]) - thirst_relief(self.at[0])
+            } else {
+                i64::from(now[1] - self.at[1]) * self.hunger_per_point
+            }
+        };
+        (0..2).any(|i| self.lack[i] != i64::MAX && now[i] > self.at[i] && gain(i) >= self.lack[i])
     }
+}
+
+/// What a drink at a thirst of `points` relieves now (the glance's law,
+/// [`ThirstLaw::relief`]).
+pub(super) fn thirst_relief(world: &World, rules: &Content, points: u32) -> i64 {
+    ThirstLaw::of(world, rules, 0).relief(i64::from(points) * 1000)
 }
 
 /// Where tonight's plan sleeps (lot P3 of the thought, the night weighed
@@ -362,6 +374,17 @@ pub(super) struct Weighed {
 }
 
 impl Weighed {
+    /// A need whose answer was not weighed (lot S1, 15 December 2026): it
+    /// wakes the mind when what its answer gained pays `lack`, what parted
+    /// it from being weighed, unless the winner serves it. Before, a need
+    /// with no answer weighed never woke it: a thirst under its line at the
+    /// last thought rose unseen through a long gathering.
+    pub(super) fn unweighed(&mut self, need: usize, lack: i64) {
+        if self.served != Some(need) && self.glance.lack[need] == i64::MAX {
+            self.glance.lack[need] = lack;
+        }
+    }
+
     /// Its glance beside a thought another step answered (lot P2 of the
     /// thought): what that answer did is not what the weighing would
     /// choose when its winner serves a need, so that need lacks nothing to
@@ -415,15 +438,12 @@ struct Laws<'a> {
     sleep_up: u64,
     sleep_down: u64,
     /// Its own death, in thousandths of a per mille of its day of need
-    /// ([`super::fears::death_permille`]), priced past the full gauge
-    /// ([`Laws::thirst_danger`]); the thirst it is felt from
-    /// ([`thirst_felt`]) and the thirst that kills, in thousandths of a
-    /// point.
+    /// ([`super::fears::death_permille`]), priced past the fat its body
+    /// holds ([`Laws::hunger_danger`]); its thirst's price
+    /// ([`ThirstLaw`]); the day's hunger's weight.
     death: i64,
-    felt_from: i64,
-    thirst_fatal: i64,
+    thirst: ThirstLaw<'a>,
     need_percent: i64,
-    thirst_per_day: i64,
     /// The day's hunger's rise, points a day; its fever's burn, felt each
     /// minute, in per mille of a day of need (D68); the fat its body holds
     /// and the fat lacking past it that its body's line kills by, both in
@@ -482,12 +502,6 @@ struct State {
     /// relieved later.
     thirst_owed: i64,
     hunger_owed: u64,
-    /// Its thirst as lived, past the gauge's top too (its body drying
-    /// on), in thousandths of a point; the worst it reaches before it
-    /// drinks, and whether it drank.
-    dry: i64,
-    dry_worst: i64,
-    drank: bool,
     /// Its fatigues, and its need for sleep (held as it is: a
     /// simplification, named).
     spent: Spent,
@@ -707,10 +721,8 @@ impl<'a> Laws<'a> {
             sleep_up: u64::from(n.fatigue_per_day_awake),
             sleep_down: u64::from(n.rest_per_day_asleep),
             death: super::fears::death_permille(world, rules).saturating_mul(1000),
-            felt_from: i64::from(n.worth.thirst_felt_from) * 1000,
-            thirst_fatal: thirst_fatal(rules, season),
+            thirst: ThirstLaw::of(world, rules, i64::try_from(minute).unwrap_or(i64::MAX)),
             need_percent: i64::from(n.worth.need_percent),
-            thirst_per_day: i64::from(n.thirst_per_day.max(1)),
             hunger_per_day: i64::from(n.hunger_per_day.max(1)),
             fever: super::fever_of(rules, body),
             reserve_line: i64::try_from(body.condition().reserve_j(n) / need.max(1))
@@ -769,14 +781,10 @@ impl<'a> Laws<'a> {
         let dm = self.day_minutes(s.min, s.min + m);
         let thirst_mid = (s.thirst + self.thirst_rate * mi / 2).min(100_000);
         let hunger_mid = (s.hunger + self.hunger_rate * mi / 2).min(100_000);
-        // Thirst: D61's rest law; a minute weighs its felt level ×
-        // need_percent (15 December 2026: felt from its threshold, before
-        // from the first point).
-        let thirst = i128::from(dm)
-            * i128::from(self.minute)
-            * i128::from(self.need_percent)
-            * i128::from(thirst_felt(self.felt_from, thirst_mid))
-            / 10_000_000;
+        // Thirst: a minute of light weighs its price at its felt level
+        // (lot S1, 15 December 2026; before, its felt level ×
+        // need_percent).
+        let thirst = i128::from(dm) * i128::from(self.thirst.per_minute(thirst_mid));
         // The day's hunger, felt (E, 15 December 2026; the signals audit,
         // S2): as thirst, a minute weighs its felt level × need_percent,
         // felt from the first point (no threshold of the day's hunger is
@@ -841,7 +849,6 @@ impl<'a> Laws<'a> {
             }
         }
         s.thirst = (s.thirst + self.thirst_rate * mi).min(100_000);
-        s.dry += self.thirst_rate * mi;
         s.hunger = (s.hunger + self.hunger_rate * mi).min(100_000);
         s.urgency += mi * 1_000_000 / 1_440;
         s.lean_worst = s.lean_worst.max(s.urgency);
@@ -927,13 +934,8 @@ impl<'a> Laws<'a> {
                 // after it, and what it would cost left to its next answer
                 // ([`Laws::after`]); at its chance (E, 15 December 2026:
                 // one law for every need).
-                if !s.drank {
-                    s.dry_worst = s.dry;
-                    s.drank = true;
-                }
                 s.thirst_owed = s.thirst_owed * (100 - chance) / 100;
                 s.thirst = s.thirst * (100 - chance) / 100;
-                s.dry = s.dry * (100 - chance) / 100;
             }
             Kind::EatCarried => {
                 let eaten = self.eat(s, s.carried, chance);
@@ -976,15 +978,14 @@ impl<'a> Laws<'a> {
         }
     }
 
-    /// What the thirst it lives through costs near its end (15 December
-    /// 2026, the project lead's yes): past the full gauge its vitality
-    /// falls by its body's line (`dehydration_per_day`), and the share of
-    /// its vitality lost at its worst (before it drinks or, never
-    /// drinking, at its end) is the share of its own death it pays. Before
-    /// (P1), a chance of death from the first point, to the power 4
-    /// (réglé).
+    /// What the needs it lives through cost near their end: exhaustion's
+    /// share of its death ([`Laws::hunger_danger`]). Thirst carries none
+    /// apart (lot S1, 15 December 2026): its price's top is its death, the
+    /// minutes of its whole road summing to it ([`ThirstLaw`]). Before,
+    /// past the full gauge, the share of its vitality lost (and in P1 a
+    /// chance of death to the power 4, réglé).
     fn danger(&self, s: &State) -> i64 {
-        self.thirst_danger(s) + self.hunger_danger(s)
+        self.hunger_danger(s)
     }
 
     /// What exhaustion costs near its end (E, 15 December 2026; the
@@ -999,16 +1000,6 @@ impl<'a> Laws<'a> {
         }
         let past = i128::from((s.lean_worst - self.reserve_line).max(0));
         let span = i128::from(self.starve_span.max(1));
-        i64::try_from(i128::from(self.death) * past.min(span) / span).unwrap_or(i64::MAX)
-    }
-
-    fn thirst_danger(&self, s: &State) -> i64 {
-        if self.death == 0 {
-            return 0;
-        }
-        let worst = if s.drank { s.dry_worst } else { s.dry };
-        let past = i128::from((worst - 100_000).max(0));
-        let span = i128::from((self.thirst_fatal - 100_000).max(1));
         i64::try_from(i128::from(self.death) * past.min(span) / span).unwrap_or(i64::MAX)
     }
 
@@ -1074,9 +1065,6 @@ impl<'a> Laws<'a> {
             let left = self.leftover(s, p.key.kind);
             if value - self.danger(&t) + self.danger(s) + left > 0 {
                 s.value += value;
-                s.dry = t.dry;
-                s.dry_worst = t.dry_worst;
-                s.drank = t.drank;
                 s.thirst_owed = t.thirst_owed;
                 s.hunger_owed = t.hunger_owed;
                 s.hunger = t.hunger;
@@ -1098,7 +1086,7 @@ impl<'a> Laws<'a> {
     /// the thought (what its needs rise meanwhile is the price of time).
     fn leftover(&self, s: &State, kind: Kind) -> i64 {
         match kind {
-            Kind::Drink => thirst_felt(self.felt_from, s.thirst_owed) * 1000 / self.thirst_per_day,
+            Kind::Drink => self.thirst.relief(s.thirst_owed),
             Kind::EatCarried | Kind::EatHearth | Kind::Eat => {
                 i64::try_from(s.hunger_owed).unwrap_or(i64::MAX) * 1000 / self.kj_per_point * 1000
                     / self.hunger_per_day
@@ -1137,7 +1125,13 @@ impl<'a> Laws<'a> {
 /// A rival's bound: what it relieves at today's level, less the straight
 /// walk's energy; a gathering, at most what it lacks; a piece looked for,
 /// at its chance.
-pub(super) fn bound(rules: &Content, body: &Body, mind: &Mind, piece: &Piece, carried: u64) -> i64 {
+pub(super) fn bound(
+    (world, rules): (&World, &Content),
+    body: &Body,
+    mind: &Mind,
+    piece: &Piece,
+    carried: u64,
+) -> i64 {
     let c = body.condition();
     let need = need_kj_per_day(rules, body).max(1);
     let kilotile = i64::try_from(mind.walk(rules).kilotile).unwrap_or(i64::MAX);
@@ -1146,13 +1140,7 @@ pub(super) fn bound(rules: &Content, body: &Body, mind: &Mind, piece: &Piece, ca
     let appetite = u64::from(c.hunger.points()) * u64::from(rules.needs.kj_per_hunger_point);
     let food = |kj: u64| i64::try_from(kj.min(appetite) * 1_000_000 / need).unwrap_or(i64::MAX);
     let relief = match piece.key.kind {
-        Kind::Drink => {
-            thirst_felt(
-                i64::from(rules.needs.worth.thirst_felt_from) * 1000,
-                i64::from(c.thirst.points()) * 1000,
-            ) * 1000
-                / i64::from(rules.needs.thirst_per_day.max(1))
-        }
+        Kind::Drink => ThirstLaw::of(world, rules, 0).relief(i64::from(c.thirst.points()) * 1000),
         Kind::EatCarried => food(carried),
         Kind::EatHearth => food(piece.kj),
         Kind::Eat => food(u64::MAX),
@@ -1170,25 +1158,112 @@ fn thirst_a_day(rules: &Content, season: crate::time::Season) -> i64 {
         * 10
 }
 
-/// The thirst that kills, in thousandths of a point, by its body's law
-/// (15 December 2026): the gauge full, then its vitality, whole, falling
-/// `dehydration_per_day` a day while its thirst goes on rising at the
-/// season's rate. Before, a day of thirst was read as 100 points
-/// whatever the heat.
-fn thirst_fatal(rules: &Content, season: crate::time::Season) -> i64 {
-    100_000 + thirst_a_day(rules, season) * 100 / i64::from(rules.needs.dehydration_per_day.max(1))
+/// What thirst costs as it is felt (lot S1, 15 December 2026; the signals
+/// audit, S1; the project lead: « à 40 on commence déjà à avoir envie de
+/// boire… au-dessus on pense qu'à ça », lines to be seen, never written).
+/// Its felt level ([`crate::content::Worth::thirst_felt`]: nothing below
+/// the osmotic threshold, a straight line to the intolerable, whole to the
+/// loss that kills) is priced as a pain of the same level (lot D2: to the
+/// power `pain.price_exponent_hundredths`, Price et al. 1983; at the
+/// scale's top, its own death). A minute of light at the top weighs so
+/// that the minutes of light of its whole unanswered road, from the
+/// threshold to the loss that kills at the season's rate, sum to its own
+/// death: a law of the curve and the body's rate, no number of its own.
+/// The night's minutes are priced by the sleep they bring (P1): its
+/// thirst keeps it awake by the law of sleep. Without the price of death
+/// or the pain's curve in the content (the test worlds), a minute weighs
+/// its felt level × `worth.need_percent` of a minute's worth, as before.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct ThirstLaw<'a> {
+    worth: &'a crate::content::Worth,
+    /// The pain's exponent, in hundredths; 0 without it.
+    power: u32,
+    /// Its own death, and the area of its road's felt share from the
+    /// threshold to the gauge's top, in thousandths of a point.
+    death: i64,
+    road: i64,
+    /// Thirst's rise a minute of light, in thousandths of a point.
+    rise: i64,
+    /// Without the price of death: a minute's worth, `need_percent` and
+    /// `thirst_per_day`.
+    minute: i64,
+    need_percent: i64,
+    per_day: i64,
 }
 
-/// Thirst as felt, in thousandths of a point, at `thirst` thousandths
-/// (15 December 2026, the project lead's yes; the signals audit S1):
-/// nothing below the osmotic threshold (`felt_from`,
-/// `worth.thirst_felt_from`: Robertson 1984, Thompson et al. 1986), then a
-/// straight line to the gauge's top, felt whole there.
-pub(super) fn thirst_felt(felt_from: i64, thirst: i64) -> i64 {
-    if thirst <= felt_from {
-        return 0;
+impl<'a> ThirstLaw<'a> {
+    /// Its law in `world` now, a minute worth `minute` (read only without
+    /// the price of death).
+    pub(super) fn of(world: &World, rules: &'a Content, minute: i64) -> Self {
+        let n = &rules.needs;
+        let season = world.time().season;
+        let light = i64::from(n.night_from_percent.get(season)).max(1) * 1_440 / 100;
+        let power = n.pain.as_ref().map_or(0, |p| p.price_exponent_hundredths);
+        let (from, whole) = Self::span(&n.worth);
+        let road = (whole - from) * 100 / i64::from(power + 100) + (100_000 - whole);
+        ThirstLaw {
+            worth: &n.worth,
+            power,
+            death: super::fears::death_permille(world, rules).saturating_mul(1000),
+            road: road.max(1),
+            rise: thirst_a_day(rules, season) / light,
+            minute,
+            need_percent: i64::from(n.worth.need_percent),
+            per_day: i64::from(n.thirst_per_day.max(1)),
+        }
     }
-    ((thirst - felt_from) * 100_000 / (100_000 - felt_from).max(1)).min(100_000)
+
+    /// The threshold and the intolerable, in thousandths of a point.
+    fn span(worth: &crate::content::Worth) -> (i64, i64) {
+        let from = i64::from(worth.thirst_felt_from) * 1000;
+        let whole = i64::from(worth.thirst_intolerable.max(worth.thirst_felt_from + 1)) * 1000;
+        (from, whole.min(100_000))
+    }
+
+    /// Whether the price of death and the pain's curve hold its law.
+    fn priced(&self) -> bool {
+        self.death > 0 && self.power > 0
+    }
+
+    /// Its felt level's price share at `thirst` thousandths, in millionths:
+    /// a pain of that level's share of its death.
+    fn share(&self, thirst: i64) -> i64 {
+        let felt = u64::try_from(self.worth.thirst_felt(thirst)).unwrap_or(0);
+        i64::try_from(super::fears::power_millionths(felt * 10, self.power)).unwrap_or(0)
+    }
+
+    /// What a minute of light at `thirst` thousandths of a point costs, in
+    /// thousandths of a per mille of a day of need.
+    pub(super) fn per_minute(&self, thirst: i64) -> i64 {
+        if !self.priced() {
+            let felt = i128::from(self.worth.thirst_felt(thirst));
+            let w = i128::from(self.minute) * i128::from(self.need_percent) * felt / 10_000_000;
+            return i64::try_from(w).unwrap_or(i64::MAX);
+        }
+        let w = i128::from(self.death) * i128::from(self.rise) * i128::from(self.share(thirst))
+            / i128::from(self.road)
+            / 1_000_000;
+        i64::try_from(w).unwrap_or(i64::MAX)
+    }
+
+    /// What a drink at `thirst` thousandths of a point relieves, in
+    /// thousandths of a per mille of a day of need: the price its felt
+    /// level cost on its way up, the share of its road's death it walked
+    /// (D61's time its relief takes). Without the price of death, its felt
+    /// level over its rise a day, as before.
+    pub(super) fn relief(&self, thirst: i64) -> i64 {
+        if !self.priced() {
+            return self.worth.thirst_felt(thirst) * 1000 / self.per_day;
+        }
+        let (from, whole) = Self::span(self.worth);
+        let up = (thirst.min(whole) - from).max(0);
+        let rising = i128::from(up) * i128::from(self.share(thirst.min(whole))) * 100
+            / i128::from(self.power + 100)
+            / 1_000_000;
+        let felt_whole = i128::from((thirst.min(100_000) - whole).max(0));
+        let area = rising + felt_whole;
+        i64::try_from(i128::from(self.death) * area / i128::from(self.road)).unwrap_or(i64::MAX)
+    }
 }
 
 /// A sequence: its moment, its steps and the rival it holds.
@@ -1304,19 +1379,6 @@ pub(super) fn weigh(
         share: mind.home_seen.0,
         store_left: mind.home_seen.1,
         thirst_owed: i64::from(c.thirst.points()) * 1000,
-        // Past the gauge's top, what its body lost since: its vitality
-        // lost, read as thirst's (a simplification, named: any harm's), at
-        // the thirst a day brings now ([`thirst_fatal`]'s law).
-        dry: i64::from(c.thirst.points()) * 1000
-            + if c.thirst.is_full() {
-                i64::from(100 - c.vitality.points().min(100))
-                    * thirst_a_day(rules, world.time().season)
-                    / i64::from(rules.needs.dehydration_per_day.max(1))
-            } else {
-                0
-            },
-        dry_worst: 0,
-        drank: false,
         hunger_owed: u64::from(c.hunger.points()) * u64::from(rules.needs.kj_per_hunger_point),
         spent: c.spent(),
         sleep: c.fatigue.points(),
@@ -1420,14 +1482,22 @@ pub(super) fn weigh(
             .collect()
     };
     // The best rival weighed whole; the second only if its bound beats
-    // what the best gained over the baseline.
+    // what the best gained over the baseline. A rival left unweighed keeps
+    // what its bound lacked, for its need's glance.
+    let mut unweighed: Option<(usize, i64)> = None;
     for (i, (bound, rival)) in rivals.iter().enumerate() {
         if i > 0 {
             let ends = project(&seqs);
             let v = values(&seqs, &ends, true);
             let best = v.iter().copied().max().unwrap_or(0);
             let baseline = seqs.first().filter(|q| q.rival.is_none()).map(|_| v[0]);
-            if baseline.is_some_and(|b| *bound <= best - b) {
+            if let Some(b) = baseline.filter(|b| *bound <= best - b) {
+                unweighed = rival
+                    .piece
+                    .key
+                    .kind
+                    .need()
+                    .map(|need| (need, (best - b - bound).max(1)));
                 break;
             }
         }
@@ -1510,15 +1580,17 @@ pub(super) fn weigh(
     let mut glance = Glance {
         at: [c.thirst.points(), c.hunger.points()],
         lack: [i64::MAX; 2],
-        per_point: [
-            1_000_000 * 100_000 / laws.thirst_per_day / (100_000 - laws.felt_from).max(1),
-            1_000_000 / laws.hunger_per_day,
-        ],
+        hunger_per_point: 1_000_000 / laws.hunger_per_day,
     };
     let served = first_piece.and_then(|p| p.key.kind.need());
     for (need, lack) in glance.lack.iter_mut().enumerate() {
         if served == Some(need) {
             continue;
+        }
+        // Its answer not weighed, it wakes when its bound would beat what
+        // it lacked (lot S1, 15 December 2026).
+        if let Some((_, short)) = unweighed.filter(|u| u.0 == need) {
+            *lack = short;
         }
         if let Some(best) = seqs
             .iter()
@@ -1733,35 +1805,38 @@ mod tests {
 
     #[test]
     fn a_thirsty_gatherer_by_the_water_drinks_first_and_its_gathering_waits() {
-        // Thirst at 70, the water three tiles away: two hours more of
-        // thirst felt cost more than the walk there and back.
-        assert_eq!(gatherer(70, 3), First::Rival(Step::Thirst));
+        // Thirst at 23 (old 70, lot S1's gauge to death), the water three
+        // tiles away: two hours more of thirst felt cost more than the
+        // walk there and back.
+        assert_eq!(gatherer(23, 3), First::Rival(Step::Thirst));
     }
 
     #[test]
     fn a_gatherer_not_yet_thirsty_goes_on_and_keeps_the_water_for_after() {
-        // Thirst at 20, under the line it is felt from
-        // (`worth.thirst_felt_from`, 29): nothing felt meanwhile, the walk
+        // Thirst at 7, under the line it is felt from
+        // (`worth.thirst_felt_from`, 10): nothing felt meanwhile, the walk
         // not worth it now.
-        assert_eq!(gatherer(20, 60), First::Held);
+        assert_eq!(gatherer(7, 60), First::Held);
     }
 
     #[test]
     fn a_thirst_left_at_the_horizon_costs_till_its_next_answer_cheap_at_hand_dear_with_none() {
         // E (15 December 2026, the leftover paid till its next answer):
-        // thirsty at 60 by its camp, nothing held, a water 100 tiles off
+        // thirsty at 15 by its camp, nothing held, a water 100 tiles off
         // its rival. With a water two tiles from its usual life, its thirst
         // is answered there at the cost of that walk: the far one is not
         // worth it. With no water it knows there, its thirst left costs
-        // its closed form, its felt level over its rise a day: it goes.
+        // what its road to death prices it (lot S1): it goes.
         let first = |after: &[Piece]| {
-            let (mut world, rules, mut brains, id) = one(60);
+            let (mut world, rules, mut brains, id) = one(15);
             morning(&mut world, &rules, &mut brains, id);
             let here = world.bodies[0].pos();
             let far = Pos::new(here.x + 100, here.y);
             weighed(&world, &rules, &brains, id, (None, &[water_at(far)], after)).first
         };
-        let (world, ..) = one(60);
+        // Lot S1: at 20 and over, the water of its usual life, answered
+        // only past the horizon (P1's frame), loses to any water ahead.
+        let (world, ..) = one(15);
         let here = world.bodies[0].pos();
         let at_hand = Piece::at(Kind::Drink, Pos::new(here.x + 2, here.y), 0);
         assert_eq!(
@@ -1803,9 +1878,6 @@ mod tests {
             store_left: 0,
             thirst_owed: 0,
             hunger_owed: 0,
-            dry: 0,
-            dry_worst: 0,
-            drank: false,
             spent: c.spent(),
             sleep: 0,
             fed: false,

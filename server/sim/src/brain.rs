@@ -13,9 +13,10 @@
 //! places**, kept small: the nearest drinking place a chunk, the food it
 //! saw). Then it decides, in this order:
 //!
-//! 1. **Thirsty** (thirst at [`THIRSTY`] or more, or [`PARCHED`] while
-//!    asleep, which wakes it): to the nearest drinking place it knows,
-//!    and drinks there; knowing none, it goes looking (`explore`).
+//! 1. **Thirsty** (its thirst felt, past the osmotic threshold; asleep,
+//!    the law of sleep reads it and wakes it, lot S1): to the nearest
+//!    drinking place it knows, and drinks there; knowing none, it goes
+//!    looking (`explore`).
 //! 2. **Hungry** (hunger at [`HUNGRY`] or more, and until it falls under
 //!    the content's `thought.fed_under`, D53): it eats what it carries
 //!    (what spoils first, first); else, by day or while its reserve is
@@ -177,13 +178,6 @@ pub use search::{Quiet, SearchStep, Stayed, Tie};
 pub use shadow::{Idea, Key as ShadowKey, Kind as ShadowKind, Moment, Shade, Shadowed};
 pub use store::{How as KeepHow, Keep, Stores, StoresLearnt, StoresMeasure};
 
-/// Thirst from which a body goes to drink: half a game day without
-/// water (thirst rises 100 points a day), so it drinks before the night
-/// and twice a day.
-pub const THIRSTY: u32 = 50;
-/// Thirst from which a sleeping body wakes to drink: it would not
-/// otherwise last the night.
-pub const PARCHED: u32 = 80;
 /// Without the content's law of sleep, the fatigue at or above which a
 /// sleeping body stays down even parched: it collapsed of fatigue (that
 /// rule lays a body down at 100 wherever it stands) and does not rise
@@ -1493,7 +1487,7 @@ struct Day {
     gathered_kj: u64,
     /// Thin at nightfall.
     thin: bool,
-    /// Thirsty at nightfall ([`THIRSTY`] or more).
+    /// Thirsty at nightfall: its thirst felt (lot S1; before, the line `THIRSTY`).
     thirsty: bool,
     /// Cold the night before: its cold was full, its vitality drained.
     cold: bool,
@@ -3774,8 +3768,8 @@ pub struct Mind {
     /// (the light brain, lot 4): seen as it eats, while it is still there.
     eating: Option<ItemId>,
     /// Which thresholds its gauges were past when it last thought:
-    /// thirsty, parched, hungry, asleep, collapsed.
-    past: (bool, bool, bool, bool, bool),
+    /// thirsty (its thirst felt), hungry, asleep, collapsed.
+    past: (bool, bool, bool, bool),
     /// Something changed: it thinks at the next turn.
     due: bool,
     /// Its walk ended since it last thought: it arrived, or was stopped
@@ -4355,7 +4349,7 @@ impl Mind {
             go_on: None,
             expected: None,
             eating: None,
-            past: (false, false, false, false, false),
+            past: (false, false, false, false),
             due: true,
             stopped: false,
             blocked: None,
@@ -9052,9 +9046,13 @@ impl Brains {
             while bodies.get(at).is_some_and(|b| b.id() < id) {
                 at += 1;
             }
+            // Alive while its vitality is not empty, as the world reads
+            // a death (lot S1, 15 December 2026: before, under a point it
+            // lost its mind for good, a burnt child of seed 733 lived on
+            // without a thought and died of thirst).
             let body = bodies
                 .get(at)
-                .filter(|b| b.id() == id && b.condition().vitality.points() > 0);
+                .filter(|b| b.id() == id && !b.condition().vitality.is_empty());
             let Some(body) = body else {
                 mind.forget_all(memory);
                 map_cost.take_map(&mind.carte.cost);
@@ -9074,7 +9072,7 @@ impl Brains {
             let drowsy = !body.condition().asleep
                 && sleep_hour
                     .as_mut()
-                    .is_some_and(|hour| World::sleep_holds_at(body, hour));
+                    .is_some_and(|hour| World::sleep_holds_at(body, hour, &rules.needs));
             // An infant carried thinks only of its needs (lot 3): its
             // carrier lays it down.
             let infant = world.is_infant(body, rules);
@@ -9100,14 +9098,14 @@ impl Brains {
             }
             let past = glanced((world, rules, body), mind, (id, now, spread));
             if past != mind.past {
-                if past.3 && !mind.past.3 {
+                if past.2 && !mind.past.2 {
                     fell_asleep.push(id);
                 }
                 // Woken by the law of sleep in the dark, cold: the cold
                 // lived there and then (the night weighed, 12 December
                 // 2026; before, only at the dawn).
-                if mind.past.3
-                    && !past.3
+                if mind.past.2
+                    && !past.2
                     && cold_line.is_some_and(|line| body.condition().cold.points() >= line)
                     && !infant
                 {
@@ -9116,7 +9114,7 @@ impl Brains {
                 // A gauge past a threshold: in its own tick too, as the
                 // dawn (a tribe born at once grows hungry at once).
                 mind.past = past;
-                if wake_asleep || !(past.3 && (!past.1 || past.4)) {
+                if wake_asleep || !past.2 {
                     mind.wake_spread(id, now, spread, Wake::Need);
                 } else {
                     // Falling asleep, or a gauge moving in its sleep: no
@@ -9536,8 +9534,17 @@ impl Brains {
             // anew by what it does ([`Brains::think`]: its rest weighed
             // again with the piece); its thought, it is given back.
             let timer = mind.wake_at.take();
+            // A wake put off by its cause (a need rising, the dark, the
+            // dawn: [`Mind::wake_spread`]) is not the time it set itself: it
+            // stands (lot S1, 15 December 2026: a thirst's glance that rang
+            // while it gathered was let go with the piece's timer, and the
+            // body gathered on, unthinking, to the edge of its death).
+            let put_off = timer.filter(|_| mind.woke & !Wake::Timer.bit() != 0);
             let corner = matches!(going, Some(going::Going::Corner(_)));
             if let Some(decision) = going::piece(world, rules, &mut land, (id, body), mind, seed) {
+                if let Some(at) = put_off {
+                    mind.wake_at = Some(mind.wake_at.map_or(at, |w| w.min(at)));
+                }
                 if let Some(g) = going {
                     self.cost.pieces[g.index()] += 1;
                 }
@@ -9878,7 +9885,7 @@ impl Brains {
                 continue;
             }
             let c = body.condition();
-            let (hungry, thirsty) = (c.hunger.points() >= HUNGRY, c.thirst.points() >= THIRSTY);
+            let (hungry, thirsty) = (c.hunger.points() >= HUNGRY, c.thirst_felt(&rules.needs) > 0);
             let cold = std::mem::take(&mut mind.cold_night);
             mind.night = Some(night_of(
                 world,
@@ -13585,11 +13592,7 @@ impl Brains {
             // A sleeper does not hear the dawn nor the dusk
             // (the audit of wakes, step 2): it thinks when it
             // wakes, its sleep done.
-            if !thought.wake_asleep
-                && world
-                    .body(*id)
-                    .is_some_and(|b| sleeps_on(world, b, rules, mind.past.2))
-            {
+            if !thought.wake_asleep && world.body(*id).is_some_and(|b| b.condition().asleep) {
                 continue;
             }
             // An infant carried thinks only of its needs (the
@@ -13643,10 +13646,8 @@ impl Brains {
                 continue;
             }
             if let Some(mind) = self.minds.get_mut(&body) {
-                let heard = thought.wake_asleep
-                    || !world
-                        .body(body)
-                        .is_some_and(|b| sleeps_on(world, b, rules, mind.past.2));
+                let heard =
+                    thought.wake_asleep || !world.body(body).is_some_and(|b| b.condition().asleep);
                 if heard && !mind.due && going::ends_a_piece(mind.going, event, mind.doing) {
                     // A piece of what it is about ended: its body does the
                     // next, or it thinks (the light brain, lot 3).
@@ -13732,25 +13733,27 @@ fn wake_of(event: &Event) -> Wake {
 /// awake by its value, no longer by a line, when what it rose by pays
 /// what its answer lacked at its last thought (its glance, N3 § 3.6,
 /// point 4). The lines of thirst and hunger crossed are kept quietly in
-/// `mind.past` (their other readers); only falling asleep or waking, and
-/// parched asleep (D45: a parched body does not sleep), are left to wake
-/// it by them. Its gauges past their lines, as [`pasts_of`] reads them.
+/// `mind.past` (their other readers); only falling asleep or waking are
+/// left to wake it by them (lot S1, 15 December 2026: before, parched
+/// asleep too, D45). Its gauges past their lines, as [`pasts_of`] reads
+/// them.
 fn glanced(
     (world, rules, body): (&World, &Content, &Body),
     mind: &mut Mind,
     (id, now, spread): (BodyId, u64, u64),
-) -> (bool, bool, bool, bool, bool) {
-    let past = pasts_of(world, body, rules, mind.past.2);
+) -> (bool, bool, bool, bool) {
+    let past = pasts_of(world, body, rules, mind.past.1);
     let c = body.condition();
-    let body_law =
-        past.3 != mind.past.3 || past.4 != mind.past.4 || (past.3 && past.1 != mind.past.1);
+    let body_law = past.2 != mind.past.2 || past.3 != mind.past.3;
     if !body_law {
         mind.past = past;
     }
     if !c.asleep
         && mind
             .need_glance
-            .wakes([c.thirst.points(), c.hunger.points()])
+            .wakes([c.thirst.points(), c.hunger.points()], |p| {
+                shadow::thirst_relief(world, rules, p)
+            })
     {
         mind.need_glance = shadow::Glance::default();
         mind.wake_spread(id, now, spread, Wake::Need);
@@ -13758,25 +13761,21 @@ fn glanced(
     past
 }
 
-/// Which thresholds the body's gauges are past: (thirsty, parched,
-/// hungry, asleep, collapsed). Collapsed: asleep, and the law of sleep
-/// would lay it down again if it rose ([`World::sleep_holds`]); without
-/// the law, its fatigue at [`COLLAPSED`] or more. It thinks again when
-/// it has slept under it.
+/// Which thresholds the body's gauges are past: (thirsty, hungry,
+/// asleep, collapsed). Thirsty: its thirst felt, past the osmotic
+/// threshold (lot S1, 15 December 2026: before, the lines `THIRSTY`, 50,
+/// and `PARCHED`, 80, that woke a sleeper; the law of sleep now reads the
+/// thirst felt). Collapsed: asleep, and the law of sleep would lay it
+/// down again if it rose ([`World::sleep_holds`]); without the law, its
+/// fatigue at [`COLLAPSED`] or more. It thinks again when it has slept
+/// under it.
 /// Hungry: at [`HUNGRY`] or more, and, `was_hungry` (hungry when it last
 /// thought), until its hunger falls under the content's
 /// `thought.fed_under` (D53).
-fn pasts(
-    world: &World,
-    rules: &Content,
-    id: BodyId,
-    was_hungry: bool,
-) -> (bool, bool, bool, bool, bool) {
-    world
-        .body(id)
-        .map_or((false, false, false, false, false), |body| {
-            pasts_of(world, body, rules, was_hungry)
-        })
+fn pasts(world: &World, rules: &Content, id: BodyId, was_hungry: bool) -> (bool, bool, bool, bool) {
+    world.body(id).map_or((false, false, false, false), |body| {
+        pasts_of(world, body, rules, was_hungry)
+    })
 }
 
 /// [`pasts`] of a body already found.
@@ -13785,12 +13784,11 @@ fn pasts_of(
     body: &Body,
     rules: &Content,
     was_hungry: bool,
-) -> (bool, bool, bool, bool, bool) {
+) -> (bool, bool, bool, bool) {
     let c = body.condition();
     let hunger = c.hunger.points();
     (
-        c.thirst.points() >= THIRSTY,
-        c.thirst.points() >= PARCHED,
+        c.thirst_felt(&rules.needs) > 0,
         hunger >= HUNGRY || (was_hungry && hunger >= rules.needs.thought.fed_under),
         c.asleep,
         c.asleep
@@ -13814,14 +13812,6 @@ fn echo(event: &Event, thought: &crate::content::Thought, handed: &BTreeSet<Body
         } => !thought.wake_on_interrupt,
         _ => false,
     }
-}
-
-/// Whether a body asleep sleeps on whatever it would think (D45): asleep,
-/// and not parched, or parched but collapsed of fatigue. Such a body's
-/// thought only lays down what it was about.
-fn sleeps_on(world: &World, body: &Body, rules: &Content, was_hungry: bool) -> bool {
-    let (_, parched, _, asleep, collapsed) = pasts_of(world, body, rules, was_hungry);
-    asleep && (!parched || collapsed)
 }
 
 /// Can a body stand on `pos`?
@@ -14629,7 +14619,7 @@ fn settle_objective(
         thirst: c.thirst.points() > 0,
         hunger: c.hunger.points() > 0,
         thirsty: mind.past.0,
-        hungry: mind.past.2,
+        hungry: mind.past.1,
         asleep: c.asleep,
         cold: c.cold.is_full(),
     };
@@ -16807,7 +16797,7 @@ fn walk_permille(rules: &Content, body: &Body, believed: &effort::Effort, tiles:
 
 /// The day closed at nightfall in `season`, to be noted where it lies at
 /// the next dawn (D50, D53 amended): the hunger and thirst left, in per
-/// mille of a day (a gauge point is a hundredth), the day's walk, and what
+/// mille of a day (its points over a day's points), the day's walk, and what
 /// it did place by place. The cold is read at dawn. The push is felt
 /// ([`push_of`], amended 24 November 2026): the day joins its recent days,
 /// which are weighed against its usual days of the season before the day
@@ -16821,7 +16811,10 @@ fn night_of(
     let c = body.condition();
     let mut losses = [0; SENSES];
     losses[Sense::Food as usize] = u64::from(c.hunger.points()) * 10;
-    losses[Sense::Water as usize] = u64::from(c.thirst.points()) * 10;
+    // A day's thirst is `thirst_per_day` points (lot S1: a point was a
+    // hundredth of a day before the gauge ran to death).
+    losses[Sense::Water as usize] =
+        u64::from(c.thirst.points()) * 1000 / u64::from(rules.needs.thirst_per_day.max(1));
     mind.walk_kilotile = walk_permille(rules, body, &mind.effort, 1000);
     let ground = world
         .map()
@@ -19610,6 +19603,7 @@ fn still_resting(
     mind: &mut Mind,
     news: &mut Vec<News>,
 ) -> bool {
+    let day_worth = mind.walk(rules).day_worth;
     let Some(sat) = mind.resting.as_mut() else {
         return false;
     };
@@ -19630,7 +19624,7 @@ fn still_resting(
         return true;
     }
     let on = awake
-        && ahead(world, rules, body, sat.exertion, sat.full)
+        && ahead(world, rules, (body, day_worth), sat.exertion, sat.full)
             .is_some_and(|ahead| worth::sits_on(body.condition().spent(), &ahead, left));
     if on {
         sat.weigh_at = now + worth::STEP_MINUTES * per_minute;
@@ -19666,18 +19660,26 @@ struct Sat {
 fn ahead<'a>(
     world: &World,
     rules: &'a Content,
-    body: &Body,
+    (body, day_worth): (&Body, u64),
     exertion: crate::content::Exertion,
     full: u64,
 ) -> Option<worth::Ahead<'a>> {
     let tiredness = rules.needs.tiredness.as_ref()?;
     let c = body.condition();
     // Each need it postpones by its own curve, summed (lot P1 of the
-    // thought, as the weighing by sequences prices time): thirst its level
-    // × need_percent, the day's hunger its level × need_percent (E, 15
-    // December 2026: before, the fat it lacks, N9), its fever's burn.
+    // thought, as the weighing by sequences prices time): thirst by its
+    // price over its usual minute's worth (lot S1, 15 December 2026:
+    // before, its level × need_percent), the day's hunger its level ×
+    // need_percent (E, 15 December 2026: before, the fat it lacks, N9),
+    // its fever's burn.
     let urgency = u64::try_from(fever_of(rules, body).max(0)).unwrap_or(0);
     let hunger = u64::from(rules.needs.worth.need_percent) * u64::from(c.hunger.points()) / 100;
+    let light =
+        (1_440 * u64::from(rules.needs.night_from_percent.get(world.time().season)) / 100).max(1);
+    let minute = i64::try_from((day_worth * 1000 / light).max(1)).unwrap_or(1);
+    let thirst_price = shadow::ThirstLaw::of(world, rules, minute)
+        .per_minute(i64::try_from(c.thirst.0 / 1000).unwrap_or(i64::MAX));
+    let thirst = u64::try_from(thirst_price.max(0) * 100 / minute).unwrap_or(0);
     Some(worth::Ahead {
         tiredness,
         needs: &rules.needs,
@@ -19685,10 +19687,7 @@ fn ahead<'a>(
         exertion,
         full,
         per_day: world.calendar().ticks_per_day(),
-        sat_percent: 100
-            + u64::from(rules.needs.worth.need_percent) * u64::from(c.thirst.points()) / 100
-            + hunger
-            + urgency / 10,
+        sat_percent: 100 + thirst + hunger + urgency / 10,
     })
 }
 
@@ -19782,7 +19781,13 @@ fn rest_or_walk(
     else {
         return decision;
     };
-    let Some(ahead) = ahead(world, rules, body, exertion, full) else {
+    let Some(ahead) = ahead(
+        world,
+        rules,
+        (body, mind.walk(rules).day_worth),
+        exertion,
+        full,
+    ) else {
         return decision;
     };
     let here = body.pos();
@@ -23199,6 +23204,11 @@ mod tests {
 
     use super::*;
 
+    /// A thirst plainly felt, half the gauge (lot S1, 15 December 2026:
+    /// where the line `THIRSTY` stood; the sample's thirst is felt from
+    /// its first point).
+    const THIRSTY: u32 = 50;
+
     #[test]
     fn no_dark_makes_a_trip_worth_more_than_its_bound() {
         // The light brain (5 December 2026): the lazy weighing of
@@ -23556,8 +23566,10 @@ mod tests {
     fn the_light_and_the_night_a_body_counts_on_are_those_it_lived_not_the_calendar() {
         // K7, K8 (2 December 2026): a day a season, 72 ticks a day; the
         // sample's light is 58 % of a spring day, 64 % of a summer's, 58 %
-        // of an autumn's.
-        let rules = rules();
+        // of an autumn's. No thirst: three days with no water would kill
+        // it (lot S1).
+        let mut rules = rules();
+        rules.needs.thirst_per_day = 0;
         let map = Map::filled(16, 16, Terrain::Grass).with_camp(5, 5);
         let calendar = Calendar::new(1, 72).unwrap().with_cycle(4, 1).unwrap();
         let mut world = World::empty(calendar, map);
@@ -24212,6 +24224,38 @@ mod tests {
             all.extend(events.iter().cloned());
         }
         (all, decided)
+    }
+
+    /// [`run`] under `rules`.
+    fn run_under(
+        world: &mut World,
+        brains: &mut Brains,
+        rules: &Content,
+        ticks: u64,
+    ) -> (Vec<Event>, Vec<(BodyId, Decision)>) {
+        let (mut all, mut decided, mut events) = (Vec::new(), Vec::new(), Vec::new());
+        for _ in 0..ticks {
+            events.clear();
+            world.step(rules, &mut events);
+            for (body, decision) in brains.think(world, rules, &events) {
+                world.queue(decision.intention.clone());
+                decided.push((body, decision));
+            }
+            all.extend(events.iter().cloned());
+        }
+        (all, decided)
+    }
+
+    /// The sample rules under the repository's law of sleep and its thirst
+    /// as felt (lot S1: a sleeper's thirst wakes it by that law).
+    fn rules_sleep_felt() -> Content {
+        let mut rules = rules();
+        let needs: crate::content::Needs =
+            ron::from_str(include_str!("../../../content/needs.ron")).unwrap();
+        rules.needs.sleep = needs.sleep;
+        rules.needs.worth.thirst_felt_from = needs.worth.thirst_felt_from;
+        rules.needs.worth.thirst_intolerable = needs.worth.thirst_intolerable;
+        rules
     }
 
     /// `look` with nothing placed or found beforehand.
@@ -28392,7 +28436,7 @@ mod tests {
         assert!(fed < HUNGRY);
         let hungry_at = |world: &mut World, points: u32, was: bool| {
             world.bodies[0].condition.hunger = Gauge::at(points);
-            pasts(world, &rules, id, was).2
+            pasts(world, &rules, id, was).1
         };
         assert!(
             !hungry_at(&mut world, HUNGRY - 1, false),
@@ -28414,7 +28458,10 @@ mod tests {
         );
         // Piloted beside a ripe bramble, hungry at 52: once its hunger
         // is under the threshold it is still hungry, and goes on eating.
-        let (mut world, rules, id, mut brains) = by_a_ripe_bramble(HUNGRY + 2);
+        let (mut world, mut rules, id, mut brains) = by_a_ripe_bramble(HUNGRY + 2);
+        // Hunger alone: its thirst, felt in this quick world, would send it
+        // looking for water (lot S1).
+        rules.needs.thirst_per_day = 0;
         let mut ticks = 0;
         // A tick at a time: the first mouthful that takes it under.
         while world.body(id).unwrap().condition().hunger.points() >= HUNGRY {
@@ -28423,7 +28470,7 @@ mod tests {
             assert!(ticks < 3000, "it never ate under the threshold");
         }
         assert!(
-            brains.minds[&id].past.2,
+            brains.minds[&id].past.1,
             "under the threshold, still hungry"
         );
         let (_, decided) = run_valley(&mut world, &rules, &mut brains, 300);
@@ -29473,11 +29520,12 @@ mod tests {
         world.bodies[0].condition.asleep = true;
         world.bodies[0].lying = true;
         world.bodies[0].condition.fatigue = Gauge::at(COLLAPSED - 5);
-        thirst(&mut world, PARCHED);
+        // Its thirst felt at three fifths (the sample's thirst is felt
+        // from its first point, lot S1): the need the old `PARCHED` gave.
+        thirst(&mut world, 60);
         let body = &world.bodies[0];
         assert_eq!(world.sleep_holds(body, &rules), Some(true));
-        assert!(pasts_of(&world, body, &rules, false).4, "collapsed");
-        assert!(sleeps_on(&world, body, &rules, false));
+        assert!(pasts_of(&world, body, &rules, false).3, "collapsed");
         // What the world does to it woken: down again in its first tick.
         world.bodies[0].condition.asleep = false;
         world.step(&rules, &mut Vec::new());
@@ -29485,77 +29533,83 @@ mod tests {
         // Slept under the threshold, it may rise.
         world.bodies[0].condition.fatigue = Gauge::at(10);
         assert_eq!(world.sleep_holds(&world.bodies[0], &rules), Some(false));
-        assert!(!pasts_of(&world, &world.bodies[0], &rules, false).4);
+        assert!(!pasts_of(&world, &world.bodies[0], &rules, false).3);
     }
 
     #[test]
-    fn a_sleeper_wakes_only_when_parched() {
+    fn thirst_is_felt_from_its_threshold_and_a_body_drinks_before_it_weakens() {
+        // Lot S1's laws together (15 December 2026), in a field by a river
+        // 34 tiles from the camp: the gauge runs to death, felt from the
+        // osmotic threshold on the curve shared with pain. Under the
+        // threshold nothing is felt and the body stays; felt, the water is
+        // worth its walk long before the water lost slows the body.
+        let rules = rules_sleep_felt();
+        let worth = rules.needs.worth.clone();
         let mut world = field(64, 40, Pos::new(5, 5));
-        // Asleep and tired, short of collapsed: it would sleep on (a rested
-        // body wakes with the day).
-        world.bodies[0].condition.asleep = true;
-        world.bodies[0].condition.fatigue = Gauge::at(COLLAPSED - 10);
-        thirst(&mut world, THIRSTY + 5);
+        let per_day = world.calendar().ticks_per_day();
+        world.tick.0 = per_day * 10 + per_day * 7 / 24;
+        thirst(&mut world, worth.thirst_felt_from - 3);
         let mut brains = piloted(&world);
-        let (_, decided) = run(&mut world, &mut brains, 10);
-        assert!(decided.is_empty(), "thirsty but not parched: it sleeps on");
-        thirst(&mut world, PARCHED);
-        let (events, decided) = run(&mut world, &mut brains, 600);
+        let id = world.bodies[0].id();
+        let (mut stayed, mut drank_at) = (true, None);
+        for _ in 0..per_day / 2 {
+            let before = world.body(id).unwrap().condition().thirst.points();
+            let (events, decided) = run_under(&mut world, &mut brains, &rules, 1);
+            if before < worth.thirst_felt_from && decided.iter().any(|(_, d)| d.why == Why::Thirst)
+            {
+                stayed = false;
+            }
+            let c = world.body(id).unwrap().condition();
+            assert_eq!(c.dry_pace_percent(&rules.needs), 100, "never weakened");
+            if events.iter().any(|e| matches!(e, Event::BodyDrank { .. })) {
+                drank_at = Some(before);
+                break;
+            }
+        }
+        assert!(stayed, "not felt, the water is not worth its walk");
+        let drank_at = drank_at.expect("it drank");
+        assert!(
+            (worth.thirst_felt_from..rules.needs.thirst_weak_from).contains(&drank_at),
+            "felt, it drank at {drank_at}, before the water lost slowed it"
+        );
+        // Left with none, its gauge's top is its death.
+        thirst(&mut world, 100);
+        let (events, _) = run_under(&mut world, &mut brains, &rules, 1);
+        assert!(events.iter().any(|e| matches!(
+            e,
+            Event::BodyDied {
+                cause: crate::Death::Dehydrated,
+                ..
+            }
+        )));
+    }
+
+    #[test]
+    fn a_sleeper_is_woken_by_its_thirst_felt() {
+        // The law of sleep reads the thirst as felt, with no line (lot S1,
+        // 15 December 2026: before, `PARCHED` woke the mind): under the
+        // osmotic threshold it sleeps on; felt whole, the world wakes it
+        // and it goes to drink.
+        let rules = rules_sleep_felt();
+        let worth = &rules.needs.worth;
+        let mut world = field(64, 40, Pos::new(5, 5));
+        let per_day = world.calendar().ticks_per_day();
+        world.tick.0 = per_day * 10 + per_day * 3 / 24;
+        world.bodies[0].condition.asleep = true;
+        world.bodies[0].lying = true;
+        world.bodies[0].condition.fatigue = Gauge::at(40);
+        thirst(&mut world, worth.thirst_felt_from);
+        let mut brains = piloted(&world);
+        let (_, decided) = run_under(&mut world, &mut brains, &rules, 10);
+        assert!(decided.is_empty(), "not felt: it sleeps on");
+        thirst(&mut world, worth.thirst_intolerable + 10);
+        let (events, decided) = run_under(&mut world, &mut brains, &rules, 600);
         assert_eq!(
             decided[0].1.why,
             Why::Thirst,
-            "parched: it gets up and goes to drink"
+            "felt whole: it gets up to drink"
         );
         assert!(events.iter().any(|e| matches!(e, Event::BodyDrank { .. })));
-    }
-
-    #[test]
-    fn collapsed_of_fatigue_it_stays_down_until_it_has_slept_some_then_drinks() {
-        // A field of 140 tiles, the river down column 130, the body at
-        // the camp (5, 5) parched and a point short of collapsing: it sets
-        // off for the water it knows, collapses on the way (the world lays
-        // it down at full fatigue), and lies there until its fatigue is
-        // under `COLLAPSED`, asked nothing meanwhile; then it rises, walks
-        // on and drinks (22 November 2026: three bodies of the vivarium
-        // died of thirst standing, woken at every tick by their pilot).
-        let mut world = field(140, 130, Pos::new(5, 5));
-        thirst(&mut world, PARCHED + 5);
-        world.bodies[0].condition.fatigue = Gauge::at(99);
-        let mut brains = piloted(&world);
-        let id = world.bodies[0].id();
-        // Awake a point of fatigue: 60 ticks at 120 points a day of 7,200.
-        let (events, decided) = run(&mut world, &mut brains, 70);
-        assert_eq!(decided.len(), 1, "one walk to the water: {decided:?}");
-        assert!(matches!(decided[0].1.intention, Intention::MoveTo { .. }));
-        let body = world.body(id).unwrap();
-        let c = body.condition();
-        assert!(
-            c.asleep && c.fatigue.points() >= COLLAPSED,
-            "laid down at full fatigue, resting since: {:?}",
-            c.summary()
-        );
-        assert!(!body.is_walking(), "collapsed on its way");
-        let collapsed_at = body.pos();
-        assert!(
-            events
-                .iter()
-                .any(|e| matches!(e, Event::BodyStopped { .. }))
-        );
-        // A tenth of the gauge takes 240 ticks at 300 points a day asleep.
-        let (_, decided) = run(&mut world, &mut brains, 200);
-        assert!(decided.is_empty(), "it stays down: {decided:?}");
-        let body = world.body(id).unwrap();
-        assert!(body.condition().asleep && body.pos() == collapsed_at);
-        let (events, decided) = run(&mut world, &mut brains, 700);
-        assert!(
-            events.iter().any(|e| matches!(e, Event::BodyDrank { .. })),
-            "risen under {COLLAPSED}, it walked on and drank: {decided:?}"
-        );
-        let drink = decided
-            .iter()
-            .position(|(_, d)| matches!(d.intention, Intention::Drink { .. }))
-            .expect("a drink");
-        assert!(drink <= 2, "a walk or two, then the drink: {decided:?}");
     }
 
     #[test]
@@ -29570,8 +29624,10 @@ mod tests {
         assert_eq!(twice(), twice());
         let mut world = field(64, 40, Pos::new(5, 5));
         let mut brains = piloted(&world);
-        world.bodies[0].condition.vitality = Gauge::at(0);
+        // Its thirst at the top: dead in the world's next tick.
+        thirst(&mut world, 100);
         run(&mut world, &mut brains, 1);
+        assert!(world.body(BodyId(1)).is_none());
         assert!(brains.mind(BodyId(1)).is_none());
     }
 
@@ -29969,7 +30025,11 @@ mod tests {
         // Home again, the trip is over.
         mind.out = None;
         let mut at_home = field(1000, 999, Pos::new(6, 6));
-        at_home.advance(world.tick().0, &rules, &mut events);
+        // Its day lived at home with water (lot S1: a gauge left to rise
+        // for a day kills).
+        let mut watered = rules.clone();
+        watered.needs.thirst_per_day = 0;
+        at_home.advance(world.tick().0, &watered, &mut events);
         let body = at_home.body(id).unwrap();
         trip_turn(
             &at_home,
@@ -31198,6 +31258,8 @@ mod tests {
         world.advance(1, &rules, &mut events);
         for body in &mut world.bodies {
             body.condition.hunger = Gauge::at(HUNGRY);
+            // No thirst felt (the sample feels it from its first drop).
+            body.condition.thirst = Gauge::at(0);
         }
         // Day one closes hungry: a day of distress each, one is the
         // content's threshold, and the chance is whole: everyone starts a

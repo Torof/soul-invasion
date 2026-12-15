@@ -10,7 +10,7 @@ extends RefCounted
 ## (`binary_kind`): a chunk frame decodes into packed arrays
 ## (`decode_chunk`), the far view into its letters (`decode_far_view`).
 
-const PROTOCOL_VERSION := 31
+const PROTOCOL_VERSION := 32
 ## Chunk frames kept after they left the view (FrameCache), as the
 ## server's mirror of them.
 const CHUNK_CACHE_CHUNKS := 1500

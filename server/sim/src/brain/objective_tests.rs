@@ -7,7 +7,7 @@
 
 use super::{
     Brains, COLLAPSED, Decision, DrinkingPlace, Means, News, ObjectiveEnd, ObjectiveStep, Origin,
-    PARCHED, Root, Want, Why,
+    Root, Want, Why,
 };
 use crate::content::{Content, ObjectiveSlot};
 use crate::map::{Map, Terrain};
@@ -433,12 +433,14 @@ fn with_no_memory_it_walks_on_and_looks_and_never_goes_back_to_its_camp_for_the_
 
 #[test]
 fn the_thirst_objective_is_interrupted_by_the_sleep_of_the_exhausted_and_resumed() {
-    // Parched and a point short of collapsing, it sets off for the place
-    // it remembers, collapses on its way, sleeps, rises and drinks: one
-    // objective all along, set to wait while it slept.
+    // Thirsty and a point short of collapsing, it sets off for the place
+    // it remembers, collapses on its way, sleeps, rises rested and drinks:
+    // one objective all along, set to wait while it slept (lot S1: no
+    // `PARCHED` wakes it any more; without the law of sleep, it sleeps
+    // till rested, its thirst short of the top meanwhile).
     let rules = rules(true);
     let mut world = field(140, 130, Pos::new(5, 5));
-    thirst(&mut world, 0, PARCHED + 5);
+    thirst(&mut world, 0, 40);
     world.bodies[0].condition.fatigue = Gauge::at(99);
     let mut brains = piloted(&world, &rules);
     let id = world.bodies()[0].id();
@@ -447,7 +449,7 @@ fn the_thirst_objective_is_interrupted_by_the_sleep_of_the_exhausted_and_resumed
     let c = world.body(id).unwrap().condition();
     assert!(c.asleep && c.fatigue.points() >= COLLAPSED, "collapsed");
     assert_eq!(first.thirsts(id).len(), 1);
-    let rest = run(&mut world, &rules, &mut brains, 900);
+    let rest = run(&mut world, &rules, &mut brains, 3000);
     assert!(rest.drank(), "risen, it walked on and drank");
     let steps: Vec<_> = first.steps(id).into_iter().chain(rest.steps(id)).collect();
     assert!(
@@ -483,9 +485,21 @@ fn the_thirst_objective_is_interrupted_by_the_sleep_of_the_exhausted_and_resumed
         interrupted < resumed && resumed < ceased && ceased < usize::MAX,
         "interrupted, resumed, then ceased: {steps:?}"
     );
+    // Till it drank, one thirst objective (a day goes on after it).
+    let thirsts = steps[..ceased]
+        .iter()
+        .filter(|(_, s)| {
+            matches!(
+                s,
+                ObjectiveStep::Born {
+                    root: Root::Thirst,
+                    ..
+                }
+            )
+        })
+        .count();
     assert_eq!(
-        first.thirsts(id).len() + rest.thirsts(id).len(),
-        1,
+        thirsts, 1,
         "the same objective, held across its sleep: {steps:?}"
     );
 }

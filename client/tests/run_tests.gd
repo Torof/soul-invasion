@@ -1024,11 +1024,11 @@ func _golden_messages(name: String) -> Array[Dictionary]:
 
 ## One of each server message, as the server writes it (its test
 ## `the_golden_messages_are_the_clients` keeps
-## tests/fixtures/server_messages_v31.jsonl), handled by the client as a
+## tests/fixtures/server_messages_v32.jsonl), handled by the client as a
 ## message from the socket: every signal fires with the fields read back.
 ## A key renamed on one side only breaks this test or the server's.
 func _test_the_golden_server_messages_are_handled() -> void:
-	var messages := _golden_messages("server_messages_v31.jsonl")
+	var messages := _golden_messages("server_messages_v32.jsonl")
 	_check(messages.size() == 37, "37 golden server messages: %d" % messages.size())
 	var ClientScript: GDScript = load("res://net/client.gd")
 	var net: Node = ClientScript.new()
@@ -1145,10 +1145,10 @@ func _test_the_golden_server_messages_are_handled() -> void:
 
 ## One of each client message, as the server expects it (its test
 ## `the_golden_messages_are_the_clients` keeps
-## tests/fixtures/client_messages_v31.jsonl): the client builds the same
+## tests/fixtures/client_messages_v32.jsonl): the client builds the same
 ## from the same values, `stow` and `chunk_missing` included.
 func _test_the_golden_client_messages_are_built_the_same() -> void:
-	var messages := _golden_messages("client_messages_v31.jsonl")
+	var messages := _golden_messages("client_messages_v32.jsonl")
 	_check(messages.size() == 14, "14 golden client messages: %d" % messages.size())
 	var kinds := {}
 	for golden in messages:
@@ -1190,11 +1190,11 @@ func _test_the_golden_client_messages_are_built_the_same() -> void:
 
 
 ## The chunk frame the server's protocol writes (its test
-## `the_golden_chunk_is_the_clients` keeps tests/fixtures/chunk_v31.bin):
+## `the_golden_chunk_is_the_clients` keeps tests/fixtures/chunk_v32.bin):
 ## every field read back. A change of the layout on one side only breaks
 ## this test or the server's.
 func _test_the_golden_chunk_decodes() -> void:
-	var bytes := FileAccess.get_file_as_bytes("res://tests/fixtures/chunk_v31.bin")
+	var bytes := FileAccess.get_file_as_bytes("res://tests/fixtures/chunk_v32.bin")
 	_check(bytes.size() == 157, "the golden chunk is there: %d bytes" % bytes.size())
 	_check(Protocol.binary_kind(bytes) == Protocol.BINARY_CHUNK, "a chunk frame")
 	var c := Protocol.decode_chunk(bytes, PackedStringArray(["m0", "m1", "m2", "m3", "m4"]))
@@ -1228,18 +1228,18 @@ func _test_the_golden_chunk_decodes() -> void:
 
 
 ## The far view the server's protocol writes (its test
-## `the_golden_far_view_is_the_clients` keeps tests/fixtures/far_v31.bin,
+## `the_golden_far_view_is_the_clients` keeps tests/fixtures/far_v32.bin,
 ## protocol v30): its runs read back as the letters the JSON far view
 ## carried, and the net tells them as before.
 func _test_the_golden_far_view_decodes() -> void:
-	var bytes := FileAccess.get_file_as_bytes("res://tests/fixtures/far_v31.bin")
+	var bytes := FileAccess.get_file_as_bytes("res://tests/fixtures/far_v32.bin")
 	_check(Protocol.binary_kind(bytes) == Protocol.BINARY_FAR_VIEW, "a far view")
 	var far := Protocol.decode_far_view(bytes)
 	var cells := "..gggg" + "f".repeat(130) + "wobr"
 	_check(far == {"cell": 8, "x": -3, "y": 40, "width": 20, "height": 7, "cells": cells}, "every field read back: %s" % [far])
 	_check(Protocol.decode_far_view(bytes.slice(0, bytes.size() - 1)).is_empty(), "a far view cut short is refused")
 	_check(Protocol.decode_chunk(bytes, PackedStringArray()).is_empty(), "a far view is no chunk")
-	_check(Protocol.decode_far_view(FileAccess.get_file_as_bytes("res://tests/fixtures/chunk_v31.bin")).is_empty(), "a chunk is no far view")
+	_check(Protocol.decode_far_view(FileAccess.get_file_as_bytes("res://tests/fixtures/chunk_v32.bin")).is_empty(), "a chunk is no far view")
 	var net: Node = load("res://net/client.gd").new()
 	var told: Array = []
 	net.far_view.connect(func(cell: int, x: int, y: int, width: int, height: int, letters: String) -> void: told.append([cell, x, y, width, height, letters]))
@@ -1307,7 +1307,7 @@ func _test_a_chunks_fruit_alone_comes_into_its_frame() -> void:
 	_check(levels["ok"] and levels["levels"] == PackedByteArray([0, 8, 1, 2]), "digits read as levels: %s" % [levels])
 	_check(not Protocol.fruit_levels("19")["ok"] and not Protocol.fruit_levels("1a")["ok"], "past the top level, or no digit: refused")
 	_check(Protocol.fruit_levels("")["ok"], "no tree: no level")
-	var bytes := FileAccess.get_file_as_bytes("res://tests/fixtures/chunk_v31.bin")
+	var bytes := FileAccess.get_file_as_bytes("res://tests/fixtures/chunk_v32.bin")
 	var with := Protocol.with_fruit(bytes, PackedByteArray([1, 3]), PackedByteArray([7, 0]))
 	var before := Protocol.decode_chunk(bytes, PackedStringArray())
 	var after := Protocol.decode_chunk(with, PackedStringArray())
@@ -3122,7 +3122,7 @@ func _test_the_net_knows_when_the_window_came() -> void:
 	_check(not net.window_received(), "no window told yet: not received")
 	net._handle({"type": "view", "x": 3, "y": -2, "width": 2, "height": 1})
 	_check(not net.window_received(), "the window told, nothing came")
-	net._handle_chunk(FileAccess.get_file_as_bytes("res://tests/fixtures/chunk_v31.bin"))
+	net._handle_chunk(FileAccess.get_file_as_bytes("res://tests/fixtures/chunk_v32.bin"))
 	_check(not net.window_received(), "one of two came")
 	net.frames.received(Vector2i(4, -2), _frame_header(4, -2, 0))
 	net._handle({"type": "chunk_same", "x": 4, "y": -2, "version": 0})

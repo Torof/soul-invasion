@@ -39,7 +39,7 @@ use sim::{CHUNK_SIZE, ChunkPos, Content, Pos, World};
 
 /// Version of the serialized `World` inside a snapshot. Bump on any change
 /// to `World`'s shape, and add a migration in `decode_world`.
-pub const SNAPSHOT_FORMAT_VERSION: u32 = 27;
+pub const SNAPSHOT_FORMAT_VERSION: u32 = 28;
 
 /// Version of a chunk's changes as stored (`encode_changes`). Bump on any
 /// change to their bytes, and read the old ones in `decode_changes`.
@@ -962,6 +962,7 @@ fn decode_world(format_version: u32, data: &str, content: &Content) -> Result<Wo
             24 => migrate_v24_to_v25(data),
             25 => migrate_v25_to_v26(data),
             26 => migrate_v26_to_v27(data),
+            27 => migrate_v27_to_v28(&data)?,
             _ => return Err(unsupported()),
         };
         version += 1;
@@ -1323,6 +1324,28 @@ fn migrate_v25_to_v26(data: String) -> String {
 /// before held no wound and no pain: the data is the same.
 fn migrate_v26_to_v27(data: String) -> String {
     data
+}
+
+/// v28: the thirst gauge runs from no water lost to the loss that kills
+/// (lot S1, 15 December 2026; the project lead: « La jauge du joueur qui
+/// va de 0 jusqu'à la mort, c'est très bien. »): a point is three of
+/// before (75 mL, no longer 25). A world saved before keeps each body's
+/// water lost: its thirst a third of what it was. The vitality it lost
+/// past the old full gauge stays lost, and heals by its law.
+fn migrate_v27_to_v28(data: &str) -> Result<String, StorageError> {
+    let mut old: serde_json::Value = serde_json::from_str(data)?;
+    if let Some(bodies) = old["bodies"].as_array_mut() {
+        for condition in bodies
+            .iter_mut()
+            .filter_map(|b| b.get_mut("condition"))
+            .filter_map(serde_json::Value::as_object_mut)
+        {
+            if let Some(thirst) = condition.get("thirst").and_then(serde_json::Value::as_u64) {
+                condition.insert("thirst".to_owned(), (thirst / 3).into());
+            }
+        }
+    }
+    Ok(old.to_string())
 }
 
 /// The hollow the repository's birch bark took when folded, in
@@ -2523,6 +2546,26 @@ mod tests {
         assert_eq!(c.pain, 57);
         assert_eq!(c.wounds, burnt.body(id).unwrap().condition().wounds);
         assert_eq!((c.wounds[0].peak, c.wounds[0].heal_days), (70, 15));
+    }
+
+    #[test]
+    fn a_v27_world_keeps_each_bodys_water_lost_on_the_gauge_to_death() {
+        // Lot S1 (15 December 2026): a point of thirst is three of before;
+        // a body saved at 60 of the old gauge has lost the water of 20.
+        let mut world = World::with_valley(Calendar::new(2, 3).unwrap(), &content(), 256);
+        let id = world.spawn_at_camp().expect("a body at the camp");
+        let mut data: serde_json::Value = serde_json::to_value(&world).unwrap();
+        let body = data["bodies"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|b| b["id"] == serde_json::json!(id.0))
+            .unwrap();
+        body["condition"]["thirst"] = serde_json::to_value(sim::Gauge::at(60)).unwrap();
+        let mut storage = Sqlite::in_memory(content()).unwrap();
+        insert_snapshot(&storage, 0, 27, &data.to_string());
+        let back = storage.latest_world().unwrap().unwrap();
+        assert_eq!(back.body(id).unwrap().condition().thirst.points(), 20);
     }
 
     #[test]

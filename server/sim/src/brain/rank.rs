@@ -54,7 +54,7 @@ pub(super) enum Step {
     /// What it already does goes on: the work, the gesture; a walk to a
     /// plant or a place stopped short is ended.
     Continue,
-    /// Asleep, it sleeps on unless parched (a law of the body).
+    /// Asleep, it sleeps on (a law of the body).
     Asleep,
     /// A goal held ends, got there or its body saying stop; it offers
     /// nothing itself.
@@ -281,10 +281,8 @@ pub(super) struct Thought<'t> {
     seed: u64,
     here: Pos,
     thirsty: bool,
-    parched: bool,
     hungry: bool,
     asleep: bool,
-    collapsed: bool,
     night: bool,
     can_carry: bool,
     now: u64,
@@ -375,7 +373,7 @@ pub(super) fn decide_own(
     let c = body.condition();
     let here = body.pos();
     stand_on(world, rules, (id, here), mind, news);
-    let (thirsty, parched, hungry, asleep, collapsed) = pasts(world, rules, id, mind.past.2);
+    let (thirsty, hungry, asleep, _) = pasts(world, rules, id, mind.past.1);
     if !asleep {
         // Awake at its camp, it sees its hearth's reserve (step 4).
         pooling::see_reserve(world, rules, reserves, here, mind);
@@ -447,10 +445,8 @@ pub(super) fn decide_own(
         seed,
         here,
         thirsty,
-        parched,
         hungry,
         asleep,
-        collapsed,
         night,
         can_carry,
         now,
@@ -632,11 +628,11 @@ fn go_on(t: &mut Thought<'_>, mind: &mut Mind) -> Option<Offer> {
     None
 }
 
-/// Asleep, it sleeps on unless parched (D45: a parched body does not
-/// sleep), and even parched while it lies collapsed of fatigue: a walk
-/// would wake it for a tick and lay it down again.
+/// Asleep, it sleeps on: the law of sleep wakes it, its thirst felt
+/// among what keeps it awake (lot S1, 15 December 2026: before, the line
+/// `PARCHED` woke it to drink, D45).
 fn sleep_on(t: &mut Thought<'_>, _mind: &mut Mind) -> Option<Offer> {
-    (t.asleep && (!t.parched || t.collapsed)).then(|| {
+    t.asleep.then(|| {
         Offer::of(None)
             .doing(Doing::Nothing)
             .said(Said::Asleep(t.now))
@@ -729,7 +725,7 @@ fn weigh_now(t: &mut Thought<'_>, mind: &mut Mind, store: bool) -> Option<shadow
     } else {
         shadow::held(world, rules, t.food, body, mind, store).piece()
     };
-    let rivals = rivals(t, mind);
+    let (rivals, unweighed) = rivals(t, mind);
     // Tonight's plan (lot P3 of the thought, the night weighed in the
     // group): away from its camp, its evening's plans say where it sleeps
     // ([`weigh::plans`]: home, or out where it stands), every sequence
@@ -791,7 +787,15 @@ fn weigh_now(t: &mut Thought<'_>, mind: &mut Mind, store: bool) -> Option<shadow
     } else {
         hold.map_or(t.here, |h| h.key.at)
     };
-    let after = answers(t, mind, life);
+    let mut after = answers(t, mind, life);
+    // The food it would gather or look for answers its hunger after
+    // another answer too, as its rival offers it (lot S1, 15 December
+    // 2026): before, a drink left its hunger to the closed form while a
+    // meal found its water at hand, and a thirsty body at the water went
+    // to eat first, again and again.
+    if let Some((_, r)) = rivals.iter().find(|(_, r)| r.piece.key.kind == SKind::Eat) {
+        after.push(r.piece);
+    }
     // The evening's plans' price of the dark: its fears of a walk in the
     // dark read once as it perceives it here, by the unit of their count,
     // by its caution (D, 15 December 2026: one reading of beliefs,
@@ -811,14 +815,18 @@ fn weigh_now(t: &mut Thought<'_>, mind: &mut Mind, store: bool) -> Option<shadow
         let caution = weigh::caution_percent(rules, mind.will);
         (walk * caution / 100, night * caution / 100)
     };
-    shadow::weigh(
+    let mut weighed = shadow::weigh(
         world,
         rules,
         (id, body),
         mind,
         (hold, &rivals),
         (life, &after, &dark_of, night),
-    )
+    )?;
+    if let Some(lack) = unweighed {
+        weighed.unweighed(0, lack);
+    }
+    Some(weighed)
 }
 
 /// The nearest water it knows open from `from`, by its own map.
@@ -834,9 +842,9 @@ fn known_water(world: &World, rules: &Content, mind: &Mind, from: Pos) -> Option
 /// the group's proposers would answer them there, by its own map and
 /// beliefs only ([`shadow::weigh`]'s horizon): thirst, the water in its
 /// hands, else the nearest it knows open from there; hunger, what it
-/// carries, then its hearth's share when `life` is its camp. Food it
-/// would gather or look for from there is not read (its term stays as
-/// before: a simplification, named).
+/// carries, then its hearth's share when `life` is its camp; the food it
+/// would gather or look for is its hunger's rival, added by
+/// [`weigh_now`].
 fn answers(t: &Thought<'_>, mind: &Mind, life: Pos) -> Vec<Piece> {
     let (world, rules, id) = (t.world, t.rules, t.id);
     let mut out = Vec::with_capacity(3);
@@ -872,11 +880,14 @@ fn answers(t: &Thought<'_>, mind: &Mind, life: Pos) -> Vec<Piece> {
 /// its proposer reads it; the target its proposer then walks to may be
 /// another of the same (the thirst objective weighs its waters by their
 /// walk): a simplification, named.
+/// With them, a drink's bound when it is not among the two weighed (its
+/// thirst's glance, [`shadow::Weighed::unweighed`]): what it lacks to be
+/// weighed.
 #[allow(
     clippy::too_many_lines,
     reason = "each proposer of the group's one answer, read in turn"
 )]
-fn rivals(t: &mut Thought<'_>, mind: &mut Mind) -> Vec<(i64, Rival)> {
+fn rivals(t: &mut Thought<'_>, mind: &mut Mind) -> (Vec<(i64, Rival)>, Option<i64>) {
     let (world, rules, id, body, here) = (t.world, t.rules, t.id, t.body, t.here);
     let c = t.c;
     let carried = carried_kj(world, rules, id);
@@ -884,12 +895,15 @@ fn rivals(t: &mut Thought<'_>, mind: &mut Mind) -> Vec<(i64, Rival)> {
     let beyond = Pos::new(here.x + sight, here.y);
     let mut out: Vec<(i64, Rival)> = Vec::with_capacity(4);
     let offer = |out: &mut Vec<(i64, Rival)>, mind: &Mind, step, piece: Piece| {
-        let b = shadow::bound(rules, body, mind, &piece, carried);
+        let b = shadow::bound((world, rules), body, mind, &piece, carried);
         if b > 0 {
             out.push((b, Rival { step, piece }));
         }
     };
-    if c.thirst.points() > 0 {
+    // Its drink's bound is read at any thirst (lot S1, 15 December 2026):
+    // under the line it is felt from, a drink offers nothing, and what it
+    // lacks to be weighed is its glance's (before, read once thirsty).
+    let drink_bound = {
         let piece = if water_by(world.map(), here).is_some()
             || !world.water_carried(id, rules).is_empty()
         {
@@ -901,13 +915,15 @@ fn rivals(t: &mut Thought<'_>, mind: &mut Mind) -> Vec<(i64, Rival)> {
             known_water(world, rules, mind, here)
                 .map(|at| Piece::at(SKind::Drink, at, 0))
                 .filter(|known| {
-                    shadow::bound(rules, body, mind, known, carried)
-                        >= shadow::bound(rules, body, mind, &looked, carried)
+                    shadow::bound((world, rules), body, mind, known, carried)
+                        >= shadow::bound((world, rules), body, mind, &looked, carried)
                 })
                 .unwrap_or(looked)
         };
+        let b = shadow::bound((world, rules), body, mind, &piece, carried);
         offer(&mut out, mind, Step::Thirst, piece);
-    }
+        Some(b)
+    };
     if c.hunger.points() > 0 {
         if carried_food(world, rules, id).is_some() {
             offer(
@@ -952,7 +968,7 @@ fn rivals(t: &mut Thought<'_>, mind: &mut Mind) -> Vec<(i64, Rival)> {
             // The gathering's bound is what it lacks: weighed whole only
             // when it may rank among the two best.
             let bound = shadow::bound(
-                rules,
+                (world, rules),
                 body,
                 mind,
                 &Piece::at(SKind::Eat, here, u64::MAX),
@@ -989,7 +1005,20 @@ fn rivals(t: &mut Thought<'_>, mind: &mut Mind) -> Vec<(i64, Rival)> {
         }
     }
     out.sort_by_key(|(b, _)| std::cmp::Reverse(*b));
-    out
+    // A drink not among the two weighed lacks what parts its bound from
+    // the second's, or from nothing when it is not offered.
+    let weighed = |r: &(i64, Rival)| r.1.step == Step::Thirst;
+    let unweighed = drink_bound
+        .filter(|_| !out.iter().take(2).any(weighed))
+        .map(|b| {
+            let bar = if b > 0 {
+                out.get(1).map_or(0, |r| r.0)
+            } else {
+                0
+            };
+            (bar - b).max(1)
+        });
+    (out, unweighed)
 }
 
 /// Thirst.

@@ -1804,6 +1804,9 @@ pub(crate) mod tests {
         // the tiredness): a body at rest drinks a day's thirst a day.
         let (mut world, mut content, _, _) = valley_with("hazel");
         content.needs.thirst_by_burn = false;
+        // A hundred points a day, for round figures (the repository's
+        // gauge runs to death in three, lot S1).
+        content.needs.thirst_per_day = 100;
         let thirst = |world: &crate::World, id| {
             world
                 .bodies()

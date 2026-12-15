@@ -2122,7 +2122,7 @@ mod tests {
     fn a_big_leaf_folds_into_a_small_hollow_that_tears_within_a_day() {
         let mut rules = rules();
         rules.needs.freezing_per_day = 0;
-        rules.needs.dehydration_per_day = 0;
+        rules.needs.thirst_per_day = 0;
         rules.needs.starving_per_day = 0;
         let (mut world, id, ..) = by_a_birch(&rules);
         let leaf = picked(&mut world, &rules, id, "butterbur_leaf", 50);
@@ -2326,7 +2326,7 @@ mod tests {
         folded.wears_days = 1;
         // Two days alive whatever the cold, thirst and hunger.
         rules.needs.freezing_per_day = 0;
-        rules.needs.dehydration_per_day = 0;
+        rules.needs.thirst_per_day = 0;
         rules.needs.starving_per_day = 0;
         let (mut world, id, ..) = by_a_birch(&rules);
         let bark = picked(&mut world, &rules, id, "birch_bark", 200);
