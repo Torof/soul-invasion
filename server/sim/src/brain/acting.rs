@@ -194,15 +194,20 @@ pub(super) fn after_mark(
     let Some(acting) = &ctx.learning.acting else {
         return;
     };
-    let Some(held) = mind.learner.beliefs.iter().find(|h| h.kind == kind) else {
+    // The belief of the problem that accuses only what was there (one a
+    // cause, block 4, 15 December 2026: the first such held).
+    let Some(suspects) = mind.learner.beliefs.iter().find_map(|h| match memory
+        .get(h.access.record)
+    {
+        Some(Record::Belief { suspects, .. })
+            if h.kind == kind && suspects.iter().all(|s| clues.contains(&s.clue)) =>
+        {
+            Some(suspects)
+        }
+        _ => None,
+    }) else {
         return;
     };
-    let Some(Record::Belief { suspects, .. }) = memory.get(held.access.record) else {
-        return;
-    };
-    if !suspects.iter().all(|s| clues.contains(&s.clue)) {
-        return;
-    }
     let will = mind.will;
     let step = |step: LearnStep| News::Learning {
         body: id,
@@ -584,11 +589,12 @@ fn grieve(
         Some(Record::Episode { clues, .. }) => clues,
         _ => &[],
     };
-    if let Some(held) = mind.learner.beliefs.iter_mut().find(|h| h.kind == kind)
-        && matches!(memory.get(held.access.record),
-            Some(Record::Belief { suspects, .. })
-                if suspects.iter().all(|s| clues.contains(&s.clue)))
-    {
+    for held in mind.learner.beliefs.iter_mut().filter(|h| {
+        h.kind == kind
+            && matches!(memory.get(h.access.record),
+                Some(Record::Belief { suspects, .. })
+                    if suspects.iter().all(|s| clues.contains(&s.clue)))
+    }) {
         held.strength = held.strength_on(learning, day, cycle).max(lived);
     }
     news.push(News::Learning {
@@ -674,7 +680,17 @@ fn judge(
         chance,
         end,
     }];
-    let at = mind.learner.beliefs.iter().position(|h| h.kind == t.kind);
+    // The belief its trial was made of, when one was (one a cause, block
+    // 4, 15 December 2026); else the first of its problem.
+    let at = t
+        .record
+        .and_then(|r| {
+            mind.learner
+                .beliefs
+                .iter()
+                .position(|h| h.kind == t.kind && h.access.record == r)
+        })
+        .or_else(|| mind.learner.beliefs.iter().position(|h| h.kind == t.kind));
     match (end, at) {
         (TrialEnd::Kept, Some(at)) => {
             let place = matches!(memory.get(mind.learner.beliefs[at].access.record),

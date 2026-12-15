@@ -597,13 +597,34 @@ fn mark(
         _ => Vec::new(),
     };
     let today = u32::try_from(day).unwrap_or(u32::MAX);
-    if let Some(at) = mind.learner.beliefs.iter().position(|h| h.kind == kind) {
-        let held = mind.learner.beliefs[at];
+    // Each belief it holds of this problem, one a cause (block 4, 15
+    // December 2026, D59 amended): renewed when its suspects were all
+    // there. When not, the bad came without its cause: with the count
+    // kept, an occasion « not done, went badly » of that belief (D66,
+    // [`count_at_mark`]), no evidence against it (Rescorla 1968); without
+    // it, a counter-example, as before.
+    let counted = super::fears::on(rules);
+    let held: Vec<Held> = mind
+        .learner
+        .beliefs
+        .iter()
+        .filter(|h| h.kind == kind)
+        .copied()
+        .collect();
+    for held in held {
         let agrees = match memory.get(held.access.record) {
             Some(Record::Belief { suspects, .. }) => {
                 suspects.iter().all(|s| clues.contains(&s.clue))
             }
             _ => false,
+        };
+        let Some(at) = mind
+            .learner
+            .beliefs
+            .iter()
+            .position(|h| h.access.record == held.access.record && h.kind == kind)
+        else {
+            continue;
         };
         if agrees {
             let lived = acting::strength_of(learning, grave);
@@ -615,14 +636,14 @@ fn mark(
                 record: held.access.record,
                 heard: false,
             }));
-        } else if held.against + 1 >= learning.counter_examples {
+        } else if !counted && held.against + 1 >= learning.counter_examples {
             mind.learner.beliefs.remove(at);
             memory.release(held.access.record);
             news.push(step(LearnStep::Forgotten {
                 record: held.access.record,
                 why: Forgot::Countered,
             }));
-        } else {
+        } else if !counted {
             mind.learner.beliefs[at].against += 1;
             news.push(step(LearnStep::Countered {
                 record: held.access.record,
@@ -738,30 +759,66 @@ fn cross_check(
         return;
     }
     let today = u32::try_from(ctx.day).unwrap_or(u32::MAX);
-    let held = mind.learner.beliefs.iter().position(|h| h.kind == kind);
-    if let Some(at) = held {
-        let h = mind.learner.beliefs[at];
-        if matches!(memory.get(h.access.record), Some(Record::Belief { suspects: s, .. }) if *s == suspects)
-        {
-            let cycle = ctx.world.calendar().days_per_cycle();
-            let h = &mut mind.learner.beliefs[at];
-            h.strength = h.strength_on(ctx.learning, today, cycle).max(strength);
-            (h.renewed, h.against, h.fresh) = (today, 0, true);
-            news.push(step(LearnStep::Renewed {
-                record: h.access.record,
-                heard: false,
-            }));
-            return;
-        }
-        mind.learner.beliefs.remove(at);
-        memory.release(h.access.record);
-        news.push(step(LearnStep::Forgotten {
+    // One belief a cause (block 4, 15 December 2026, D59 amended): the
+    // same suspects renew it; others are another cause, held beside.
+    let same = mind.learner.beliefs.iter().position(|h| {
+        h.kind == kind
+            && matches!(memory.get(h.access.record),
+                Some(Record::Belief { suspects: s, .. }) if *s == suspects)
+    });
+    if let Some(at) = same {
+        let cycle = ctx.world.calendar().days_per_cycle();
+        let h = &mut mind.learner.beliefs[at];
+        h.strength = h.strength_on(ctx.learning, today, cycle).max(strength);
+        (h.renewed, h.against, h.fresh) = (today, 0, true);
+        news.push(step(LearnStep::Renewed {
             record: h.access.record,
-            why: Forgot::Replaced,
+            heard: false,
         }));
+        return;
     }
+    make_room(ctx.learning, mind, (id, kind, ctx.now), memory, news);
     let record = hold_own(mind, (id, today, kind), (suspects, strength), memory);
     news.push(step(LearnStep::Believed { record }));
+}
+
+/// Room for one more belief of `kind` in `mind` (block 4, 15 December
+/// 2026: one belief a cause): a belief is born of an episode, so it holds
+/// no more of a problem than the episodes it keeps of it
+/// (`learning.episodes_kept`, a guard); beyond, the one renewed longest
+/// ago is forgotten.
+pub(super) fn make_room(
+    learning: &Learning,
+    mind: &mut Mind,
+    (id, kind, now): (BodyId, u8, u64),
+    memory: &mut Store,
+    news: &mut Vec<News>,
+) {
+    let most = usize::try_from(learning.episodes_kept.max(1)).unwrap_or(usize::MAX);
+    while mind.learner.beliefs.iter().filter(|h| h.kind == kind).count() >= most {
+        let Some(at) = mind
+            .learner
+            .beliefs
+            .iter()
+            .enumerate()
+            .filter(|(_, h)| h.kind == kind)
+            .min_by_key(|(i, h)| (h.renewed, *i))
+            .map(|(i, _)| i)
+        else {
+            return;
+        };
+        let gone = mind.learner.beliefs.remove(at);
+        memory.release(gone.access.record);
+        news.push(News::Learning {
+            body: id,
+            will: mind.will,
+            step: LearnStep::Forgotten {
+                record: gone.access.record,
+                why: Forgot::Replaced,
+            },
+            at: now,
+        });
+    }
 }
 
 /// `id` holds on `today` its own new belief of `kind` accusing
@@ -1499,9 +1556,7 @@ impl Brains {
             let Some(kind) = rules.needs.problems.kind_of(&start.problem) else {
                 continue;
             };
-            if world.age_milli(body) < u64::from(start.from_years) * 1000
-                || mind.learner.beliefs.iter().any(|h| h.kind == kind)
-            {
+            if world.age_milli(body) < u64::from(start.from_years) * 1000 {
                 continue;
             }
             let mut suspects: Vec<Suspect> = start
@@ -1516,6 +1571,15 @@ impl Brains {
                 })
                 .collect();
             suspects.sort_unstable();
+            // One belief a cause (block 4, 15 December 2026): a belief of
+            // the kit it holds already, the same cause, is not given again.
+            if mind.learner.beliefs.iter().any(|h| {
+                h.kind == kind
+                    && matches!(self.memory.get(h.access.record),
+                        Some(Record::Belief { suspects: s, .. }) if *s == suspects)
+            }) {
+                continue;
+            }
             let (low, high) = start.strength;
             let span = u64::from(high.saturating_sub(low)) + 1;
             let drawn = u64::from(low)
@@ -2110,17 +2174,17 @@ impl Brains {
         }
         let will = mind.will;
         let heard = acting::heard_strength(learning, told.strength_on(learning, dawn32, cycle));
-        let held = mind
-            .learner
-            .beliefs
-            .iter()
-            .position(|h| h.kind == told.kind);
+        // One belief a cause (block 4, 15 December 2026, D59 amended):
+        // the same belief heard renews it; another cause is held beside.
+        let held = mind.learner.beliefs.iter().position(|h| {
+            h.kind == told.kind
+                && (h.access.record == record
+                    || matches!(self.memory.get(h.access.record),
+                        Some(Record::Belief { suspects: s, .. }) if s.as_slice() == suspects))
+        });
         if let Some(at) = held {
             let h = mind.learner.beliefs[at];
-            let same = h.access.record == record
-                || matches!(self.memory.get(h.access.record),
-                    Some(Record::Belief { suspects: s, .. }) if s.as_slice() == suspects);
-            if same {
+            {
                 if told.renewed <= h.renewed || u32::from(credit) < needed {
                     return;
                 }
@@ -2148,23 +2212,10 @@ impl Brains {
                 });
                 return;
             }
-            if h.access.by == id || credit <= h.credit || u32::from(credit) < needed {
-                return;
-            }
-            mind.learner.beliefs.remove(at);
-            self.memory.release(h.access.record);
-            self.news.push(News::Learning {
-                body: id,
-                will,
-                step: LearnStep::Forgotten {
-                    record: h.access.record,
-                    why: Forgot::Replaced,
-                },
-                at: now,
-            });
         } else if u32::from(credit) < needed {
             return;
         }
+        make_room(learning, mind, (id, told.kind, now), &mut self.memory, &mut self.news);
         self.memory.hold(record);
         let count = super::fears::told_count(rules, told.kind, &told.count, credit);
         mind.learner.beliefs.push(Held {

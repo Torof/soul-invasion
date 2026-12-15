@@ -397,8 +397,10 @@ pub(super) fn occasion(
 /// Kamin 1961), and what was there only before (the meal of yesterday,
 /// the camp) is left to D59's slow noticing (Cohen 1968: the later the
 /// harm after the act, the less it teaches). Nothing names a cause.
-/// Nothing when it holds a belief of `kind` (its occasion is counted on
-/// it), nothing was there at the instant, or the fears are not counted.
+/// Nothing when a belief of `kind` it holds accuses what was there (its
+/// occasion is counted on it; block 4, 15 December 2026: one belief a
+/// cause, before one a problem), nothing was there at the instant, or the
+/// fears are not counted.
 pub(super) fn born_at_instant(
     world: &World,
     rules: &Content,
@@ -407,7 +409,14 @@ pub(super) fn born_at_instant(
     news: &mut Vec<News>,
 ) -> Option<crate::memory::RecordId> {
     let learning = rules.needs.learning.as_ref()?;
-    if !on(rules) || mind.learner.beliefs.iter().any(|h| h.kind == kind) {
+    // One belief a cause (block 4, 15 December 2026, D59 amended): born
+    // when no belief it holds of `kind` accuses what was there.
+    let accused = |h: &Held| {
+        h.kind == kind
+            && matches!(memory.get(h.access.record),
+                Some(Record::Belief { suspects, .. }) if among(suspects, instant))
+    };
+    if !on(rules) || mind.learner.beliefs.iter().any(accused) {
         return None;
     }
     let mut suspects: Vec<Suspect> = instant
@@ -423,6 +432,13 @@ pub(super) fn born_at_instant(
     }
     suspects.sort_unstable();
     suspects.dedup();
+    super::learning::make_room(
+        learning,
+        mind,
+        (id, kind, world.tick().0),
+        memory,
+        news,
+    );
     let record = super::learning::hold_own(
         mind,
         (id, today_u32(world), kind),
