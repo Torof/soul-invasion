@@ -1516,7 +1516,7 @@ pub(super) fn weigh(
         ],
     };
     let served = first_piece.and_then(|p| p.key.kind.need());
-    for need in 0..2 {
+    for (need, lack) in glance.lack.iter_mut().enumerate() {
         if served == Some(need) {
             continue;
         }
@@ -1527,7 +1527,7 @@ pub(super) fn weigh(
             .map(|(_, v)| *v)
             .max()
         {
-            glance.lack[need] = (with[win] - best).max(0);
+            *lack = (with[win] - best).max(0);
         }
     }
     let now = world.tick().0;
