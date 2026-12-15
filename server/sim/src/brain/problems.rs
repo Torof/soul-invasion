@@ -136,17 +136,17 @@ impl Brains {
     /// judge or begin (D50, amended 26 November 2026).
     pub(super) fn live_problems(&mut self, events: &[Event], world: &World, rules: &Content) {
         for event in events {
-            // Burnt by the thing its hands just took up (2 December 2026,
-            // the fire lived): the taking up gave nothing but the pain,
-            // remembered as a gesture that gave nothing.
+            // A hand burnt by a thing it held (block 4, 15 December
+            // 2026): the gesture it came of gave the pain, read as its
+            // hands read any result.
             if let Event::Burnt {
                 body,
                 held: Some(item),
                 ..
             } = event
-                && let Some(mind) = self.minds.get_mut(body)
+                && let (Some(mind), Some(b)) = (self.minds.get_mut(body), world.body(*body))
             {
-                handwork::burnt_by(rules, mind, *item);
+                handwork::burnt_by(world, rules, (mind, b.condition().pain), *item);
             }
         }
         let kinds = &rules.needs.problems;
