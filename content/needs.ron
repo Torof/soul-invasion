@@ -1709,18 +1709,27 @@
     // the whisper audit; the project lead on 7 December: « c'est une
     // règle écrite… soufflé »): a short walk home wins by itself in the
     // trip's weighing.
-    // lived_overruns_minutes: [0, 1, 2, 3, 4, 6, 10, 15] — the start
-    //                        kit's past (7 December 2026): by how many
-    //                        game minutes a founder's last eight walks
-    //                        home overran what it expected as it set off.
-    //                        Its margin is read from its last eight returns,
-    //                        lived ones replacing these: the cautious take
-    //                        the worst, the bold the middle. A newborn has
-    //                        none and learns them. Placeholder (D30): the
-    //                        estimate of a walk's time falls short by a few
-    //                        minutes, sometimes by a quarter of an hour.
+    // lived_overruns_permille: [0, 0, 0, 0, 20, 64, 115, 199] — the start
+    //                        kit's past (7 December 2026; a share of the
+    //                        walk since 16 December 2026): by how much a
+    //                        founder's last eight walks home overran what
+    //                        it expected as it set off, in thousandths of
+    //                        that walk. The error of an estimated duration
+    //                        grows with it, its spread a constant share
+    //                        (the scalar property of timing, Gibbon 1977;
+    //                        in humans a coefficient of variation of 0.10
+    //                        to 0.16, Wearden 1991). The eight are the
+    //                        overruns of an estimate whose error is spread
+    //                        normally at 0.13 of the walk (réglé: the middle
+    //                        of Wearden's range), at the eight middles of
+    //                        its eighths (the quantiles 1/16, 3/16 … 15/16),
+    //                        an early arrival no overrun. Its margin is read
+    //                        from its last eight returns, lived ones
+    //                        replacing these: the cautious take the worst,
+    //                        the bold the middle. A newborn has none and
+    //                        learns them.
     trips: Some((
-        lived_overruns_minutes: [0, 1, 2, 3, 4, 6, 10, 15],
+        lived_overruns_permille: [0, 0, 0, 0, 20, 64, 115, 199],
     )),
     // The tiredness from effort (D61; the project lead, 30 November and 1
     // December 2026: "la fatigue monte avec l'effort et redescend avec le

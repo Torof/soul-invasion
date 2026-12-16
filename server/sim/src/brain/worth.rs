@@ -140,6 +140,18 @@ pub(super) fn night_here(
     night
 }
 
+/// Whether `body` lies with its own tonight, as it knows them now (law 1
+/// of the nights out, 16 December 2026: home is the camp where its own
+/// sleep): it has a figure, and where it lies none of its own is apart
+/// ([`night_here`]: those it sees lying within the fire's reach, and
+/// those it believes live there, [`super::worlds::seen_at`]).
+pub(super) fn with_own(world: &World, rules: &Content, (body, mind): (&Body, &Mind)) -> bool {
+    mind.attachment(world, rules, body, &|_| true)
+        .figure
+        .is_some()
+        && night_here(world, rules, (body.id(), mind), body.pos()).apart == 0
+}
+
 /// What `body`'s own not `with` it tonight lack it, and it them, in per
 /// mille of a day of need ([`night_here`]; E1 and E2 of the cell): its
 /// figure apart, the figure's part of its intimate need at its attachment,
