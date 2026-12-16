@@ -373,7 +373,7 @@ pub(super) fn decide_own(
     let c = body.condition();
     let here = body.pos();
     stand_on(world, rules, (id, here), mind, news);
-    let (thirsty, hungry, asleep, _) = pasts(world, rules, id);
+    let (thirsty, hungry, asleep, _) = pasts(world, rules, id, Some(mind));
     if !asleep {
         // Awake at its camp, it sees its hearth's reserve (step 4).
         pooling::see_reserve(world, rules, reserves, here, mind);
@@ -736,7 +736,7 @@ fn weigh_now(t: &mut Thought<'_>, mind: &mut Mind, store: bool) -> Option<shadow
     // home before it laid its food, all night.
     let (here, memory) = (t.here, &*t.memory);
     let home = mind.ways.home;
-    let (hungry, (hearth_kj, wanted_kj)) = (t.hungry, t.home_seen);
+    let (hearth_kj, wanted_kj) = t.home_seen;
     let away = !pooling::at_camp(rules, t.reserves, here, mind);
     let home_tiles = mind.walk_home(rules, here);
     let plans = away.then(|| {
@@ -747,7 +747,6 @@ fn weigh_now(t: &mut Thought<'_>, mind: &mut Mind, store: bool) -> Option<shadow
             mind,
             memory,
             weigh::Seen {
-                hungry,
                 sighted: false,
                 wanted_kj,
                 hearth_kj,
@@ -1787,7 +1786,7 @@ fn way_home(t: &mut Thought<'_>, mind: &mut Mind) -> Option<Offer> {
                 (id, body, here, camp),
                 mind,
                 t.memory,
-                (hungry, t.home_seen),
+                t.home_seen,
             )
         {
             mind.lay_out = Some(today(world));

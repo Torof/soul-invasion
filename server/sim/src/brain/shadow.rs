@@ -1369,7 +1369,7 @@ impl FoodLaw {
 
     /// What a minute of light at `lean` costs, in thousandths of a per
     /// mille of a day of need.
-    fn per_minute(&self, lean: i64) -> i64 {
+    pub(super) fn per_minute(&self, lean: i64) -> i64 {
         if !self.priced() {
             return 0;
         }
@@ -1981,6 +1981,28 @@ mod tests {
             First::Rival(Step::Thirst),
             "none known: it goes"
         );
+    }
+
+    #[test]
+    fn hungry_when_a_minute_of_its_hunger_costs_a_minute_of_its_work() {
+        // Lot S2 (16 December 2026): the yes/no readers read what the
+        // weighing pays; its day's hunger weighs a minute of work only at
+        // a day's room, its exhaustion a pain of its fat spent.
+        let (mut world, rules, brains, id) = one(0);
+        let reserve = world.bodies[0].condition.reserve_j(&rules.needs);
+        let mut at = |room: u32, ketosis: u32, spent_percent: u64| {
+            let c = &mut world.bodies[0].condition;
+            c.hunger = Gauge::at(room);
+            c.ketosis = ketosis;
+            c.deficit_j = reserve * spent_percent / 100;
+            super::super::hungry(&world, &rules, &world.bodies[0], brains.mind(id))
+        };
+        assert!(!at(0, 0, 0), "fed");
+        assert!(!at(60, 0, 0), "60 points: 60 % of a minute");
+        assert!(at(100, 0, 0), "a day's room: a minute");
+        assert!(!at(100, 500_000, 0), "half stilled by its ketosis");
+        assert!(!at(0, 0, 10), "a tenth of its fat spent: little");
+        assert!(at(0, 1_000_000, 40), "two fifths spent, whatever its ketosis");
     }
 
     #[test]

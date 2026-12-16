@@ -3557,7 +3557,7 @@ pub fn run_watched(
                             continue;
                         }
                         moving.alive.entry(b.id()).or_default().insert(day);
-                        if sim::brain::hungry(content, b.condition()) {
+                        if brains.hungry(&world, content, b) {
                             moving.hungry.entry(b.id()).or_default().insert(day);
                         }
                     }
@@ -3858,7 +3858,7 @@ pub fn run_watched(
         }
         // --- end of the hearth's pooling ---
         hands.news(&brains, (&world, content), &people, &batch, (day, age_year));
-        problems_probe.news((&world, content), &batch);
+        problems_probe.news((&world, &brains, content), &batch);
         problems_probe.judge((&world, &brains, content), &people, &batch);
         water_probe.news((&world, &brains, content), &batch);
         fatigue_probe.news(&world, content, &batch);

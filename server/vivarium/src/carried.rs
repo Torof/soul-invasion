@@ -574,7 +574,7 @@ impl CarryProbe {
             };
             // A body not hungry and not eating is not counted, whatever
             // it carries: what it carries is not weighed then.
-            let felt = hungry(content, b.condition());
+            let felt = hungry(world, content, b, Some(mind));
             if !felt && !matches!(decision.intention, Intention::Eat { .. }) {
                 continue;
             }

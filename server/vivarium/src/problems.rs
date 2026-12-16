@@ -14,7 +14,7 @@
 use std::collections::BTreeMap;
 
 use serde_json::{Value, json};
-use sim::brain::{Brains, CountStep, Deed, News, ProblemStep, hungry};
+use sim::brain::{Brains, CountStep, Deed, News, ProblemStep};
 use sim::content::Content;
 use sim::hands::Gesture;
 use sim::{BodyId, World};
@@ -692,7 +692,11 @@ impl ProblemsProbe {
     }
 
     /// The brain's news of a turn.
-    pub fn news(&mut self, (world, content): (&World, &sim::content::Content), batch: &[News]) {
+    pub fn news(
+        &mut self,
+        (world, brains, content): (&World, &Brains, &sim::content::Content),
+        batch: &[News],
+    ) {
         for news in batch {
             let News::Problem {
                 body, kind, step, ..
@@ -706,7 +710,7 @@ impl ProblemsProbe {
                     k.lived += 1;
                     let hungry = world
                         .body(*body)
-                        .is_some_and(|b| hungry(content, b.condition()));
+                        .is_some_and(|b| brains.hungry(world, content, b));
                     k.lived_hungry += u64::from(hungry);
                 }
                 ProblemStep::Waited => k.waited += 1,

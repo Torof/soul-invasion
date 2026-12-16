@@ -950,7 +950,7 @@ fn hungry_young_seen(
             let c = y.condition();
             c.vitality.points() > 0
                 && !c.asleep
-                && super::hungry(rules, c)
+                && super::hungry(world, rules, y, None)
                 && !world.is_infant(y, rules)
                 && (y.pos().x - here.x).abs() <= HOME_TILES
                 && (y.pos().y - here.y).abs() <= HOME_TILES
@@ -1025,12 +1025,12 @@ pub(super) fn feed_young(
     // The hunger bar holds for the giver too (D58, amended 25 November
     // 2026): hungry, and its hunger giving way, it eats; it gives nothing.
     if !pooling.giver_care
-        && super::hungry(rules, body.condition())
+        && super::hungry(world, rules, body, Some(mind))
         && gives_way(world, rules, body, mind).is_some()
     {
         return None;
     }
-    let short = pooling.giver_care && short_giver(rules, body);
+    let short = pooling.giver_care && short_giver(world, rules, body, mind);
     // Starving, it eats first and gives nothing, even to its own (the
     // project lead, 26 November 2026: his hunger bar kept, its floor at
     // `giver_starving_fat_percent` for the giver).
@@ -1120,8 +1120,8 @@ pub(super) fn feed_young(
 /// Whether `body` is short as a giver (D58, amended 26 November 2026,
 /// `pooling.giver_care`): hungry, or under `giver_short_fat_percent` of
 /// its fat reserve left.
-fn short_giver(rules: &Content, body: &Body) -> bool {
-    super::hungry(rules, body.condition())
+fn short_giver(world: &World, rules: &Content, body: &Body, mind: &Mind) -> bool {
+    super::hungry(world, rules, body, Some(mind))
         || fat_left_percent(rules, body) < u64::from(rules.needs.pooling.giver_short_fat_percent)
 }
 
@@ -1589,6 +1589,12 @@ impl Brains {
             let bodies: Vec<&Body> = present.iter().filter_map(|&b| world.body(b)).collect();
             let eaters = u64::try_from(bodies.len()).unwrap_or(u64::MAX);
             self.reserves.eaters.insert(camp, eaters);
+            // Its hungry ones ([`super::hungry`]), each by its own mind.
+            let hungry: BTreeSet<BodyId> = bodies
+                .iter()
+                .filter(|b| self.hungry(world, rules, b))
+                .map(|b| b.id())
+                .collect();
             if pooling.hearth_look {
                 // The circle sees its reserve (step 4).
                 for body in &bodies {
@@ -1630,7 +1636,7 @@ impl Brains {
                     .filter(|o| {
                         o.id() != body.id() && is_own(world, rules, &self.reserves, (body, o))
                     })
-                    .filter(|o| super::hungry(rules, o.condition()))
+                    .filter(|o| hungry.contains(&o.id()))
                     .map(|o| need_kj_per_day(rules, o) * stock / own_need)
                     .sum();
                 let seen = hungry_own.saturating_sub(reserve_kj);
@@ -2957,7 +2963,7 @@ mod tests {
             world.step(&rules, &mut Vec::new());
             hungry(&mut world, &rules, child, 90);
             // It waits, its hunger already known to it: nothing wakes it.
-            let past = super::super::pasts(&world, &rules, child);
+            let past = super::super::pasts(&world, &rules, child, None);
             let child_mind = brains.minds.get_mut(&child).unwrap();
             (child_mind.due, child_mind.wake_at, child_mind.past) = (false, None, past);
             brains

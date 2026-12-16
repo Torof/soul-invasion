@@ -560,7 +560,7 @@ fn lived(
     }
     let again = handwork::Again::of(world, rules, day);
     let thirst = is_thirst(rules, kind);
-    if free(rules, body)
+    if free(world, rules, body, mind)
         && handwork::something_new(world, rules, (id, body.pos()), mind, (again, thirst))
     {
         news.extend(begin(
@@ -599,13 +599,14 @@ fn is_thirst(rules: &Content, kind: u8) -> bool {
     rules.needs.problems.kind_of("thirst") == Some(kind)
 }
 
-/// Free of an urgent need (D50, amended 26 November 2026): its hunger
-/// not felt (lot S2, 16 December 2026: before, under the line `crate::brain::TEST_HUNGER`),
-/// its thirst not felt (lot S1, 15 December 2026: before, under the line
+/// Free of an urgent need (D50, amended 26 November 2026): not hungry
+/// ([`crate::brain::hungry`]: a minute of its hunger costs less than a
+/// minute of its work; lot S2, 16 December 2026: before, under the line
+/// `HUNGRY`), its thirst not felt (lot S1, 15 December 2026: before, under the line
 /// `THIRSTY`).
-fn free(rules: &Content, body: &Body) -> bool {
+fn free(world: &World, rules: &Content, body: &Body, mind: &Mind) -> bool {
     let c = body.condition();
-    !crate::brain::hungry(rules, c) && c.thirst_felt(&rules.needs) == 0
+    !crate::brain::hungry(world, rules, body, Some(mind)) && c.thirst_felt(&rules.needs) == 0
 }
 
 /// Whether a trial from the problem `kind` may begin now: a kind the
@@ -689,7 +690,7 @@ pub(super) fn moment_due(
     let near = i64::from(rules.needs.hands.near_tiles);
     !p.looked
         .is_some_and(|(d, at)| d == day && super::far(at, here) <= near)
-        && world.body(id).is_some_and(|b| free(rules, b))
+        && world.body(id).is_some_and(|b| free(world, rules, b, mind))
         && may_begin(rules, p.kind, mind)
 }
 
@@ -721,7 +722,7 @@ pub(super) fn free_moment(
     let near = i64::from(rules.needs.hands.near_tiles);
     if p.looked
         .is_some_and(|(d, at)| d == day && super::far(at, here) <= near)
-        || !world.body(id).is_some_and(|b| free(rules, b))
+        || !world.body(id).is_some_and(|b| free(world, rules, b, mind))
         || !may_begin(rules, p.kind, mind)
     {
         return Vec::new();

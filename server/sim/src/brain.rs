@@ -17,8 +17,9 @@
 //!    the law of sleep reads it and wakes it, lot S1): to the nearest
 //!    drinking place it knows, and drinks there; knowing none, it goes
 //!    looking (`explore`).
-//! 2. **Hungry** (its day's hunger felt, [`hungry`]; lot S2, 16 December
-//!    2026: before, the line `HUNGRY` and `thought.fed_under`): it eats what it carries
+//! 2. **Hungry** (a minute of its hunger costs a minute of its work,
+//!    [`hungry`]; lot S2, 16 December 2026: before, the line `HUNGRY` and
+//!    `thought.fed_under`): it eats what it carries
 //!    (what spoils first, first); else, by day or while its reserve is
 //!    weak, the nearest food it saw lying; else it goes to the **place**
 //!    it knows bearing food now (D45, D53) worth most: the net rate of a
@@ -191,19 +192,49 @@ pub use store::{How as KeepHow, Keep, Stores, StoresLearnt, StoresMeasure};
 /// stays up; at or over it, the world lays it down again at once, and the
 /// same flicker came back between that threshold and this one.
 pub const COLLAPSED: u32 = 90;
-/// A hunger felt in the tests (any is, since lot S2).
+/// A hunger that costs a minute of work in the tests ([`hungry`]): its
+/// stomach empty to a day's room, no ketosis, no thirst.
 #[cfg(test)]
-pub(crate) const TEST_HUNGER: u32 = 50;
+pub(crate) const TEST_HUNGER: u32 = 100;
 
-/// Hungry: a hunger felt, its day's ([`crate::Condition::hunger_felt`])
-/// or its fat's, its exhaustion ([`crate::Condition::exhaustion_felt`]:
-/// in a fast its ketosis stills the first, never the second; lot S2, 16
-/// December 2026, as thirst felt since lot S1). Before, the line `HUNGRY`
-/// (50) and, once hungry, until its hunger fell under the content's
-/// `thought.fed_under` (30): lines written, never felt.
+/// Hungry: a minute of its hunger costs it no less than a minute of its
+/// work, as its weighing prices them (lot S2, 16 December 2026; D61): its
+/// day's hunger felt ([`crate::Condition::hunger_felt`], stilled by its
+/// ketosis and its thirst) at its felt level × `worth.need_percent` of a
+/// minute's worth, and its exhaustion, its fat spent, as a pain of that
+/// level (the shadow weighing's `FoodLaw`), against what a minute of its
+/// light brings (its usual day's worth over the light, the weighing's
+/// `minute`). The
+/// minute of the one whose hunger is read: its own mind's, or, its mind
+/// not at hand, an idle body's (`trials.idle_day_permille`). Before, the
+/// line `HUNGRY` (50) and, once hungry, until its hunger fell under the
+/// content's `thought.fed_under` (30): lines written, never felt; and,
+/// in the first trial of lot S2, any hunger felt, which with exhaustion
+/// felt from its first joule held almost everyone hungry always.
 #[must_use]
-pub fn hungry(rules: &Content, c: &crate::Condition) -> bool {
-    c.hunger_felt(&rules.needs) > 0 || c.exhaustion_felt(&rules.needs) > 0
+pub fn hungry(world: &World, rules: &Content, body: &Body, mind: Option<&Mind>) -> bool {
+    let n = &rules.needs;
+    let day_worth = mind.map_or(u64::from(n.trials.idle_day_permille), |m| {
+        m.walk(rules).day_worth
+    });
+    let light = (1_440 * u64::from(n.night_from_percent.get(world.time().season)) / 100).max(1);
+    let minute = i128::from(day_worth * 1000 / light);
+    let c = body.condition();
+    let day = minute * i128::from(n.worth.need_percent) * i128::from(c.hunger_felt(n)) / 10_000_000;
+    if day >= minute {
+        return true;
+    }
+    let lean = lean_of(rules, body).saturating_mul(1000);
+    day + i128::from(shadow::FoodLaw::of(world, rules, body).per_minute(lean)) >= minute
+}
+
+impl Brains {
+    /// Whether `body` is [`hungry`], by its own mind when the brain
+    /// pilots it.
+    #[must_use]
+    pub fn hungry(&self, world: &World, rules: &Content, body: &Body) -> bool {
+        hungry(world, rules, body, self.minds.get(&body.id()))
+    }
 }
 /// How near the camp a body counts as home, in tiles (a little more than
 /// the ring the bodies are born in).
@@ -1501,7 +1532,7 @@ struct Day {
     thirsty: bool,
     /// Cold the night before: its cold was full, its vitality drained.
     cold: bool,
-    /// Hungry at nightfall: its day's hunger felt ([`hungry`]).
+    /// Hungry at nightfall ([`hungry`]).
     hungry: bool,
     /// What its company and its family lacked it the night before, in
     /// per mille of a day of need ([`worth::night_ties`], D61).
@@ -9919,7 +9950,7 @@ impl Brains {
                 continue;
             }
             let c = body.condition();
-            let (hungry, thirsty) = (hungry(rules, c), c.thirst_felt(&rules.needs) > 0);
+            let (hungry, thirsty) = (hungry(world, rules, body, Some(&*mind)), c.thirst_felt(&rules.needs) > 0);
             let cold = std::mem::take(&mut mind.cold_night);
             mind.night = Some(night_of(
                 world,
@@ -13743,7 +13774,7 @@ fn glanced(
     mind: &mut Mind,
     (id, now, spread): (BodyId, u64, u64),
 ) -> (bool, bool, bool, bool) {
-    let past = pasts_of(world, body, rules);
+    let past = pasts_of(world, body, rules, Some(&*mind));
     let c = body.condition();
     let body_law = past.2 != mind.past.2 || past.3 != mind.past.3;
     if !body_law {
@@ -13770,19 +13801,29 @@ fn glanced(
 /// down again if it rose ([`World::sleep_holds`]); without the law, its
 /// fatigue at [`COLLAPSED`] or more. It thinks again when it has slept
 /// under it.
-/// Hungry: its day's hunger felt ([`hungry`]).
-fn pasts(world: &World, rules: &Content, id: BodyId) -> (bool, bool, bool, bool) {
+/// Hungry: [`hungry`], by its own `mind` (an idle body's without).
+fn pasts(
+    world: &World,
+    rules: &Content,
+    id: BodyId,
+    mind: Option<&Mind>,
+) -> (bool, bool, bool, bool) {
     world.body(id).map_or((false, false, false, false), |body| {
-        pasts_of(world, body, rules)
+        pasts_of(world, body, rules, mind)
     })
 }
 
 /// [`pasts`] of a body already found.
-fn pasts_of(world: &World, body: &Body, rules: &Content) -> (bool, bool, bool, bool) {
+fn pasts_of(
+    world: &World,
+    body: &Body,
+    rules: &Content,
+    mind: Option<&Mind>,
+) -> (bool, bool, bool, bool) {
     let c = body.condition();
     (
         c.thirst_felt(&rules.needs) > 0,
-        hungry(rules, c),
+        hungry(world, rules, body, mind),
         c.asleep,
         c.asleep
             && world
@@ -17177,7 +17218,7 @@ fn kin_fed(
         {
             continue;
         }
-        let ok = !hungry(rules, child.condition());
+        let ok = !hungry(world, rules, child, minds.get(&child.id()));
         for parent in [child.mother(), child.father()].into_iter().flatten() {
             if seen_only && !sees(parent, child) {
                 continue;
@@ -20351,7 +20392,6 @@ fn trip_turn(
         mind,
         memory,
         weigh::Seen {
-            hungry,
             sighted,
             wanted_kj,
             hearth_kj,
@@ -20419,7 +20459,7 @@ fn lies_rather(
     (id, body, here, camp): (BodyId, &Body, Pos, Pos),
     mind: &Mind,
     memory: &Store,
-    (hungry, (hearth_kj, wanted_kj)): (bool, (u64, u64)),
+    (hearth_kj, wanted_kj): (u64, u64),
 ) -> bool {
     let plans = weigh::plans(
         world,
@@ -20428,7 +20468,6 @@ fn lies_rather(
         mind,
         memory,
         weigh::Seen {
-            hungry,
             sighted: false,
             wanted_kj,
             hearth_kj,
@@ -20475,7 +20514,7 @@ fn dark_turn(
     if child {
         return false;
     }
-    let sighted = hungry && sees_food(world, rules, (id, here), mind, food);
+    let sighted = sees_food(world, rules, (id, here), mind, food);
     let way = mind.walk_home(rules, here);
     let plans = weigh::plans(
         world,
@@ -20484,7 +20523,6 @@ fn dark_turn(
         mind,
         memory,
         weigh::Seen {
-            hungry,
             sighted,
             wanted_kj,
             hearth_kj,
@@ -28428,23 +28466,6 @@ mod tests {
         assert_eq!(mind.carte.walk, None);
     }
 
-    #[test]
-    fn hungry_while_it_feels_its_days_hunger_from_the_first_point() {
-        // Lot S2 (16 December 2026): no line; its day's hunger felt,
-        // stilled by its ketosis. Before, from 50 and until under 30.
-        let mut world = field(16, 40, Pos::new(5, 5));
-        let rules = rules();
-        let id = world.bodies[0].id();
-        let hungry_at = |world: &mut World, points: u32, ketosis: u32| {
-            world.bodies[0].condition.hunger = Gauge::at(points);
-            world.bodies[0].condition.ketosis = ketosis;
-            pasts(world, &rules, id).1
-        };
-        assert!(!hungry_at(&mut world, 0, 0), "nothing to eat, not hungry");
-        assert!(hungry_at(&mut world, 1, 0), "a point felt");
-        assert!(hungry_at(&mut world, 100, 500_000), "half stilled");
-        assert!(!hungry_at(&mut world, 100, 1_000_000), "its ketosis whole");
-    }
 
     /// The repository's materials with the water's placeholders, the
     /// hands off: what the tests of water held in a hollow run under.
@@ -29499,7 +29520,7 @@ mod tests {
         thirst(&mut world, 60);
         let body = &world.bodies[0];
         assert_eq!(world.sleep_holds(body, &rules), Some(true));
-        assert!(pasts_of(&world, body, &rules).3, "collapsed");
+        assert!(pasts_of(&world, body, &rules, None).3, "collapsed");
         // What the world does to it woken: down again in its first tick.
         world.bodies[0].condition.asleep = false;
         world.step(&rules, &mut Vec::new());
@@ -29507,7 +29528,7 @@ mod tests {
         // Slept under the threshold, it may rise.
         world.bodies[0].condition.fatigue = Gauge::at(10);
         assert_eq!(world.sleep_holds(&world.bodies[0], &rules), Some(false));
-        assert!(!pasts_of(&world, &world.bodies[0], &rules).3);
+        assert!(!pasts_of(&world, &world.bodies[0], &rules, None).3);
     }
 
     #[test]

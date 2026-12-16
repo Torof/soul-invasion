@@ -2520,7 +2520,7 @@ fn laid_choice(
     };
     let kept: Vec<Deed> = mind.ways.hands.iter().collect();
     let keeps = used(rules, mind, &kept);
-    let hungry = super::hungry(rules, body.condition());
+    let hungry = super::hungry(world, rules, body, Some(mind));
     let is_food = |i: &crate::Item| {
         rules
             .material(i.material())
