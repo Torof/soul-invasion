@@ -49,7 +49,6 @@
 //! a reason to try it.
 
 use super::{Brains, Judged, Mind, News, Trial, Way, before_trial, causes, handwork, today};
-use crate::brain::HUNGRY;
 use crate::content::Content;
 use crate::r#gen::scatter::{self, purpose};
 use crate::map::Pos;
@@ -601,11 +600,12 @@ fn is_thirst(rules: &Content, kind: u8) -> bool {
 }
 
 /// Free of an urgent need (D50, amended 26 November 2026): its hunger
-/// under the line the day's distress counts (`HUNGRY`), its thirst not
-/// felt (lot S1, 15 December 2026: before, under the line `THIRSTY`).
+/// not felt (lot S2, 16 December 2026: before, under the line `crate::brain::TEST_HUNGER`),
+/// its thirst not felt (lot S1, 15 December 2026: before, under the line
+/// `THIRSTY`).
 fn free(rules: &Content, body: &Body) -> bool {
     let c = body.condition();
-    c.hunger.points() < HUNGRY && c.thirst_felt(&rules.needs) == 0
+    !crate::brain::hungry(rules, c) && c.thirst_felt(&rules.needs) == 0
 }
 
 /// Whether a trial from the problem `kind` may begin now: a kind the
@@ -1606,7 +1606,7 @@ mod tests {
         willing(&mut brains, id, 100);
         arms_full(&mut world, &rules, id);
         // Hungry where it lives it: not free, it waits on its list.
-        hunger(&mut world, &rules, id, HUNGRY + 5);
+        hunger(&mut world, &rules, id, crate::brain::TEST_HUNGER + 5);
         flint_here(&mut world, id);
         stopped(&mut world, &rules, &mut brains, id);
         assert!(brains.minds[&id].trial.is_none());

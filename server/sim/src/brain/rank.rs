@@ -373,7 +373,7 @@ pub(super) fn decide_own(
     let c = body.condition();
     let here = body.pos();
     stand_on(world, rules, (id, here), mind, news);
-    let (thirsty, hungry, asleep, _) = pasts(world, rules, id, mind.past.1);
+    let (thirsty, hungry, asleep, _) = pasts(world, rules, id);
     if !asleep {
         // Awake at its camp, it sees its hearth's reserve (step 4).
         pooling::see_reserve(world, rules, reserves, here, mind);

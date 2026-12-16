@@ -83,9 +83,7 @@
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::{
-    Brains, Content, Decision, Doing, HOME_TILES, HUNGRY, Intention, Mind, News, need_kj_per_day,
-};
+use super::{Brains, Content, Decision, Doing, HOME_TILES, Intention, Mind, News, need_kj_per_day};
 use crate::content::HungerTier;
 use crate::map::{ChunkPos, Pos};
 use crate::{Body, BodyId, ItemId, World};
@@ -952,7 +950,7 @@ fn hungry_young_seen(
             let c = y.condition();
             c.vitality.points() > 0
                 && !c.asleep
-                && c.hunger.points() >= HUNGRY
+                && super::hungry(rules, c)
                 && !world.is_infant(y, rules)
                 && (y.pos().x - here.x).abs() <= HOME_TILES
                 && (y.pos().y - here.y).abs() <= HOME_TILES
@@ -1027,7 +1025,7 @@ pub(super) fn feed_young(
     // The hunger bar holds for the giver too (D58, amended 25 November
     // 2026): hungry, and its hunger giving way, it eats; it gives nothing.
     if !pooling.giver_care
-        && body.condition().hunger.points() >= HUNGRY
+        && super::hungry(rules, body.condition())
         && gives_way(world, rules, body, mind).is_some()
     {
         return None;
@@ -1123,7 +1121,7 @@ pub(super) fn feed_young(
 /// `pooling.giver_care`): hungry, or under `giver_short_fat_percent` of
 /// its fat reserve left.
 fn short_giver(rules: &Content, body: &Body) -> bool {
-    body.condition().hunger.points() >= HUNGRY
+    super::hungry(rules, body.condition())
         || fat_left_percent(rules, body) < u64::from(rules.needs.pooling.giver_short_fat_percent)
 }
 
@@ -1632,7 +1630,7 @@ impl Brains {
                     .filter(|o| {
                         o.id() != body.id() && is_own(world, rules, &self.reserves, (body, o))
                     })
-                    .filter(|o| o.condition().hunger.points() >= HUNGRY)
+                    .filter(|o| super::hungry(rules, o.condition()))
                     .map(|o| need_kj_per_day(rules, o) * stock / own_need)
                     .sum();
                 let seen = hungry_own.saturating_sub(reserve_kj);
@@ -2959,7 +2957,7 @@ mod tests {
             world.step(&rules, &mut Vec::new());
             hungry(&mut world, &rules, child, 90);
             // It waits, its hunger already known to it: nothing wakes it.
-            let past = super::super::pasts(&world, &rules, child, false);
+            let past = super::super::pasts(&world, &rules, child);
             let child_mind = brains.minds.get_mut(&child).unwrap();
             (child_mind.due, child_mind.wake_at, child_mind.past) = (false, None, past);
             brains
@@ -2983,7 +2981,11 @@ mod tests {
             assert!(!thought, "the child thought nothing of it");
             // A mouthful after another, until it is no longer hungry.
             let after = world.body(child).unwrap().condition().hunger.points();
-            assert_eq!(after < HUNGRY, seen, "young_seen {seen}: hunger {after}");
+            assert_eq!(
+                after < super::super::TEST_HUNGER,
+                seen,
+                "young_seen {seen}: hunger {after}"
+            );
         }
     }
 

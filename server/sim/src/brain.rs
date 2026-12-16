@@ -17,8 +17,8 @@
 //!    the law of sleep reads it and wakes it, lot S1): to the nearest
 //!    drinking place it knows, and drinks there; knowing none, it goes
 //!    looking (`explore`).
-//! 2. **Hungry** (hunger at [`HUNGRY`] or more, and until it falls under
-//!    the content's `thought.fed_under`, D53): it eats what it carries
+//! 2. **Hungry** (its day's hunger felt, [`hungry`]; lot S2, 16 December
+//!    2026: before, the line `HUNGRY` and `thought.fed_under`): it eats what it carries
 //!    (what spoils first, first); else, by day or while its reserve is
 //!    weak, the nearest food it saw lying; else it goes to the **place**
 //!    it knows bearing food now (D45, D53) worth most: the net rate of a
@@ -191,11 +191,20 @@ pub use store::{How as KeepHow, Keep, Stores, StoresLearnt, StoresMeasure};
 /// stays up; at or over it, the world lays it down again at once, and the
 /// same flicker came back between that threshold and this one.
 pub const COLLAPSED: u32 = 90;
-/// Hunger from which a body goes to eat; it counts as fed again only
-/// under the content's `thought.fed_under` (D53: a hysteresis, so that it
-/// finishes its meal and does not think of hunger every quarter of an
-/// hour while it hovers at the threshold).
-pub const HUNGRY: u32 = 50;
+/// A hunger felt in the tests (any is, since lot S2).
+#[cfg(test)]
+pub(crate) const TEST_HUNGER: u32 = 50;
+
+/// Hungry: a hunger felt, its day's ([`crate::Condition::hunger_felt`])
+/// or its fat's, its exhaustion ([`crate::Condition::exhaustion_felt`]:
+/// in a fast its ketosis stills the first, never the second; lot S2, 16
+/// December 2026, as thirst felt since lot S1). Before, the line `HUNGRY`
+/// (50) and, once hungry, until its hunger fell under the content's
+/// `thought.fed_under` (30): lines written, never felt.
+#[must_use]
+pub fn hungry(rules: &Content, c: &crate::Condition) -> bool {
+    c.hunger_felt(&rules.needs) > 0 || c.exhaustion_felt(&rules.needs) > 0
+}
 /// How near the camp a body counts as home, in tiles (a little more than
 /// the ring the bodies are born in).
 pub const HOME_TILES: i32 = 6;
@@ -1492,7 +1501,7 @@ struct Day {
     thirsty: bool,
     /// Cold the night before: its cold was full, its vitality drained.
     cold: bool,
-    /// Hungry at nightfall ([`HUNGRY`] or more).
+    /// Hungry at nightfall: its day's hunger felt ([`hungry`]).
     hungry: bool,
     /// What its company and its family lacked it the night before, in
     /// per mille of a day of need ([`worth::night_ties`], D61).
@@ -9910,7 +9919,7 @@ impl Brains {
                 continue;
             }
             let c = body.condition();
-            let (hungry, thirsty) = (c.hunger.points() >= HUNGRY, c.thirst_felt(&rules.needs) > 0);
+            let (hungry, thirsty) = (hungry(rules, c), c.thirst_felt(&rules.needs) > 0);
             let cold = std::mem::take(&mut mind.cold_night);
             mind.night = Some(night_of(
                 world,
@@ -13734,7 +13743,7 @@ fn glanced(
     mind: &mut Mind,
     (id, now, spread): (BodyId, u64, u64),
 ) -> (bool, bool, bool, bool) {
-    let past = pasts_of(world, body, rules, mind.past.1);
+    let past = pasts_of(world, body, rules);
     let c = body.condition();
     let body_law = past.2 != mind.past.2 || past.3 != mind.past.3;
     if !body_law {
@@ -13761,27 +13770,19 @@ fn glanced(
 /// down again if it rose ([`World::sleep_holds`]); without the law, its
 /// fatigue at [`COLLAPSED`] or more. It thinks again when it has slept
 /// under it.
-/// Hungry: at [`HUNGRY`] or more, and, `was_hungry` (hungry when it last
-/// thought), until its hunger falls under the content's
-/// `thought.fed_under` (D53).
-fn pasts(world: &World, rules: &Content, id: BodyId, was_hungry: bool) -> (bool, bool, bool, bool) {
+/// Hungry: its day's hunger felt ([`hungry`]).
+fn pasts(world: &World, rules: &Content, id: BodyId) -> (bool, bool, bool, bool) {
     world.body(id).map_or((false, false, false, false), |body| {
-        pasts_of(world, body, rules, was_hungry)
+        pasts_of(world, body, rules)
     })
 }
 
 /// [`pasts`] of a body already found.
-fn pasts_of(
-    world: &World,
-    body: &Body,
-    rules: &Content,
-    was_hungry: bool,
-) -> (bool, bool, bool, bool) {
+fn pasts_of(world: &World, body: &Body, rules: &Content) -> (bool, bool, bool, bool) {
     let c = body.condition();
-    let hunger = c.hunger.points();
     (
         c.thirst_felt(&rules.needs) > 0,
-        hunger >= HUNGRY || (was_hungry && hunger >= rules.needs.thought.fed_under),
+        hungry(rules, c),
         c.asleep,
         c.asleep
             && world
@@ -17176,7 +17177,7 @@ fn kin_fed(
         {
             continue;
         }
-        let ok = child.condition().hunger.points() < HUNGRY;
+        let ok = !hungry(rules, child.condition());
         for parent in [child.mother(), child.father()].into_iter().flatten() {
             if seen_only && !sees(parent, child) {
                 continue;
@@ -25363,7 +25364,7 @@ mod tests {
             let body = world.bodies.iter_mut().find(|b| b.id() == id).unwrap();
             body.condition.deficit_j =
                 body.condition.reserve_j(&rules.needs) * deficit_percent / 100;
-            body.condition.hunger = Gauge::at(HUNGRY + 10);
+            body.condition.hunger = Gauge::at(TEST_HUNGER + 10);
             let mut brains = Brains::new(7);
             brains.adopt(&world, &rules, id);
             near_sighted(&mut brains, id);
@@ -28428,56 +28429,21 @@ mod tests {
     }
 
     #[test]
-    fn hungry_at_the_threshold_a_body_stays_hungry_until_fed_under_the_contents() {
+    fn hungry_while_it_feels_its_days_hunger_from_the_first_point() {
+        // Lot S2 (16 December 2026): no line; its day's hunger felt,
+        // stilled by its ketosis. Before, from 50 and until under 30.
         let mut world = field(16, 40, Pos::new(5, 5));
         let rules = rules();
         let id = world.bodies[0].id();
-        let fed = rules.needs.thought.fed_under;
-        assert!(fed < HUNGRY);
-        let hungry_at = |world: &mut World, points: u32, was: bool| {
+        let hungry_at = |world: &mut World, points: u32, ketosis: u32| {
             world.bodies[0].condition.hunger = Gauge::at(points);
-            pasts(world, &rules, id, was).1
+            world.bodies[0].condition.ketosis = ketosis;
+            pasts(world, &rules, id).1
         };
-        assert!(
-            !hungry_at(&mut world, HUNGRY - 1, false),
-            "under the threshold, not yet"
-        );
-        assert!(hungry_at(&mut world, HUNGRY, false), "at the threshold");
-        assert!(
-            hungry_at(&mut world, HUNGRY - 1, true),
-            "a mouthful does not feed it"
-        );
-        assert!(hungry_at(&mut world, fed, true), "nor the next");
-        assert!(
-            !hungry_at(&mut world, fed - 1, true),
-            "fed under the content's point"
-        );
-        assert!(
-            !hungry_at(&mut world, fed, false),
-            "between the two, not hungry if it was not"
-        );
-        // Piloted beside a ripe bramble, hungry at 52: once its hunger
-        // is under the threshold it is still hungry, and goes on eating.
-        let (mut world, mut rules, id, mut brains) = by_a_ripe_bramble(HUNGRY + 2);
-        // Hunger alone: its thirst, felt in this quick world, would send it
-        // looking for water (lot S1).
-        rules.needs.thirst_per_day = 0;
-        let mut ticks = 0;
-        // A tick at a time: the first mouthful that takes it under.
-        while world.body(id).unwrap().condition().hunger.points() >= HUNGRY {
-            run_valley(&mut world, &rules, &mut brains, 1);
-            ticks += 1;
-            assert!(ticks < 3000, "it never ate under the threshold");
-        }
-        assert!(
-            brains.minds[&id].past.1,
-            "under the threshold, still hungry"
-        );
-        let (_, decided) = run_valley(&mut world, &rules, &mut brains, 300);
-        assert!(
-            decided.iter().any(|(_, d)| d.why == Why::Hunger),
-            "it goes on eating for hunger: {decided:?}"
-        );
+        assert!(!hungry_at(&mut world, 0, 0), "nothing to eat, not hungry");
+        assert!(hungry_at(&mut world, 1, 0), "a point felt");
+        assert!(hungry_at(&mut world, 100, 500_000), "half stilled");
+        assert!(!hungry_at(&mut world, 100, 1_000_000), "its ketosis whole");
     }
 
     /// The repository's materials with the water's placeholders, the
@@ -28687,8 +28653,8 @@ mod tests {
         let mut world = field(64, 60, Pos::new(5, 5));
         let berries = world.spawn_item("berries", 100, Pos::new(15, 9));
         world.bodies[0].condition.deficit_j =
-            u64::from(HUNGRY + 10) * u64::from(rules().needs.kj_per_hunger_point) * 1000;
-        world.bodies[0].condition.hunger = Gauge::at(HUNGRY + 10);
+            u64::from(TEST_HUNGER + 10) * u64::from(rules().needs.kj_per_hunger_point) * 1000;
+        world.bodies[0].condition.hunger = Gauge::at(TEST_HUNGER + 10);
         let mut brains = piloted(&world);
         let (events, decided) = run(&mut world, &mut brains, 600);
         assert_eq!(decided[0].1.why, Why::Hunger);
@@ -28719,8 +28685,8 @@ mod tests {
         let pos = Pos::new(30, 9);
         let berries = world.spawn_item("berries", 100, pos);
         world.bodies[0].condition.deficit_j =
-            u64::from(HUNGRY + 10) * u64::from(rules.needs.kj_per_hunger_point) * 1000;
-        world.bodies[0].condition.hunger = Gauge::at(HUNGRY + 10);
+            u64::from(TEST_HUNGER + 10) * u64::from(rules.needs.kj_per_hunger_point) * 1000;
+        world.bodies[0].condition.hunger = Gauge::at(TEST_HUNGER + 10);
         world.bodies[0].condition.thirst = Gauge::at(0);
         let id = world.bodies[0].id();
         let here = world.bodies[0].pos();
@@ -28790,8 +28756,8 @@ mod tests {
         let pos = Pos::new(30, 9);
         let berries = world.spawn_item("berries", 100, pos);
         world.bodies[0].condition.deficit_j =
-            u64::from(HUNGRY + 10) * u64::from(rules.needs.kj_per_hunger_point) * 1000;
-        world.bodies[0].condition.hunger = Gauge::at(HUNGRY + 10);
+            u64::from(TEST_HUNGER + 10) * u64::from(rules.needs.kj_per_hunger_point) * 1000;
+        world.bodies[0].condition.hunger = Gauge::at(TEST_HUNGER + 10);
         world.bodies[0].condition.thirst = Gauge::at(0);
         let id = world.bodies[0].id();
         let here = world.bodies[0].pos();
@@ -29533,7 +29499,7 @@ mod tests {
         thirst(&mut world, 60);
         let body = &world.bodies[0];
         assert_eq!(world.sleep_holds(body, &rules), Some(true));
-        assert!(pasts_of(&world, body, &rules, false).3, "collapsed");
+        assert!(pasts_of(&world, body, &rules).3, "collapsed");
         // What the world does to it woken: down again in its first tick.
         world.bodies[0].condition.asleep = false;
         world.step(&rules, &mut Vec::new());
@@ -29541,7 +29507,7 @@ mod tests {
         // Slept under the threshold, it may rise.
         world.bodies[0].condition.fatigue = Gauge::at(10);
         assert_eq!(world.sleep_holds(&world.bodies[0], &rules), Some(false));
-        assert!(!pasts_of(&world, &world.bodies[0], &rules, false).3);
+        assert!(!pasts_of(&world, &world.bodies[0], &rules).3);
     }
 
     #[test]
@@ -31250,7 +31216,7 @@ mod tests {
         assert_eq!(days.len(), 2);
         assert_eq!((days[0].gathered_kj, days[1].gathered_kj), (0, 500));
         // Gathered, but hungry at nightfall: distress again, two days running.
-        world.bodies[0].condition.hunger = Gauge::at(HUNGRY);
+        world.bodies[0].condition.hunger = Gauge::at(TEST_HUNGER);
         for _ in 0..2 {
             brains.minds.get_mut(&id).unwrap().gathered_today_kj = 500;
             nightfall(&world, &rules, &mut brains);
@@ -31307,7 +31273,7 @@ mod tests {
         let mut events = Vec::new();
         world.advance(1, &rules, &mut events);
         for body in &mut world.bodies {
-            body.condition.hunger = Gauge::at(HUNGRY);
+            body.condition.hunger = Gauge::at(TEST_HUNGER);
             // No thirst felt (the sample feels it from its first drop).
             body.condition.thirst = Gauge::at(0);
         }
@@ -31489,7 +31455,7 @@ mod tests {
         // Kept alive, hungry each nightfall but on day 3 (O35: distress is
         // what the body feels): nobody drinks or eats here.
         for body in &mut world.bodies {
-            body.condition.hunger = Gauge::at(HUNGRY);
+            body.condition.hunger = Gauge::at(TEST_HUNGER);
         }
         let fresh = world.bodies[0].condition.clone();
         for day in 2..=6 {
@@ -35966,7 +35932,7 @@ mod tests {
         let mut events = Vec::new();
         world.advance(2 * world.calendar().ticks_per_day(), &rules, &mut events);
         world.spawn_body(Pos::new(5, 5));
-        world.bodies[0].condition.hunger = Gauge::at(if hungry { HUNGRY } else { 0 });
+        world.bodies[0].condition.hunger = Gauge::at(if hungry { TEST_HUNGER } else { 0 });
         let mut brains = piloted_with(&world, &rules);
         let me = BodyId(1);
         let mind = brains.minds.get_mut(&me).unwrap();

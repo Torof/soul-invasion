@@ -284,6 +284,16 @@ pub struct Condition {
     /// content's whole reserve spent (lot 3).
     #[serde(default)]
     pub deficit_j: u64,
+    /// What its liver's store of sugar lacks, in joules: 0 full, the
+    /// content's `liver_kj` to its size empty (lot S2, 16 December 2026).
+    /// Absent from a snapshot when full: an older snapshot loads fed.
+    #[serde(default, skip_serializing_if = "is_zero_ticks")]
+    pub sugar_lack_j: u64,
+    /// Its ketosis, in millionths (lot S2): it rises with what it burns
+    /// while its liver is empty and stills the day's hunger. Absent from a
+    /// snapshot when none.
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
+    pub ketosis: u32,
     /// What it ate since the day began, in joules: a day's intake has a
     /// ceiling.
     #[serde(default)]
@@ -345,6 +355,14 @@ fn is_zero_ticks(value: &u64) -> bool {
     reason = "serde's skip_serializing_if passes a reference"
 )]
 fn is_zero_u8(value: &u8) -> bool {
+    *value == 0
+}
+
+#[allow(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "serde's skip_serializing_if passes a reference"
+)]
+fn is_zero_u32(value: &u32) -> bool {
     *value == 0
 }
 
@@ -525,6 +543,8 @@ impl Condition {
             wounds: Vec::new(),
             pain: 0,
             deficit_j: 0,
+            sugar_lack_j: 0,
+            ketosis: 0,
             eaten_today_j: 0,
             size_permille: 1000,
             reserve_permille: 1000,
@@ -721,13 +741,93 @@ impl Condition {
     /// weak, tired and dried ([`Condition::dry_pace_percent`]).
     #[must_use]
     pub fn pace_at(&self, needs: &content::Needs, spent: content::Spent) -> u32 {
-        let weak = if self.is_weak(needs) {
-            needs.weak_pace_percent
-        } else {
-            100
-        };
+        let weak = self.fat_pace_percent(needs);
         let tired = needs.tiredness.as_ref().map_or(100, |t| t.percent(spent));
         weak.min(tired).min(self.dry_pace_percent(needs)) * self.age_pace_percent / 100
+    }
+
+    /// What the fat it spent leaves of its pace, in percent (lot S2, 16
+    /// December 2026): whole at a full reserve, then a straight line
+    /// through the content's point of weakness (`weak_pace_percent` with
+    /// `weak_percent` of its reserve left: 70 % at a fifth) down to its
+    /// reserve spent (62.5 % with those). The straight line is réglé
+    /// (Keys et al. 1950: strength falls as the body wastes). Before, a
+    /// step: whole, then 70 % at once under a fifth.
+    #[must_use]
+    pub fn fat_pace_percent(&self, needs: &content::Needs) -> u32 {
+        let reserve = self.reserve_j(needs).max(1);
+        // Its reserve left, in thousandths; whole above thin.
+        let left = self.reserve_left_j(needs) * 1000 / reserve;
+        let thin = u64::from(needs.thin_percent.min(100)) * 10;
+        if left >= thin {
+            return 100;
+        }
+        let span = thin
+            .saturating_sub(u64::from(needs.weak_percent) * 10)
+            .max(1);
+        let fall = u64::from(100 - needs.weak_pace_percent.min(100));
+        let lost = fall * (thin - left) / span;
+        100 - u32::try_from(lost.min(100)).unwrap_or(100)
+    }
+
+    /// Its liver's store of sugar, full, in joules: the content's
+    /// `liver_kj` to its size (lot S2).
+    #[must_use]
+    pub fn liver_j(&self, needs: &content::Needs) -> u64 {
+        u64::from(needs.liver_kj) * u64::from(self.size_permille.min(1000))
+    }
+
+    /// The day's hunger as it feels it, in thousandths of a point (0 to
+    /// 100,000; lot S2, 16 December 2026): what its stomach can still take
+    /// today (its hunger gauge, [`Condition::room_j`]: food eaten stills it
+    /// at once, Cummings et al. 2001), stilled by its ketosis (Cahill 2006;
+    /// Johnstone 2015: in a fast, hunger falls after the first days) and by
+    /// its thirst felt (Adolph 1947: thirst cuts the appetite), each in
+    /// proportion. Before, the gauge alone, full from a day without food to
+    /// its death.
+    #[must_use]
+    pub fn hunger_felt(&self, needs: &content::Needs) -> u64 {
+        let room = self.hunger.0 / (GAUGE_SCALE / 1000);
+        let ketosis = 1_000_000 - u64::from(self.ketosis.min(1_000_000));
+        let thirst = 100_000 - self.thirst_felt(needs).min(100_000);
+        room.min(100_000) * ketosis / 1_000_000 * thirst / 100_000
+    }
+
+    /// A tick passes for its liver (lot S2, 16 December 2026): its brain
+    /// draws its sugar (the content's `brain_kj_per_day`, to what it
+    /// burns), the remainders carried over the day as its burn's; with its
+    /// liver empty, what it `burnt` this tick raises its ketosis, whole
+    /// once it has burnt `ketosis_days` of its need so (Cahill 2006); its
+    /// ketosis is never more than the share of its liver that neither its
+    /// liver nor the food in its gut fills: food eaten, the insulin stills
+    /// it within hours.
+    fn feed_brain(&mut self, needs: &content::Needs, burnt: u64, (tick, per_day): (u64, u64)) {
+        let whole = self.liver_j(needs);
+        if whole == 0 {
+            return;
+        }
+        let rate = u64::from(needs.brain_kj_per_day) * u64::from(self.burn_permille);
+        let draw = rate * tick / per_day - rate * tick.saturating_sub(1) / per_day;
+        let empty = self.sugar_lack_j >= whole;
+        self.sugar_lack_j = (self.sugar_lack_j + draw).min(whole);
+        if empty && needs.ketosis_days > 0 {
+            let need = self.need_j_per_day(needs).max(1) * u64::from(needs.ketosis_days);
+            let rise = u32::try_from(burnt * 1_000_000 / need).unwrap_or(u32::MAX);
+            self.ketosis = self.ketosis.saturating_add(rise);
+        }
+        let lack = self.sugar_lack_j.saturating_sub(self.gut_j);
+        let most = u32::try_from(1_000_000 * lack / whole).unwrap_or(1_000_000);
+        self.ketosis = self.ketosis.min(most);
+    }
+
+    /// Its exhaustion as it feels it, in thousandths of a point (0 to
+    /// 100,000; lot S2): the share of its own fat reserve spent, in a
+    /// straight line (a woman, her reserve larger, feels it later:
+    /// Zarulli et al. 2018).
+    #[must_use]
+    pub fn exhaustion_felt(&self, needs: &content::Needs) -> u64 {
+        let reserve = self.reserve_j(needs).max(1);
+        100_000 * self.deficit_j.min(reserve) / reserve
     }
 
     /// What the water it lost leaves of its pace, in percent (lot S1, 15
@@ -4330,6 +4430,11 @@ impl World {
         let size = rules.needs.ages.reserve_permille(age, body.sex);
         let whole = rules.needs.reserve_j() * u64::from(size) / 1000;
         body.condition.deficit_j = whole * u64::from(100 - percent.min(100)) / 100;
+        // Full, it is fed: its liver full, no ketosis (lot S2).
+        if percent >= 100 {
+            body.condition.sugar_lack_j = 0;
+            body.condition.ketosis = 0;
+        }
         self.grow_due = true;
     }
 
@@ -4966,9 +5071,12 @@ impl World {
                 toil.exertion
             };
             let rate = c.burn_j_per_day(needs, exertion);
-            // The gut passes on what was eaten at its steady rate.
+            // The gut passes on what was eaten at its steady rate: to its
+            // liver's store of sugar first, till it is full (lot S2).
             if c.gut_j > 0 {
-                c.gut_j = c.gut_j.saturating_sub(passed);
+                let moved = c.gut_j.min(passed);
+                c.gut_j -= moved;
+                c.sugar_lack_j = c.sugar_lack_j.saturating_sub(moved);
             }
             let burn = rate * tick / per_day - rate * tick.saturating_sub(1) / per_day;
             let walked_j = std::mem::take(&mut c.walked_j);
@@ -4979,6 +5087,8 @@ impl World {
                     c.eaten_today_j = 0;
                 }
                 c.deficit_j = c.deficit_j.saturating_sub(burn);
+                c.sugar_lack_j = 0;
+                c.ketosis = 0;
                 c.set_appetite(needs);
                 c.vitality.raise(step(needs.vitality_regain_per_day));
                 c.thirst = Gauge::at(0);
@@ -4994,6 +5104,7 @@ impl World {
                 continue;
             }
             c.deficit_j = (c.deficit_j + burn).min(c.reserve_j(needs));
+            c.feed_brain(needs, burn + walked_j, (tick, per_day));
             if day_start {
                 c.eaten_today_j = 0;
             }
@@ -6225,6 +6336,12 @@ impl World {
         c.eaten_today_j += eaten_j;
         if needs.gut_kj_per_hour > 0 {
             c.gut_j += eaten_j;
+        } else {
+            c.sugar_lack_j = c.sugar_lack_j.saturating_sub(eaten_j);
+            c.ketosis = c.ketosis.min(
+                u32::try_from(1_000_000 * c.sugar_lack_j / c.liver_j(needs).max(1))
+                    .unwrap_or(1_000_000),
+            );
         }
         c.set_appetite(needs);
         let by = Some(self.bodies[eater].id);
@@ -10792,7 +10909,9 @@ mod tests {
         let (fit_mm, weak_mm) = (x(fit) - 1500, x(weak) - 1500);
         assert!(fit_mm > 0);
         let percent = weak_mm * 100 / fit_mm;
-        assert!((68..=72).contains(&percent), "{percent} %");
+        // A tenth of its reserve left: from thin (a half) the straight
+        // line through 70 % at a fifth gives 60 % (lot S2).
+        assert!((58..=62).contains(&percent), "{percent} %");
     }
 
     /// A grass strip with a woman of 25 and an infant of half a year she
@@ -11319,6 +11438,70 @@ mod tests {
         w.advance(per_day + 1, &rules, &mut Vec::new());
         assert_eq!(w.lying_dead(BodyId(1), corpse), None, "weathered away");
         assert!(w.remains.is_empty(), "and no entry left");
+    }
+
+    #[test]
+    fn hunger_has_two_signals_the_days_fading_in_a_fast_exhaustion_rising_and_strength_from_thin() {
+        // Lot S2 (16 December 2026): the liver feeds the brain and empties
+        // without food; with it empty, what the body burns raises its
+        // ketosis, which stills the day's hunger; exhaustion is the share
+        // of the fat spent; the pace is whole above thin, then falls in a
+        // straight line through the point of weakness. The sample: 825 kJ
+        // a day, a reserve of 3,300 (four days); a liver of 400 kJ that
+        // its brain's 400 a day empties in a day; ketosis whole after one
+        // day of need burnt with the liver empty.
+        let mut w = fed_world();
+        let mut rules = without_thirst();
+        rules.needs.cold_per_day_at_night = 0;
+        rules.needs.liver_kj = 400;
+        rules.needs.brain_kj_per_day = 400;
+        rules.needs.ketosis_days = 1;
+        let n = rules.needs.clone();
+        let mut events = Vec::new();
+        w.advance(500, &rules, &mut events);
+        let c = condition(&w);
+        assert_eq!(c.sugar_lack_j, c.liver_j(&n) / 2, "half its liver drawn");
+        assert_eq!(c.ketosis, 0);
+        assert_eq!(
+            c.hunger_felt(&n),
+            c.hunger.0 / 1000,
+            "the room it has, felt whole"
+        );
+        w.advance(500, &rules, &mut events);
+        assert_eq!(
+            condition(&w).sugar_lack_j,
+            condition(&w).liver_j(&n),
+            "empty"
+        );
+        w.advance(500, &rules, &mut events);
+        let c = condition(&w);
+        assert!((400_000..=600_000).contains(&c.ketosis), "{}", c.ketosis);
+        assert!(c.hunger_felt(&n) < c.hunger.0 / 1000 * 6 / 10, "fading");
+        assert_eq!(c.fat_pace_percent(&n), 100, "not yet thin");
+        w.advance(500, &rules, &mut events);
+        let c = condition(&w);
+        assert_eq!(c.ketosis, 1_000_000, "whole");
+        assert_eq!(c.hunger_felt(&n), 0, "the day's hunger gone");
+        assert!(c.hunger.points() > 0, "though it could eat");
+        assert_eq!(c.exhaustion_felt(&n), 50_000, "half its fat spent");
+        assert_eq!(c.fat_pace_percent(&n), 100, "at thin, whole");
+        w.advance(1_200, &rules, &mut events);
+        let c = condition(&w);
+        assert_eq!(c.exhaustion_felt(&n), 80_000);
+        assert_eq!(c.fat_pace_percent(&n), n.weak_pace_percent, "at a fifth");
+        // Food in its gut fills its liver; the sugar back stills its
+        // ketosis.
+        rules.needs.gut_kj_per_hour = 400;
+        w.bodies[0].condition.gut_j = 100_000;
+        w.advance(20, &rules, &mut events);
+        let c = condition(&w);
+        assert_eq!(c.gut_j, 0);
+        assert!(c.sugar_lack_j < c.liver_j(&n));
+        assert!(
+            u64::from(c.ketosis) <= 1_000_000 * c.sugar_lack_j / c.liver_j(&n),
+            "never more than its liver's empty share"
+        );
+        assert!(c.hunger_felt(&n) > 0, "hungry again");
     }
 
     #[test]

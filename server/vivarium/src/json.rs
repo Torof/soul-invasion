@@ -642,6 +642,7 @@ impl Report {
         value["place"] = self.place.json();
         value["night_classes"] = self.night_classes.json();
         value["thirst_spells"] = self.thirst_spells_json();
+        value["hunger_signals"] = self.hunger_signals_json();
         value["walks"] = self.walks.json();
         value["gathering_measure"] = self.gathering_measure.clone();
         // --- the children (3 December 2026) ---
@@ -763,6 +764,8 @@ impl Report {
         layout(&value["night_classes"], 1, &mut out);
         out.push_str(",\n  \"thirst_spells\": ");
         layout(&value["thirst_spells"], 1, &mut out);
+        out.push_str(",\n  \"hunger_signals\": ");
+        layout(&value["hunger_signals"], 1, &mut out);
         // --- the walks as they were (4 December 2026): last ---
         out.push_str(",\n  \"walks\": ");
         layout(&value["walks"], 1, &mut out);

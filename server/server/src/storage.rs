@@ -39,7 +39,7 @@ use sim::{CHUNK_SIZE, ChunkPos, Content, Pos, World};
 
 /// Version of the serialized `World` inside a snapshot. Bump on any change
 /// to `World`'s shape, and add a migration in `decode_world`.
-pub const SNAPSHOT_FORMAT_VERSION: u32 = 28;
+pub const SNAPSHOT_FORMAT_VERSION: u32 = 29;
 
 /// Version of a chunk's changes as stored (`encode_changes`). Bump on any
 /// change to their bytes, and read the old ones in `decode_changes`.
@@ -963,6 +963,7 @@ fn decode_world(format_version: u32, data: &str, content: &Content) -> Result<Wo
             25 => migrate_v25_to_v26(data),
             26 => migrate_v26_to_v27(data),
             27 => migrate_v27_to_v28(&data)?,
+            28 => migrate_v28_to_v29(data),
             _ => return Err(unsupported()),
         };
         version += 1;
@@ -1323,6 +1324,14 @@ fn migrate_v25_to_v26(data: String) -> String {
 /// points and last contact, each read as 0 when absent. A world saved
 /// before held no wound and no pain: the data is the same.
 fn migrate_v26_to_v27(data: String) -> String {
+    data
+}
+
+/// v29: the hunger's two signals (lot S2, 16 December 2026): a body may
+/// hold what its liver's store of sugar lacks (`sugar_lack_j`) and its
+/// ketosis (`ketosis`), each left out when none and read as 0 when
+/// absent. A world saved before loads fed: its liver full, no ketosis.
+fn migrate_v28_to_v29(data: String) -> String {
     data
 }
 
@@ -2546,6 +2555,39 @@ mod tests {
         assert_eq!(c.pain, 57);
         assert_eq!(c.wounds, burnt.body(id).unwrap().condition().wounds);
         assert_eq!((c.wounds[0].peak, c.wounds[0].heal_days), (70, 15));
+    }
+
+    #[test]
+    fn a_v28_world_loads_fed_and_the_liver_and_ketosis_round_trip() {
+        // Lot S2 (16 December 2026): a body saved before holds no liver
+        // nor ketosis; it loads with its liver full and no ketosis, and
+        // what a fast left of them is saved and read back.
+        let mut world = World::with_valley(Calendar::new(2, 3).unwrap(), &content(), 256);
+        let id = world.spawn_at_camp().expect("a body at the camp");
+        let old = serde_json::to_string(&world).unwrap();
+        assert!(
+            !old.contains("sugar_lack_j") && !old.contains("ketosis"),
+            "absent when none"
+        );
+        let mut storage = Sqlite::in_memory(content()).unwrap();
+        insert_snapshot(&storage, 0, 28, &old);
+        let back = storage.latest_world().unwrap().unwrap();
+        let c = back.body(id).unwrap().condition();
+        assert_eq!((c.sugar_lack_j, c.ketosis), (0, 0), "fed, no ketosis");
+        let mut data: serde_json::Value = serde_json::to_value(&world).unwrap();
+        let body = data["bodies"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|b| b["id"] == serde_json::json!(id.0))
+            .unwrap();
+        body["condition"]["sugar_lack_j"] = serde_json::json!(900_000);
+        body["condition"]["ketosis"] = serde_json::json!(400_000);
+        let fasting: World = serde_json::from_value(data).unwrap();
+        storage.save_world(&fasting).unwrap();
+        let again = storage.latest_world().unwrap().unwrap();
+        let c = again.body(id).unwrap().condition();
+        assert_eq!((c.sugar_lack_j, c.ketosis), (900_000, 400_000));
     }
 
     #[test]

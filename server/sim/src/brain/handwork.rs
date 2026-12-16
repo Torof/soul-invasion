@@ -2520,7 +2520,7 @@ fn laid_choice(
     };
     let kept: Vec<Deed> = mind.ways.hands.iter().collect();
     let keeps = used(rules, mind, &kept);
-    let hungry = body.condition().hunger.points() >= super::HUNGRY;
+    let hungry = super::hungry(rules, body.condition());
     let is_food = |i: &crate::Item| {
         rules
             .material(i.material())
@@ -8631,7 +8631,7 @@ mod tests {
         // Hungry: its food first, then what served, what a kept deed
         // uses, the rest.
         let (mut hungry_world, mut hungry_brains) = (world.clone(), brains.clone());
-        hunger(&mut hungry_world, &rules, id, super::super::HUNGRY);
+        hunger(&mut hungry_world, &rules, id, super::super::TEST_HUNGER);
         assert_eq!(
             leaving(
                 &mut hungry_world,

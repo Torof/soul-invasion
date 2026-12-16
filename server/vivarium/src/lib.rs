@@ -78,6 +78,7 @@ pub mod json;
 pub mod land_food;
 pub mod lands;
 // --- the hearth's pooling (25 November 2026): its own module ---
+mod hunger_signals;
 pub mod nights;
 pub mod place;
 mod thirst_spells;
@@ -704,6 +705,10 @@ pub struct Person {
     pub unkept: usize,
     /// Its gauges 24 times a day.
     pub gauges: Vec<Gauges>,
+    /// Its hunger's two signals 24 times a day (lot S2): (tick, day's
+    /// hunger felt, exhaustion felt, ketosis in per cent, liver's sugar
+    /// left in per cent).
+    pub hunger_signals: Vec<(u64, u32, u32, u32, u32)>,
 }
 
 impl Person {
@@ -3552,7 +3557,7 @@ pub fn run_watched(
                             continue;
                         }
                         moving.alive.entry(b.id()).or_default().insert(day);
-                        if b.condition().hunger.points() >= sim::brain::HUNGRY {
+                        if sim::brain::hungry(content, b.condition()) {
                             moving.hungry.entry(b.id()).or_default().insert(day);
                         }
                     }
@@ -3853,7 +3858,7 @@ pub fn run_watched(
         }
         // --- end of the hearth's pooling ---
         hands.news(&brains, (&world, content), &people, &batch, (day, age_year));
-        problems_probe.news(&world, &batch);
+        problems_probe.news((&world, content), &batch);
         problems_probe.judge((&world, &brains, content), &people, &batch);
         water_probe.news((&world, &brains, content), &batch);
         fatigue_probe.news(&world, content, &batch);
@@ -6342,6 +6347,14 @@ fn sample(world: &World, content: &Content, people: &mut BTreeMap<BodyId, Person
         hunger += condition.hunger.points();
         thirst += condition.thirst.points();
         fatigue += condition.fatigue.points();
+        let liver = condition.liver_j(needs).max(1);
+        people.entry(body.id()).or_default().hunger_signals.push((
+            tick,
+            u32::try_from(condition.hunger_felt(needs) / 1000).unwrap_or(100),
+            u32::try_from(condition.exhaustion_felt(needs) / 1000).unwrap_or(100),
+            condition.ketosis / 10_000,
+            u32::try_from(liver.saturating_sub(condition.sugar_lack_j) * 100 / liver).unwrap_or(0),
+        ));
         people.entry(body.id()).or_default().gauges.push((
             tick,
             condition.vitality.points(),
@@ -6744,7 +6757,7 @@ table{{border-collapse:collapse}}td,th{{padding:2px 10px;text-align:left;border-
             calendar.days_per_cycle(),
             calendar.seconds_per_day(),
             if s.brain {
-                "the minimal one (sim::brain): it thinks only when something changes for its body, drinks when thirst passes 50 (wakes for it past 80); when hunger passes 50 (and until it falls under content/needs.ron's fed_under, D53) it eats what it carries, else the food it saw, else goes to the place it knows bearing food worth most and picks a tree or plant there, chosen once an hour; by day it gathers until it carries its store (three days of food, 30,000 kJ, by default); goes looking when it knows no place (for food: by day, and only when something is ripe somewhere), goes home at night and sleeps within 6 tiles of the camp (or sleeps out, if that is its way); it remembers the drinking places, the food and the places where it saw trees and plants bearing food (corners of place_tiles, not bushes), seen within plant_sight_tiles. Its ways (how far a plant is worth going, whether it sleeps out, how much it stores, where home is) are its own, D50"
+                "the minimal one (sim::brain): it thinks only when something changes for its body, drinks when thirst passes 50 (wakes for it past 80); when it feels a hunger (its day's, or its fat's: lot S2) it eats what it carries, else the food it saw, else goes to the place it knows bearing food worth most and picks a tree or plant there, chosen once an hour; by day it gathers until it carries its store (three days of food, 30,000 kJ, by default); goes looking when it knows no place (for food: by day, and only when something is ripe somewhere), goes home at night and sleeps within 6 tiles of the camp (or sleeps out, if that is its way); it remembers the drinking places, the food and the places where it saw trees and plants bearing food (corners of place_tiles, not bushes), seen within plant_sight_tiles. Its ways (how far a plant is worth going, whether it sleeps out, how much it stores, where home is) are its own, D50"
             } else {
                 "none (the control run): the people stand where they were born"
             },

@@ -448,21 +448,15 @@ struct Laws<'a> {
     day_light: u64,
     sleep_up: u64,
     sleep_down: u64,
-    /// Its own death, in thousandths of a per mille of its day of need
-    /// ([`super::fears::death_permille`]), priced past the fat its body
-    /// holds ([`Laws::hunger_danger`]); its thirst's price
-    /// ([`ThirstLaw`]); the day's hunger's weight.
-    death: i64,
+    /// Its thirst's price ([`ThirstLaw`]), its hunger's ([`FoodLaw`]);
+    /// the day's hunger's weight.
     thirst: ThirstLaw<'a>,
+    food: FoodLaw,
     need_percent: i64,
-    /// The day's hunger's rise, points a day; its fever's burn, felt each
-    /// minute, in per mille of a day of need (D68); the fat its body holds
-    /// and the fat lacking past it that its body's line kills by, both in
-    /// thousandths of a per mille of a day of need (E, 15 December 2026).
+    /// The hunger gauge's rise (its room to eat), points a day; its fever's
+    /// burn, felt each minute, in per mille of a day of need (D68).
     hunger_per_day: i64,
     fever: i64,
-    reserve_line: i64,
-    starve_span: i64,
     /// Its fears of a walk in the dark, by its caution, in per mille of
     /// its day of need, by the unit of their count (D, 15 December 2026,
     /// [`super::weigh::fear_parts`]): by the walk, and by the night (a walk
@@ -499,10 +493,11 @@ struct State {
     /// Thousandths of a point.
     thirst: i64,
     hunger: i64,
-    /// The fat its body lacks (N9's thinness), in thousandths of a per
-    /// mille of a day of need, and the most it lacks in the sequence.
+    /// The fat its body lacks (its exhaustion), in thousandths of a per
+    /// mille of a day of need, now and at the thought less what it ate
+    /// since (lot S2).
     urgency: i64,
-    lean_worst: i64,
+    fat_owed: i64,
     carried: u64,
     share: u64,
     store_left: u64,
@@ -731,15 +726,11 @@ impl<'a> Laws<'a> {
             day_light: light_min,
             sleep_up: u64::from(n.fatigue_per_day_awake),
             sleep_down: u64::from(n.rest_per_day_asleep),
-            death: super::fears::death_permille(world, rules).saturating_mul(1000),
             thirst: ThirstLaw::of(world, rules, i64::try_from(minute).unwrap_or(i64::MAX)),
+            food: FoodLaw::of(world, rules, body),
             need_percent: i64::from(n.worth.need_percent),
             hunger_per_day: i64::from(n.hunger_per_day.max(1)),
             fever: super::fever_of(rules, body),
-            reserve_line: i64::try_from(body.condition().reserve_j(n) / need.max(1))
-                .unwrap_or(i64::MAX)
-                .saturating_mul(1000),
-            starve_span: 100 * 1_000_000 / i64::from(n.starving_per_day.max(1)),
             night,
             cold_rise: i64::from(crate::night_cold(n, season)),
             cold_relief: i64::from(n.cold_relief_per_day),
@@ -792,23 +783,25 @@ impl<'a> Laws<'a> {
         let dm = self.day_minutes(s.min, s.min + m);
         let thirst_mid = (s.thirst + self.thirst_rate * mi / 2).min(100_000);
         let hunger_mid = (s.hunger + self.hunger_rate * mi / 2).min(100_000);
+        let felt_mid = self
+            .food
+            .day_felt(hunger_mid, self.needs.worth.thirst_felt(thirst_mid));
+        let lean_mid = s.urgency + mi * 1_000_000 / 1_440 / 2;
         // Thirst: a minute of light weighs its price at its felt level
         // (lot S1, 15 December 2026; before, its felt level ×
         // need_percent).
         let thirst = i128::from(dm) * i128::from(self.thirst.per_minute(thirst_mid));
-        // The day's hunger, felt (E, 15 December 2026; the signals audit,
-        // S2): as thirst, a minute weighs its felt level × need_percent,
-        // felt from the first point (no threshold of the day's hunger is
-        // cited: the hunger hormone rises towards the meal, Cummings et al.
-        // 2001); no danger in it. Its fading in a fast as the sugar store
-        // is spent (Cahill 2006) waits for S2: the body holds no sugar
-        // store yet. Before, N9's urgency, the fat it lacked, a day's
-        // fast weighed its days. Its fever's burn, felt (D68).
+        // The day's hunger, felt (E, 15 December 2026; lot S2, 16 December
+        // 2026, [`FoodLaw`]): a minute weighs its felt level ×
+        // need_percent, felt from the first point (the hunger hormone rises
+        // towards the meal, Cummings et al. 2001); its exhaustion, its fat spent, priced as a
+        // pain of its level. Its fever's burn, felt (D68).
         let hunger = i128::from(dm)
             * i128::from(self.minute)
-            * (i128::from(self.need_percent) * i128::from(hunger_mid.max(0)) / 10
+            * (i128::from(self.need_percent) * i128::from(felt_mid) / 10
                 + i128::from(self.fever) * 1000)
-            / 1_000_000;
+            / 1_000_000
+            + i128::from(dm) * i128::from(self.food.per_minute(lean_mid));
         s.value -= i64::try_from(thirst + hunger).unwrap_or(i64::MAX);
         // Its sleep need moves (P1, 14 December 2026; held before): its
         // minutes of night not spent at an effort are slept, the others
@@ -862,7 +855,6 @@ impl<'a> Laws<'a> {
         s.thirst = (s.thirst + self.thirst_rate * mi).min(100_000);
         s.hunger = (s.hunger + self.hunger_rate * mi).min(100_000);
         s.urgency += mi * 1_000_000 / 1_440;
-        s.lean_worst = s.lean_worst.max(s.urgency);
         s.min += m;
     }
 
@@ -916,8 +908,11 @@ impl<'a> Laws<'a> {
         // ([`Laws::after`]); at its chance (E, 15 December 2026: one law
         // for every need; before, its kilojoules as days of need, whatever
         // the fat it held).
+        // Lot S2: its day's hunger stilled at once, and off its fat
+        // lacking, its exhaustion.
         s.hunger -= i64::try_from(eaten).unwrap_or(0) * 1000 / self.kj_per_point * chance / 100;
-        s.urgency = (s.urgency - permille).max(0);
+        s.urgency = (s.urgency - permille * chance / 100).max(0);
+        s.fat_owed = (s.fat_owed - permille * chance / 100).max(0);
         if eaten > 0 {
             s.fed = true;
         }
@@ -989,29 +984,14 @@ impl<'a> Laws<'a> {
         }
     }
 
-    /// What the needs it lives through cost near their end: exhaustion's
-    /// share of its death ([`Laws::hunger_danger`]). Thirst carries none
-    /// apart (lot S1, 15 December 2026): its price's top is its death, the
-    /// minutes of its whole road summing to it ([`ThirstLaw`]). Before,
-    /// past the full gauge, the share of its vitality lost (and in P1 a
-    /// chance of death to the power 4, réglé).
-    fn danger(&self, s: &State) -> i64 {
-        self.hunger_danger(s)
-    }
-
-    /// What exhaustion costs near its end (E, 15 December 2026; the
-    /// signals audit, S2): past the fat its body holds its vitality falls
-    /// by its body's line (`starving_per_day`), and the share of its
-    /// vitality lost at its worst is the share of its own death it pays,
-    /// as thirst's ([`Laws::thirst_danger`]). The fat falling alone
-    /// carries the death price: the day's hunger carries none.
-    fn hunger_danger(&self, s: &State) -> i64 {
-        if self.death == 0 {
-            return 0;
-        }
-        let past = i128::from((s.lean_worst - self.reserve_line).max(0));
-        let span = i128::from(self.starve_span.max(1));
-        i64::try_from(i128::from(self.death) * past.min(span) / span).unwrap_or(i64::MAX)
+    /// What a point more of its hunger gauge (its room to eat) adds to a
+    /// meal's worth at `lean` (the glance): its day's hunger, a point of
+    /// its rise, stilled by its ketosis; and the share of its road's death
+    /// a point of food walks back (lot S2).
+    fn hunger_per_point(&self, lean: i64) -> i64 {
+        let point = self.kj_per_point * 1_000_000 / i64::try_from(self.need).unwrap_or(1).max(1);
+        1_000_000 / self.hunger_per_day * (1_000_000 - self.food.ketosis) / 1_000_000
+            + self.food.relief(lean + point, point)
     }
 
     /// To the horizon: the rest at the price of a minute, its needs still
@@ -1071,16 +1051,17 @@ impl<'a> Laws<'a> {
             self.walk(ctx.0, ctx.1, ctx.2, &mut t, s.pos);
             // Its answer costs the need felt each minute till it is
             // answered, the walk and the minutes; left unanswered, the need
-            // costs its closed form and its danger.
+            // costs its closed form (lot S2: no danger apart, its road's
+            // death in its minutes, as thirst's).
             let value = t.value - self.day_minutes(s.min, t.min) * self.minute;
             let left = self.leftover(s, p.key.kind);
-            if value - self.danger(&t) + self.danger(s) + left > 0 {
+            if value + left > 0 {
                 s.value += value;
                 s.thirst_owed = t.thirst_owed;
                 s.hunger_owed = t.hunger_owed;
                 s.hunger = t.hunger;
                 s.urgency = t.urgency;
-                s.lean_worst = t.lean_worst;
+                s.fat_owed = t.fat_owed;
                 s.carried = t.carried;
                 s.share = t.share;
             }
@@ -1098,9 +1079,19 @@ impl<'a> Laws<'a> {
     fn leftover(&self, s: &State, kind: Kind) -> i64 {
         match kind {
             Kind::Drink => self.thirst.relief(s.thirst_owed),
+            // Lot S2: the day's hunger it lacks at the thought, felt, over
+            // its rise a day; and the share of its road's death the fat it
+            // lacks at the thought would walk back (as thirst's, its road
+            // to that level).
             Kind::EatCarried | Kind::EatHearth | Kind::Eat => {
-                i64::try_from(s.hunger_owed).unwrap_or(i64::MAX) * 1000 / self.kj_per_point * 1000
-                    / self.hunger_per_day
+                if s.hunger_owed == 0 {
+                    return 0;
+                }
+                let owed =
+                    i64::try_from(s.hunger_owed).unwrap_or(i64::MAX) * 1000 / self.kj_per_point;
+                let thirst = self.needs.worth.thirst_felt(s.thirst);
+                self.food.day_left(self.food.day_felt(owed, thirst))
+                    + self.food.relief(s.fat_owed, s.fat_owed)
             }
             _ => 0,
         }
@@ -1149,7 +1140,14 @@ pub(super) fn bound(
     let detour = i64::try_from(mind.carte.detour_permille()).unwrap_or(1000);
     let walk = far(body.pos(), piece.key.at).isqrt() * detour / 1000 * kilotile;
     let appetite = u64::from(c.hunger.points()) * u64::from(rules.needs.kj_per_hunger_point);
-    let food = |kj: u64| i64::try_from(kj.min(appetite) * 1_000_000 / need).unwrap_or(i64::MAX);
+    // A meal: its kilojoules as days of need, and the share of its road's
+    // death they walk back (lot S2, [`FoodLaw::relief`]).
+    let law = FoodLaw::of(world, rules, body);
+    let lean = super::lean_of(rules, body) * 1000;
+    let food = |kj: u64| {
+        let days = i64::try_from(kj.min(appetite) * 1_000_000 / need).unwrap_or(i64::MAX);
+        days + law.relief(lean, days)
+    };
     let relief = match piece.key.kind {
         Kind::Drink => ThirstLaw::of(world, rules, 0).relief(i64::from(c.thirst.points()) * 1000),
         Kind::EatCarried => food(carried),
@@ -1277,6 +1275,130 @@ impl<'a> ThirstLaw<'a> {
     }
 }
 
+/// What hunger costs as it is felt (lot S2, 16 December 2026; the signals
+/// audit, S2; the project lead, 14 December 2026: « la faim, c'est un peu
+/// la même chose, mais c'est pas la même barre »): two signals, as in the
+/// body.
+///
+/// - **The day's hunger** ([`crate::Condition::hunger_felt`]): what its
+///   stomach can still take today, stilled by its ketosis and its thirst.
+///   In a sequence its ketosis is held as it is (a simplification, named:
+///   it moves over journées). A minute weighs it by D61's rest law, as
+///   before (its felt level × `worth.need_percent` of a minute's worth);
+///   left at the horizon, its felt level over its rise a day.
+/// - **Exhaustion** ([`crate::Condition::exhaustion_felt`]): the share of
+///   its fat reserve spent, priced as a pain of that level (the pain's
+///   power, Price et al. 1983; at the top, its own death), as thirst's
+///   ([`ThirstLaw`]): the minutes of light of its whole road without food,
+///   from a full reserve to its death (the reserve spent, then its
+///   vitality falling by `starving_per_day`), sum to its own death. Left
+///   at the horizon, the share of that road the food it still lacks would
+///   walk back. Before (E, 15 December 2026), its death was priced only
+///   past the fat its body held, and nothing before.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct FoodLaw {
+    /// Its ketosis held, in millionths; its hunger gauge's rise a day, in
+    /// thousandths of a point.
+    ketosis: i64,
+    day_rise: i64,
+    /// The pain's exponent, in hundredths (0 without it); its own death;
+    /// its fat reserve and its starving span, in thousandths of a per mille
+    /// of a day of need; the area of its road; its fat's fall a minute of
+    /// light, in the same unit.
+    power: u32,
+    death: i64,
+    reserve: i64,
+    road: i64,
+    rise: i64,
+}
+
+impl FoodLaw {
+    /// Its law in `world` now.
+    pub(super) fn of(world: &World, rules: &Content, body: &Body) -> Self {
+        let n = &rules.needs;
+        let c = body.condition();
+        let season = world.time().season;
+        let light = i64::from(n.night_from_percent.get(season)).max(1) * 1_440 / 100;
+        let power = n.pain.as_ref().map_or(0, |p| p.price_exponent_hundredths);
+        let need = need_kj_per_day(rules, body).max(1);
+        let reserve = i64::try_from(c.reserve_j(n) / need)
+            .unwrap_or(i64::MAX)
+            .saturating_mul(1000);
+        let starve = 100 * 1_000_000 / i64::from(n.starving_per_day.max(1));
+        FoodLaw {
+            ketosis: i64::from(c.ketosis.min(1_000_000)),
+            day_rise: i64::from(n.hunger_per_day.max(1)) * 1000,
+            power,
+            death: super::fears::death_permille(world, rules).saturating_mul(1000),
+            reserve: reserve.max(1),
+            road: (reserve * 100 / i64::from(power + 100) + starve).max(1),
+            rise: 1_000_000 / light,
+        }
+    }
+
+    /// Whether the price of death and the pain's curve hold its law.
+    fn priced(&self) -> bool {
+        self.death > 0 && self.power > 0
+    }
+
+    /// Its day's hunger felt, in thousandths of a point, its hunger gauge
+    /// at `hunger` thousandths, its thirst felt at `thirst`
+    /// ([`crate::Condition::hunger_felt`]).
+    fn day_felt(&self, hunger: i64, thirst: i64) -> i64 {
+        let out = i128::from(hunger.clamp(0, 100_000)) * i128::from(1_000_000 - self.ketosis)
+            / 1_000_000
+            * i128::from(100_000 - thirst.clamp(0, 100_000))
+            / 100_000;
+        i64::try_from(out).unwrap_or(0)
+    }
+
+    /// Its day's hunger felt at `felt` left at the horizon: its felt level
+    /// over its rise a day (D61's time its relief takes), in thousandths of
+    /// a per mille of a day of need.
+    fn day_left(&self, felt: i64) -> i64 {
+        felt.max(0) * 1_000_000 / self.day_rise.max(1)
+    }
+
+    /// Its exhaustion's share at `lean` (its fat lacking), in millionths:
+    /// a pain of that level's.
+    fn share(&self, lean: i64) -> i64 {
+        let felt =
+            u64::try_from(lean.clamp(0, self.reserve) * 1_000_000 / self.reserve).unwrap_or(0);
+        i64::try_from(super::fears::power_millionths(felt, self.power)).unwrap_or(0)
+    }
+
+    /// What a minute of light at `lean` costs, in thousandths of a per
+    /// mille of a day of need.
+    fn per_minute(&self, lean: i64) -> i64 {
+        if !self.priced() {
+            return 0;
+        }
+        let w = i128::from(self.death) * i128::from(self.rise) * i128::from(self.share(lean))
+            / i128::from(self.road)
+            / 1_000_000;
+        i64::try_from(w).unwrap_or(i64::MAX)
+    }
+
+    /// The area of its road to `lean`: its felt share summed along it.
+    fn area(&self, lean: i64) -> i128 {
+        let within = lean.clamp(0, self.reserve);
+        let rising = i128::from(within) * i128::from(self.share(within)) * 100
+            / i128::from(self.power + 100)
+            / 1_000_000;
+        rising + i128::from((lean - self.reserve).max(0))
+    }
+
+    /// What food of `owed` (fat lacking, the same unit) relieves at `lean`:
+    /// the share of its road's death it walks back.
+    pub(super) fn relief(&self, lean: i64, owed: i64) -> i64 {
+        if !self.priced() {
+            return 0;
+        }
+        let back = self.area(lean) - self.area(lean - owed.clamp(0, lean.max(0)));
+        i64::try_from(i128::from(self.death) * back / i128::from(self.road)).unwrap_or(i64::MAX)
+    }
+}
+
 /// A sequence: its moment, its steps and the rival it holds.
 struct Sequence {
     moment: Moment,
@@ -1385,7 +1507,7 @@ pub(super) fn weigh(
         thirst: i64::from(c.thirst.points()) * 1000,
         hunger: i64::from(c.hunger.points()) * 1000,
         urgency: super::lean_of(rules, body) * 1000,
-        lean_worst: super::lean_of(rules, body) * 1000,
+        fat_owed: super::lean_of(rules, body) * 1000,
         carried: carried_kj(world, rules, id),
         share: mind.home_seen.0,
         store_left: mind.home_seen.1,
@@ -1452,7 +1574,6 @@ pub(super) fn weigh(
             laws.tail(s, horizon, if resting { Spend::Rest } else { Spend::Usual });
             laws.end(s, horizon);
             laws.after(ctx, s, answers);
-            s.value -= laws.danger(s);
         }
         ends
     };
@@ -1591,7 +1712,7 @@ pub(super) fn weigh(
     let mut glance = Glance {
         at: [c.thirst.points(), c.hunger.points()],
         lack: [i64::MAX; 2],
-        hunger_per_point: 1_000_000 / laws.hunger_per_day,
+        hunger_per_point: laws.hunger_per_point(start.urgency),
     };
     let served = first_piece.and_then(|p| p.key.kind.need());
     for (need, lack) in glance.lack.iter_mut().enumerate() {
@@ -1863,42 +1984,38 @@ mod tests {
     }
 
     #[test]
-    fn exhaustion_costs_the_share_of_its_death_past_the_fat_its_body_holds() {
-        // E (15 December 2026, the signals audit S2): the day's hunger
-        // carries no death; past the fat its body holds, its vitality falls
-        // by `starving_per_day`, and the share lost is the share of its own
-        // death it pays, whole when its vitality is gone.
-        let (world, rules, brains, id) = one(0);
-        let mind = brains.minds.get(&id).expect("its mind");
+    fn exhaustion_s_road_without_food_sums_to_its_death_and_a_meal_walks_its_share_back() {
+        // Lot S2 (16 December 2026): exhaustion, the share of its fat
+        // spent, is priced as a pain of its level; the minutes of light of
+        // its whole road without food, from a full reserve to its death,
+        // sum to its own death, and a meal walks back the share of the
+        // road its food covers.
+        let (world, rules, _, id) = one(0);
         let body = world.body(id).expect("its body");
-        let night = Night {
-            bed: mind.ways.home,
-            warmth: 0,
-        };
-        let laws = Laws::of(&world, &rules, body, mind, None, (&|| (0, 0), night));
-        let c = body.condition();
-        let mut s = State {
-            min: 0,
-            pos: body.pos(),
-            thirst: 0,
-            hunger: 0,
-            urgency: 0,
-            lean_worst: laws.reserve_line,
-            carried: 0,
-            share: 0,
-            store_left: 0,
-            thirst_owed: 0,
-            hunger_owed: 0,
-            spent: c.spent(),
-            sleep: 0,
-            fed: false,
-            value: 0,
-        };
-        assert!(laws.death > 0);
-        assert_eq!(laws.hunger_danger(&s), 0, "within its fat");
-        s.lean_worst = laws.reserve_line + laws.starve_span / 2;
-        assert_eq!(laws.hunger_danger(&s), laws.death / 2, "half its vitality");
-        s.lean_worst = laws.reserve_line + 2 * laws.starve_span;
-        assert_eq!(laws.hunger_danger(&s), laws.death, "its death whole");
+        let law = FoodLaw::of(&world, &rules, body);
+        assert!(law.priced());
+        let starve = 100 * 1_000_000 / i64::from(rules.needs.starving_per_day.max(1));
+        let end = law.reserve + starve;
+        let (mut lean, mut sum) = (0, 0_i64);
+        while lean < end {
+            sum += law.per_minute(lean + law.rise / 2);
+            lean += law.rise;
+        }
+        assert!(
+            (sum - law.death).abs() * 100 < law.death,
+            "{sum} against {}",
+            law.death
+        );
+        assert!(
+            law.per_minute(law.reserve / 2) * 2 < law.per_minute(law.reserve),
+            "convex"
+        );
+        assert_eq!(law.per_minute(0), 0, "a full reserve costs nothing");
+        // A day of food at half its reserve walks back more than at a
+        // tenth, and the whole road's food its death.
+        let day = 1_000_000;
+        assert!(law.relief(law.reserve / 2, day) > law.relief(law.reserve / 10, day));
+        let whole = law.relief(end, end);
+        assert!((whole - law.death).abs() * 100 < law.death, "{whole}");
     }
 }
