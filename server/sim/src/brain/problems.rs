@@ -789,6 +789,7 @@ fn begin(
         started_day: day,
         before_days: before_trial(world, trials, mind, Way::Hands, day),
         heard: super::HeardDays::default(),
+        slept: 0,
         caller: None,
         problem: Some(ProblemAim {
             kind,

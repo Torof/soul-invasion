@@ -867,11 +867,6 @@ pub struct Needs {
     /// makes others go and see. Absent: nobody ever moves home.
     #[serde(default)]
     pub moving: Moving,
-    /// The family's weight when a move is called (D56, amended 24
-    /// November 2026), apart from company and added to it. Absent: the
-    /// family weighs only as company.
-    #[serde(default)]
-    pub family: Family,
     /// Food pooled at the hearth (D58, validated by the project lead on 25
     /// November 2026): one reserve a camp, the young fed from it, the
     /// young first, and an innate care for their coming days. Absent:
@@ -3960,50 +3955,6 @@ impl Problems {
     }
 }
 
-/// What a body's family weighs when it weighs a move called at the fire
-/// (D56, amended 24 November 2026; the project lead: "un poids de la
-/// famille à part de la compagnie… ça peut s'ajouter à la compagnie…
-/// double effet sur une personne qui aime la compagnie et 0 sur une
-/// personne qui n'aime pas la compagnie, mais la famille a quand même un
-/// impact"; "s'il y a des enfants, il y a encore plus de poids"). Each
-/// member it would leave behind, wherever it stands, costs it the same
-/// whatever its sociability and however many others are around: a spouse,
-/// and each of its children too young to weigh a move, which go where
-/// their mother goes. It pulls, never forces: a gain worth more still
-/// wins. In per mille of a day of need, D30 placeholders named and
-/// explained in `content/needs.ron`.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Family {
-    /// What leaving its spouse behind costs, a day.
-    pub spouse_permille: u32,
-    /// What leaving each of its young children behind costs, a day (a
-    /// night apart from one, D61). With the dependence count and its
-    /// attachment (D69, amended 8 December 2026), a move's weighing reads
-    /// the parent's side of attachment instead
-    /// (`dependence.attachment_permille`).
-    pub child_permille: u32,
-}
-
-impl Family {
-    /// The placeholders of `content/needs.ron` (D30).
-    #[must_use]
-    pub fn placeholders() -> Self {
-        Self {
-            spouse_permille: 250,
-            child_permille: 100,
-        }
-    }
-
-    fn validate(&self) -> Result<(), ContentError> {
-        if self.spouse_permille > 1000 || self.child_permille > 1000 {
-            return Err(ContentError::Needs(
-                "family: spouse_permille and child_permille 1000 at most (a day of need)",
-            ));
-        }
-        Ok(())
-    }
-}
-
 /// Moving home as a consequence, never a goal (D50, D53, D56, amended 24
 /// November 2026; the project lead: "le déménagement est une conséquence,
 /// pas une cause"). A move is called only by a body that feels it is not
@@ -4132,6 +4083,14 @@ pub struct Moving {
     /// scale: Dunbar and Spoors 1995, the sympathy group of about 15).
     #[serde(default = "Moving::default_relational_scale")]
     pub relational_scale: u32,
+    /// How fast what one weighs for another falls with its rank among
+    /// one's ties (E1 of the cell, 16 December 2026: a choice weighs those
+    /// it touches), `k` in `1 / (1 + k·N)`, in thousandths (Jones and
+    /// Rachlin 2006: k ≈ 0.05, American students, money not paid; a human
+    /// measure for want of a better one). Absent: one weighs nobody's lot
+    /// but its children's (D69).
+    #[serde(default)]
+    pub others_k_permille: Option<u32>,
 }
 
 impl Default for Moving {
@@ -4162,6 +4121,7 @@ impl Default for Moving {
             relational_permille: 0,
             collective_permille: 0,
             relational_scale: Self::default_relational_scale(),
+            others_k_permille: None,
         }
     }
 }
@@ -4195,6 +4155,7 @@ impl Moving {
             relational_permille: Self::default_relational_permille(),
             collective_permille: Self::default_collective_permille(),
             relational_scale: Self::default_relational_scale(),
+            others_k_permille: Some(50),
         }
     }
 
@@ -4318,12 +4279,6 @@ pub struct Company {
     /// How many others are enough for the most sociable (100); between
     /// the two, in a straight line.
     pub enough_sociable: u32,
-    /// How many companions a spouse counts as when a body weighs a move
-    /// called at the fire (D56, the project lead, 24 November 2026): its
-    /// absence is felt more, so a spouse who goes pulls the other without
-    /// forcing it. Absent: 1, a spouse like anyone.
-    #[serde(default = "one")]
-    pub spouse_counts: u32,
 }
 
 /// The dependence count (the children's lot, decided by the project lead
@@ -4371,8 +4326,7 @@ pub struct Dependence {
     /// (`ages.attachment_by_age`), its innate attachment and its alarm; a
     /// parent leaving a child of its own behind, by this times the curve
     /// at the child's age and its own care for its children. 0:
-    /// attachment weighs nothing, and a parent weighs its children by
-    /// `family.child_permille` and what it fed them.
+    /// attachment weighs nothing.
     #[serde(default)]
     pub attachment_permille: u32,
 }
@@ -4409,7 +4363,6 @@ impl Default for Company {
             alone_permille: 0,
             enough_loner: 2,
             enough_sociable: 6,
-            spouse_counts: 1,
         }
     }
 }
@@ -4422,7 +4375,6 @@ impl Company {
             alone_permille: 1000,
             enough_loner: 2,
             enough_sociable: 6,
-            spouse_counts: 3,
         }
     }
 
@@ -4441,8 +4393,7 @@ impl Company {
     }
 
     /// [`Company::lacking_permille`] with the others counted in
-    /// hundredths of a body: a spouse weighs several
-    /// ([`Company::spouse_counts`]).
+    /// hundredths of a body.
     #[must_use]
     pub fn lacking_hundredths(&self, sociable: u8, others: u64) -> u64 {
         let s = u64::from(sociable.min(100));
@@ -4479,10 +4430,8 @@ impl Company {
                 "company: alone_permille 1000 at most (a day of need); enough_loner at least 1",
             ));
         }
-        if self.enough_loner > 1000 || self.enough_sociable > 1000 || self.spouse_counts > 1000 {
-            return Err(ContentError::Needs(
-                "company: enough and spouse_counts 1000 at most",
-            ));
+        if self.enough_loner > 1000 || self.enough_sociable > 1000 {
+            return Err(ContentError::Needs("company: enough 1000 at most"));
         }
         Ok(())
     }
@@ -6294,7 +6243,6 @@ impl Needs {
         self.reputation.validate()?;
         self.company.validate()?;
         self.moving.validate()?;
-        self.family.validate()?;
         self.pooling.validate()?;
         if self.pooling.by_count && !self.dependence.decides() {
             return Err(ContentError::Needs(

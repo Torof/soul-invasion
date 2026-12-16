@@ -220,8 +220,9 @@ pub(super) fn tonight(mind: &Mind) -> (Pos, u32) {
 /// Tonight's bed chosen for its reasons and held (B, 15 December 2026;
 /// the project lead: « Si je suis à 60 mètres de mon conjoint, je rejoins
 /// mon conjoint, je dors avec »): among its camp bed, its home, and where
-/// it sees its spouse and its young children within its campement's
-/// reach (`camps.chain_tiles` of its camp bed or its home, D64), the
+/// it sees its figure and the children of its own it cares for (E1 and E2
+/// of the cell) within its campement's reach (`camps.chain_tiles` of its
+/// camp bed or its home, D64), the
 /// place whose night is worth most: the night's cold the fires it knows
 /// spare it there ([`super::fire::warmth_at`], priced as D66 prices the
 /// cold felt, [`super::weigh::night_cold_ahead`]), and the company and
@@ -251,13 +252,21 @@ pub(super) fn choose_tonight(
     let home = mind.ways.home;
     let chain = i32::try_from(rules.needs.camps.chain_tiles).unwrap_or(i32::MAX);
     let sight = sight_at(world, rules, here);
-    let spouse = body.spouse();
-    let young = |b: &crate::Body| {
-        if rules.needs.dependence.decides() {
-            mind.dependence.given_to(b.id()) > 0
-        } else {
-            world.age_milli(b) < 16_000
-        }
+    // Its own whose night it weighs (E1 and E2 of the cell, 16 December
+    // 2026): its figure and the children of its own it cares for, as its
+    // notebook holds them (D6; before, its spouse and the young read in
+    // the world's register).
+    let figure = mind.attachment(world, rules, body, &|_| true).figure;
+    let per_year = u64::from(world.calendar().days_per_age_year().max(1));
+    let cared = |b: &crate::Body| {
+        mind.close(b.id()).is_some_and(|c| {
+            c.child
+                && super::care_permille(
+                    rules,
+                    mind,
+                    u64::try_from(world.today() - c.born).unwrap_or(0) * 1000 / per_year,
+                ) > 0
+        })
     };
     let mut places = vec![camp, home];
     places.extend(
@@ -268,8 +277,7 @@ pub(super) fn choose_tonight(
                 b.id() != id
                     && b.condition().vitality.points() > 0
                     && b.carried_by().is_none()
-                    && (Some(b.id()) == spouse
-                        || ((b.mother() == Some(id) || b.father() == Some(id)) && young(b)))
+                    && (Some(b.id()) == figure || cared(b))
                     && within(b.pos(), here, sight)
                     && (within(b.pos(), camp, chain) || within(b.pos(), home, chain))
             })
@@ -1400,12 +1408,14 @@ mod tests {
     }
 
     #[test]
-    fn tonight_it_beds_by_its_spouse_seen_within_its_campement_and_holds_that_bed() {
+    fn tonight_it_beds_by_its_figure_seen_within_its_campement_and_holds_that_bed() {
         // B (15 December 2026, the project lead: « Si je suis à 60 mètres de
-        // mon conjoint, je rejoins mon conjoint, je dors avec »): its spouse
-        // seen 20 m off, within its campement's reach, its night there
-        // lacks no family; no fire anywhere, the cold the same. Its spouse
-        // then out of its sight, nowhere is better than the bed it holds.
+        // mon conjoint, je rejoins mon conjoint, je dors avec »), its spouse
+        // its figure (E2 of the cell, 16 December 2026: the one whose help
+        // it saw most, read in its notebook): seen 20 m off, within its
+        // campement's reach, its night there lacks it nothing of its own; no
+        // fire anywhere, the cold the same. Its figure then out of its
+        // sight, nowhere is better than the bed it holds.
         let mut rules = crate::crops::tests::content();
         rules.needs = ron::from_str(include_str!("../../../../content/needs.ron")).unwrap();
         let home = Pos::new(10, 10);
@@ -1420,8 +1430,20 @@ mod tests {
         w.bodies[0].spouse = Some(spouse);
         w.bodies[1].spouse = Some(me);
         let mut mind = Mind::new(home);
+        mind.attach = 100;
+        mind.own.push(super::super::circle::Close {
+            who: spouse,
+            weight: 50_000,
+            peak: 50_000,
+            help: 16_000,
+            help_peak: 16_000,
+            kin: true,
+            child: false,
+            born: 0,
+            at: Some(there),
+        });
         choose_tonight(&w, &rules, (me, home), &mut mind);
-        assert_eq!(mind.bed.idea, Some(there), "by its spouse");
+        assert_eq!(mind.bed.idea, Some(there), "by its figure");
         assert_eq!(tonight(&mind), (there, 0), "no fire it knows");
         w.bodies[1].at = Pos::new(63, 63).centre();
         choose_tonight(&w, &rules, (me, home), &mut mind);
