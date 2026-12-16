@@ -49,68 +49,38 @@ impl Worth {
     }
 }
 
-/// The members of its family a body lies apart from a night (D61, as
-/// D56's `family_left` counts them for a move).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub(super) struct Apart {
-    /// Its living spouse lies elsewhere.
-    pub spouse: bool,
-    /// Its living children under sixteen who lie elsewhere.
-    pub children: u32,
-}
-
 /// Who a body would sleep with, as it knows it: the others within the
-/// fire's reach and whether its spouse is among them; its family apart.
+/// fire's reach, and what its own apart lack it tonight.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(super) struct Night {
     /// The others with it.
     pub others: u32,
-    /// Its spouse among them.
-    pub spouse_here: bool,
-    /// Its family apart.
-    pub apart: Apart,
+    /// What its own lying elsewhere lack it, and it them, tonight, in per
+    /// mille of a day of need, unweighed by the frame ([`night_here`]).
+    pub apart: u64,
 }
 
 /// What a night lacks a body of sociability `sociable` in company and in
-/// family, in per mille of a day of need (D61; with D50's weights of
+/// its own, in per mille of a day of need (D61; with D50's weights of
 /// 30 November 2026, the project lead: "On va faire rentrer le poids de
-/// la famille. Il y a aussi le poids de la solitude. Certains qui aiment
-/// bien la solitude auront plus de facilité à dormir dehors, mais ceux qui
-/// n'aiment pas vont plus rentrer chez eux"). The weights a move is
-/// chosen with: the company too few others leave it lacking, its spouse
-/// counting `company.spouse_counts` companions
-/// ([`crate::content::Company::lacking_hundredths`]); each member of its
-/// family apart, its spouse `family.spouse_permille`, each young child
-/// `family.child_permille`. Each part by its weight in the frame
+/// la famille. Il y a aussi le poids de la solitude…"). The company too
+/// few others leave it lacking
+/// ([`crate::content::Company::lacking_hundredths`]), each other one
+/// companion; its own apart ([`Night::apart`]: the laws a move is weighed
+/// with, E1 and E2 of the cell, 16 December 2026; before, a spouse named
+/// at a quarter of a day, each young child at a tenth, and a spouse
+/// counting three companions). Each part by its weight in the frame
 /// (`worth.company_percent`, `worth.family_percent`): zero, nothing.
 pub(super) fn night_ties(rules: &Content, sociable: u8, night: Night) -> u64 {
-    let (company, family, worth) = (
-        &rules.needs.company,
-        &rules.needs.family,
-        &rules.needs.worth,
-    );
+    let (company, worth) = (&rules.needs.company, &rules.needs.worth);
     let alone = if worth.company_percent == 0 {
         0
     } else {
-        let mut hundredths = u64::from(night.others) * 100;
-        if night.spouse_here {
-            hundredths += u64::from(company.spouse_counts.saturating_sub(1)) * 100;
-        }
-        company.lacking_hundredths(sociable, hundredths) * u64::from(worth.company_percent) / 100
-    };
-    let apart = if worth.family_percent == 0 {
-        0
-    } else {
-        let spouse = if night.apart.spouse {
-            u64::from(family.spouse_permille)
-        } else {
-            0
-        };
-        (spouse + u64::from(family.child_permille) * u64::from(night.apart.children))
-            * u64::from(worth.family_percent)
+        company.lacking_hundredths(sociable, u64::from(night.others) * 100)
+            * u64::from(worth.company_percent)
             / 100
     };
-    alone + apart
+    alone + night.apart * u64::from(worth.family_percent) / 100
 }
 
 /// Whether the frame weighs the family or the company at all.
@@ -121,7 +91,15 @@ pub(super) fn weighs_ties(rules: &Content) -> bool {
 
 /// What `id` standing at `here` would sleep with if it lay here tonight:
 /// the others it sees within the fire's reach (`trials.imitate_tiles`),
-/// its spouse among them or not, its young children here or not.
+/// and what its own lying elsewhere lack it and it them (E1 and E2 of the
+/// cell, 16 December 2026, the laws of a move's weighing,
+/// [`super::worlds::ties`]): its figure apart, the figure's part of its
+/// intimate need at its attachment ([`Mind::attachment`]), and as much
+/// for its figure without it at its rank among its ties (it holds its tie
+/// to it to be its own to it, a simplification, said; with the content's
+/// `moving.others_k_permille`); each child of its own it cares for apart,
+/// the child's figure's part (the curve at its age) at its care (D69).
+/// Who its own are is its notebook (D6), never the world's register.
 pub(super) fn night_here(
     world: &World,
     rules: &Content,
@@ -129,36 +107,68 @@ pub(super) fn night_here(
     here: Pos,
 ) -> Night {
     let reach = i32::try_from(rules.needs.trials.imitate_tiles).unwrap_or(i32::MAX);
-    let spouse = world.body(id).and_then(Body::spouse);
     let mut night = Night::default();
-    let mut spouse_alive = false;
     for b in world.bodies() {
         if b.id() == id || b.condition().vitality.points() == 0 {
             continue;
         }
-        let near = within(b.pos(), here, reach);
-        let infant = world.is_infant(b, rules);
-        if near && !infant {
+        if within(b.pos(), here, reach) && !world.is_infant(b, rules) {
             night.others += 1;
         }
-        if Some(b.id()) == spouse {
-            spouse_alive = true;
-            night.spouse_here = near;
-        }
-        // Its young: with the dependence count deciding, a child it fed
-        // lately (D69, step 3); else one under sixteen.
-        let young = if rules.needs.dependence.decides() {
-            mind.dependence.given_to(b.id()) > 0
-        } else {
-            world.age_milli(b) < 16_000
-        };
-        let child = (b.mother() == Some(id) || b.father() == Some(id)) && young;
-        if child && !near {
-            night.apart.children += 1;
-        }
     }
-    night.apart.spouse = spouse_alive && !night.spouse_here;
+    let Some(body) = world.body(id) else {
+        return night;
+    };
+    let lies_here = |who: BodyId| {
+        world
+            .body(who)
+            .is_some_and(|b| b.condition().vitality.points() > 0 && within(b.pos(), here, reach))
+    };
+    night.apart = own_apart(world, rules, (body, mind), &lies_here);
     night
+}
+
+/// What `body`'s own not `with` it tonight lack it, and it them, in per
+/// mille of a day of need ([`night_here`]; E1 and E2 of the cell): its
+/// figure apart, the figure's part of its intimate need at its attachment,
+/// and as much for its figure without it at its rank among its ties; each
+/// child of its own it cares for apart, the child's figure's part (the
+/// curve at its age) at its care (D69). Its own are its notebook's.
+pub(super) fn own_apart(
+    world: &World,
+    rules: &Content,
+    (body, mind): (&Body, &Mind),
+    with: &dyn Fn(BodyId) -> bool,
+) -> u64 {
+    let m = &rules.needs.moving;
+    let im = u64::from(m.intimate_permille);
+    let mut apart = 0;
+    let held = mind.attachment(world, rules, body, &|_| true);
+    if let Some(f) = held.figure.filter(|&f| !with(f)) {
+        let part = u64::try_from(held.part).unwrap_or(0);
+        let weight = u64::try_from(held.weight).unwrap_or(0);
+        let lack = im * part / 1000 * weight / 100;
+        let theirs = m.others_k_permille.map_or(0, |k| {
+            let n = mind
+                .ranks(world, rules, body, (&held, &|_| true))
+                .iter()
+                .find(|x| x.0 == f)
+                .map_or(u64::MAX / 2, |x| x.1);
+            lack * 1000 / (1000 + u64::from(k).saturating_mul(n)).max(1)
+        });
+        apart += lack + theirs;
+    }
+    let per_year = u64::from(world.calendar().days_per_age_year().max(1));
+    for c in mind
+        .circle(rules)
+        .filter(|c| c.child && c.who != body.id() && !with(c.who))
+    {
+        let age = u64::try_from(world.today() - c.born).unwrap_or(0) * 1000 / per_year;
+        let care = super::care_permille(rules, mind, age);
+        let part = u64::from(rules.needs.ages.attachment_percent(age).min(100)) * 10;
+        apart += im * part / 1000 * care / 1000;
+    }
+    apart
 }
 
 /// The metres a game hour of walk on the reference ground at the content's

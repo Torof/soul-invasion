@@ -135,6 +135,21 @@ impl Close {
     }
 }
 
+/// A mind's figure and what it holds of its intimate need (E2 of the
+/// cell, [`Mind::attachment`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct Attachment {
+    /// Its figure, if it saw help from anyone.
+    pub(super) figure: Option<BodyId>,
+    /// The figure's part of its intimate need, per mille: its refuge (the
+    /// child's raised by the curve, D69). Only the figure fills it; the
+    /// others fill the rest.
+    pub(super) part: i64,
+    /// What the figure's part weighs, in percent of the need: its
+    /// attachment, at least its sociability.
+    pub(super) weight: i64,
+}
+
 /// What one dawn gave a mind of another: the hours, the help seen, where
 /// the other lives as it sees it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -333,28 +348,115 @@ impl Mind {
         }
     }
 
+    /// Its figure as its notebook holds it, among those `alive` says it
+    /// believes alive (E2 of the cell, 16 December 2026; the study
+    /// `content/ai-reserve/review/plan/bloc-4/decider-ensemble-2026-12-15.md`
+    /// § 4, L3; Weiss 1973, Hazan and Zeifman 1994: an adult's figure is
+    /// the one it turns to, most often its mate, and the loneliness of its
+    /// absence is not filled by friends or children). The one of its own
+    /// whose refuge, the help it saw from it, is the greatest; the child's
+    /// figure of D69 (taken while it depended) with its attachment by the
+    /// curve at its age, as before. Nothing names a spouse: a widow's
+    /// figure may be her sister, a young one's still its mother.
+    pub(super) fn attachment(
+        &self,
+        world: &World,
+        rules: &Content,
+        body: &Body,
+        alive: &dyn Fn(BodyId) -> bool,
+    ) -> Attachment {
+        let child = figure_permille(world, rules, (body, self));
+        let social = i64::from(self.sociable.min(100));
+        let mut best: Option<(i64, BodyId)> = None;
+        for c in self
+            .circle(rules)
+            .filter(|c| c.who != body.id() && alive(c.who))
+        {
+            let mut r = c.refuge(rules);
+            if self.figure == Some(c.who) {
+                r = r.max(child);
+            }
+            if r > 0 && best.is_none_or(|(b, w)| r > b || (r == b && c.who < w)) {
+                best = Some((r, c.who));
+            }
+        }
+        let Some((part, who)) = best else {
+            return Attachment {
+                figure: None,
+                part: 0,
+                weight: social,
+            };
+        };
+        // The attachment, a law of the brain (D69, the project lead, 8
+        // December 2026: « c'est la loi de l'attachement… une loi du
+        // cerveau »): whole whatever its sociability. The child's by the
+        // curve at its age; the grown one's by its innate attachment
+        // alone, the curve being the child's bond to those who raised it.
+        let held = if self.figure == Some(who) && child > 0 {
+            child / 10
+        } else {
+            i64::from(self.attach.min(100))
+        };
+        Attachment {
+            figure: Some(who),
+            part: part.min(1000),
+            weight: social.max(held),
+        }
+    }
+
+    /// Where each of its own stands among `body`'s ties, 1 the heaviest,
+    /// by what each fills alone ([`Mind::tie_with`]), the lower number
+    /// first at a tie; `alive`: whom it believes alive.
+    pub(super) fn ranks(
+        &self,
+        world: &World,
+        rules: &Content,
+        body: &Body,
+        (held, alive): (&Attachment, &dyn Fn(BodyId) -> bool),
+    ) -> Vec<(BodyId, u64)> {
+        let mut ties: Vec<(i64, BodyId)> = self
+            .circle(rules)
+            .filter(|c| c.who != body.id() && alive(c.who))
+            .map(|c| (self.tie_with(world, rules, held, c), c.who))
+            .collect();
+        ties.sort_unstable_by(|a, b| b.0.cmp(&a.0).then(a.1.cmp(&b.1)));
+        ties.into_iter()
+            .zip(1u64..)
+            .map(|((_, who), n)| (who, n))
+            .collect()
+    }
+
     /// What `c`, one of its own, fills alone of `body`'s needs a
     /// journée, in per mille of a day of need (food per mouth and
-    /// belonging, 12 December 2026): its refuge (or, its figure, the
-    /// attachment by the curve, D69) of the intimate need, its strength
-    /// over the scale of the relational one, both by the sociability; a
-    /// child of its own, its own needs whole (a day of food, its three
-    /// needs) at its care by the curve at its age (D69). What it would
-    /// lose with it alone if nobody else filled them: the measure of a
-    /// person, for « je viens si tu viens » and a death seen. A move
-    /// weighs the needs whole ([`super::worlds::ties`]), never these sums.
+    /// belonging, 12 December 2026): its refuge (its figure: the figure's
+    /// part at its attachment, E2 of the cell) of the intimate need, its
+    /// strength over the scale of the relational one, both by the
+    /// sociability; a child of its own, its own needs whole (a day of
+    /// food, its three needs) at its care by the curve at its age (D69).
+    /// What it would lose with it alone if nobody else filled them: the
+    /// measure of a person, for « je viens si tu viens », a death seen and
+    /// the rank of its ties (E1). A move weighs the needs whole
+    /// ([`super::worlds::ties`]), never these sums.
     pub(super) fn tie_of(&self, world: &World, rules: &Content, body: &Body, c: &Close) -> i64 {
+        let held = self.attachment(world, rules, body, &|_| true);
+        self.tie_with(world, rules, &held, c)
+    }
+
+    /// [`Mind::tie_of`] with its attachment read once.
+    pub(super) fn tie_with(
+        &self,
+        world: &World,
+        rules: &Content,
+        held: &Attachment,
+        c: &Close,
+    ) -> i64 {
         let m = &rules.needs.moving;
         let social = i64::from(self.sociable.min(100));
-        let mut refuge = c.refuge(rules);
-        let mut attached = social;
-        if self.figure == Some(c.who) {
-            let figure = figure_permille(world, rules, (body, self));
-            refuge = refuge.max(figure);
-            // The attachment, a law of the brain (D69): whole by the curve
-            // whatever its sociability ([`super::worlds::ties`]).
-            attached = attached.max(figure / 10);
-        }
+        let (refuge, attached) = if held.figure == Some(c.who) {
+            (held.part, held.weight)
+        } else {
+            (c.refuge(rules), social)
+        };
         let scale = i64::from(m.relational_scale.max(1));
         let mut tie = i64::from(m.intimate_permille) * refuge / 1000 * attached / 100
             + i64::from(m.relational_permille) * c.strength(rules) / scale / 1000 * social / 100;

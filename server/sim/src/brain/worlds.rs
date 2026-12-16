@@ -102,6 +102,9 @@ pub(super) struct Ties {
     /// The intimate and relational needs and the care, going rather than
     /// staying, unweighed: its own.
     pub(super) mine: i64,
+    /// What those its choice touches gain or lose going rather than
+    /// staying, as it weighs them (E1 of the cell), weighed.
+    pub(super) theirs: i64,
     /// Those near it going, it among them: the mouths the food there is
     /// shared among, as it knows them (the hosts among them).
     pub(super) heads: u64,
@@ -228,17 +231,22 @@ pub(super) fn ties(
     // The enough of the night's safety, in hundredths of a body.
     let enough = i128::from(rules.needs.company.enough_hundredths(mind.sociable).max(1));
     let scale = i128::from(m.relational_scale.max(1));
-    let (mut i_here, mut i_there) = (Union::new(), Union::new());
-    let (mut r_here, mut r_there) = (Union::new(), Union::new());
-    let (mut c_here, mut c_there) = (Union::new(), Union::new());
-    let figure = super::figure_permille(world, rules, (body, mind));
+    // Its figure (E2 of the cell): the figure's part of its intimate need
+    // filled by it alone, at its attachment; the rest by the union of the
+    // others, at its sociability.
+    let held_fig = mind.attachment(world, rules, body, w.alive);
+    let part = i128::from(held_fig.part);
     let near = |l: Lives| {
         (
             i128::from(l.near(w.from, reach)),
             i128::from(l.near(w.to, reach)),
         )
     };
-    let mut children: Vec<(Lives, u64)> = Vec::new();
+    // Each other of its notebook, where it believes it lives: its inputs
+    // to the unions here and there, in millionths.
+    let mut people: Vec<Person> = Vec::new();
+    let mut figure_near = (0i128, 0i128);
+    let mut children: Vec<(Lives, u64, u64)> = Vec::new();
     let mut seen_us: Vec<Lives> = Vec::new();
     for c in mind
         .circle(rules)
@@ -248,62 +256,87 @@ pub(super) fn ties(
             continue;
         };
         let (h, t) = near(l);
-        let mut refuge = i128::from(c.refuge(rules));
-        if mind.figure == Some(c.who) {
-            refuge = refuge.max(i128::from(figure));
+        let fig = held_fig.figure == Some(c.who);
+        if fig {
+            figure_near = (h, t);
         }
-        i_here.add(refuge * h);
-        i_there.add(refuge * t);
+        let refuge = if fig { 0 } else { i128::from(c.refuge(rules)) };
         let s = i128::from(c.strength(rules));
-        r_here.add(s * h / scale);
-        r_there.add(s * t / scale);
-        if c.us() {
+        let us = c.us();
+        if us {
             seen_us.push(l);
         }
+        let mut cared = false;
         if c.child {
             let days = u64::try_from(world.today() - c.born).unwrap_or(0);
             let age = days * 1000 / u64::from(world.calendar().days_per_age_year().max(1));
             let care = super::care_permille(rules, mind, age);
             if care > 0 {
-                children.push((l, care));
+                children.push((l, care, age));
+                cared = true;
             }
         }
+        people.push(Person {
+            who: c.who,
+            fig,
+            cared,
+            intimate: (refuge * h, refuge * t),
+            relational: (s * h / scale, s * t / scale),
+            collective: us.then(|| (h * 100_000 / enough, t * 100_000 / enough)),
+        });
     }
-    for &l in &seen_us {
-        let (h, t) = near(l);
-        c_here.add(h * 100_000 / enough);
-        c_there.add(t * 100_000 / enough);
-    }
+    let column = |f: &dyn Fn(&Person) -> Option<i128>| -> Without {
+        Without::of(&people.iter().filter_map(f).collect::<Vec<_>>())
+    };
+    let i_here = column(&|p| Some(p.intimate.0));
+    let i_there = column(&|p| Some(p.intimate.1));
+    let r_here = column(&|p| Some(p.relational.0));
+    let r_there = column(&|p| Some(p.relational.1));
+    let c_here = column(&|p| p.collective.map(|c| c.0));
+    let c_there = column(&|p| p.collective.map(|c| c.1));
+    let intimate_fill = |fig: i128, others: i64| {
+        i64::try_from((part * fig + (1000 - part) * i128::from(others)) / 1000).unwrap_or(0)
+    };
     let here = Fills {
-        intimate: i_here.fill(),
-        relational: r_here.fill(),
-        collective: c_here.fill(),
+        intimate: intimate_fill(figure_near.0, i_here.full),
+        relational: r_here.full,
+        collective: c_here.full,
     };
     let there = Fills {
-        intimate: i_there.fill(),
-        relational: r_there.fill(),
-        collective: c_there.fill(),
+        intimate: intimate_fill(figure_near.1, i_there.full),
+        relational: r_there.full,
+        collective: c_there.full,
     };
     let social = i64::from(mind.sociable.min(100));
     let alarm =
         i64::try_from(super::alarm_permille(world, rules, (body, mind), false)).unwrap_or(0);
     let raise = 100 + i64::from(rules.needs.dependence.alarm_percent) * alarm / 1000;
     let weigh = |permille: u32, fill: i64| i64::from(permille) * fill / 1000 * social / 100;
-    // The attachment of a child to its figure is a law of the brain (D69,
-    // the project lead, 8 December 2026), not of its nature: by the curve
-    // at its age, its intimate need is whole whatever its sociability.
-    let attached = social.max(figure / 10);
-    let intimate = |fill: i64| i64::from(m.intimate_permille) * fill / 1000 * attached / 100;
-    let d_intimate = (intimate(there.intimate) - intimate(here.intimate)) * raise / 100;
+    // The intimate need: the figure's part at its attachment (a law of
+    // the brain, D69, whatever its sociability), the rest at its
+    // sociability.
+    let im = i64::from(m.intimate_permille);
+    let p64 = held_fig.part;
+    let figure_value = |fig: i128| {
+        im * p64 / 1000 * i64::try_from(fig).unwrap_or(0) / 1000 * held_fig.weight / 100
+    };
+    let rest_value = |others: i64| im * (1000 - p64) / 1000 * others / 1000 * social / 100;
+    let intimate = |fig: i128, others: i64| figure_value(fig) + rest_value(others);
+    let d_intimate = (intimate(figure_near.1, i_there.full) - intimate(figure_near.0, i_here.full))
+        * raise
+        / 100;
     let d_relational = weigh(m.relational_permille, there.relational)
         - weigh(m.relational_permille, here.relational);
     let d_collective = weigh(m.collective_permille, there.collective)
         - weigh(m.collective_permille, here.collective);
     // The care: each child's own needs where it lives in each world, at
-    // its care: its figure near (it, or its other parent as the mind knows
-    // it: its spouse), the safety of those it holds « us » near the child
-    // (it among them where it lives); its food with its own when it eats
-    // where it does.
+    // its care: its figure's part, the curve at its age, filled by it
+    // alone as it believes (it holds its tie to it to be its own to it:
+    // a simplification, said), the rest by its other parent as the mind
+    // knows it (its spouse) (E2 of the cell: before, a union of the two,
+    // so that one parent replaced the other); the safety of those it
+    // holds « us » near the child (it among them where it lives); its
+    // food with its own when it eats where it does.
     let spouse = body
         .spouse()
         .and_then(|s| lives(s).filter(|_| (w.alive)(s)));
@@ -319,26 +352,25 @@ pub(super) fn ties(
     };
     let mut care_going = 0u64;
     let mut d_care = 0i64;
-    for &(l, care) in &children {
+    for &(l, care, age) in &children {
         if l == Lives::With {
             care_going += care;
         }
+        let its_part = i128::from(rules.needs.ages.attachment_percent(age).min(100)) * 10;
         let mut needs = [0i64; 2];
         for (k, going) in [(0, false), (1, true)] {
             let at = place(l, going);
             let me = if going { w.to } else { w.from };
             let mine = i128::from(falls_at(me, at, reach));
             let other = spouse.map_or(0, |s| i128::from(falls_at(place(s, going), at, reach)));
-            let mut figure = Union::new();
-            figure.add(mine * 1000);
-            figure.add(other * 1000);
+            let figure = (its_part * mine + (1000 - its_part) * other) / 1000;
             let mut safe = Union::new();
             safe.add(mine * 100_000 / enough);
             for &u in &seen_us {
                 let n = i128::from(falls_at(place(u, going), at, reach));
                 safe.add(n * 100_000 / enough);
             }
-            needs[k] = i64::from(m.intimate_permille) * figure.fill() / 1000
+            needs[k] = im * i64::try_from(figure).unwrap_or(0) / 1000
                 + i64::from(m.collective_permille) * safe.fill() / 1000;
         }
         d_care += v((needs[1] - needs[0]) * i64::try_from(care).unwrap_or(0) / 1000);
@@ -351,12 +383,67 @@ pub(super) fn ties(
             care_going += super::care_permille(rules, mind, 0);
         }
     }
+    // Those its choice touches (E1 of the cell, 16 December 2026; the
+    // study's L1: Kelley and Thibaut 1978, Aron et al. 1991, Baumeister
+    // et al. 1994): each of its own but its children (their lot is its
+    // care, D69) loses or gains what it fills of their needs, near them
+    // in one world and not the other, and it weighs that by its own
+    // beliefs: it holds what it is to them to be what they are to it (a
+    // simplification, said: what it would lack of them, the union's
+    // margin, is what they would lack of it), at the weight of their rank
+    // among its ties, 1 / (1 + k·N) (Jones and Rachlin 2006), a loss
+    // twice a gain as its own. One with it in both worlds gains or loses
+    // nothing of it.
+    let mut theirs = 0i64;
+    if let Some(k) = m.others_k_permille {
+        let ranks = mind.ranks(world, rules, body, (&held_fig, w.alive));
+        let (mut ii, mut ri, mut ci) = (0usize, 0usize, 0usize);
+        for p in &people {
+            let (i, r) = (ii, ri);
+            ii += 1;
+            ri += 1;
+            let c = p.collective.map(|_| {
+                ci += 1;
+                ci - 1
+            });
+            if p.cared {
+                continue;
+            }
+            let margin = |going: bool| -> i64 {
+                let (iu, ru, cu) = if going {
+                    (&i_there, &r_there, &c_there)
+                } else {
+                    (&i_here, &r_here, &c_here)
+                };
+                let intimate = if p.fig {
+                    figure_value(if going { figure_near.1 } else { figure_near.0 })
+                } else {
+                    rest_value(iu.full) - rest_value(iu.without[i])
+                };
+                let collective = c.map_or(0, |c| {
+                    weigh(m.collective_permille, cu.full)
+                        - weigh(m.collective_permille, cu.without[c])
+                });
+                intimate + weigh(m.relational_permille, ru.full)
+                    - weigh(m.relational_permille, ru.without[r])
+                    + collective
+            };
+            let n = ranks
+                .iter()
+                .find(|x| x.0 == p.who)
+                .map_or(u64::MAX / 2, |x| x.1);
+            let at_rank = 1_000_000 / (1000 + u64::from(k).saturating_mul(n)).max(1);
+            let lot = (margin(true) - margin(false)) * i64::try_from(at_rank).unwrap_or(0) / 1000;
+            theirs += v(lot);
+        }
+    }
     let held = [v(d_intimate), v(d_relational), v(d_collective), d_care];
     Ties {
-        per_day: held.iter().sum(),
+        per_day: held.iter().sum::<i64>() + theirs,
         safety: d_collective,
         safety_held: held[2],
         mine: d_intimate + d_relational + d_care,
+        theirs,
         heads,
         young: young_to,
         heads_home,
@@ -365,6 +452,53 @@ pub(super) fn ties(
         here,
         there,
         held,
+    }
+}
+
+/// One of a mind's own as a move's weighing reads it (E1 of the cell):
+/// its inputs to the unions of the mind's needs, here and there, in
+/// millionths.
+struct Person {
+    who: BodyId,
+    /// Its figure: its part is not of the unions.
+    fig: bool,
+    /// A child of its own it cares for: its lot is the care.
+    cared: bool,
+    intimate: (i128, i128),
+    relational: (i128, i128),
+    /// Held « us »: its input to the night's safety.
+    collective: Option<(i128, i128)>,
+}
+
+/// A union's fill, per mille, and its fill without each input in turn
+/// (E1 of the cell: what each one adds).
+struct Without {
+    full: i64,
+    without: Vec<i64>,
+}
+
+impl Without {
+    fn of(xs: &[i128]) -> Self {
+        let left: Vec<i128> = xs
+            .iter()
+            .map(|&x| (Union::WHOLE - x.min(Union::WHOLE)).max(0))
+            .collect();
+        let n = left.len();
+        let mut pre = vec![Union::WHOLE; n + 1];
+        for i in 0..n {
+            pre[i + 1] = pre[i] * left[i] / Union::WHOLE;
+        }
+        let mut suf = vec![Union::WHOLE; n + 1];
+        for i in (0..n).rev() {
+            suf[i] = suf[i + 1] * left[i] / Union::WHOLE;
+        }
+        let fill = |p: i128| i64::try_from((Union::WHOLE - p) / 1000).unwrap_or(0);
+        Self {
+            full: fill(pre[n]),
+            without: (0..n)
+                .map(|i| fill(pre[i] * suf[i + 1] / Union::WHOLE))
+                .collect(),
+        }
     }
 }
 

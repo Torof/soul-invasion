@@ -2,7 +2,7 @@
 //! fatigue's weight sends the tired to sleep where they are; the judge
 //! weighs the same costs and lacks; the body tires with effort and rests.
 
-use super::worth::{self, Apart, Night};
+use super::worth::{self, Night};
 use super::{
     Food, HeardDays, Judged, Mind, News, Trial, TripChoice, Way, judge, past_no_return, trip_turn,
 };
@@ -139,17 +139,14 @@ fn a_walk_costs_its_fatigue_felt_and_nothing_with_no_weight() {
 }
 
 #[test]
-fn a_night_lacks_the_company_by_sociability_and_the_family_by_its_weights() {
+fn a_night_lacks_the_company_by_sociability_and_its_own_apart() {
     let mut rules = rules(at_zero());
     rules.needs.company = crate::content::Company::placeholders();
-    rules.needs.family = crate::content::Family::placeholders();
+    // Its own apart lack it 450 ‰ ([`worth::own_apart`]: its figure, its
+    // young; E1 and E2 of the cell).
     let alone_apart = Night {
         others: 0,
-        spouse_here: false,
-        apart: Apart {
-            spouse: true,
-            children: 2,
-        },
+        apart: 450,
     };
     assert_eq!(
         worth::night_ties(&rules, 100, alone_apart),
@@ -159,14 +156,13 @@ fn a_night_lacks_the_company_by_sociability_and_the_family_by_its_weights() {
     rules.needs.worth.company_percent = 100;
     rules.needs.worth.family_percent = 100;
     // Alone: the whole day's need for the most sociable, nothing for the
-    // loner; a spouse 250 and two children 100 each apart.
+    // loner; its own apart as they lack.
     assert_eq!(worth::night_ties(&rules, 100, alone_apart), 1000 + 450);
     assert_eq!(worth::night_ties(&rules, 0, alone_apart), 450);
-    // At the fire with enough, its spouse there: nothing lacked.
+    // At the fire with enough, its own there: nothing lacked.
     let home = Night {
         others: 6,
-        spouse_here: true,
-        apart: Apart::default(),
+        apart: 0,
     };
     assert_eq!(worth::night_ties(&rules, 100, home), 0);
     rules.needs.worth.family_percent = 50;
