@@ -82,6 +82,12 @@ struct Night {
     chosen: bool,
     asleep: bool,
     lays: Vec<Lay>,
+    /// Its ticks since the light ended.
+    ticks: u32,
+    /// Of them, within its campement's reach, asleep or awake.
+    camp_ticks: u32,
+    /// Where it stood last tick, and whether that is in its campement.
+    stood: Option<(Pos, bool)>,
 }
 
 /// One class's count.
@@ -164,8 +170,28 @@ impl NightsProbe {
                     n.lays.push(lay_of(world, brains, (b, n.fire), chain));
                 }
                 n.asleep = asleep;
+                n.ticks += 1;
+                n.camp_ticks +=
+                    u32::from(asleep && n.lays.last().is_some_and(|l| l.spot == Spot::Camp));
             }
         }
+    }
+
+    /// Whether `id`'s night, to the dawn now, was a night out (16
+    /// December 2026, the project lead: « si je dors à côté, à 50 mètres,
+    /// je suis quand même chez moi… un périmètre autour du camp… si la
+    /// personne est réveillée avant l'aube, c'est ok »): at camp when it
+    /// lay down to sleep within its campement (the chain's reach,
+    /// `camps.chain_tiles`, D64) and stood within it for more than half
+    /// the night's ticks since the light ended, asleep or up; else out.
+    /// `None`: no night of it open (not grown when the light ended, or no
+    /// tick of night yet). Read at the dawn's tick before
+    /// [`NightsProbe::tick`] closes the nights.
+    #[must_use]
+    pub fn out(&self, id: BodyId) -> Option<bool> {
+        let n = self.open.get(&id).filter(|n| n.ticks > 0)?;
+        let lain = n.lays.iter().any(|l| l.spot == Spot::Camp);
+        Some(!lain || 2 * n.camp_ticks <= n.ticks)
     }
 
     /// The light ended: each living grown body's night opens.
@@ -191,6 +217,9 @@ impl NightsProbe {
                 chosen: mind.is_some_and(|m| m.on_trip(day)),
                 asleep,
                 lays: Vec::new(),
+                ticks: 0,
+                camp_ticks: 0,
+                stood: None,
             };
             if asleep {
                 n.lays.push(lay_of(world, brains, (b, fire), chain));
@@ -409,6 +438,9 @@ mod tests {
             chosen: false,
             asleep,
             lays,
+            ticks: 0,
+            camp_ticks: 0,
+            stood: None,
         }
     }
 
@@ -429,5 +461,29 @@ mod tests {
         for (n, class) in cases {
             assert_eq!(class_of(&n, 30), class, "{n:?}");
         }
+    }
+
+    #[test]
+    fn a_night_at_camp_is_lain_there_and_spent_there_more_than_half() {
+        // 16 December 2026, the project lead: « si je dors à côté, à 50
+        // mètres, je suis quand même chez moi… si la personne est réveillée
+        // avant l'aube, c'est ok ».
+        let mut probe = NightsProbe::default();
+        let id = BodyId(1);
+        let mut at = |lays: Vec<Lay>, camp_ticks: u32| {
+            let mut n = night(lays, false);
+            (n.ticks, n.camp_ticks) = (10, camp_ticks);
+            probe.open.insert(id, n);
+            probe.out(id)
+        };
+        let camp = lay(0, Spot::Camp);
+        assert_eq!(at(vec![camp], 6), Some(false), "up before dawn, at camp");
+        assert_eq!(at(vec![camp], 5), Some(true), "back in the second half");
+        assert_eq!(
+            at(vec![lay(90, Spot::Out)], 10),
+            Some(true),
+            "never lain at camp"
+        );
+        assert_eq!(NightsProbe::default().out(id), None, "no night open");
     }
 }

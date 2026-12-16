@@ -309,6 +309,7 @@ impl Report {
                     json!({
                         "dawns": n.dawns,
                         "away": n.away,
+                        "off_tile": n.off_tile,
                         "asleep": n.asleep,
                         "in_company": n.in_company,
                     })

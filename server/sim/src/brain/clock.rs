@@ -17,10 +17,16 @@
 //! **The margin is learnt** from its real returns: by how much its walks
 //! home overran what it expected as it set off home, the dark catching it
 //! on the way (lost, or forced to lie out) counted as the arrival it
-//! would have made walking on. Its last [`RETURNS_KEPT`] returns are
-//! kept; its will picks within them: the cautious the worst, the bold
-//! the middle. Founders start with the lived past of the start kit
-//! (`trips.lived_overruns_minutes`).
+//! would have made walking on. Each overrun is kept as a share of the walk
+//! it expected (law 3 of the nights out, 16 December 2026): the error of
+//! an estimated duration grows with its length, its spread a constant
+//! share of it (the scalar property of timing, Gibbon 1977, *Psychological
+//! Review* 84: 279–325; in humans a coefficient of variation of 0.10 to
+//! 0.16, Wearden 1991, *Learning and Motivation* 22: 59–83), so the
+//! margin of a walk is a share of that walk, not minutes. Its last
+//! [`RETURNS_KEPT`] returns are kept; its will picks within them: the
+//! cautious the worst, the bold the middle. Founders start with the lived
+//! past of the start kit (`trips.lived_overruns_permille`).
 //!
 //! It replaces the hour a corner held (`Corner.weighed`), the hour an
 //! activity expected to leave by (`leave_by`, `back_before_dark`), and
@@ -63,10 +69,10 @@ pub(super) fn walk_ticks(world: &World, rules: &Content, body: &Body, tiles: u64
     tiles.saturating_mul(100) / cm_per_s * u64::from(world.calendar().ticks_per_second())
 }
 
-/// Its margin, in ticks: from its last returns' overruns, its will
-/// picking within them (0, the cautious: the worst; 100, the bold: the
-/// middle); none lived, none.
-pub(super) fn margin_ticks(mind: &Mind) -> u64 {
+/// Its margin for a walk of `walk` ticks: that walk's share its last
+/// returns overran, its will picking within them (0, the cautious: the
+/// worst; 100, the bold: the middle); none lived, none.
+pub(super) fn margin_ticks(mind: &Mind, walk: u64) -> u64 {
     let mut lived = mind.overruns.clone();
     if lived.is_empty() {
         return 0;
@@ -75,7 +81,7 @@ pub(super) fn margin_ticks(mind: &Mind) -> u64 {
     let worst = lived.len() - 1;
     let middle = worst / 2;
     let bold = usize::from(mind.will.min(100));
-    lived[worst - (worst - middle) * bold / 100]
+    walk.saturating_mul(lived[worst - (worst - middle) * bold / 100]) / 1000
 }
 
 /// The hour `body` sets itself, its activity at `from`: the light's end
@@ -106,7 +112,7 @@ pub(super) fn reckon(
     let dusk = now.saturating_add(light);
     Some(Clock {
         at: dusk
-            .saturating_sub(walk.saturating_add(margin_ticks(mind)))
+            .saturating_sub(walk.saturating_add(margin_ticks(mind, walk)))
             .max(now),
         key: place_of(from, place_side(rules)),
         day: today(world),
@@ -170,7 +176,7 @@ pub(super) fn homeward(world: &World, rules: &Content, body: &Body, mind: &mut M
         }
         Some((from, walk)) if super::fire::at_home(mind, here) => {
             mind.homeward = None;
-            overran(mind, now.saturating_sub(from.saturating_add(walk)));
+            overran(mind, now.saturating_sub(from.saturating_add(walk)), walk);
         }
         Some(_) if mind.doing != Doing::Home && mind.lost_dark.is_none() => {
             mind.homeward = None;
@@ -181,32 +187,36 @@ pub(super) fn homeward(world: &World, rules: &Content, body: &Body, mind: &mut M
 
 /// The dark caught `body` away from its camp at `here` (lost, or lying
 /// out with its camp too far): the arrival it would have made walking on
-/// against the one it expected, kept as a return; out with no walk home
-/// set off, its whole walk home was past the light.
+/// against the one it expected, kept as a return, a share of the walk it
+/// expected; out with no walk home set off, its whole walk home was past
+/// the light, a share of the walk it has left.
 pub(super) fn caught(world: &World, rules: &Content, body: &Body, mind: &mut Mind, here: Pos) {
     let now = world.tick().0;
     let on = walk_ticks(world, rules, body, mind.walk_home(rules, here));
-    let expected = mind.homeward.take().map_or(now, |(from, walk)| from + walk);
-    overran(mind, now.saturating_add(on).saturating_sub(expected));
+    let (expected, walk) = mind
+        .homeward
+        .take()
+        .map_or((now, on), |(from, walk)| (from + walk, walk));
+    overran(mind, now.saturating_add(on).saturating_sub(expected), walk);
 }
 
-/// One return lived, `ticks` past what it expected: its last
-/// [`RETURNS_KEPT`] kept.
-pub(super) fn overran(mind: &mut Mind, ticks: u64) {
+/// One return lived, `ticks` past the `walk` it expected: kept as a share
+/// of that walk, in thousandths; its last [`RETURNS_KEPT`] kept.
+pub(super) fn overran(mind: &mut Mind, ticks: u64, walk: u64) {
     if mind.overruns.len() >= RETURNS_KEPT {
         mind.overruns.remove(0);
     }
-    mind.overruns.push(ticks);
+    mind.overruns.push(ticks.saturating_mul(1000) / walk.max(1));
 }
 
-/// A founder's lived returns (the start kit, `trips.lived_overruns_minutes`):
-/// the past it brings, as its other learnt lengths.
-pub(super) fn start(world: &World, rules: &Content, mind: &mut Mind) {
+/// A founder's lived returns (the start kit, `trips.lived_overruns_permille`):
+/// the past it brings, as its other learnt lengths, each a share of its
+/// walk.
+pub(super) fn start(rules: &Content, mind: &mut Mind) {
     let Some(trips) = rules.needs.trips.as_ref() else {
         return;
     };
-    let per_minute = (world.calendar().ticks_per_day() / 1440).max(1);
-    for &m in &trips.lived_overruns_minutes {
-        overran(mind, u64::from(m) * per_minute);
+    for &m in &trips.lived_overruns_permille {
+        overran(mind, u64::from(m), 1000);
     }
 }

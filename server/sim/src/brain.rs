@@ -240,17 +240,13 @@ impl Brains {
 /// the ring the bodies are born in).
 pub const HOME_TILES: i32 = 6;
 
-/// How near its hut a body lies for its night to count at home, in tiles
-/// (a metre a tile; amended 2 December 2026, the replay of seed 112):
-/// twice [`HOME_TILES`]. A body lies down within [`HOME_TILES`] of its
-/// hut on each axis, so up to 8.5 m from it at a corner, and its hut
-/// stands 4 to 8 m from the tile its choice pointed at (D64): its night
-/// is the home's however the 16 m squares of its notes fall, with room
-/// for the hut placed again by a campement's sync, yet short of a hut
-/// of the next campement (30 m, D64). Before, a night counted on the
-/// square it lay in, and a trial whose hut stood by a square's edge was
-/// judged never slept at (26 of 455 home trials, seed 112).
+/// How near a home an item lies to count as laid in a camp, in tiles, for
+/// the inventory's measure: twice [`HOME_TILES`]. Until 16 December 2026
+/// also how near its hut a body lay for its night to count at home; a
+/// night at home is now one in the camp of its hut (`camps.chain_tiles`,
+/// `Brains::note_nights`).
 pub const HOME_NIGHT_TILES: i32 = 2 * HOME_TILES;
+
 /// How many drinking places and how many foods a body remembers: the
 /// water nearest its home or its notebook's places, the food nearest the
 /// camp.
@@ -1332,8 +1328,10 @@ pub struct Trial {
     /// The days it heard at the fire of camp-mates who changed nothing
     /// (D50, amended): the judge compares against their mean.
     pub heard: HeardDays,
-    /// The nights it slept within [`HOME_NIGHT_TILES`] of its hut since it
-    /// began, wherever the hut crept meanwhile (counted at each dawn by
+    /// The nights it slept in the camp of its hut since it began (within
+    /// the campement's reach of it, `camps.chain_tiles`: the trial judges
+    /// the camp it lived in, not a tile, 16 December 2026), wherever the
+    /// hut crept meanwhile (counted at each dawn by
     /// `Brains::note_nights`): a home trial lived at its new home when
     /// it slept there a night or more. Before, the nights were read from
     /// its notes on the 16 m square its hut stood in at the verdict, and a
@@ -1504,7 +1502,7 @@ fn judge_due(
 /// A home trial ends unkept, judged or cut short by another move
 /// (amended 2 December 2026, the replay of seed 112): the body keeps the
 /// home it lives in, the one tried when it slept a night there or more
-/// (a night within [`HOME_NIGHT_TILES`] of its hut, wherever the hut crept:
+/// (a night in the camp of its hut, wherever the hut crept:
 /// [`Trial::slept`], amended 16 December 2026), else the one before: it
 /// never lived at the new one. Before, its home went back to the one
 /// before whatever it had lived: a written return, and a trial cut short
@@ -3945,8 +3943,9 @@ pub struct Mind {
     /// Its walk home under way, away from its camp: the tick it set off
     /// and the ticks it expected it to take ([`clock::homeward`]).
     homeward: Option<(u64, u64)>,
-    /// By how many ticks its last returns overran what it expected, the
-    /// oldest first ([`clock::RETURNS_KEPT`] at most): its margin is read
+    /// By how much its last returns overran the walk it expected, in
+    /// thousandths of that walk (16 December 2026: a share, the scalar
+    /// property of timing), the oldest first ([`clock::RETURNS_KEPT`] at most): its margin is read
     /// from them ([`clock::margin_ticks`]).
     overruns: Vec<u64>,
     /// Its searches of a way round as it lived them (the light brain, lot
@@ -5818,8 +5817,8 @@ fn judge(rules: &Content, per_year: u32, mind: &Mind, trial: &Trial) -> (bool, J
 /// two grades (amended 30 November 2026: both read as the body knows the
 /// land, [`Mind::known`]; a joiner's new home with the company and family
 /// of its present, [`Mind::joined_ties`], amended 2 December 2026).
-/// `None`, given up: never slept at the new home (a night within
-/// [`HOME_NIGHT_TILES`] of its hut counts there, amended 2 December
+/// `None`, given up: never slept at the new home (a night in the camp
+/// of its hut counts there, `camps.chain_tiles`, amended 2 December
 /// 2026, wherever the hut crept: [`Trial::slept`], amended 16 December
 /// 2026), or it is the old one's place. No notes left of the old one, it
 /// counts nothing.
@@ -8942,7 +8941,7 @@ impl Brains {
         // Its lived returns, the start kit's (step 3 of the core refound,
         // [`clock::start`]): its margin from the first outing.
         if let Some(mind) = self.minds.get_mut(&body) {
-            clock::start(world, rules, mind);
+            clock::start(rules, mind);
         }
         let Some(slot) = rules.needs.objective.as_ref().filter(|o| o.thirst) else {
             return;
@@ -10294,8 +10293,11 @@ impl Brains {
     /// at home for the night ([`fire::at_home`]: within
     /// [`HOME_TILES`] of its home or its camp bed) and chained to its camp's fire as
     /// it knows it by the campement's reach (`camps.chain_tiles`, D64;
-    /// `Mind::fire_seen`, its home's camp before it ever sat at one). A carried
-    /// infant's home follows its carrier's ([`Brains::children_follow`]).
+    /// `Mind::fire_seen`, its home's camp before it ever sat at one), or if
+    /// it lay with its own in a campement, as it knows them now
+    /// ([`worth::with_own`]: home is the camp where its own sleep, 16
+    /// December 2026). A carried infant's home follows its carrier's
+    /// ([`Brains::children_follow`]).
     fn bed_at_dawn(&mut self, world: &World, rules: &Content) {
         if rules.needs.place.is_none() {
             return;
@@ -10308,6 +10310,11 @@ impl Brains {
             if b.carried_by().is_some() || b.condition().vitality.points() == 0 {
                 continue;
             }
+            let with_own = b.is_lying()
+                && self
+                    .minds
+                    .get(&b.id())
+                    .is_some_and(|m| worth::with_own(world, rules, (b, m)));
             let Some(mind) = self.minds.get_mut(&b.id()) else {
                 continue;
             };
@@ -10332,12 +10339,20 @@ impl Brains {
             });
             // Within its home's reach or its camp bed's, the one reach of
             // the night (amended 15 December 2026): its home follows a bed
-            // by the fire it believes nearest.
+            // by the fire it believes nearest. Home is the camp where its
+            // own sleep (law 1 of the nights out, 16 December 2026, the
+            // project lead: « si je reviens à ma tribu… et je dors à côté,
+            // à 50 mètres, je suis quand même chez moi »): lying with its
+            // own in a campement, as it knows them now (seen, or where it
+            // believes they live), its home follows them there, whatever
+            // tile it held. Before, a home set by a trial 34 m from its
+            // parents' fire, or left at a camp its people had left, stayed
+            // where it was while the body slept with them.
+            let there = camps.fire_by_chain(b.pos(), chain);
             let lay = (b.is_lying()
-                && fire::at_home(mind, b.pos())
-                && camps
-                    .fire_by_chain(b.pos(), chain)
-                    .is_some_and(|f| Some(self.reserves.tile_of(f)) == known))
+                && ((fire::at_home(mind, b.pos())
+                    && there.is_some_and(|f| Some(self.reserves.tile_of(f)) == known))
+                    || (with_own && there.is_some())))
             .then(|| b.pos());
             // Its spouse's presence, felt or missed (D70, amended 4
             // December 2026): lying within the felt reach of it; apart, a
@@ -10764,6 +10779,7 @@ impl Brains {
     /// amended 23 November 2026): its notes of every place fade first.
     fn note_nights(&mut self, world: &World, rules: &Content) {
         let side = place_side(rules);
+        let camp = i64::from(rules.needs.camps.chain_tiles);
         let grove = grove_side(rules);
         let keep = u64::from(rules.needs.trials.lived_keep_permille);
         let closed = today(world).saturating_sub(1);
@@ -10783,11 +10799,13 @@ impl Brains {
             };
             let yesterday = yesterday_of(&night, closed, near, grove);
             mind.yesterday = Some(yesterday);
-            // A night within reach of its hut is the home's, whichever
-            // square it lay in (amended 2 December 2026).
+            // A night in the camp of its hut is the home's, whichever
+            // square it lay in (amended 2 December 2026; 16 December 2026,
+            // the camp it lived in, not a tile: within the campement's
+            // reach of its hut, `camps.chain_tiles`, D64; before, twice
+            // the reach it lies down in).
             let slept = body.pos();
-            let at_home = far(slept, mind.ways.home)
-                <= i64::from(HOME_NIGHT_TILES) * i64::from(HOME_NIGHT_TILES);
+            let at_home = far(slept, mind.ways.home) <= camp * camp;
             let place = place_of(if at_home { mind.ways.home } else { slept }, side);
             if at_home && let Some(trial) = mind.trial.as_mut().filter(|t| t.way == Way::Home) {
                 trial.slept += 1;
@@ -36824,7 +36842,7 @@ mod tests {
         let hut = Pos::new(30, 31);
         let map = Map::filled(64, 64, Terrain::Grass).with_camp(30, 31);
         let mut world = World::empty(Calendar::new(10, 16_200).unwrap(), map);
-        let (near, out) = (Pos::new(30, 35), Pos::new(30, 50));
+        let (near, out) = (Pos::new(30, 35), Pos::new(30, 63));
         let ids = [world.spawn_body(near), world.spawn_body(out)];
         let mut brains = piloted_with(&world, &rules);
         for id in ids {
@@ -36845,8 +36863,8 @@ mod tests {
         };
         // 4 m from its hut: the home's night, where it lay kept.
         assert_eq!(slept(ids[0]), [(place_of(hut, side), Some(near))]);
-        // 19 m away, beyond twice the reach it lies down in: out.
-        assert!(far(out, hut) > i64::from(HOME_NIGHT_TILES).pow(2));
+        // Beyond the camp's reach of its hut: out.
+        assert!(far(out, hut) > i64::from(rules.needs.camps.chain_tiles).pow(2));
         assert_eq!(slept(ids[1]), [(place_of(out, side), Some(out))]);
         // A home trial (16 December 2026, Bortor on seed 611): its night
         // at its hut counts for it wherever the hut creeps after, across

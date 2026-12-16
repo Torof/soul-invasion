@@ -311,24 +311,38 @@ fn away_from_its_camp_it_sets_its_hour_once_and_it_rings_then() {
         clock::reckon(&world, &rules, body, mind, Pos::new(5, 5)).is_none(),
         "at its camp"
     );
-    // Its margin from its returns: the cautious leave at the worst, the
-    // bold at the middle, so earlier and later.
-    for ticks in [0, 6, 60, 600] {
-        clock::overran(mind, ticks);
+    // Its margin from its returns, each a share of its walk: the cautious
+    // leave at the worst, the bold at the middle, so earlier and later;
+    // a walk twice as long, a margin twice as long (the scalar property).
+    for (ticks, walk) in [(0, 1000), (6, 1000), (60, 1000), (600, 1000)] {
+        clock::overran(mind, ticks, walk);
     }
+    assert_eq!(mind.overruns, vec![0, 6, 60, 600]);
     mind.will = 0;
-    assert_eq!(clock::margin_ticks(mind), 600);
+    assert_eq!(clock::margin_ticks(mind, 1000), 600);
+    assert_eq!(clock::margin_ticks(mind, 2000), 1200);
     let cautious = clock::reckon(&world, &rules, body, mind, here).unwrap().at;
     mind.will = 100;
-    assert_eq!(clock::margin_ticks(mind), 6);
+    assert_eq!(clock::margin_ticks(mind, 1000), 6);
     let bold = clock::reckon(&world, &rules, body, mind, here).unwrap().at;
-    assert_eq!(bold - cautious, 600 - 6);
-    assert_eq!(clock.at - bold, 6);
+    let walk = clock::walk_ticks(&world, &rules, body, mind.walk_home(&rules, here));
+    assert_eq!(
+        bold - cautious,
+        clock::margin_ticks(
+            &{
+                let mut m = mind.clone();
+                m.will = 0;
+                m
+            },
+            walk
+        ) - clock::margin_ticks(mind, walk)
+    );
+    assert_eq!(clock.at - bold, clock::margin_ticks(mind, walk));
     // Its last eight returns only.
     for _ in 0..clock::RETURNS_KEPT {
-        clock::overran(mind, 5);
+        clock::overran(mind, 5, 10);
     }
-    assert_eq!(mind.overruns, vec![5; clock::RETURNS_KEPT]);
+    assert_eq!(mind.overruns, vec![500; clock::RETURNS_KEPT]);
     // The glance rings once, at the hour.
     mind.clock = Some(clock);
     assert!(!clock::ring(mind, clock.at - 1));

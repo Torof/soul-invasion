@@ -1727,11 +1727,13 @@ impl Pooling {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Trips {
     /// The start kit's lived returns (step 3 of the core refound, 7
-    /// December 2026): by how many game minutes a founder's last walks
-    /// home overran what it expected, the oldest first; its margin is read
-    /// from them until its own returns replace them. Empty: none.
+    /// December 2026; a share of the walk since 16 December 2026, the
+    /// scalar property of timing): by how much a founder's last walks
+    /// home overran what it expected, in thousandths of the walk it
+    /// expected, the oldest first; its margin is read from them until its
+    /// own returns replace them. Empty: none.
     #[serde(default)]
-    pub lived_overruns_minutes: Vec<u32>,
+    pub lived_overruns_permille: Vec<u32>,
 }
 
 /// The body's tiredness from effort (D61; the project lead, 30 November
@@ -2582,16 +2584,16 @@ impl Trips {
     #[must_use]
     pub fn placeholders() -> Self {
         Self {
-            lived_overruns_minutes: vec![0, 1, 2, 3, 4, 6, 10, 15],
+            lived_overruns_permille: vec![0, 0, 0, 0, 20, 64, 115, 199],
         }
     }
 
+    #[allow(
+        clippy::unnecessary_wraps,
+        clippy::unused_self,
+        reason = "every section validates alike; any share is a share"
+    )]
     fn validate(&self) -> Result<(), ContentError> {
-        if self.lived_overruns_minutes.iter().any(|&m| m > 1440) {
-            return Err(ContentError::Needs(
-                "trips: lived_overruns_minutes at most 1440 each",
-            ));
-        }
         Ok(())
     }
 }
