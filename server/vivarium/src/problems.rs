@@ -27,7 +27,7 @@ use crate::hands::{HandsProbe, carries_container, deed_name};
 pub struct KindCount {
     /// Times lived.
     pub lived: u64,
-    /// Of them, lived feeling its day's hunger ([`hungry`]).
+    /// Of them, lived feeling its day's hunger ([`hungry`](sim::brain::hungry)).
     pub lived_hungry: u64,
     /// Times a body whose will made it try could not begin (not free, or
     /// nothing new around): the problem waits on its list.

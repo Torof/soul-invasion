@@ -277,7 +277,7 @@ pub struct Carrying {
     pub ate_hearth: Hist,
     /// A thought to eat food lying about, holding some.
     pub ate_lying: Hist,
-    /// A thought, hungry ([`hungry`]), holding some, to put it
+    /// A thought, hungry ([`hungry`](sim::brain::hungry)), holding some, to put it
     /// down at its hearth.
     pub hungry_putting_down: Hist,
     /// Any other thought, hungry, holding some, all it carries its
