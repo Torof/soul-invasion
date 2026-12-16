@@ -867,7 +867,8 @@ mod tests {
     fn a_body_that_collapses_of_fatigue_is_exhausted() {
         // Fatigue rising forty times faster and resting twenty times
         // slower: everyone collapses where it stands and sleeps long, home
-        // or away; away is beyond two tiles.
+        // or away; away is beyond two tiles (16 December 2026: out of its
+        // campement, its homes chained within two tiles).
         // Under the old law of sleep (a day's rates, down at a full
         // gauge): the law of the body has no collapse at full.
         let mut tired = content().clone();
@@ -875,6 +876,7 @@ mod tests {
         tired.needs.fatigue_per_day_awake *= 40;
         tired.needs.rest_per_day_asleep = (tired.needs.rest_per_day_asleep / 20).max(1);
         tired.needs.trials.imitate_tiles = 2;
+        tired.needs.camps.chain_tiles = 2;
         let report = run(3, &tired);
         let exhausted: u32 = report.chain.away.iter().map(|a| a.exhausted).sum();
         let away: u32 = report.nights_out.iter().map(|n| n.asleep).sum();

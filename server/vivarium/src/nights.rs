@@ -462,4 +462,28 @@ mod tests {
             assert_eq!(class_of(&n, 30), class, "{n:?}");
         }
     }
+
+    #[test]
+    fn a_night_at_camp_is_lain_there_and_spent_there_more_than_half() {
+        // 16 December 2026, the project lead: « si je dors à côté, à 50
+        // mètres, je suis quand même chez moi… si la personne est réveillée
+        // avant l'aube, c'est ok ».
+        let mut probe = NightsProbe::default();
+        let id = BodyId(1);
+        let mut at = |lays: Vec<Lay>, camp_ticks: u32| {
+            let mut n = night(lays, false);
+            (n.ticks, n.camp_ticks) = (10, camp_ticks);
+            probe.open.insert(id, n);
+            probe.out(id)
+        };
+        let camp = lay(0, Spot::Camp);
+        assert_eq!(at(vec![camp], 6), Some(false), "up before dawn, at camp");
+        assert_eq!(at(vec![camp], 5), Some(true), "back in the second half");
+        assert_eq!(
+            at(vec![lay(90, Spot::Out)], 10),
+            Some(true),
+            "never lain at camp"
+        );
+        assert_eq!(NightsProbe::default().out(id), None, "no night open");
+    }
 }

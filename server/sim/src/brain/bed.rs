@@ -1462,6 +1462,59 @@ mod tests {
     }
 
     #[test]
+    fn home_is_where_its_own_sleep_and_the_margin_home_a_share_of_the_walk() {
+        // The lot of the nights out (16 December 2026). Law 1: a man lies
+        // by his figure, 34 m from the tile his home trial set; he lies
+        // with his own, so his home follows him there at dawn
+        // (`Brains::bed_at_dawn`). His figure gone out of his sight, he
+        // believes her where she lives: still with his own. Told she lives
+        // elsewhere now, he is not. With no figure, nobody of its own.
+        // Law 3: the margin home is a share of the walk, the same share
+        // for a walk twice as long, twice as long.
+        let mut rules = crate::crops::tests::content();
+        rules.needs = ron::from_str(include_str!("../../../../content/needs.ron")).unwrap();
+        let tile = Pos::new(10, 10);
+        let fire = Pos::new(44, 10);
+        let mut w = World::empty(
+            Calendar::new(1, 2400).unwrap(),
+            Map::filled(64, 64, Terrain::Grass),
+        );
+        let me = w.spawn_body(Pos::new(43, 10));
+        let figure = w.spawn_body(fire);
+        let mut mind = Mind::new(tile);
+        mind.attach = 100;
+        mind.own.push(super::super::circle::Close {
+            who: figure,
+            weight: 50_000,
+            peak: 50_000,
+            help: 16_000,
+            help_peak: 16_000,
+            kin: true,
+            child: false,
+            born: 0,
+            at: Some(fire),
+        });
+        let with = |w: &World, mind: &Mind| {
+            super::super::worth::with_own(w, &rules, (w.body(me).unwrap(), mind))
+        };
+        assert!(with(&w, &mind), "lying by its figure seen");
+        w.bodies[1].at = Pos::new(63, 63).centre();
+        assert!(with(&w, &mind), "believed where she lives");
+        mind.own[0].at = Some(Pos::new(60, 60));
+        assert!(!with(&w, &mind), "told she lives elsewhere");
+        mind.own.clear();
+        assert!(!with(&w, &mind), "no figure, nobody of its own");
+        // Law 3.
+        let mut mind = Mind::new(tile);
+        mind.will = 0;
+        for over in [0, 50, 100, 200] {
+            super::super::clock::overran(&mut mind, over, 1000);
+        }
+        assert_eq!(super::super::clock::margin_ticks(&mind, 600), 120);
+        assert_eq!(super::super::clock::margin_ticks(&mind, 1200), 240);
+    }
+
+    #[test]
     fn a_fire_warms_by_the_inverse_square_of_its_distance() {
         // P3 (15 December 2026): the warmth a believed fire gives a place
         // is what it felt by flames over the square of the distance, the
