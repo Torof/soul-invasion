@@ -89,42 +89,54 @@ pub(super) fn weighs_ties(rules: &Content) -> bool {
     worth.on() && (worth.family_percent > 0 || worth.company_percent > 0)
 }
 
-/// What `id` standing at `here` would sleep with if it lay here tonight:
-/// the others it sees within the fire's reach (`trials.imitate_tiles`),
-/// and what its own lying elsewhere lack it and it them (E1 and E2 of the
-/// cell, 16 December 2026, the laws of a move's weighing,
-/// [`super::worlds::ties`]): its figure apart, the figure's part of its
-/// intimate need at its attachment ([`Mind::attachment`]), and as much
-/// for its figure without it at its rank among its ties (it holds its tie
-/// to it to be its own to it, a simplification, said; with the content's
-/// `moving.others_k_permille`); each child of its own it cares for apart,
-/// the child's figure's part (the curve at its age) at its care (D69).
-/// Who its own are is its notebook (D6), never the world's register.
+/// What `id` would sleep with if it lay at `at` tonight, as it knows it
+/// now: one reading for where it stands, its home or any place (the home
+/// of one who lives alone, 16 December 2026; before, its home was read in
+/// the last night it slept there, never redone when its home or its own
+/// changed). Who lies there: one it sees now (within its sight) alive
+/// within the fire's reach (`trials.imitate_tiles`) of `at`, and one of
+/// its notebook it believes lives there ([`super::worlds::seen_at`]),
+/// unless it sees it dead; its deaths known are struck from its notebook
+/// at dawn (a death learnt today counts from tomorrow, a simplification,
+/// said).
+/// The others are the company; what its own lying elsewhere lack it and it
+/// them is [`own_apart`] (E1 and E2 of the cell). Who its own are is its
+/// notebook (D6), never the world's register.
 pub(super) fn night_here(
     world: &World,
     rules: &Content,
     (id, mind): (BodyId, &Mind),
-    here: Pos,
+    at: Pos,
 ) -> Night {
     let reach = i32::try_from(rules.needs.trials.imitate_tiles).unwrap_or(i32::MAX);
     let mut night = Night::default();
-    for b in world.bodies() {
-        if b.id() == id || b.condition().vitality.points() == 0 {
-            continue;
-        }
-        if within(b.pos(), here, reach) && !world.is_infant(b, rules) {
-            night.others += 1;
-        }
-    }
     let Some(body) = world.body(id) else {
         return night;
     };
-    let lies_here = |who: BodyId| {
-        world
-            .body(who)
-            .is_some_and(|b| b.condition().vitality.points() > 0 && within(b.pos(), here, reach))
+    let me = body.pos();
+    let sight = super::sight_at(world, rules, me);
+    let seen = |b: &Body| within(b.pos(), me, sight);
+    let lies = |who: BodyId| match world.body(who) {
+        Some(b) if seen(b) && b.condition().vitality.points() == 0 => false,
+        Some(b) if seen(b) && within(b.pos(), at, reach) => true,
+        _ => {
+            mind.close(who).is_some()
+                && super::worlds::seen_at(mind, who).is_some_and(|p| within(p, at, reach))
+        }
     };
-    night.apart = own_apart(world, rules, (body, mind), &lies_here);
+    let infant = |who: BodyId| world.body(who).is_some_and(|b| world.is_infant(b, rules));
+    let mut there: Vec<BodyId> = world
+        .bodies()
+        .iter()
+        .filter(|b| seen(b))
+        .map(Body::id)
+        .chain(mind.own.iter().map(|c| c.who))
+        .filter(|&b| b != id && lies(b) && !infant(b))
+        .collect();
+    there.sort_unstable();
+    there.dedup();
+    night.others = u32::try_from(there.len()).unwrap_or(u32::MAX);
+    night.apart = own_apart(world, rules, (body, mind), &lies);
     night
 }
 
@@ -288,8 +300,8 @@ pub(super) struct TripWorth {
 /// The worth of going home now and of staying out tonight for `body` at
 /// `here`, `home_tiles` from its home (D61). The walk home costs what it
 /// costs now, or after tonight's rest ([`walk_cost`], [`rested`]); the
-/// night is worth what it would lack it, here with whom it sees, at home
-/// with whom it slept the last night it slept there ([`Mind::home_night`]);
+/// night is worth what it would lack it, here and at home by one reading
+/// ([`night_here`]);
 /// the food it sees (`food_kj`, an hour of the best plant in sight) by
 /// `worth.food_percent`. The walk back from farther after going on is not
 /// counted, nor the food hoped beyond: the objective's piece.
@@ -318,7 +330,7 @@ pub(super) fn trip_worth(
     trip.out.cost = walk_cost(rules, (0, rest), minutes, speed);
     if weighs_ties(rules) {
         let out = night_here(world, rules, (id, mind), here);
-        let at_home = mind.home_night.unwrap_or(out);
+        let at_home = night_here(world, rules, (id, mind), mind.ways.home);
         let lack = |night| i64::try_from(night_ties(rules, mind.sociable, night)).unwrap_or(0);
         trip.out.gain -= lack(out);
         trip.home.gain -= lack(at_home);

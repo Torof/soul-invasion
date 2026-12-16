@@ -614,7 +614,7 @@ pub(super) fn night_ahead(world: &World, mind: &Mind) -> (u64, u64) {
 /// What a night lying out at `here` costs `id` against its night at home,
 /// in kilojoules of its day (the one weighing, 5 December 2026): the
 /// company and family it would lack lying here ([`worth::night_here`])
-/// beyond what it lacked the last night it slept at home, and the risk its
+/// beyond what it would lack at home, read alike, and the risk its
 /// beliefs put on a night out here ([`night_out_risk`]), by its caution.
 /// A place it would gather at and lie at tonight is priced as here: whom
 /// it would lie with there, it does not know. `u64::MAX` (no such plan):
@@ -658,7 +658,7 @@ pub(super) fn out_kj(
         0
     };
     let night = worth::night_here(world, rules, (id, mind), here);
-    let at_home = mind.home_night.unwrap_or(night);
+    let at_home = worth::night_here(world, rules, (id, mind), mind.ways.home);
     let lack = |n| i64::try_from(worth::night_ties(rules, mind.sociable, n)).unwrap_or(0);
     let ties = (lack(night) - lack(at_home)).max(0);
     let risk = night_out_risk(

@@ -3617,9 +3617,6 @@ pub struct Mind {
     /// from ([`worth::night_ties`], D61), felt at dawn, kept at nightfall
     /// in its day.
     ties_night: u64,
-    /// Who it slept with the last night it slept at home, as it saw them
-    /// at dawn (D61): what it expects of a night at home.
-    home_night: Option<worth::Night>,
     /// Sat to rest from an effort (D61), until its rest is over, unless
     /// it sleeps, the night falls, or weighed again a rest no longer wins.
     resting: Option<Sat>,
@@ -4316,7 +4313,6 @@ impl Mind {
             innate: 0,
             sociable: 0,
             ties_night: 0,
-            home_night: None,
             resting: None,
             set_off: None,
             will_rest: 0,
@@ -10423,9 +10419,6 @@ impl Brains {
                     apart: worth::own_apart(world, rules, (body, &*mind), &with),
                 };
                 mind.ties_night = worth::night_ties(rules, mind.sociable, lived);
-                if within(body.pos(), mind.ways.home, reach) {
-                    mind.home_night = Some(lived);
-                }
             }
             self.news.push(News::Company {
                 body: id,
@@ -30264,14 +30257,23 @@ mod tests {
         let (rules, mut world, id) = dark_field(far_off);
         // Rested: a walk now costs it what it costs tomorrow.
         world.bodies[0].condition.fatigue = Gauge::at(0);
-        // It slept with two others at its camp the last night it slept
-        // there: lying here alone lacks their company.
-        let at_home = worth::Night {
-            others: 2,
-            ..worth::Night::default()
-        };
+        // Two of its own it knows live at its camp: lying here alone lacks
+        // their company.
+        let at_home: Vec<circle::Close> = [BodyId(90), BodyId(91)]
+            .map(|who| circle::Close {
+                peak: 0,
+                help: 0,
+                help_peak: 0,
+                child: false,
+                born: 0,
+                who,
+                weight: 2000,
+                kin: false,
+                at: Some(camp),
+            })
+            .to_vec();
         let mut ignorant = came_from(&world, &rules, camp, id);
-        ignorant.home_night = Some(at_home);
+        ignorant.own.clone_from(&at_home);
         let (decision, news) =
             decide_with((&world, &rules), (id, &mut ignorant, &mut Store::new()), 7);
         let (choice, plain) = dark_balance(&news).expect("it chooses");
@@ -30286,7 +30288,7 @@ mod tests {
         // there, whatever the seed (no dice).
         let dark = vec![memory::Clue::SetOffLight(3)];
         let mut holder = Mind::new(camp);
-        holder.home_night = Some(at_home);
+        holder.own.clone_from(&at_home);
         let mut memory = Store::new();
         hold_dark(&rules, (&mut holder, &mut memory), id, (dark.clone(), 60));
         let caution = weigh::caution_percent(&rules, holder.will);
