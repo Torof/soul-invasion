@@ -314,6 +314,7 @@ impl Chain {
         events: &[Event],
         people: &BTreeMap<BodyId, Person>,
         (tick, year): (u64, u64),
+        nights: &crate::nights::NightsProbe,
     ) {
         let dawn = events.iter().any(|e| matches!(e, Event::DayStarted { .. }));
         let hourly = tick.is_multiple_of(self.ticks_per_hour);
@@ -404,7 +405,7 @@ impl Chain {
             y.gathering_ticks += add.gathering_ticks;
         }
         if dawn {
-            self.dawn(world, brains, content, tick);
+            self.dawn((world, brains, content), tick, nights);
             self.last_dawn = tick;
         }
     }
@@ -436,7 +437,12 @@ impl Chain {
     /// by how it lay down last, asleep still or since the dawn before (the
     /// rested wake with the day, at the dawn's own tick); then the day's
     /// barring forgotten.
-    fn dawn(&mut self, world: &World, brains: &Brains, content: &Content, now: u64) {
+    fn dawn(
+        &mut self,
+        (world, brains, content): (&World, &Brains, &Content),
+        now: u64,
+        nights: &crate::nights::NightsProbe,
+    ) {
         let reach = content.needs.trials.imitate_tiles;
         let days_a_year = u64::from(world.calendar().days_per_age_year().max(1));
         let year = usize::try_from(u64::try_from(world.today()).unwrap_or(0) / days_a_year)
@@ -474,10 +480,9 @@ impl Chain {
             if b.condition().vitality.points() == 0 || world.age_milli(b) < 16_000 {
                 continue;
             }
-            let Some(home) = home_of(world, brains, b.id()) else {
-                continue;
-            };
-            if tiles_apart(self.night_place(b), home) <= reach {
+            // Away as `nights_out` counts it: the night slept out of its
+            // campement ([`crate::nights::NightsProbe::out`]).
+            if home_of(world, brains, b.id()).is_none() || nights.out(b.id()) != Some(true) {
                 continue;
             }
             let Some(track) = self.tracks.get(&b.id()) else {

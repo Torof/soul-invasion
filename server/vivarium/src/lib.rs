@@ -1425,8 +1425,13 @@ pub struct NightsApart {
 pub struct NightsOut {
     /// The grown bodies' dawns.
     pub dawns: u32,
-    /// Those away from home.
+    /// Those away from home: the night slept out of its campement
+    /// ([`nights::NightsProbe::out`], 16 December 2026).
     pub away: u32,
+    /// Those whose last lay was farther from their home's tile than the
+    /// fire's reach (`trials.imitate_tiles`): the count before 16
+    /// December 2026, kept to read the two side by side.
+    pub off_tile: u32,
     /// Of them, asleep.
     pub asleep: u32,
     /// Of them, with two or more other grown bodies away from their own
@@ -1512,7 +1517,7 @@ impl WhyProbe {
     fn nights_at_dawn(
         &mut self,
         (world, brains, content): (&World, &Brains, &Content),
-        chain: &chain::Chain,
+        (chain, nights): (&chain::Chain, &nights::NightsProbe),
     ) {
         let life = &content.needs.life;
         let today = world.today();
@@ -1562,7 +1567,7 @@ impl WhyProbe {
             };
             *cause += 1;
         }
-        self.nights_out_at_dawn((world, brains, content), chain, year);
+        self.nights_out_at_dawn((world, brains, content), (chain, nights), year);
         if self.nights.len() <= year {
             self.nights.resize(year + 1, NightsApart::default());
         }
@@ -1581,12 +1586,14 @@ impl WhyProbe {
     }
 
     /// Each grown body's dawn, at home or away ([`NightsOut`]): away by
-    /// where it lay down to sleep ([`chain::Chain::night_place`],
-    /// corrected 4 December 2026; before, by where it stood at dawn).
+    /// where it slept the night (16 December 2026: out of its campement
+    /// for most of the night, [`nights::NightsProbe::out`]; before, where
+    /// it lay down farther than the fire's reach from its home's tile,
+    /// kept as `off_tile`).
     fn nights_out_at_dawn(
         &mut self,
         (world, brains, content): (&World, &Brains, &Content),
-        chain: &chain::Chain,
+        (chain, nights): (&chain::Chain, &nights::NightsProbe),
         year: usize,
     ) {
         let reach = content.needs.trials.imitate_tiles;
@@ -1599,7 +1606,8 @@ impl WhyProbe {
                 night.dawns += 1;
                 let home = home_of(world, brains, b.id())?;
                 let at = chain.night_place(b);
-                (tiles_apart(at, home) > reach).then_some((at, b.condition().asleep))
+                night.off_tile += u32::from(tiles_apart(at, home) > reach);
+                (nights.out(b.id()) == Some(true)).then_some((at, b.condition().asleep))
             })
             .collect();
         for (i, &(at, asleep)) in away.iter().enumerate() {
@@ -1619,6 +1627,7 @@ impl WhyProbe {
         let n = &mut self.out[year];
         n.dawns += night.dawns;
         n.away += night.away;
+        n.off_tile += night.off_tile;
         n.asleep += night.asleep;
         n.in_company += night.in_company;
     }
@@ -1628,10 +1637,14 @@ impl WhyProbe {
     fn dawn(
         &mut self,
         (world, brains, content): (&World, &Brains, &Content),
-        (people, chain): (&BTreeMap<BodyId, Person>, &chain::Chain),
+        (people, chain, nights): (
+            &BTreeMap<BodyId, Person>,
+            &chain::Chain,
+            &nights::NightsProbe,
+        ),
         day: u64,
     ) {
-        self.nights_at_dawn((world, brains, content), chain);
+        self.nights_at_dawn((world, brains, content), (chain, nights));
         for b in world.bodies() {
             let Some(spouse) = b.spouse() else { continue };
             if b.id() >= spouse {
@@ -3570,7 +3583,11 @@ pub fn run_watched(
                     });
                     watch(&world, *day);
                     couples_at_dawn(&world, content, &mut tally.bilan);
-                    why.dawn((&world, &brains, content), (&people, &chain), *day);
+                    why.dawn(
+                        (&world, &brains, content),
+                        (&people, &chain, &nights_probe),
+                        *day,
+                    );
                     let threshold = u64::from(content.needs.moving.push_permille);
                     for b in world.bodies() {
                         if world.age_milli(b) < 16_000 {
@@ -3789,7 +3806,13 @@ pub fn run_watched(
             }
         }
         // --- the scarcity chain (24 November 2026) ---
-        chain.tick((&world, &brains, content), &events, &people, (tick, year));
+        chain.tick(
+            (&world, &brains, content),
+            &events,
+            &people,
+            (tick, year),
+            &nights_probe,
+        );
         nights_probe.tick((&world, &brains, content), &events);
         // --- end of the scarcity chain ---
         // The brain lets a mind go once its body's vitality is under a
