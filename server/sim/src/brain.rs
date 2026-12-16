@@ -9950,7 +9950,10 @@ impl Brains {
                 continue;
             }
             let c = body.condition();
-            let (hungry, thirsty) = (hungry(world, rules, body, Some(&*mind)), c.thirst_felt(&rules.needs) > 0);
+            let (hungry, thirsty) = (
+                hungry(world, rules, body, Some(&*mind)),
+                c.thirst_felt(&rules.needs) > 0,
+            );
             let cold = std::mem::take(&mut mind.cold_night);
             mind.night = Some(night_of(
                 world,
@@ -14708,8 +14711,11 @@ fn decide(
 /// way: what tips it is what home holds for it. The food it carries,
 /// whose place is its hearth (the central place, Orians and Pearson
 /// 1979: a trip ends when nothing left is worth gathering, and the load
-/// goes home); hungry, its hearth's reserve it knows of. Carrying
-/// nothing, not hungry, it stays: a place it left for later may open
+/// goes home); its hearth's reserve it knows of, while its stomach has
+/// room for it (lot S2, 16 December 2026: as the evening's plans price a
+/// meal, by its room to eat; before, hungry, the line `HUNGRY` read yes
+/// or no). Carrying nothing, its stomach full or its hearth bare, it
+/// stays: a place it left for later may open
 /// again, and the evening's choice (the point of no return, the
 /// lever of a belief of the dark) takes it home. What it may do at home
 /// by day (its hands, its company) is not weighed: home brings no more
@@ -14718,11 +14724,14 @@ fn nothing_home(
     world: &World,
     rules: &Content,
     reserves: &pooling::Reserves,
-    (id, hungry): (BodyId, bool),
+    id: BodyId,
     mind: &Mind,
 ) -> bool {
     carried_kj(world, rules, id) > 0
-        || (hungry && pooling::known_share_kj(world, rules, reserves, mind) > 0)
+        || (world
+            .body(id)
+            .is_some_and(|b| b.condition().hunger.points() > 0)
+            && pooling::known_share_kj(world, rules, reserves, mind) > 0)
 }
 
 /// A tree or plant to gather from, and the material its crop gives.
@@ -28466,7 +28475,6 @@ mod tests {
         assert_eq!(mind.carte.walk, None);
     }
 
-
     /// The repository's materials with the water's placeholders, the
     /// hands off: what the tests of water held in a hollow run under.
     fn wet_rules() -> Content {
@@ -29895,11 +29903,20 @@ mod tests {
         mind.food.insert(ItemId(1), (Pos::new(605, 6), 500));
         assert_eq!(chosen(true, &mut mind, (0, 4_000)).0, TripChoice::Stay);
         assert!(mind.on_trip(today(&world)));
-        // The same food, its store met and not hungry: nothing out is worth
-        // its night at home.
+        // The same food, its store met and its stomach full (lot S2: the
+        // meal in sight is worth what its stomach takes): nothing out is
+        // worth its night at home.
+        let mut full = world.clone();
+        full.bodies[0].condition.hunger = Gauge::at(0);
         let mut mind = Mind::new(camp);
         mind.food.insert(ItemId(1), (Pos::new(605, 6), 500));
-        assert_eq!(chosen(false, &mut mind, (0, 0)).0, TripChoice::Home);
+        assert!(matches!(
+            turn_with(&full, &rules, &mut mind, false, (0, 0))[..],
+            [News::Turned {
+                choice: TripChoice::Home,
+                ..
+            }]
+        ));
         // Off: nobody chooses.
         let mut off = rules.clone();
         off.needs.trips = None;

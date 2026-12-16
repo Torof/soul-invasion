@@ -2002,7 +2002,10 @@ mod tests {
         assert!(at(100, 0, 0), "a day's room: a minute");
         assert!(!at(100, 500_000, 0), "half stilled by its ketosis");
         assert!(!at(0, 0, 10), "a tenth of its fat spent: little");
-        assert!(at(0, 1_000_000, 40), "two fifths spent, whatever its ketosis");
+        assert!(
+            at(0, 1_000_000, 40),
+            "two fifths spent, whatever its ketosis"
+        );
     }
 
     #[test]

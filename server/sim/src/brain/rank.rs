@@ -1558,7 +1558,7 @@ fn nothing_worth(t: &mut Thought<'_>, mind: &mut Mind) -> Option<Offer> {
         && !t.full
         && !home
         && mind.doing != Doing::Home
-        && !nothing_home(world, rules, t.reserves, (id, t.hungry), mind)
+        && !nothing_home(world, rules, t.reserves, id, mind)
     {
         return Some(
             Offer::of(stop_here(t))
