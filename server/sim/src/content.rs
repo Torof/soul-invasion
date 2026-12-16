@@ -4326,8 +4326,7 @@ pub struct Dependence {
     /// (`ages.attachment_by_age`), its innate attachment and its alarm; a
     /// parent leaving a child of its own behind, by this times the curve
     /// at the child's age and its own care for its children. 0:
-    /// attachment weighs nothing, and a parent weighs its children by
-    /// `family.child_permille` and what it fed them.
+    /// attachment weighs nothing.
     #[serde(default)]
     pub attachment_permille: u32,
 }

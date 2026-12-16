@@ -390,12 +390,14 @@ impl Mind {
         // The attachment, a law of the brain (D69, the project lead, 8
         // December 2026: « c'est la loi de l'attachement… une loi du
         // cerveau »): whole whatever its sociability. The child's by the
-        // curve at its age; the grown one's by its innate attachment
-        // alone, the curve being the child's bond to those who raised it.
-        let held = if self.figure == Some(who) && child > 0 {
-            child / 10
+        // curve at its age, never below its innate attachment, which it
+        // has from birth; the grown one's by that innate attachment alone,
+        // the curve being the child's bond to those who raised it.
+        let innate = i64::from(self.attach.min(100));
+        let held = if self.figure == Some(who) {
+            innate.max(child / 10)
         } else {
-            i64::from(self.attach.min(100))
+            innate
         };
         Attachment {
             figure: Some(who),

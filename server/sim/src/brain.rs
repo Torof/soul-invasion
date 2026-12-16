@@ -33495,6 +33495,9 @@ mod tests {
         // With nobody to join it, the caller weighs its own going as a
         // listener would (amended 30 November 2026; before, it went alone
         // whatever): a loner goes alone, the sociable stays and forgets.
+        // E2 of the cell (16 December 2026): 2, its refuge, is its figure,
+        // weighed at its attachment whatever its sociability: the loner is
+        // also one of little attachment.
         let alone = |caller_sociable: u8| {
             let (world, mut rules, mut brains, _, camp) = deciding(3);
             rules.needs.company = crate::content::Company::placeholders();
@@ -33503,6 +33506,7 @@ mod tests {
                 // The two others hold it, but care for nobody: they say no
                 // « je viens si tu viens » to it.
                 mind.sociable = if id == BodyId(1) { caller_sociable } else { 0 };
+                mind.attach = if id == BodyId(1) { caller_sociable } else { 0 };
             }
             campmates(&world, &mut brains, 1..=3, (100, camp));
             // 2 its refuge: the help seen from it.
@@ -33634,9 +33638,12 @@ mod tests {
             );
             assert!(w.joined, "{w:?}");
             assert_eq!(brains.minds[&BodyId(b)].ways.home, to);
+            // E1 of the cell: its spouse's own lot, it near her there, is
+            // weighed too, at her rank among its ties.
+            let theirs = w.ties - w.lacks[..4].iter().sum::<i64>();
             assert!(
-                spouse > 0 && w.ties == spouse + w.safety,
-                "its spouse goes: it pulls, once"
+                spouse > 0 && theirs > 0 && w.ties == spouse + w.safety + theirs,
+                "its spouse goes: it pulls, once for itself, once for her, {w:?}"
             );
         }
     }
@@ -34008,6 +34015,68 @@ mod tests {
     }
 
     #[test]
+    fn a_couple_and_its_child_weigh_a_move_together_and_one_going_alone_pays_the_parting() {
+        // The lot of the cell (E1, E2): a choice weighs those it touches,
+        // at tie weight falling with their rank, what its absence costs
+        // them too; the grown one's intimate need filled first by its
+        // figure, as the child's. A mother, her child of three and its
+        // father, wed; each the other's figure by the help seen.
+        let (mut world, rules, mut brains, mother, child) = attached(3);
+        let father = BodyId(3);
+        world.set_parents(child, Some(mother), Some(father));
+        wed(&mut world, mother, father);
+        knows_kin(&mut brains, &world);
+        // A child of three helps nobody: its parents saw help from each
+        // other only.
+        for a in [mother, father] {
+            let mind = brains.minds.get_mut(&a).unwrap();
+            let c = mind.own.iter_mut().find(|c| c.who == child).unwrap();
+            (c.help, c.help_peak) = (0, 0);
+        }
+        let camp = brains.minds[&father].ways.home;
+        let to = Pos::new(camp.x + 5000, camp.y);
+        let ties = |who: BodyId, lives: &dyn Fn(BodyId) -> Option<Lives>| {
+            let mind = &brains.minds[&who];
+            let body = world.body(who).unwrap();
+            assert_eq!(
+                mind.attachment(&world, &rules, body, &|_| true).figure,
+                Some(if who == mother { father } else { mother })
+            );
+            worlds::ties(
+                &world,
+                &rules,
+                (body, mind),
+                &Worlds {
+                    from: camp,
+                    to,
+                    seen: &[],
+                    lives,
+                    alive: &|_| true,
+                },
+            )
+        };
+        // The father going alone loses his figure and his child's care,
+        // and weighs what his absence costs her: all three negative.
+        let alone = ties(father, &|_| Some(Lives::At(camp)));
+        assert!(alone.mine < 0 && alone.theirs < 0, "{alone:?}");
+        // All three going: nothing parted, his coming a gain for her.
+        let together = ties(father, &|_| Some(Lives::At(to)));
+        assert!(together.theirs > 0, "{together:?}");
+        assert!(together.per_day > 0 && alone.per_day < -together.per_day);
+        // He gone ahead, the mother weighs the same law: following him
+        // fills her figure's part and his lack of her, leaving the child
+        // costs her its care, more.
+        let she = ties(mother, &|b| {
+            Some(Lives::At(if b == father { to } else { camp }))
+        });
+        assert!(
+            she.there.intimate > she.here.intimate && she.theirs > 0,
+            "{she:?}"
+        );
+        assert!(she.mine < 0, "{she:?}");
+    }
+
+    #[test]
     fn attachment_pulls_toward_its_figure_by_the_curve_at_its_age_never_fading_apart() {
         // 8 December 2026 (the project lead: « c'est la loi de
         // l'attachement… une loi du cerveau »): raised by its mother, she
@@ -34060,17 +34129,22 @@ mod tests {
         }
         assert_eq!(brains.minds[&child].figure, Some(mother));
         assert_eq!(pull(&world, &rules, &brains, true), whole);
-        // Grown to twelve, by the curve: 30 % at eleven, 10 % at fourteen.
+        // Grown to twelve, by the curve: 30 % at eleven, 10 % at fourteen;
+        // her part of its intimate need still hers (E2 of the cell: the
+        // figure fills it first, at any age), so less, not a fraction.
         let per_year = u64::from(world.calendar().days_per_age_year());
         world.set_birth(child, 12 * per_year, crate::content::Sex::Female);
         let twelve = pull(&world, &rules, &brains, true);
-        assert!(twelve < whole / 2, "{twelve} {whole}");
+        assert!(twelve < whole, "{twelve} {whole}");
         // Grown, the curve stops (the groups held in minds, lot 1: no
-        // floor for life): its mother weighs what they live, kin.
+        // floor for life): its mother weighs what they live, kin; still
+        // its figure while hers is the most help it saw (E2 of the cell:
+        // a young one's figure may still be its mother), her part the
+        // help seen, at its attachment, never the child's whole bond.
         rules.needs.ages.attachment_by_age = vec![(5, 100), (8, 60), (11, 30), (14, 10), (16, 0)];
         world.set_birth(child, 20 * per_year, crate::content::Sex::Female);
         let grown = pull(&world, &rules, &brains, true);
-        assert!(grown < twelve && grown < intimate / 10, "{grown}");
+        assert!(grown > 0 && grown <= twelve, "{grown} {twelve} {whole}");
     }
 
     #[test]
@@ -34624,8 +34698,13 @@ mod tests {
                 .find(|w| w.body == BodyId(2))
                 .expect("it weighs it tonight");
             // Its spouse whole, left at home: a loss, twice (the groups
-            // held in minds, lot 1).
-            assert!(w.mine < 0 && w.ties == 2 * w.mine + w.safety, "{w:?}");
+            // held in minds, lot 1); and her lot without it, at her rank
+            // among its ties, a loss too (E1 of the cell).
+            let theirs = w.ties - w.lacks[..4].iter().sum::<i64>();
+            assert!(
+                w.mine < 0 && theirs < 0 && w.ties == 2 * w.mine + w.safety + theirs,
+                "{w:?}"
+            );
             assert_eq!(w.joined, goes, "{w:?}");
             assert_eq!(brains.minds[&BodyId(2)].ways.home == to, goes);
             assert!(brains.minds.values().all(|m| m.calling.is_none()));
@@ -34657,6 +34736,11 @@ mod tests {
             let to = Pos::new(camp.x + 40, camp.y);
             wed(&mut world, BodyId(1), BodyId(2));
             for (&id, mind) in &mut brains.minds {
+                // E2 of the cell: its spouse its figure, weighed at its
+                // attachment: the loner is one of little attachment too.
+                if id.0 == 1 {
+                    mind.attach = caller_sociable;
+                }
                 (mind.will, mind.sociable) = match id.0 {
                     1 => (90, caller_sociable),
                     2 => (10, 100),
@@ -39321,7 +39405,15 @@ mod tests {
         // held in minds, lot 1), saturated past six: going alone it lacks
         // it, a loss counted twice, as each of its own left.
         assert!(alone.safety < 0, "{alone:?}");
-        assert_eq!(alone.ties, 2 * alone.mine + alone.safety, "{alone:?}");
+        // And the lot of its own without it, at their ranks (E1 of the
+        // cell): a loss too.
+        let theirs = alone.ties - alone.lacks[..4].iter().sum::<i64>();
+        assert!(theirs < 0, "{alone:?}");
+        assert_eq!(
+            alone.ties,
+            2 * alone.mine + alone.safety + theirs,
+            "{alone:?}"
+        );
     }
 
     #[test]
@@ -39441,14 +39533,22 @@ mod tests {
             (unseen.mine, unseen.safety),
             "once"
         );
+        // Its spouse's lot without it, at her rank (E1 of the cell): a loss
+        // twice too; with it there, a gain once.
+        assert!(seen.theirs < 0, "{seen:?}");
         assert_eq!(
-            seen.per_day - seen.safety_held,
+            seen.per_day - seen.safety_held - seen.theirs,
             2 * seen.mine,
             "a loss twice"
         );
         let there = ties_of(all, to, &[BodyId(2)], &goes);
         assert_eq!(there.mine, -seen.mine);
-        assert_eq!(there.per_day - there.safety_held, there.mine, "a gain once");
+        assert_eq!(there.theirs * 2, -seen.theirs, "theirs: a gain once");
+        assert_eq!(
+            there.per_day - there.safety_held - there.theirs,
+            there.mine,
+            "a gain once"
+        );
         // The safety too: alone there, a loss twice; joining them, a gain
         // once.
         assert!(
@@ -39788,10 +39888,12 @@ mod tests {
         for b in [2, 3] {
             let mind = brains.minds.get_mut(&BodyId(b)).unwrap();
             mind.reach = (10_000, 1000);
-            // Her own there; his in-laws known a little, through her.
+            // Her own there, who raised her: the most help she saw, her
+            // figure among them (E2 of the cell); his in-laws known a
+            // little, through her.
             mind.sociable = 100;
             let (weight, help, kin) = if b == 2 {
-                (900_000, 16_000, true)
+                (900_000, 20_000, true)
             } else {
                 (2000, 0, false)
             };
@@ -39920,6 +40022,9 @@ mod tests {
         // here at dawn.
         let (world, mut rules, mut brains, camp) = levels(6, 60);
         rules.needs.moving.circle_size = 8;
+        // Her lot without him aside (E1 of the cell, weighed in its own
+        // test): it would take him with her.
+        rules.needs.moving.others_k_permille = None;
         let to = Pos::new(camp.x + 40, camp.y);
         let caller = brains.minds.get_mut(&BodyId(1)).unwrap();
         (caller.sociable, caller.will) = (0, 90);
