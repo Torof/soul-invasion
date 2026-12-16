@@ -86,6 +86,8 @@ pub enum Kind {
     Store,
     /// The gesture its hands are at.
     Gesture,
+    /// The next act of a way of doing it keeps (lot 1 of « apprendre »).
+    Way,
     /// Nothing for now.
     Endure,
 }
@@ -101,6 +103,7 @@ impl Kind {
             Kind::Eat => "eat",
             Kind::Store => "store",
             Kind::Gesture => "gesture",
+            Kind::Way => "way",
             Kind::Endure => "endure",
         }
     }
@@ -244,6 +247,9 @@ pub(super) struct Piece {
     done: u64,
     /// Its doubt of the place (D66), per cent.
     doubt: u8,
+    /// A way of doing: what its count says it is worth, in thousandths of
+    /// a per mille of a day of need, signed (lot 1 of « apprendre »).
+    gain: i64,
 }
 
 impl Piece {
@@ -256,6 +262,7 @@ impl Piece {
             kj,
             done: 0,
             doubt: 0,
+            gain: 0,
         }
     }
 
@@ -266,6 +273,18 @@ impl Piece {
         Piece {
             doubt: 100,
             ..Piece::at(kind, at, kj)
+        }
+    }
+
+    /// The next act of a way of doing at `at`, of `minutes`, worth
+    /// `gain` per mille of a day of need by its count (lot 1 of
+    /// « apprendre », 16 December 2026).
+    pub(super) fn way(at: Pos, minutes: u64, gain: i64) -> Self {
+        Piece {
+            minutes,
+            stop: minutes,
+            gain: gain.saturating_mul(1000),
+            ..Piece::at(Kind::Way, at, 0)
         }
     }
 
@@ -568,6 +587,7 @@ pub(super) fn gather_at(mind: &Mind, kj: u64, (at, store, want_kj): (Pos, bool, 
         kj,
         done: 0,
         doubt: 0,
+        gain: 0,
     }
 }
 
@@ -622,6 +642,7 @@ pub(super) fn held(
                 kj: 0,
                 done: full.saturating_sub(left),
                 doubt: 0,
+                gain: 0,
             }),
         };
     }
@@ -980,6 +1001,17 @@ impl<'a> Laws<'a> {
                     s.value += i64::try_from(p.minutes + p.done).unwrap_or(0) * self.minute;
                 }
             }
+            Kind::Way => {
+                // What its count says the way is worth, at its chance, for
+                // its act's minutes (lot 1 of « apprendre », 16 December
+                // 2026: the kept deed weighed as everything else; before,
+                // done by the written rank whenever its hands lacked what
+                // it gives).
+                self.pass(s, minutes, Spend::Hands);
+                if part != Part::ToStop || p.stop == p.minutes {
+                    s.value += p.gain * chance / 100;
+                }
+            }
             Kind::Endure => {}
         }
     }
@@ -1154,6 +1186,7 @@ pub(super) fn bound(
         Kind::EatHearth => food(piece.kj),
         Kind::Eat => food(u64::MAX),
         Kind::Store => i64::try_from(mind.home_seen.1 * 1_000_000 / need).unwrap_or(0),
+        Kind::Way => piece.gain,
         Kind::Gesture | Kind::Endure => 0,
     };
     relief * (100 - i64::from(piece.doubt) / 2) / 100 - walk
@@ -1902,6 +1935,7 @@ mod tests {
             kj: 600,
             done: 0,
             doubt: 0,
+            gain: 0,
         }
     }
 

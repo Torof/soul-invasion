@@ -2427,6 +2427,9 @@ mod tests {
         world.take_content(&rules);
         let turn = |world: &World, brains: &mut Brains, here: Pos| {
             let mind = brains.minds.get_mut(&id).unwrap();
+            // Its weighing chose its hands' kept deeds (lot 1 of
+            // « apprendre »).
+            mind.handwork.chosen = true;
             handwork::hands_turn(world, &rules, (id, here), mind, (7, &mut Vec::new()))
         };
         assert!(

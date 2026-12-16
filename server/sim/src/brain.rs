@@ -3189,6 +3189,20 @@ pub enum News {
         /// The tick.
         at: u64,
     },
+    /// `body`'s weighing chose the next act of a way of doing it keeps,
+    /// `deed`, and its hands do it (lot 1 of « apprendre », 16 December
+    /// 2026): the measure of the ways chosen.
+    WayChosen {
+        /// Who.
+        body: BodyId,
+        /// The deed its hands do now.
+        deed: Deed,
+        /// What its count said the way is worth, per mille of a day of
+        /// need.
+        worth: i64,
+        /// The tick.
+        at: u64,
+    },
     /// `body`'s hands keep `deed` from now on (D57, amended 28 November
     /// 2026): it belongs to a chain that relieved a problem it lived.
     /// Said at its hands' next thought after the trial's end.
