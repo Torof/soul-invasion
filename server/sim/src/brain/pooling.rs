@@ -1114,7 +1114,7 @@ pub(super) fn feed_young(
         return None;
     }
     mind.doing = Doing::ToFeed(young);
-    decision(Intention::MoveTo { body: id, target })
+    decision(Intention::move_to(id, target))
 }
 
 /// Whether `body` is short as a giver (D58, amended 26 November 2026,
@@ -1291,10 +1291,7 @@ pub(super) fn eat_at_hearth(
         return None;
     }
     mind.doing = Doing::ToReserve(at);
-    decision(Intention::MoveTo {
-        body: id,
-        target: at,
-    })
+    decision(Intention::move_to(id, at))
 }
 
 /// Back at its camp, `id` puts down at its hearth's reserve a heap of
@@ -1430,10 +1427,7 @@ pub(super) fn put_down(
     }
     mind.doing = Doing::ToReserve(tile);
     Some(Decision {
-        intention: Intention::MoveTo {
-            body: id,
-            target: tile,
-        },
+        intention: Intention::move_to(id, tile),
         why,
     })
 }

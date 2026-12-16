@@ -374,10 +374,7 @@ fn a_walk_in_the_world_tires_by_its_metres_and_a_meal_fills_the_gut() {
     let id = world.spawn_body(Pos::new(5, 5));
     world.bodies[0].load_g = rules.movement.carry_capacity_g;
     let mut events = Vec::new();
-    world.queue(Intention::MoveTo {
-        body: id,
-        target: Pos::new(995, 5),
-    });
+    world.queue(Intention::move_to(id, Pos::new(995, 5)));
     world.advance(300, &rules, &mut events);
     assert!(world.bodies[0].pos().x < 900, "still walking");
     // Its fatigues are its metres': what its walk burnt, and 18 points a
@@ -446,10 +443,7 @@ fn rest_burns_its_share_effort_burns_more_and_thirst_follows_the_burn() {
         world.effort_today(id).burnt_j,
         world.bodies[0].condition.thirst,
     );
-    world.queue(Intention::MoveTo {
-        body: id,
-        target: Pos::new(95, 5),
-    });
+    world.queue(Intention::move_to(id, Pos::new(95, 5)));
     world.advance(100, &rules, &mut events);
     let walked = world.effort_today(id).burnt_j - before.0;
     assert!(walked > hour * 70 / 100 / 3, "{walked}");
@@ -577,10 +571,7 @@ fn sat_to_rest_it_gets_up_when_a_need_presses_and_never_sits_again_at_once() {
     let mut mind = Mind::new(Pos::new(5, 5));
     let mut news = Vec::new();
     let walk = super::Decision {
-        intention: Intention::MoveTo {
-            body: id,
-            target: Pos::new(900, 10),
-        },
+        intention: Intention::move_to(id, Pos::new(900, 10)),
         why: super::Why::Home,
     };
     let body = world.bodies[0].clone();

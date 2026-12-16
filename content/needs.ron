@@ -2308,6 +2308,18 @@
         //                founders of 16 and over. It accuses being alone
         //                and far; a night out in company or near the camp
         //                matches less of it, so it weighs less there.
+        //   "something burning underfoot burns" (16 December 2026, the
+        //                project lead: « le feu, c'est évident… on connaît
+        //                les précautions. C'est de l'apprentissage… quelque
+        //                chose qu'ils ont déjà appris »): the founders of 16
+        //                and over, as the others; children take it at the
+        //                fire or by a burn of their own. Its count (1, 0):
+        //                every minute in flames burns, by the world's law
+        //                (content/burning.ron), so none of its occasions
+        //                went well; its size, one, RÉGLÉ (only the share,
+        //                all of them, weighs). What the bad cost is told,
+        //                not felt: the pain a minute in flames gives, at
+        //                its price, heard at `causes.heard_percent`.
         starting: [
             (
                 problem: "lost_dark",
@@ -2321,6 +2333,13 @@
                 suspects: [("alone", "yes"), ("walk", "far")],
                 strength: (30, 60),
                 count: Some((1, 289)),
+                from_years: 16,
+            ),
+            (
+                problem: "burnt",
+                suspects: [("underfoot", "yes")],
+                strength: (30, 60),
+                count: Some((1, 0)),
                 from_years: 16,
             ),
         ],
@@ -2360,6 +2379,7 @@
         //                world's law (`beasts.ppm_per_hour`, from Gurven and
         //                Kaplan 2007, Hill and Hurtado 1996): a people of a
         //                long past knows its danger.
+        //   burnt (1, 0) — said above: every minute in flames burns.
         fears: (death_cycles: 1),
         // The starting memory of lengths (2 December 2026, the project lead:
         // the founders' knowledge written as the memory a lived day or season

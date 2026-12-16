@@ -120,10 +120,7 @@ fn a_walk_home_by_its_map_is_one_thought_and_its_legs_are_walked_with_none() {
     let points = mind.carte.walk.as_ref().unwrap().points.len();
     assert!(points >= 4, "{points} points");
     let decision = Decision {
-        intention: Intention::MoveTo {
-            body: id,
-            target: step,
-        },
+        intention: Intention::move_to(id, step),
         why: Why::Home,
     };
     mind.doing = Doing::Home;

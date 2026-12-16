@@ -905,6 +905,38 @@ struct Goal {
     looked_from: u64,
 }
 
+/// The ground as a walk heeding what burns reads it (block 4, 16
+/// December 2026): the ground's own, and `heed` more on each tile of
+/// `burning`, as a dearer ground ([`World::plan_heeded`]).
+struct Heeding<'a, 'g> {
+    ground: &'a ground::FootLookup<'g>,
+    burning: &'a BTreeSet<Pos>,
+    heed: u32,
+}
+
+impl map::Footing for Heeding<'_, '_> {
+    fn cost_at(&self, pos: Pos) -> Option<u32> {
+        let cost = self.ground.cost_at(pos)?;
+        Some(if self.burning.contains(&pos) {
+            cost.saturating_add(self.heed)
+        } else {
+            cost
+        })
+    }
+
+    fn barred(&self, pos: Pos) -> bool {
+        self.ground.barred(pos)
+    }
+
+    fn stands(&self, pos: Pos) -> bool {
+        self.ground.stands(pos)
+    }
+
+    fn cheapest(&self) -> u32 {
+        self.ground.cheapest()
+    }
+}
+
 /// An inhabitant's body: where it is, where it is going, how it fares.
 ///
 /// It stands at a fine position (millimetres, D32) and walks along a
@@ -931,6 +963,11 @@ pub struct Body {
     /// number. Cleared with `skirted`; never stored, a restart forgets it.
     #[serde(skip)]
     went: Vec<Pos>,
+    /// What a step onto a tile it sees burning costs its walk, as its
+    /// last order said ([`Intention::MoveTo`]'s `heed`): kept for the
+    /// looks again of the same walk. Never stored, a restart forgets it.
+    #[serde(skip)]
+    heed: u32,
     condition: Condition,
     /// The item in hand, if any: visible to all, the tool or weapon (D35).
     held: Option<ItemId>,
@@ -1659,6 +1696,13 @@ pub enum Intention {
         body: BodyId,
         /// Where to.
         target: Pos,
+        /// What a step onto a tile it sees burning costs its walk, in the
+        /// walk's units (10 a tile of the reference ground): its mind's
+        /// price of a burn as it learnt or was told it, against its price
+        /// of a tile walked (block 4, 16 December 2026). 0 for one who
+        /// knows nothing of it, or a player's pilot.
+        #[serde(default)]
+        heed: u32,
     },
     /// Eat an item within reach on the ground, or carried.
     Eat {
@@ -1892,6 +1936,20 @@ pub enum Intention {
         /// The hollow drunk from.
         hollow: ItemId,
     },
+}
+
+impl Intention {
+    /// A walk of `body` to `target` that heeds nothing burning
+    /// ([`Intention::MoveTo`]'s `heed` 0): a player's, or one whose mind
+    /// knows nothing of the burn, until the brain's weighing sets it.
+    #[must_use]
+    pub fn move_to(body: BodyId, target: Pos) -> Self {
+        Self::MoveTo {
+            body,
+            target,
+            heed: 0,
+        }
+    }
 }
 
 impl Intention {
@@ -4323,6 +4381,7 @@ impl World {
         let id = BodyId(self.next_body);
         self.next_body += 1;
         self.bodies.push(Body {
+            heed: 0,
             id,
             at: pos.centre(),
             route: VecDeque::new(),
@@ -4547,6 +4606,17 @@ impl World {
         Some(item)
     }
 
+    /// A walk ordered to `body` toward `target`: its search asked in its
+    /// lane, with what a step into flames costs it (`heed`, block 4, 16
+    /// December 2026), kept for its searches and looks again.
+    fn order_walk(&mut self, body: BodyId, target: Pos, heed: u32) {
+        if let Some(index) = self.index_of(body) {
+            self.bodies[index].heed = heed;
+        }
+        let lane = self.lane(body);
+        self.searches.ask(body, Some(target), lane);
+    }
+
     /// Queues an intention for the next tick.
     pub fn queue(&mut self, intention: Intention) {
         // A walk's target is brought near the map here, before any lane
@@ -4555,9 +4625,10 @@ impl World {
         // November 2026). A target off the map stays off the map: the
         // walk toward it stops at the map's edge, as before.
         let intention = match intention {
-            Intention::MoveTo { body, target } => Intention::MoveTo {
+            Intention::MoveTo { body, target, heed } => Intention::MoveTo {
                 body,
                 target: self.map.clamp(target),
+                heed,
             },
             Intention::Follow {
                 body,
@@ -4683,8 +4754,8 @@ impl World {
                 self.stir(index, rules, events);
             }
             if infant {
-                if let Intention::MoveTo { body, target } | Intention::Follow { body, target, .. } =
-                    intention
+                if let Intention::MoveTo { body, target, .. }
+                | Intention::Follow { body, target, .. } = intention
                 {
                     events.push(Event::MoveRefused {
                         body,
@@ -4705,9 +4776,8 @@ impl World {
                 }
                 let lane = self.lane(body);
                 self.searches.ask(body, Some(target), lane);
-            } else if let Intention::MoveTo { body, target } = intention {
-                let lane = self.lane(body);
-                self.searches.ask(body, Some(target), lane);
+            } else if let Intention::MoveTo { body, target, heed } = intention {
+                self.order_walk(body, target, heed);
             } else {
                 self.apply(&intention, rules, events);
             }
@@ -5371,7 +5441,11 @@ impl World {
                 source,
                 ref gives,
             } => self.gather(id, chunk, source, gives, rules, events),
-            Intention::MoveTo { body: id, target } => {
+            Intention::MoveTo {
+                body: id,
+                target,
+                heed,
+            } => {
                 let Some(index) = self.index_of(id) else {
                     events.push(Event::MoveRefused {
                         body: id,
@@ -5381,6 +5455,7 @@ impl World {
                     return;
                 };
                 self.wake(index, events);
+                self.bodies[index].heed = heed;
                 self.set_off(index, target, true, rules, events);
             }
             Intention::Teleport { body: id, target } => self.teleport(id, target, rules, events),
@@ -6941,6 +7016,24 @@ impl World {
         self.plans.settle(self.ground_cache.fellings());
         let body = &self.bodies[index];
         let ground = self.foot(rules);
+        // A walk that heeds what burns, something seen burning: its own
+        // search, the burning tiles priced as dearer ground (block 4, 16
+        // December 2026), never read back nor kept (the fires change by
+        // the minute). No way found, the walk as ever.
+        if body.heed > 0 {
+            let burning = self.burning_tiles_seen(body.at.tile(), rules);
+            if !burning.is_empty()
+                && let Some((plan, work)) = Self::plan_heeded(
+                    &ground,
+                    body.at,
+                    (target, sight),
+                    (&burning, body.heed),
+                    rules,
+                )
+            {
+                return (plan, work, "heeded");
+            }
+        }
         if let Some((plan, work)) = Self::straight_step_on(&ground, body.at, (target, sight), rules)
         {
             return (plan, work, "step");
@@ -6964,6 +7057,42 @@ impl World {
         drop(ground);
         self.plans.keep(key, &plan, work);
         (plan, work, "searched")
+    }
+
+    /// The way a walk heeding what burns takes from `from` toward
+    /// `target` within `sight` (block 4, 16 December 2026; the project
+    /// lead: a fire on the way is met as an obstacle, gone round by
+    /// choice): the search of [`World::plan_searched_on`] over the ground
+    /// where each tile of `burning` costs `heed` more ([`Heeding`]), pulled
+    /// taut over the same ground. The way round costs less than the step
+    /// into the flames, it goes round; else it crosses. `None` when no way
+    /// is found, a target beyond its sight among them (the walk as ever,
+    /// straight on: a fire on that line is not gone round, a leftover).
+    fn plan_heeded(
+        ground: &ground::FootLookup<'_>,
+        from: FinePos,
+        (target, sight): (Pos, i32),
+        (burning, heed): (&BTreeSet<Pos>, u32),
+        rules: &Content,
+    ) -> Option<(Plan, u32)> {
+        let tile = from.tile();
+        let budget = rules.movement.path_budget_tiles;
+        // No way the search may find costs more than its budget of tiles
+        // each at the dearest ground, diagonally: a dearer step weighs as
+        // that (a bound of the search, not of the burn), and the sums stay
+        // within their integers.
+        let dearest = ground.rule().iter().filter_map(|c| *c).max().unwrap_or(0);
+        let bound = budget.saturating_mul(dearest).saturating_mul(2);
+        let heeding = Heeding {
+            ground,
+            burning,
+            heed: heed.min(bound),
+        };
+        let mask = ground::walkable_mask(|t| rules.movement.cost(t));
+        let (path, work) = Map::search_by(&heeding, (tile, target), (sight, budget), || {
+            ground.may_join(tile, target, sight, mask)
+        });
+        path.map(|p| (Plan::Path(Map::pull_by(&heeding, from, &p)), work))
     }
 
     /// The way `body`, set off now on a new order toward `target`, would
@@ -8061,10 +8190,7 @@ mod tests {
     }
 
     fn go(world: &mut World, target: Pos) {
-        world.queue(Intention::MoveTo {
-            body: BodyId(1),
-            target,
-        });
+        world.queue(Intention::move_to(BodyId(1), target));
     }
 
     /// Runs until body 1 stops, returning the ticks it took.
@@ -8178,7 +8304,7 @@ mod tests {
             Pos::new(-2_145_000, 7),
         ] {
             let mut events = Vec::new();
-            w.queue(Intention::MoveTo { body, target });
+            w.queue(Intention::move_to(body, target));
             // Sixty ticks: the overflow came on the first one; the body
             // must stay alive on this cold valley long enough.
             w.advance(60, &rules, &mut events);
@@ -8428,10 +8554,7 @@ mod tests {
         let far = w.spawn_body(Pos::new(leader.x + FOLLOW_TILES + 3, leader.y));
         let mut events = Vec::new();
         let target = Pos::new(leader.x + 20, leader.y + 12);
-        w.queue(Intention::MoveTo {
-            body: BodyId(1),
-            target,
-        });
+        w.queue(Intention::move_to(BodyId(1), target));
         w.step(&rules, &mut events);
         let way: Vec<FinePos> = w.body(BodyId(1)).unwrap().route().collect();
         assert_ne!(way, Vec::<FinePos>::new());
@@ -8476,10 +8599,7 @@ mod tests {
         let mut w = open_field();
         let mut events = Vec::new();
         go(&mut w, Pos::new(50, 50));
-        w.queue(Intention::MoveTo {
-            body: BodyId(9),
-            target: Pos::new(1, 1),
-        });
+        w.queue(Intention::move_to(BodyId(9), Pos::new(1, 1)));
         w.step(&rules(), &mut events);
         assert_eq!(
             events,
@@ -9085,10 +9205,7 @@ mod tests {
                 } else {
                     Pos::new(at.x, at.y + 150)
                 };
-                w.queue(Intention::MoveTo {
-                    body: BodyId(id),
-                    target,
-                });
+                w.queue(Intention::move_to(BodyId(id), target));
             }
             let mut ticks = Vec::new();
             for _ in 0..3 {
@@ -9120,10 +9237,7 @@ mod tests {
         w.set_piloted((41..=45).map(BodyId));
         let order = |w: &mut World, id: u32| {
             let at = w.body(BodyId(id)).expect("body").pos();
-            w.queue(Intention::MoveTo {
-                body: BodyId(id),
-                target: Pos::new(at.x + 30, at.y),
-            });
+            w.queue(Intention::move_to(BodyId(id), Pos::new(at.x + 30, at.y)));
         };
         for id in 1..=40 {
             order(&mut w, id);
@@ -9168,10 +9282,7 @@ mod tests {
         for tick in 0..12u32 {
             for id in tick * 5 + 1..=tick * 5 + 5 {
                 let at = w.body(BodyId(id)).expect("body").pos();
-                w.queue(Intention::MoveTo {
-                    body: BodyId(id),
-                    target: Pos::new(at.x + 30, at.y),
-                });
+                w.queue(Intention::move_to(BodyId(id), Pos::new(at.x + 30, at.y)));
             }
             let mut events = Vec::new();
             w.step(&rules, &mut events);
@@ -10082,10 +10193,7 @@ mod tests {
         assert_eq!(w.dark_pace_permille(wood, &rules), 500, "under the trees");
         // The same walk under the trees, by night, takes twice the ticks.
         let id = w.spawn_body(Pos::new(2, 1));
-        w.queue(Intention::MoveTo {
-            body: id,
-            target: Pos::new(30, 1),
-        });
+        w.queue(Intention::move_to(id, Pos::new(30, 1)));
         w.step(&rules, &mut events);
         let from = w.body(id).unwrap().at;
         w.step(&rules, &mut events);
@@ -10093,10 +10201,7 @@ mod tests {
         let mut day = World::empty(Calendar::new(1, 2400).unwrap(), land());
         day.advance(800, &rules, &mut events);
         let id = day.spawn_body(Pos::new(2, 1));
-        day.queue(Intention::MoveTo {
-            body: id,
-            target: Pos::new(30, 1),
-        });
+        day.queue(Intention::move_to(id, Pos::new(30, 1)));
         day.step(&rules, &mut events);
         let from = day.body(id).unwrap().at;
         day.step(&rules, &mut events);
@@ -10251,10 +10356,7 @@ mod tests {
         w.bodies[0].condition.fatigue = Gauge::at(10);
         w.queue(Intention::Wake { body: id });
         w.advance(1, &rules, &mut events);
-        w.queue(Intention::MoveTo {
-            body: id,
-            target: w.bodies[0].pos(),
-        });
+        w.queue(Intention::move_to(id, w.bodies[0].pos()));
         w.advance(1, &rules, &mut events);
         assert!(!w.bodies[0].is_lying());
         // Standing at the collapse, it is overcome where it stands.
@@ -10898,10 +11000,7 @@ mod tests {
         let weak = w.spawn_body(Pos::new(1, 2));
         w.bodies[1].condition.deficit_j = rules.needs.reserve_j() * 9 / 10;
         for (body, y) in [(fit, 1), (weak, 2)] {
-            w.queue(Intention::MoveTo {
-                body,
-                target: Pos::new(60, y),
-            });
+            w.queue(Intention::move_to(body, Pos::new(60, y)));
         }
         let mut events = Vec::new();
         w.advance(100, &rules, &mut events);
@@ -11039,10 +11138,7 @@ mod tests {
         // She walks a third slower than alone over the same ground.
         let walked = |w: &mut World| {
             let from = w.body(mother).unwrap().at();
-            w.queue(Intention::MoveTo {
-                body: mother,
-                target: Pos::new(60, 1),
-            });
+            w.queue(Intention::move_to(mother, Pos::new(60, 1)));
             let mut events = Vec::new();
             w.advance(20, &rules, &mut events);
             w.body(mother).unwrap().at().x - from.x
@@ -11061,10 +11157,7 @@ mod tests {
         );
         let free = {
             let from = alone.body(lone).unwrap().at();
-            alone.queue(Intention::MoveTo {
-                body: lone,
-                target: Pos::new(60, 1),
-            });
+            alone.queue(Intention::move_to(lone, Pos::new(60, 1)));
             alone.advance(20, &rules, &mut events);
             alone.body(lone).unwrap().at().x - from.x
         };
@@ -11083,14 +11176,8 @@ mod tests {
         let capacity = w.body(mother).unwrap().capacity_g(&rules.movement);
         let alone = rules.movement.carry_capacity_g * 850 / 1000;
         assert!(capacity < alone - 5000, "{capacity} g left of {alone}");
-        w.queue(Intention::MoveTo {
-            body: mother,
-            target: Pos::new(40, 1),
-        });
-        w.queue(Intention::MoveTo {
-            body: infant,
-            target: Pos::new(1, 6),
-        });
+        w.queue(Intention::move_to(mother, Pos::new(40, 1)));
+        w.queue(Intention::move_to(infant, Pos::new(1, 6)));
         events.clear();
         w.advance(200, &rules, &mut events);
         assert!(
@@ -11158,10 +11245,7 @@ mod tests {
         );
         let mum = w.body(mother).unwrap();
         assert_eq!(mum.condition().burn_permille, 850, "no more milk to make");
-        w.queue(Intention::MoveTo {
-            body: infant,
-            target: Pos::new(1, 6),
-        });
+        w.queue(Intention::move_to(infant, Pos::new(1, 6)));
         w.advance(200, &rules, &mut events);
         assert_ne!(w.body(infant).unwrap().at(), w.body(mother).unwrap().at());
     }
@@ -11932,10 +12016,7 @@ mod tests {
         assert_eq!(ids(&w, 1, 0), vec![b, c]);
         assert_eq!(ids(&w, 2, 0), vec![]);
         let mut events = Vec::new();
-        w.queue(Intention::MoveTo {
-            body: a,
-            target: Pos::new(34, 5),
-        });
+        w.queue(Intention::move_to(a, Pos::new(34, 5)));
         for _ in 0..200 {
             w.step(&rules(), &mut events);
             if !w.body(a).unwrap().is_walking() {
@@ -11968,10 +12049,7 @@ mod tests {
         let mut w = open_field();
         go(&mut w, Pos::new(3, 3));
         w.step(&rules(), &mut Vec::new());
-        w.queue(Intention::MoveTo {
-            body: BodyId(1),
-            target: Pos::new(5, 5),
-        });
+        w.queue(Intention::move_to(BodyId(1), Pos::new(5, 5)));
         let text = serde_json::to_string(&w).unwrap();
         let back: World = serde_json::from_str(&text).unwrap();
         assert_eq!(back.pending, Vec::new());
@@ -12690,10 +12768,7 @@ mod tests {
         );
         // It walks.
         let target = Pos::new(out.x + 3, out.y);
-        back.queue(Intention::MoveTo {
-            body: caught,
-            target,
-        });
+        back.queue(Intention::move_to(caught, target));
         let mut events = Vec::new();
         back.step(&rules, &mut events);
         assert!(

@@ -1093,15 +1093,9 @@ fn thirst(t: &mut Thought<'_>, mind: &mut Mind) -> Option<Offer> {
             Means::ToKnownWater
         };
         return Some(
-            Offer::of(decided(
-                Intention::MoveTo {
-                    body: id,
-                    target: place.stand,
-                },
-                Why::Thirst,
-            ))
-            .doing(Doing::ToDrink(place))
-            .say(means),
+            Offer::of(decided(Intention::move_to(id, place.stand), Why::Thirst))
+                .doing(Doing::ToDrink(place))
+                .say(means),
         );
     }
     // Every water it knows barred (lot 2b): a way round to the
@@ -1115,15 +1109,9 @@ fn thirst(t: &mut Thought<'_>, mind: &mut Mind) -> Option<Offer> {
         && let Some(step) = detour_step(world, rules, mind, (id, here, place.stand))
     {
         return Some(
-            Offer::of(decided(
-                Intention::MoveTo {
-                    body: id,
-                    target: step,
-                },
-                Why::Thirst,
-            ))
-            .doing(Doing::ToDrink(place))
-            .say(Means::ToKnownWater),
+            Offer::of(decided(Intention::move_to(id, step), Why::Thirst))
+                .doing(Doing::ToDrink(place))
+                .say(Means::ToKnownWater),
         );
     }
     let comings = mind.seasons.comings;
@@ -1310,15 +1298,9 @@ fn hunger(t: &mut Thought<'_>, mind: &mut Mind) -> Option<Offer> {
             return None;
         }
         return Some(
-            Offer::of(decided(
-                Intention::MoveTo {
-                    body: id,
-                    target: pos,
-                },
-                Why::Hunger,
-            ))
-            .doing(Doing::ToEat(item, pos))
-            .say(Means::ToFoodSeen),
+            Offer::of(decided(Intention::move_to(id, pos), Why::Hunger))
+                .doing(Doing::ToEat(item, pos))
+                .say(Means::ToFoodSeen),
         );
     }
     // Going home by its choice, it gathers nor looks no more. In its night
@@ -1360,15 +1342,9 @@ fn hunger(t: &mut Thought<'_>, mind: &mut Mind) -> Option<Offer> {
         && let Some(step) = barred_food_detour(world, rules, (id, here), mind)
     {
         return Some(
-            Offer::of(decided(
-                Intention::MoveTo {
-                    body: id,
-                    target: step,
-                },
-                Why::Hunger,
-            ))
-            .doing(Doing::Exploring(Why::Hunger))
-            .say(Means::GatherHungry),
+            Offer::of(decided(Intention::move_to(id, step), Why::Hunger))
+                .doing(Doing::Exploring(Why::Hunger))
+                .say(Means::GatherHungry),
         );
     }
     if !night && !fed && !going_home && ripe_somewhere {
@@ -1535,13 +1511,7 @@ fn gather_store(t: &mut Thought<'_>, mind: &mut Mind) -> Option<Offer> {
 fn stop_here(t: &Thought<'_>) -> Option<Decision> {
     if t.body.is_walking() || t.body.is_pausing() {
         // Walking (home, or to a place gone): it stops where it is.
-        return Some(decided(
-            Intention::MoveTo {
-                body: t.id,
-                target: t.here,
-            },
-            Why::Gather,
-        ));
+        return Some(decided(Intention::move_to(t.id, t.here), Why::Gather));
     }
     None
 }
@@ -1739,10 +1709,10 @@ fn way_home(t: &mut Thought<'_>, mind: &mut Mind) -> Option<Offer> {
             && let Some(target) = found_again(world, rules, (id, here, camp), mind, t.news)
         {
             return Some(Offer::of(decided(
-                Intention::MoveTo {
-                    body: id,
-                    target: in_the_dark(world, rules, (id, here, camp, target), mind),
-                },
+                Intention::move_to(
+                    id,
+                    in_the_dark(world, rules, (id, here, camp, target), mind),
+                ),
                 why,
             )));
         }
@@ -1897,13 +1867,7 @@ fn way_home(t: &mut Thought<'_>, mind: &mut Mind) -> Option<Offer> {
                 mind.carte.walk = None;
             }
             if aim != here {
-                return Some(Offer::of(decided(
-                    Intention::MoveTo {
-                        body: id,
-                        target: aim,
-                    },
-                    why,
-                )));
+                return Some(Offer::of(decided(Intention::move_to(id, aim), why)));
             }
             // Where it thought its camp was, it does not see it: lost, it
             // lies down there till the light; unless it sees a landmark or
@@ -1911,13 +1875,7 @@ fn way_home(t: &mut Thought<'_>, mind: &mut Mind) -> Option<Offer> {
             if let Some(target) = found_again(world, rules, (id, here, camp), mind, t.news) {
                 let aim = in_the_dark(world, rules, (id, here, camp, target), mind);
                 if aim != here {
-                    return Some(Offer::of(decided(
-                        Intention::MoveTo {
-                            body: id,
-                            target: aim,
-                        },
-                        why,
-                    )));
+                    return Some(Offer::of(decided(Intention::move_to(id, aim), why)));
                 }
             }
             lost_in_the_dark(
@@ -2011,7 +1969,7 @@ fn home_by_day(t: &mut Thought<'_>, mind: &mut Mind) -> Option<Offer> {
         mind.stop = Some((reason, carried_kj(world, rules, id)));
     }
     Some(
-        Offer::of(decided(Intention::MoveTo { body: id, target }, Why::Home))
+        Offer::of(decided(Intention::move_to(id, target), Why::Home))
             .doing(Doing::Home)
             .said(Said::Home(reason)),
     )

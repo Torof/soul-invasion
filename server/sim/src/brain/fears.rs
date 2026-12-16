@@ -99,6 +99,69 @@ pub(super) fn tradition(rules: &Content, (bad, good): (u32, u32)) -> Tally {
     count
 }
 
+/// Whether `kind` is the burn's problem (`learning.burn`), its count kept.
+pub(super) fn burn_kind(rules: &Content, kind: u8) -> bool {
+    on(rules)
+        && rules
+            .needs
+            .learning
+            .as_ref()
+            .and_then(|l| l.burn.as_ref())
+            .and_then(|b| rules.needs.problems.kind_of(&b.problem))
+            == Some(kind)
+}
+
+/// What the tradition tells a burn underfoot costs (the project lead, 16
+/// December 2026: « le feu, c'est évident… on connaît les précautions.
+/// C'est de l'apprentissage… quelque chose qu'ils ont déjà appris »): the
+/// pain a minute in flames gives by the world's law (`burning.hurt`'s
+/// flames points, the depth they burn to, `pain.burns`), at its price as
+/// felt ([`pain_price`]), heard as told (`causes.heard_percent`, lot D2:
+/// only the lived gives the whole price). 0 without the burn's or the
+/// pain's laws.
+pub(super) fn burn_told_price(world: &World, rules: &Content) -> u32 {
+    let (Some(hurt), Some(pain)) = (
+        rules.burning.as_ref().and_then(|b| b.hurt),
+        rules.needs.pain.as_ref(),
+    ) else {
+        return 0;
+    };
+    let Some((_, depth)) = pain.burn_depth(hurt.flames_points) else {
+        return 0;
+    };
+    let peak = u8::try_from(depth.peak.min(100)).unwrap_or(100);
+    let price = u64::try_from(pain_price(world, rules, peak)).unwrap_or(0);
+    u32::try_from(price * heard_percent(rules) / 100).unwrap_or(u32::MAX)
+}
+
+/// What a step onto a tile it sees burning costs `body`'s walk, in the
+/// walk's units (10 a tile of the reference ground; block 4, 16 December
+/// 2026): `learnt`, what its beliefs put on such a step
+/// ([`underfoot_cost`]), against what walking a tile costs it now
+/// ([`super::worth::walk_cost`], by the thousand tiles), both in per mille
+/// of a day of need: the walk goes round a fire while the way round costs
+/// it less than the burn it fears. 0 for one who has not learnt it;
+/// walking costing it nothing, any way round is worth it.
+pub(super) fn heed(world: &World, rules: &Content, body: &crate::Body, learnt: i64) -> u32 {
+    if learnt <= 0 {
+        return 0;
+    }
+    let c = body.condition();
+    let minutes = super::worth::walk_minutes(world, rules, body, 1000);
+    let walked = super::worth::walk_cost(
+        rules,
+        (c.fatigue.points(), c.weariness.points()),
+        minutes,
+        super::worth::m_per_hour(world, rules),
+    );
+    if walked <= 0 {
+        return u32::MAX;
+    }
+    let heed =
+        i128::from(learnt) * 1000 * i128::from(crate::map::STRAIGHT_COST) / i128::from(walked);
+    u32::try_from(heed).unwrap_or(u32::MAX)
+}
+
 /// The count `told` as a listener of `credit` holds it: the teller's whole
 /// count (what it lived and what it heard) × `heard_percent` × the credit,
 /// its own heard count replaced (one source); and what the bad cost the

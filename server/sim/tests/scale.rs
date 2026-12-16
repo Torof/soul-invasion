@@ -104,10 +104,10 @@ fn a_tick_of_loaded_walkers_among_stored_items() {
         // Everyone sets off southwards (over as many ticks as the searches
         // a tick allow), then walks for a while.
         for n in 0..i32::try_from(walkers).expect("few bodies") {
-            world.queue(Intention::MoveTo {
-                body: BodyId(u32::try_from(n + 1).expect("few bodies")),
-                target: Pos::new(n % side, 60 + n / side),
-            });
+            world.queue(Intention::move_to(
+                BodyId(u32::try_from(n + 1).expect("few bodies")),
+                Pos::new(n % side, 60 + n / side),
+            ));
         }
         while !world.bodies().iter().all(sim::Body::is_walking) {
             events.clear();
@@ -194,10 +194,7 @@ fn a_tick_of_refused_searches() {
     let mut events = Vec::new();
     let took = quickest(2, || {
         for body in &spawned {
-            world.queue(Intention::MoveTo {
-                body: *body,
-                target,
-            });
+            world.queue(Intention::move_to(*body, target));
         }
         events.clear();
         world.step(&rules, &mut events);

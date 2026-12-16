@@ -1348,7 +1348,7 @@ pub(super) fn to_wood(id: BodyId, target: Pos, mind: &mut Mind) -> Decision {
     mind.doing = Doing::ToHands;
     mind.handwork.to = None;
     Decision {
-        intention: Intention::MoveTo { body: id, target },
+        intention: Intention::move_to(id, target),
         why: Why::Hands,
     }
 }
@@ -2658,10 +2658,7 @@ fn back_to_laid(
     mind.doing = Doing::ToHands;
     mind.handwork.to = None;
     Some(Decision {
-        intention: Intention::MoveTo {
-            body: id,
-            target: far.at,
-        },
+        intention: Intention::move_to(id, far.at),
         why: Why::Hands,
     })
 }
@@ -4084,10 +4081,7 @@ pub(super) fn go_do(
     mind.doing = Doing::ToHands;
     mind.handwork.to = Some((target, deed));
     Decision {
-        intention: Intention::MoveTo {
-            body: id,
-            target: to,
-        },
+        intention: Intention::move_to(id, to),
         why: Why::Hands,
     }
 }
@@ -8739,19 +8733,13 @@ mod tests {
         assert!(have.iter().any(|&(i, _)| i == berries));
         // It stays: no step, nothing taken. It leaves: its things first,
         // in the tick of its step.
-        let stay = Intention::MoveTo {
-            body: id,
-            target: here,
-        };
+        let stay = Intention::move_to(id, here);
         let away = (2..40)
             .map(|d| Pos::new(here.x + d, here.y))
             .chain((2..40).map(|d| Pos::new(here.x, here.y + d)))
             .find(|&p| world.map().is_passable(p))
             .expect("open ground away");
-        let go = Intention::MoveTo {
-            body: id,
-            target: away,
-        };
+        let go = Intention::move_to(id, away);
         assert!(!leaves(&stay, here) && leaves(&go, here));
         let mind = brains.minds.get_mut(&id).unwrap();
         leave_with(&world, &rules, (id, here), mind, &mut news);

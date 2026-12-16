@@ -1995,10 +1995,7 @@ mod tests {
         let mind = brains.minds.get_mut(&id).unwrap();
         let (a, b) = (Pos::new(3, 3), Pos::new(30, 3));
         let walk = |why| super::super::Decision {
-            intention: Intention::MoveTo {
-                body: id,
-                target: b,
-            },
+            intention: Intention::move_to(id, b),
             why,
         };
         thirst_called(mind, a, &walk(super::super::Why::Thirst));

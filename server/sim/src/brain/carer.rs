@@ -275,14 +275,7 @@ pub(super) fn turn(
             return decide(mind, Intention::Sleep { body: id }, Means::ByCarer);
         }
         mind.doing = Doing::Carer(carer);
-        return decide(
-            mind,
-            Intention::MoveTo {
-                body: id,
-                target: her.pos(),
-            },
-            Means::ToCarer,
-        );
+        return decide(mind, Intention::move_to(id, her.pos()), Means::ToCarer);
     }
     if mind.doing == Doing::Carer(carer) {
         mind.doing = Doing::Nothing;
@@ -360,14 +353,7 @@ fn look_for(
     }
     mind.doing = Doing::Carer(carer);
     mind.carer.watch = Some((carer, Watch::Looking));
-    decide(
-        mind,
-        Intention::MoveTo {
-            body: id,
-            target: at,
-        },
-        Means::LookForCarer,
-    )
+    decide(mind, Intention::move_to(id, at), Means::LookForCarer)
 }
 
 /// `decision`, by the leash of a child that sees its carer standing
@@ -413,7 +399,7 @@ fn keeps_her(
     (here, sight, her): (Pos, i32, Pos),
     intention: &Intention,
 ) -> bool {
-    let Intention::MoveTo { body, target } = *intention else {
+    let Intention::MoveTo { body, target, .. } = *intention else {
         return true;
     };
     let mut from = here;

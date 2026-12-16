@@ -733,7 +733,7 @@ fn leg(
         return None;
     }
     Some(Decision {
-        intention: Intention::MoveTo { body: id, target },
+        intention: Intention::move_to(id, target),
         why,
     })
 }

@@ -9408,7 +9408,8 @@ impl Brains {
                 // walk to the food was weighed, and its map's way set off
                 // the other way, out of its sight of her, every tick).
                 .and_then(|d| carer::leashed(world, rules, (body.pos(), mind), Some(d)))
-                .and_then(|d| not_again(world, rules, (id, body), mind, d));
+                .and_then(|d| not_again(world, rules, (id, body), mind, d))
+                .map(|d| heeded(world, rules, body, (mind, land.memory), d));
             let now = world.tick().0;
             if let Some(shadowing) = self.count_thoughts {
                 let shadow = if shadowing {
@@ -13905,10 +13906,7 @@ fn hollow_to_drink(
     if known.is_some_and(|place| far(place.stand, here) <= far(at, here)) {
         return None;
     }
-    Some(Intention::MoveTo {
-        body: id,
-        target: at,
-    })
+    Some(Intention::move_to(id, at))
 }
 
 /// The drinking places of the chunks `ring` chunks out from `home`'s on
@@ -16174,7 +16172,7 @@ fn drinking_stand(world: &World, rules: &Content, here: Pos, water: Pos) -> Pos 
 /// never meant to stand in it; the open tile beside it nearest to where
 /// it stands `here`. Any other decision is left as it is.
 fn beside_trunk(world: &World, rules: &Content, here: Pos, decision: Decision) -> Decision {
-    let Intention::MoveTo { body, target } = decision.intention else {
+    let Intention::MoveTo { body, target, .. } = decision.intention else {
         return decision;
     };
     if !world.is_trunk(target) {
@@ -16192,11 +16190,35 @@ fn beside_trunk(world: &World, rules: &Content, here: Pos, decision: Decision) -
         .min_by_key(|p| (far(*p, here), p.y, p.x));
     match foot {
         Some(target) => Decision {
-            intention: Intention::MoveTo { body, target },
+            intention: Intention::move_to(body, target),
             ..decision
         },
         None => decision,
     }
+}
+
+/// A walk heeds what burns as its mind prices a step into it (block 4,
+/// 16 December 2026; the project lead: « le feu, c'est évident… on
+/// connaît les précautions. C'est de l'apprentissage »; a fire on the way
+/// is gone round by choice, as an obstacle): its order carries what such
+/// a step costs it against a tile walked ([`fears::heed`]), and the walk
+/// prices each tile it sees burning so ([`World::plan_heeded`]). Before,
+/// the walk knew nothing of fire: only the two tiles ahead were looked at
+/// when a fire burnt within two of the body, and a way that passed one on
+/// the diagonal walked through it (the vivarium's Delrek, 24 times in
+/// three journées, till she died of it).
+fn heeded(
+    world: &World,
+    rules: &Content,
+    body: &Body,
+    (mind, memory): (&Mind, &Store),
+    mut decision: Decision,
+) -> Decision {
+    if let Intention::MoveTo { heed, .. } = &mut decision.intention {
+        let learnt = fears::underfoot_cost(world, rules, (mind, memory), false);
+        *heed = fears::heed(world, rules, body, learnt);
+    }
+    decision
 }
 
 /// A tile it sees burning carries the burn it learnt (block 2, lot L3,
@@ -16206,10 +16228,8 @@ fn beside_trunk(world: &World, rules: &Content, here: Pos, decision: Decision) -
 /// **Where it stands**: a walk whose end it sees burning ends on the tile
 /// beside that costs it least, the nearest among equals; a laying of a
 /// branch on its fire, on a tile beside the fire (the stand
-/// [`handwork::go_do`] took nearest). **Its next step**: something seen
-/// burning within two tiles of it, the first tiles of the way it sees
-/// toward the end ([`World::way_planned`]) weighed; one burning, it steps
-/// first to the tile around it that costs least, the nearest to its way.
+/// [`handwork::go_do`] took nearest). Its way is the walk's: it bends
+/// round what burns as round any dear ground ([`heeded`]).
 /// Any other decision, and every one of a body that has not learnt the
 /// burn, is left as it is. Before, a body burnt laying a branch from a
 /// tile the fire had spread to came back to it each time it laid one,
@@ -16221,7 +16241,7 @@ fn off_flames(
     (mind, memory): (&Mind, &Store),
     decision: Decision,
 ) -> Decision {
-    let Intention::MoveTo { body, target } = decision.intention else {
+    let Intention::MoveTo { body, target, .. } = decision.intention else {
         return decision;
     };
     // What it learnt a burning step costs, as it felt it (lot D2): flames
@@ -16263,45 +16283,11 @@ fn off_flames(
             to = best;
         }
     }
-    let burns_near = (-2..=2).any(|dy| {
-        (-2..=2).any(|dx| {
-            (dx, dy) != (0, 0)
-                && world
-                    .ground_burning(Pos::new(here.x + dx, here.y + dy))
-                    .is_some()
-        })
-    }) || world
-        .items_near(here, 2)
-        .iter()
-        .any(|i| world.burning(i.id()).is_some());
-    if to != here && burns_near {
-        let way = world.way_planned(body, to, rules);
-        let first = way.iter().copied().find(|&p| p != here).unwrap_or(to);
-        // The line toward it, in thousandths of a tile, two tiles ahead
-        // by half tiles.
-        let (dx, dy) = (i64::from(first.x - here.x), i64::from(first.y - here.y));
-        let len = (dx * dx + dy * dy).saturating_mul(1_000_000).isqrt().max(1);
-        let ahead = (1..=4_i64).map(|half| {
-            let t = (half * 500).min(len);
-            let at = |c: i32, d: i64| {
-                let milli = i64::from(c) * 1000 + 500 + d * 1000 * t / len;
-                i32::try_from(milli.div_euclid(1000)).unwrap_or(c)
-            };
-            Pos::new(at(here.x, dx), at(here.y, dy))
-        });
-        if ahead.filter(|&p| p != here).any(|p| cost(p) > 0)
-            && let Some(step) = around(here)
-                .filter(open)
-                .min_by_key(|&p| (cost(p), far(p, first), p.y, p.x))
-        {
-            to = step;
-        }
-    }
     if to == target {
         return decision;
     }
     Decision {
-        intention: Intention::MoveTo { body, target: to },
+        intention: Intention::move_to(body, to),
         ..decision
     }
 }
@@ -16326,7 +16312,7 @@ fn by_known_way(
     mind: &mut Mind,
     decision: Decision,
 ) -> Decision {
-    let Intention::MoveTo { body, target } = decision.intention else {
+    let Intention::MoveTo { body, target, .. } = decision.intention else {
         return decision;
     };
     if matches!(
@@ -16373,10 +16359,7 @@ fn by_known_way(
     if let Some(point) = walk.point() {
         mind.slot.by_map(Some(point));
         Decision {
-            intention: Intention::MoveTo {
-                body,
-                target: point,
-            },
+            intention: Intention::move_to(body, point),
             ..decision
         }
     } else {
@@ -16407,7 +16390,7 @@ fn not_again(
     }
     let target = detour_step(world, rules, mind, (id, body.pos(), target))?;
     Some(Decision {
-        intention: Intention::MoveTo { body: id, target },
+        intention: Intention::move_to(id, target),
         ..decision
     })
 }
@@ -16775,10 +16758,7 @@ fn follow_or_wait(
         }
         // It goes to stand by its caller first.
         return Some(Decision {
-            intention: Intention::MoveTo {
-                body: id,
-                target: lead.pos(),
-            },
+            intention: Intention::move_to(id, lead.pos()),
             why: d.why,
         });
     }
@@ -17409,10 +17389,7 @@ fn look_behind(
         mind.wake_at = Some(now + group_wait(world));
         // Walking, it stops where it stands.
         return body.is_walking().then_some(Decision {
-            intention: Intention::MoveTo {
-                body: id,
-                target: body.pos(),
-            },
+            intention: Intention::move_to(id, body.pos()),
             why: d.why,
         });
     }
@@ -17710,7 +17687,7 @@ fn look_out(world: &World, rules: &Content, id: BodyId, here: Pos, mind: &mut Mi
     }
     let go = |target| {
         Turn::Decide(Some(Decision {
-            intention: Intention::MoveTo { body: id, target },
+            intention: Intention::move_to(id, target),
             why: Why::Explore,
         }))
     };
@@ -18668,7 +18645,7 @@ fn go_for(
             mind.doing = Doing::ToPlace(key);
             let target = map_target(world, rules, (id, here, key, stand), mind, news);
             Some(Decision {
-                intention: Intention::MoveTo { body: id, target },
+                intention: Intention::move_to(id, target),
                 why,
             })
         }
@@ -18847,7 +18824,7 @@ fn go_gather(
     mind.doing = Doing::ToGather(aim);
     mind.slot.chooses(Going::Corner(why));
     Some(Decision {
-        intention: Intention::MoveTo { body: id, target },
+        intention: Intention::move_to(id, target),
         why,
     })
 }
@@ -19863,10 +19840,7 @@ fn rest_or_walk(
                 at: now,
             });
             Some(Decision {
-                intention: Intention::MoveTo {
-                    body: id,
-                    target: here,
-                },
+                intention: Intention::move_to(id, here),
                 why: Why::Rest,
             })
         }
@@ -20818,7 +20792,7 @@ fn explore(
     });
     mind.doing = Doing::Exploring(need);
     Some(Decision {
-        intention: Intention::MoveTo { body: id, target },
+        intention: Intention::move_to(id, target),
         why: Why::Explore,
     })
 }
@@ -20838,7 +20812,7 @@ fn leg_to(
     });
     mind.doing = Doing::Exploring(need);
     Decision {
-        intention: Intention::MoveTo { body: id, target },
+        intention: Intention::move_to(id, target),
         why: Why::Explore,
     }
 }
@@ -23193,7 +23167,7 @@ fn move_turn(
     };
     mind.doing = Doing::Home;
     let d = Decision {
-        intention: Intention::MoveTo { body: id, target },
+        intention: Intention::move_to(id, target),
         why: Why::Home,
     };
     if behind {
@@ -24144,10 +24118,7 @@ mod tests {
         );
         assert_eq!(
             decision.map(|d| d.intention),
-            Some(Intention::MoveTo {
-                body: id,
-                target: before
-            })
+            Some(Intention::move_to(id, before))
         );
     }
 
@@ -26101,10 +26072,7 @@ mod tests {
             with: 0,
         };
         let lay = Decision {
-            intention: Intention::MoveTo {
-                body: id,
-                target: spread,
-            },
+            intention: Intention::move_to(id, spread),
             why: Why::Hands,
         };
         let target = |d: &Decision| match d.intention {
@@ -26179,28 +26147,40 @@ mod tests {
         assert_ne!(stand, spread);
         assert!(within(stand, at, 1) && stand != at);
         assert!(fears::burning_seen(&world, &rules, here, stand).is_none());
-        // A walk east through the flames: its first step goes round them.
+        // A walk east through the flames (block 4, 16 December 2026): its
+        // order carries what a step into them costs its walk, and the walk
+        // goes round them as round dear ground; an order that heeds
+        // nothing walks through them and is burnt.
+        let east = Pos::new(here.x + 12, here.y);
         let walk = Decision {
-            intention: Intention::MoveTo {
-                body: id,
-                target: Pos::new(here.x + 12, here.y),
-            },
+            intention: Intention::move_to(id, east),
             why: Why::Explore,
         };
-        let step = target(&off(&brains, walk.clone()));
-        assert!(within(step, here, 1) && step != here);
-        assert!(fears::burning_seen(&world, &rules, here, step).is_none());
-        // Burning nothing near, the walk is left as it is.
-        let far_off = Pos::new(here.x - 1, here.y + 20);
+        let body = world.body(id).unwrap();
         let mind = brains.minds.get(&id).unwrap();
-        let elsewhere = off_flames(
-            &world,
-            &rules,
-            far_off,
-            (mind, &brains.memory),
-            walk.clone(),
-        );
-        assert_eq!(elsewhere, walk);
+        let heeded_walk = heeded(&world, &rules, body, (mind, &brains.memory), walk);
+        let Intention::MoveTo { heed, .. } = heeded_walk.intention else {
+            panic!("a walk");
+        };
+        assert!(heed > 0);
+        let burnt_walking = |heed: u32| {
+            let mut w = world.clone();
+            w.queue(Intention::MoveTo {
+                body: id,
+                target: east,
+                heed,
+            });
+            let mut events = Vec::new();
+            for _ in 0..40 {
+                w.step(&rules, &mut events);
+            }
+            let burnt = events
+                .iter()
+                .any(|e| matches!(e, Event::Burnt { body, .. } if *body == id));
+            (burnt, w.body(id).unwrap().pos())
+        };
+        assert_eq!(burnt_walking(heed), (false, east));
+        assert!(burnt_walking(0).0);
     }
 
     /// [`place_to_gather`] weighing every place whole: the choice the
@@ -27072,7 +27052,7 @@ mod tests {
         id: BodyId,
         target: Pos,
     ) -> (Pos, Option<Blockage>) {
-        world.queue(Intention::MoveTo { body: id, target });
+        world.queue(Intention::move_to(id, target));
         let mut events = Vec::new();
         for _ in 0..5000 {
             events.clear();
@@ -27227,13 +27207,7 @@ mod tests {
             (Why::Gather, &mut Vec::new()),
         )
         .unwrap();
-        assert_eq!(
-            decision.intention,
-            Intention::MoveTo {
-                body: id,
-                target: stand
-            }
-        );
+        assert_eq!(decision.intention, Intention::move_to(id, stand));
         assert_eq!(blank.carte.walk, None);
     }
 
@@ -27831,10 +27805,7 @@ mod tests {
         // again from that spot: it searches a way round to that target.
         let food = Pos::new(60, 104);
         let walk = Decision {
-            intention: Intention::MoveTo {
-                body: id,
-                target: food,
-            },
+            intention: Intention::move_to(id, food),
             why: Why::Hunger,
         };
         let body = world.body(id).unwrap();
@@ -28072,7 +28043,7 @@ mod tests {
         let id = world.spawn_body(set_off);
         let mut mind = Mind::new(camp);
         let order = |target| Decision {
-            intention: Intention::MoveTo { body: id, target },
+            intention: Intention::move_to(id, target),
             why: Why::Night,
         };
         set_off_at(&mut mind, set_off, Some(&order(camp)));
@@ -28349,10 +28320,7 @@ mod tests {
             .expect("a trunk in the valley");
         let here = Pos::new(trunk.x - 6, trunk.y);
         let to = |target| Decision {
-            intention: Intention::MoveTo {
-                body: BodyId(1),
-                target,
-            },
+            intention: Intention::move_to(BodyId(1), target),
             why: Why::Hunger,
         };
         let Intention::MoveTo { target, .. } =
@@ -28514,10 +28482,7 @@ mod tests {
         world.pour_now(bark, 2000, &rules);
         assert_eq!(
             hollow_to_drink(&world, &rules, (id, here), Some(river)),
-            Some(Intention::MoveTo {
-                body: id,
-                target: Pos::new(9, 5)
-            })
+            Some(Intention::move_to(id, Pos::new(9, 5)))
         );
         // The river nearer than the hollow: the river, as before. Past its
         // sight of such things: not seen.
@@ -28901,10 +28866,7 @@ mod tests {
         assert_eq!(
             decide_alone(&world, &rules, id, &mut mind),
             Some(Decision {
-                intention: Intention::MoveTo {
-                    body: id,
-                    target: Pos::new(5, 5)
-                },
+                intention: Intention::move_to(id, Pos::new(5, 5)),
                 why: Why::Home
             })
         );
@@ -29034,7 +28996,7 @@ mod tests {
         // latest point first (by its map: its thread back to its home).
         (mind.doing, mind.stopped) = (Doing::Home, true);
         let back = decide_alone(&world, &rules, id, mind).expect("it walks back");
-        let to = |target| Intention::MoveTo { body: id, target };
+        let to = |target| Intention::move_to(id, target);
         assert_eq!(back.intention, to(Pos::new(40, 60)));
         // Barred short of it: the point before (lot 3e: stopped short
         // with nothing barring it, it would walk to the same point).
@@ -29188,7 +29150,7 @@ mod tests {
             mind.walked_to(world.map(), &rules, home, 0);
             mind.carte.set_thread(way.clone());
             (mind.doing, mind.stopped) = (Doing::Home, true);
-            let to = |target| Intention::MoveTo { body: id, target };
+            let to = |target| Intention::move_to(id, target);
             // Before: back to (85, 40), farther from its camp.
             let back = decide_alone(&world, &rules, id, mind).expect("it walks back");
             assert_eq!(back.intention, to(first), "river at x {river}, from {at:?}");
@@ -29373,7 +29335,7 @@ mod tests {
             water: Pos::new(11, 52),
         });
         let walk = |target: Pos| Decision {
-            intention: Intention::MoveTo { body: id, target },
+            intention: Intention::move_to(id, target),
             why: Why::Thirst,
         };
         let mut at = here;
@@ -29493,13 +29455,7 @@ mod tests {
         mind.walked_to(world.map(), &rules, b, 0);
         mind.ways.home = a;
         let walk = decide_alone(&world, &rules, id, mind).expect("it goes home");
-        assert_eq!(
-            walk.intention,
-            Intention::MoveTo {
-                body: id,
-                target: a
-            }
-        );
+        assert_eq!(walk.intention, Intention::move_to(id, a));
         assert_eq!(mind.carte.walk, None, "no way by its map");
         // Stopped by the lake, no way it came: it waits for a change.
         mind.stopped = true;
@@ -30007,21 +29963,12 @@ mod tests {
         // By day, out by its choice while walking home: it stops there.
         let mut stay = Mind::new(camp);
         stay.out = Some((today(&world), TripChoice::Stay));
-        world.queue(Intention::MoveTo {
-            body: id,
-            target: camp,
-        });
+        world.queue(Intention::move_to(id, camp));
         world.step(&rules, &mut events);
         let here = world.body(id).unwrap().pos();
         assert!(world.body(id).unwrap().is_walking());
         let stops = decide_alone(&world, &rules, id, &mut stay).expect("it stops");
-        assert_eq!(
-            stops.intention,
-            Intention::MoveTo {
-                body: id,
-                target: here
-            }
-        );
+        assert_eq!(stops.intention, Intention::move_to(id, here));
         world.queue(stops.intention);
         world.step(&rules, &mut events);
         let mut mind = Mind::new(camp);
@@ -30265,7 +30212,7 @@ mod tests {
     /// Whether `intention` walks `id` nearer its `camp`.
     fn homeward(world: &World, intention: &Intention, (id, camp): (BodyId, Pos)) -> bool {
         let here = world.body(id).expect("its body").pos();
-        matches!(intention, Intention::MoveTo { body, target }
+        matches!(intention, Intention::MoveTo { body, target, .. }
             if *body == id && far(*target, camp) < far(here, camp))
     }
 
@@ -32029,10 +31976,7 @@ mod tests {
         assert_eq!(
             decide_alone(&world, &rules, id, &mut mind),
             Some(Decision {
-                intention: Intention::MoveTo {
-                    body: id,
-                    target: Pos::new(5, 5)
-                },
+                intention: Intention::move_to(id, Pos::new(5, 5)),
                 // No longer an order of the night: its own walk home,
                 // chosen in the dark (D53, amended 1 December 2026).
                 why: Why::Home
@@ -32047,10 +31991,7 @@ mod tests {
         assert_eq!(
             decide_alone(&world, &rules, id, &mut mind),
             Some(Decision {
-                intention: Intention::MoveTo {
-                    body: id,
-                    target: Pos::new(5, 5)
-                },
+                intention: Intention::move_to(id, Pos::new(5, 5)),
                 why: Why::Home
             })
         );
@@ -34701,13 +34642,7 @@ mod tests {
         );
         // By day it walks there.
         let walk = decide_alone(&world, &rules, id, mind).expect("it walks");
-        assert_eq!(
-            walk.intention,
-            Intention::MoveTo {
-                body: id,
-                target: old
-            }
-        );
+        assert_eq!(walk.intention, Intention::move_to(id, old));
         assert_eq!(mind.doing, Doing::Home);
     }
 
@@ -39384,10 +39319,7 @@ mod tests {
             .expect("a tile behind in sight");
         let mut events = Vec::new();
         world.teleport(member, back, &rules, &mut events);
-        world.queue(Intention::MoveTo {
-            body: member,
-            target: at,
-        });
+        world.queue(Intention::move_to(member, at));
         world.advance(1, &rules, &mut events);
         assert!(world.body(member).unwrap().is_walking());
         let g = brains.groups.get_mut(&lead).unwrap();

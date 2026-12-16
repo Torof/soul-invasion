@@ -793,6 +793,40 @@ impl World {
                 .any(|t| now < t.flames_end && near(t.at))
     }
 
+    /// The tiles a body standing on `here` sees burning now, the ground
+    /// or a thing lying there: an evident perception (2 December 2026),
+    /// flames within its sight, embers within their glow
+    /// ([`FireLight::ember_seen_tiles`]). What its walk weighs a step onto
+    /// (block 4, 16 December 2026).
+    #[must_use]
+    pub fn burning_tiles_seen(&self, here: Pos, rules: &Content) -> BTreeSet<Pos> {
+        let mut seen = BTreeSet::new();
+        let Some(law) = rules.burning.as_ref() else {
+            return seen;
+        };
+        if self.fires.quiet() {
+            return seen;
+        }
+        let now = self.tick.0;
+        let sight = i32::try_from(self.sight_tiles_at(here, rules)).unwrap_or(i32::MAX);
+        let glow = i32::try_from(law.light.ember_seen_tiles).unwrap_or(i32::MAX);
+        let mut look = |pos: Pos, flames: bool| {
+            let reach = if flames { sight } else { glow };
+            if (pos.x - here.x).abs() <= reach && (pos.y - here.y).abs() <= reach {
+                seen.insert(pos);
+            }
+        };
+        for (pos, g) in &self.fires.ground {
+            look(*pos, now < g.flames_end);
+        }
+        for (id, b) in &self.fires.things {
+            if let Some(Place::Ground { pos }) = self.items.get(id).map(|i| i.place) {
+                look(pos, now < b.flames_end);
+            }
+        }
+        seen
+    }
+
     /// Whether the ground of `pos` burns now, and in flames or embers.
     #[must_use]
     pub fn ground_burning(&self, pos: Pos) -> Option<bool> {

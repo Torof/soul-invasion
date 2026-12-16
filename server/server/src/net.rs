@@ -3691,10 +3691,7 @@ impl Link {
 /// The intention a client message asks of the piloted body.
 fn intention_of(body: BodyId, message: &ClientMessage) -> Intention {
     match *message {
-        ClientMessage::MoveTo { x, y } => Intention::MoveTo {
-            body,
-            target: Pos::new(x, y),
-        },
+        ClientMessage::MoveTo { x, y } => Intention::move_to(body, Pos::new(x, y)),
         ClientMessage::DevTeleport { x, y } => Intention::Teleport {
             body,
             target: Pos::new(x, y),
@@ -4157,31 +4154,16 @@ mod tests {
     fn a_body_keeps_only_its_latest_intention() {
         let shared = shared(1);
         for _ in 0..1000 {
-            shared.intend(Intention::MoveTo {
-                body: BodyId(1),
-                target: Pos::new(0, 0),
-            });
+            shared.intend(Intention::move_to(BodyId(1), Pos::new(0, 0)));
         }
-        shared.intend(Intention::MoveTo {
-            body: BodyId(2),
-            target: Pos::new(5, 5),
-        });
+        shared.intend(Intention::move_to(BodyId(2), Pos::new(5, 5)));
         shared.intend(Intention::Sleep { body: BodyId(1) });
-        shared.intend(Intention::MoveTo {
-            body: BodyId(1),
-            target: Pos::new(3, 4),
-        });
+        shared.intend(Intention::move_to(BodyId(1), Pos::new(3, 4)));
         assert_eq!(
             shared.take_intentions(),
             vec![
-                Intention::MoveTo {
-                    body: BodyId(1),
-                    target: Pos::new(3, 4)
-                },
-                Intention::MoveTo {
-                    body: BodyId(2),
-                    target: Pos::new(5, 5)
-                },
+                Intention::move_to(BodyId(1), Pos::new(3, 4)),
+                Intention::move_to(BodyId(2), Pos::new(5, 5)),
             ]
         );
         assert_eq!(
