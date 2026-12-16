@@ -4394,7 +4394,7 @@ pub(super) fn cut_short(
 ) -> Option<News> {
     if trial.way == Way::Home {
         // It keeps the home it lives in (amended 2 December 2026).
-        super::home_unkept(rules, mind, trial);
+        super::home_unkept(mind, trial);
         return None;
     }
     if trial.way != Way::Hands {
@@ -7331,6 +7331,7 @@ mod tests {
             started_day: day,
             before_days: Lately::default(),
             heard: HeardDays::default(),
+            slept: 0,
             caller: None,
             problem: None,
         });
@@ -7375,6 +7376,7 @@ mod tests {
             started_day: day,
             before_days: Lately::default(),
             heard: HeardDays::default(),
+            slept: 0,
             caller: None,
             problem: None,
         });
@@ -7627,6 +7629,7 @@ mod tests {
             started_day: 0,
             before_days: Lately::default(),
             heard: HeardDays::default(),
+            slept: 0,
             caller: None,
             problem: None,
         });

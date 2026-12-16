@@ -199,6 +199,7 @@ fn judged_out(
         started_day: 0,
         before_days,
         heard: HeardDays::default(),
+        slept: 0,
         caller: None,
         problem: None,
     };

@@ -1292,6 +1292,13 @@ pub struct Trial {
     /// The days it heard at the fire of camp-mates who changed nothing
     /// (D50, amended): the judge compares against their mean.
     pub heard: HeardDays,
+    /// The nights it slept within [`HOME_NIGHT_TILES`] of its hut since it
+    /// began, wherever the hut crept meanwhile (counted at each dawn by
+    /// `Brains::note_nights`): a home trial lived at its new home when
+    /// it slept there a night or more. Before, the nights were read from
+    /// its notes on the 16 m square its hut stood in at the verdict, and a
+    /// hut crept across a square's edge was judged never slept at.
+    pub slept: u32,
     /// The caller whose move it joined (D56, amended 24 November 2026):
     /// its credit in it at living moves by the judgement.
     pub caller: Option<BodyId>,
@@ -1419,7 +1426,7 @@ fn judge_due(
     if kept {
         mind.changed_day = Some(day);
     } else if trial.way == Way::Home {
-        home_unkept(rules, mind, trial);
+        home_unkept(mind, trial);
     } else {
         handwork::leave_not_kept(mind, trial);
     }
@@ -1457,20 +1464,14 @@ fn judge_due(
 /// A home trial ends unkept, judged or cut short by another move
 /// (amended 2 December 2026, the replay of seed 112): the body keeps the
 /// home it lives in, the one tried when it slept a night there or more
-/// (a night within [`HOME_NIGHT_TILES`] of its hut), else the one before:
-/// it never lived at the new one. Before, its home went back to the one
+/// (a night within [`HOME_NIGHT_TILES`] of its hut, wherever the hut crept:
+/// [`Trial::slept`], amended 16 December 2026), else the one before: it
+/// never lived at the new one. Before, its home went back to the one
 /// before whatever it had lived: a written return, and a trial cut short
 /// by a move made the next trial judged against the home before the one
 /// it lived in.
-fn home_unkept(rules: &Content, mind: &mut Mind, trial: &Trial) {
-    let key = place_of(mind.ways.home, place_side(rules));
-    let slept: u64 = mind
-        .lived
-        .iter()
-        .filter(|l| !l.grove && l.place == key)
-        .map(|l| l.nights)
-        .sum();
-    if slept < 1000 {
+fn home_unkept(mind: &mut Mind, trial: &Trial) {
+    if trial.slept == 0 {
         trial.way.copy(&mut mind.ways, &trial.before);
     }
 }
@@ -5678,6 +5679,39 @@ fn figure_permille(world: &World, rules: &Content, (body, mind): (&Body, &Mind))
     i64::try_from((curve * u64::from(mind.attach) / 10).min(1000)).unwrap_or(0)
 }
 
+/// The help a founder couple saw from each other over the years they
+/// shared before the world began, in thousandths of an act; with it,
+/// where the other lay the last of those nights, its home, as a night
+/// lain against leaves it in play ([`Mind::helped_before`]) (the start
+/// kit, CLAUDE.md: memories in the exact form the brain makes them, never
+/// rules; 16 December 2026, the study
+/// `content/ai-reserve/review/plan/bloc-4/croisement-2026-12-16.md`): the
+/// law that makes it in play run over those years. In play, each night
+/// lain against another (within `moving.help_near_tiles`) is one act of
+/// help seen, and a dawn lived together fades nothing
+/// ([`Mind::circle_dawn`]): a couple who lay together every night holds
+/// one act a night. Their years together are counted from the age the
+/// world weds at (`life.mate_years`' first) to the younger's age now: the
+/// world would have wed them then (a simplification, said: no spouse
+/// before, never a night apart). Nothing without the law (no help
+/// against, no notebook, no fire). At two years together, a season of
+/// nights, it is half a refuge (`moving.help_half`; Hazan and Zeifman
+/// 1994: a partner of about two years becomes the adult's figure).
+fn founders_help(world: &World, rules: &Content, (a, b): (&Body, &Body)) -> i32 {
+    let moving = &rules.needs.moving;
+    if moving.help_near_tiles == 0 || moving.circle_size == 0 || !rules.needs.fire.on() {
+        return 0;
+    }
+    let wed_from = u64::from(rules.needs.life.mate_years.0) * 1000;
+    let together = world
+        .age_milli(a)
+        .min(world.age_milli(b))
+        .saturating_sub(wed_from);
+    // Its nights, one act each (1000 thousandths), over the age-years.
+    let nights = together * u64::from(world.calendar().days_per_age_year()) / 1000;
+    i32::try_from(nights * 1000).unwrap_or(i32::MAX)
+}
+
 /// What `body` burns a day, in kilojoules: what its gathered kJ are set
 /// against when the fire compares days (a child needs less, D47).
 fn need_kj_per_day(rules: &Content, body: &Body) -> u64 {
@@ -5746,6 +5780,7 @@ fn judge(rules: &Content, per_year: u32, mind: &Mind, trial: &Trial) -> (bool, J
 /// of its present, [`Mind::joined_ties`], amended 2 December 2026).
 /// `None`, given up: never slept at the new home (a night within
 /// [`HOME_NIGHT_TILES`] of its hut counts there, amended 2 December
+/// 2026, wherever the hut crept: [`Trial::slept`], amended 16 December
 /// 2026), or it is the old one's place. No notes left of the old one, it
 /// counts nothing.
 fn home_grades(rules: &Content, mind: &Mind, trial: &Trial, lost: i64) -> Option<(i64, i64)> {
@@ -5754,13 +5789,7 @@ fn home_grades(rules: &Content, mind: &Mind, trial: &Trial, lost: i64) -> Option
         place_of(mind.ways.home, sides.0),
         place_of(trial.before.home, sides.0),
     );
-    let slept: u64 = mind
-        .lived
-        .iter()
-        .filter(|l| !l.grove && l.place == new)
-        .map(|l| l.nights)
-        .sum();
-    if slept < 1000 || new == old {
+    if trial.slept == 0 || new == old {
         return None;
     }
     // The same notes that chose the move, the land known bare counting
@@ -10065,16 +10094,19 @@ impl Brains {
         for (&id, mind) in &mut self.minds {
             raised_by_mother(world, rules, id, mind);
         }
-        self.founders_kin(world);
+        self.founders_kin(world, rules);
         self.see_dependent(world, rules);
     }
 
     /// The founders' kin, as their past before the world began gave them
     /// (D6, amended 12 December 2026; like the start kit, read once at the
     /// world's start, never after): spouse, parents, children, brothers
-    /// and sisters, grandchildren. The hours they lived together before
-    /// are not drawn yet (a prehistory, later): their ties grow from now.
-    fn founders_kin(&mut self, world: &World) {
+    /// and sisters, grandchildren. A founder couple's years together are
+    /// drawn as the help each saw from the other ([`founders_help`], the
+    /// start kit: memories, never rules; amended 16 December 2026); the
+    /// rest of the hours they lived together before is not drawn yet (a
+    /// prehistory, later): those ties grow from now.
+    fn founders_kin(&mut self, world: &World, rules: &Content) {
         use circle::Kinship;
         let ids: Vec<BodyId> = self.minds.keys().copied().collect();
         let parents = |b: &Body| [b.mother(), b.father()];
@@ -10108,8 +10140,14 @@ impl Brains {
                 } else {
                     None
                 };
+                // Where its spouse lives: where they lay together the
+                // night before the world began, its home.
+                let lives = self.minds.get(&o).map(|m| m.ways.home);
                 if let (Some(k), Some(mind)) = (kinship, self.minds.get_mut(&id)) {
                     mind.learn_kin(o, k, b.born_day());
+                    if k == Kinship::Spouse {
+                        mind.helped_before(o, founders_help(world, rules, (a, b)), lives);
+                    }
                 }
             }
         }
@@ -10707,6 +10745,9 @@ impl Brains {
             let at_home = far(slept, mind.ways.home)
                 <= i64::from(HOME_NIGHT_TILES) * i64::from(HOME_NIGHT_TILES);
             let place = place_of(if at_home { mind.ways.home } else { slept }, side);
+            if at_home && let Some(trial) = mind.trial.as_mut().filter(|t| t.way == Way::Home) {
+                trial.slept += 1;
+            }
             mind.fade_tried(keep);
             mind.note_night(place, &night, keep, (season, side));
             mind.lived_on(place, &night, (season, closed));
@@ -12675,6 +12716,7 @@ impl Brains {
                     started_day: today,
                     before_days: mind.lately(trials.days_for(Way::Home.key(), per_year)),
                     heard: HeardDays::default(),
+                    slept: 0,
                     caller: Some(by),
                     problem: None,
                 });
@@ -20910,6 +20952,7 @@ fn start_heard_deeds(
         started_day: day,
         before_days: before_trial(world, trials, mind, Way::Hands, day),
         heard: HeardDays::default(),
+        slept: 0,
         caller: None,
         problem: None,
     });
@@ -21006,6 +21049,7 @@ fn start_trial(
                 started_day: day,
                 before_days,
                 heard: HeardDays::default(),
+                slept: 0,
                 caller: None,
                 problem: None,
             });
@@ -21064,6 +21108,7 @@ fn start_trial(
         started_day: day,
         before_days,
         heard: HeardDays::default(),
+        slept: 0,
         caller: None,
         problem: None,
     });
@@ -21388,6 +21433,7 @@ fn call_move(
         started_day: day,
         before_days: mind.lately(rules.needs.trials.days_for(Way::Home.key(), per_year)),
         heard: HeardDays::default(),
+        slept: 0,
         caller: None,
         problem: None,
     };
@@ -31351,6 +31397,7 @@ mod tests {
             started_day: 0,
             before_days: before,
             heard: HeardDays::default(),
+            slept: 0,
             caller: None,
             problem: None,
         });
@@ -31397,6 +31444,7 @@ mod tests {
             started_day: today - 2,
             before_days: Lately::default(),
             heard: HeardDays::default(),
+            slept: 0,
             caller: None,
             problem: None,
         });
@@ -31564,6 +31612,7 @@ mod tests {
             started_day: 4,
             before_days: Lately::default(),
             heard: HeardDays::default(),
+            slept: 0,
             caller: None,
             problem: None,
         };
@@ -31830,6 +31879,7 @@ mod tests {
             started_day: 0,
             before_days: Lately::default(),
             heard: HeardDays::default(),
+            slept: 0,
             caller: None,
             problem: None,
         });
@@ -33397,6 +33447,7 @@ mod tests {
                 started_day: day,
                 before_days: Lately::default(),
                 heard: HeardDays::default(),
+                slept: 0,
                 caller: None,
                 problem: None,
             },
@@ -33593,6 +33644,7 @@ mod tests {
                 started_day: 0,
                 before_days: Lately::default(),
                 heard: HeardDays::default(),
+                slept: 0,
                 caller: None,
                 problem: None,
             });
@@ -33848,6 +33900,7 @@ mod tests {
             started_day: day,
             before_days: Lately::default(),
             heard: HeardDays::default(),
+            slept: 0,
             caller: None,
             problem: None,
         });
@@ -34150,6 +34203,53 @@ mod tests {
     }
 
     #[test]
+    fn a_founder_couple_comes_with_the_help_of_its_years_together() {
+        // The start kit (CLAUDE.md: memories, never rules; 16 December
+        // 2026): a founder couple's years together are the help each saw
+        // from the other, as a night lain against makes it in play, from
+        // the age the world weds at; and where the other lay, its home.
+        use crate::content::Sex;
+        let (mut world, mut rules, mut brains, _, _) = deciding(3);
+        rules.needs.life.mate_years = (16, 50);
+        let per_year = u64::from(world.calendar().days_per_age_year());
+        let (wife, husband, young) = (BodyId(1), BodyId(2), BodyId(3));
+        world.set_birth(wife, 28 * per_year, Sex::Female);
+        world.set_birth(husband, 31 * per_year, Sex::Male);
+        world.set_birth(young, 16 * per_year, Sex::Male);
+        wed(&mut world, wife, husband);
+        let homes = Pos::new(7, 9);
+        brains.minds.get_mut(&husband).unwrap().ways.home = homes;
+        brains.founders_raised(&world, &rules);
+        // Twelve years from sixteen, a night against each night of them.
+        let nights = 12 * i32::try_from(per_year).unwrap();
+        let held = |a: BodyId, b: BodyId| {
+            let c = brains.minds[&a].close(b).unwrap();
+            (c.help, c.help_peak, c.at)
+        };
+        assert_eq!(
+            held(wife, husband),
+            (nights * 1000, nights * 1000, Some(homes))
+        );
+        let camp = brains.minds[&wife].ways.home;
+        assert_eq!(
+            held(husband, wife),
+            (nights * 1000, nights * 1000, Some(camp))
+        );
+        // Each the other's figure by that help, half a refuge at two
+        // years (Hazan and Zeifman 1994), more after twelve.
+        let mind = &brains.minds[&wife];
+        let att = mind.attachment(&world, &rules, world.body(wife).unwrap(), &|_| true);
+        assert_eq!(att.figure, Some(husband));
+        assert!(att.part > 500, "{att:?}");
+        // One not wed comes with no help.
+        assert!(brains.minds[&young].own.iter().all(|c| c.help == 0));
+        // Without the law of the night against, nothing drawn.
+        rules.needs.moving.help_near_tiles = 0;
+        let couple = (world.body(wife).unwrap(), world.body(husband).unwrap());
+        assert_eq!(founders_help(&world, &rules, couple), 0);
+    }
+
+    #[test]
     fn a_founder_linked_to_its_mother_after_adoption_is_raised_by_her() {
         // The vivarium links a founder to its mother after adopting it
         // (8 December 2026): the world's start applies then, once.
@@ -34333,6 +34433,7 @@ mod tests {
             started_day: day,
             before_days: Lately::default(),
             heard: HeardDays::default(),
+            slept: 0,
             caller: None,
             problem: None,
         });
@@ -34575,6 +34676,7 @@ mod tests {
             started_day: 0,
             before_days: Lately::default(),
             heard: HeardDays::default(),
+            slept: 0,
             caller: None,
             problem: None,
         };
@@ -34636,6 +34738,7 @@ mod tests {
                     started_day: 0,
                     before_days: Lately::default(),
                     heard: HeardDays::default(),
+                    slept: 0,
                     caller: None,
                     problem: None,
                 });
@@ -35651,6 +35754,7 @@ mod tests {
             started_day: 0,
             before_days: Lately::default(),
             heard: HeardDays::default(),
+            slept: 0,
             caller: None,
             problem: None,
         });
@@ -35874,6 +35978,7 @@ mod tests {
             started_day: 0,
             before_days: before,
             heard,
+            slept: 0,
             caller: None,
             problem: None,
         });
@@ -35953,6 +36058,7 @@ mod tests {
             started_day: 1,
             before_days: Lately::default(),
             heard: HeardDays::default(),
+            slept: 0,
             caller: None,
             problem: None,
         });
@@ -36138,6 +36244,7 @@ mod tests {
                     ..Lately::default()
                 },
                 heard: HeardDays::default(),
+                slept: 0,
                 caller: None,
                 problem: None,
             });
@@ -36183,6 +36290,7 @@ mod tests {
                 started_day: 0,
                 before_days: Lately::default(),
                 heard: HeardDays::default(),
+                slept: 0,
                 caller: None,
                 problem: None,
             });
@@ -36350,6 +36458,11 @@ mod tests {
     fn lived_at(mind: &mut Mind, place: PlaceKey, nights: u32, night: &Night, keep: u64) {
         for _ in 0..nights {
             mind.note_night(place, night, keep, (0, 16));
+        }
+        // Nights at its hut count for its home trial ([`Trial::slept`]).
+        let home = place_of(mind.ways.home, 16) == place;
+        if let Some(t) = mind.trial.as_mut().filter(|t| t.way == Way::Home && home) {
+            t.slept += nights;
         }
     }
 
@@ -36677,6 +36790,7 @@ mod tests {
             started_day: 0,
             before_days: Lately::default(),
             heard: HeardDays::default(),
+            slept: 0,
             caller,
             problem: None,
         };
@@ -36715,8 +36829,10 @@ mod tests {
         let trial = home_trial(&mut mind, chosen.at, None);
         mind.fade_bare(chosen.at, 0);
         assert!(mind.bare_left.is_some() && !mind.bare.any());
-        // Judged on the same notes it chose by (amended 30 November 2026:
-        // before, the judge read the old grove whole and found less).
+        // A night slept there in its trial ([`Trial::slept`]); judged on
+        // the same notes it chose by (amended 30 November 2026: before,
+        // the judge read the old grove whole and found less).
+        let trial = Trial { slept: 1, ..trial };
         let (old, new) = home_grades(&rules, &mind, &trial, 0).unwrap();
         assert_eq!(new - old, chosen.gain);
         let mut forgot = mind.clone();
@@ -36742,12 +36858,13 @@ mod tests {
         let to = place_centre((8, 8), 16);
         mind.joined_ties = 250;
         // A joiner: the ties it weighed are added to the new home.
-        let trial = home_trial(&mut mind, to, Some(BodyId(9)));
+        home_trial(&mut mind, to, Some(BodyId(9)));
         let day = vec![DayAct {
             gains: [700, 1000, 0, 0],
             ..drank((8, 8), 0, 0)
         }];
         lived_at(&mut mind, (8, 8), 3, &night_with(COLD, 0, day), 1000);
+        let trial = mind.trial.unwrap();
         let (old, new) = home_grades(&rules, &mind, &trial, 0).unwrap();
         // A caller's own trial: no ties added.
         let own = Trial {
@@ -36792,6 +36909,34 @@ mod tests {
         // 19 m away, beyond twice the reach it lies down in: out.
         assert!(far(out, hut) > i64::from(HOME_NIGHT_TILES).pow(2));
         assert_eq!(slept(ids[1]), [(place_of(out, side), Some(out))]);
+        // A home trial (16 December 2026, Bortor on seed 611): its night
+        // at its hut counts for it wherever the hut creeps after, across
+        // a square's edge; the trial given up, it keeps the home it lived
+        // in, never sent back to the one before.
+        let mind = brains.minds.get_mut(&ids[0]).unwrap();
+        let mut before = mind.ways;
+        before.home = Pos::new(5, 5);
+        mind.trial = Some(Trial {
+            way: Way::Home,
+            before,
+            started_day: 0,
+            before_days: Lately::default(),
+            heard: HeardDays::default(),
+            slept: 0,
+            caller: None,
+            problem: None,
+        });
+        mind.night = Some(night_with([0; SENSES], 0, vec![]));
+        brains.note_nights(&world, &rules);
+        let mind = brains.minds.get_mut(&ids[0]).unwrap();
+        let trial = mind.trial.unwrap();
+        assert_eq!(trial.slept, 1);
+        mind.ways.home = near;
+        assert_ne!(place_of(near, side), place_of(hut, side));
+        home_unkept(mind, &trial);
+        assert_eq!(mind.ways.home, near, "lived at, kept");
+        home_unkept(mind, &Trial { slept: 0, ..trial });
+        assert_eq!(mind.ways.home, before.home, "never slept at: back");
     }
 
     #[test]
@@ -36823,6 +36968,7 @@ mod tests {
         // Its trial measured that its effort and nights there lacked it
         // the whole gain a day: given up.
         let lost = chosen.gain;
+        let trial = Trial { slept: 1, ..trial };
         let (old, new) = home_grades(&rules, &mind, &trial, lost).unwrap();
         assert!(new - old <= MARGIN_PERMILLE, "{old} {new}");
         mind.remember_tried(16, false, lost);
@@ -36888,6 +37034,7 @@ mod tests {
                 started_day: 0,
                 before_days: Lately::default(),
                 heard: HeardDays::default(),
+                slept: 1,
                 caller: None,
                 problem: None,
             };
@@ -36978,6 +37125,7 @@ mod tests {
             started_day: 0,
             before_days: Lately::default(),
             heard: HeardDays::default(),
+            slept: 0,
             caller: Some(BodyId(1)),
             problem: None,
         });
@@ -37043,6 +37191,7 @@ mod tests {
             started_day: 0,
             before_days: Lately::default(),
             heard: HeardDays::default(),
+            slept: 0,
             caller: Some(BodyId(1)),
             problem: None,
         });
@@ -37126,6 +37275,7 @@ mod tests {
                     started_day: 0,
                     before_days: Lately::default(),
                     heard: HeardDays::default(),
+                    slept: 0,
                     caller: None,
                     problem: None,
                 },
@@ -37379,6 +37529,7 @@ mod tests {
                     ..Lately::default()
                 },
                 heard: HeardDays::default(),
+                slept: 10,
                 caller: None,
                 problem: None,
             };
@@ -38275,6 +38426,7 @@ mod tests {
                 started_day: 0,
                 before_days: Lately::default(),
                 heard: HeardDays::default(),
+                slept: 5,
                 caller: None,
                 problem: None,
             };
@@ -40194,6 +40346,7 @@ mod tests {
             started_day: 0,
             before_days: Lately::default(),
             heard: HeardDays::default(),
+            slept: 0,
             caller: Some(BodyId(2)),
             problem: None,
         });

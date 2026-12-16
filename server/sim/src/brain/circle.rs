@@ -340,6 +340,23 @@ impl Mind {
         }
     }
 
+    /// The help it saw from `who`, one of its kin, before the world began
+    /// (the founders' start kit, [`super::founders_help`]): held as the
+    /// help it saw in play is, kin never under the most they reached; and
+    /// where `who` lay against it the last of those nights, `at`, where it
+    /// lives as the mind knows (a night lain near leaves it so in play,
+    /// [`Brains::feel_own`]).
+    pub(super) fn helped_before(&mut self, who: BodyId, help: i32, at: Option<Pos>) {
+        if help <= 0 {
+            return;
+        }
+        if let Some(c) = self.own.iter_mut().find(|c| c.who == who && c.kin) {
+            c.help = c.help.max(help);
+            c.help_peak = c.help_peak.max(help);
+            c.at = c.at.or(at);
+        }
+    }
+
     /// One of its own said at a fire it goes to live at `to` (lot D2):
     /// the mind knows it lives there now.
     pub(super) fn own_lives_at(&mut self, who: BodyId, to: Pos) {
