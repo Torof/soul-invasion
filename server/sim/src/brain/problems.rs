@@ -1892,7 +1892,7 @@ mod tests {
             mind.handwork.gestured = true;
             let hollow = mind.handwork.threaded([put], 900);
             mind.handwork.served.push(put.with);
-            mind.handwork.eased_by(hollow, put.on);
+            mind.handwork.eased_by(hollow, put.on, None);
             let mut taught = mind.clone();
             taught.learn_will(&rules, true);
             let _ = brains.news();
@@ -2077,7 +2077,7 @@ mod tests {
         // The hollow held its food beyond its arms (the full arms eased
         // through it, food lying in it): that is not what this trial is
         // judged on.
-        mind.handwork.eased_by(hollow, fill.with);
+        mind.handwork.eased_by(hollow, fill.with, None);
         drank(&world, &rules, &mut brains, id, 40, None);
         let until = brains.minds[&id].trial.unwrap().problem.unwrap().until;
         let _ = brains.news();
@@ -2261,7 +2261,7 @@ mod tests {
         // Cut short (a move followed), though water it put in held and
         // was drunk where it stood: not judged on its problem, nothing
         // kept.
-        cut.handwork.eased_by(hollow, fill.on);
+        cut.handwork.eased_by(hollow, fill.on, None);
         cut.handwork.made(stone, [None, None], crate::ItemId(901));
         let trial = cut.trial.unwrap();
         let told = handwork::cut_short(&rules, (id, 1, 0), &mut cut, &trial);

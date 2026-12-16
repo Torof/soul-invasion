@@ -4272,6 +4272,7 @@ pub fn run_watched(
                 | News::Drew { .. }
                 | News::DeedSeen { .. }
                 | News::DeedKept { .. }
+                | News::WayChosen { .. }
                 | News::NotAsTold { .. }
                 | News::TaleKnown { .. }
                 | News::TakenUpAgain { .. }

@@ -334,6 +334,8 @@ impl Bed {
                 u16::try_from(u32::from(t.lived[i]) * percent).unwrap_or(u16::MAX)
             }),
             felt: 0,
+            gained: 0,
+            around: Default::default(),
         };
         Self {
             room: self.room,

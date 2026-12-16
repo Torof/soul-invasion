@@ -72,13 +72,76 @@ pub(super) const NOT_BAD: usize = 3;
 /// in hundredths.
 const WHOLE: u32 = 100;
 
-/// A thing a body holds for a cause (D66). Only its hands' deeds in this
-/// first step.
+/// An act a way of doing is made of (lot 1 of « apprendre », 16 December
+/// 2026): what the body does, of its hands today; the acts of its body
+/// (go to a point seen, climb, look, enter the water) come as more kinds
+/// of the same act, its count and its weighing unchanged.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Act {
+    /// A deed its hands keep (D57).
+    Hands(Deed),
+}
+
+/// A thing a body holds for a cause (D66): a way of doing, an act counted
+/// by its value (lot 1 of « apprendre »). A fear (D59) is the same unit
+/// read the other way: its act is going into the circumstances its
+/// belief accuses, its count the belief's own (`learning`'s
+/// `Held::count`), its value read by the same law
+/// ([`Tally::value_permille`]). Each act is counted alone, so that a
+/// superstitious one falls by its own count; the weighing composes them
+/// into short sequences (`shadow`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Cause {
-    /// A deed its hands keep (D57).
-    Deed(Deed),
+    /// An act it does.
+    Act(Act),
 }
+
+/// A circumstance a body perceives at an occasion, beside the season
+/// (L2 of « apprendre », 16 December 2026): the same list for every act,
+/// nothing naming what it is for. The count finds which matter.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Circumstance {
+    /// No circumstance: an empty place in the count.
+    #[default]
+    None,
+    /// The light it saw by (`memory::LIGHTS`): 0 the sun high, 1 low, 2
+    /// the twilight, 3 the dark.
+    Light(u8),
+    /// The ground under its feet, by its kind.
+    Ground(u8),
+    /// The land around it as its eye sees it: 0 rising all around (a
+    /// hollow), 1 neither, 2 falling all around (a height).
+    Height(u8),
+    /// The kind of thing in its hand, as its hands name it.
+    Held(u16),
+}
+
+/// What a body perceives at an occasion (L2 of « apprendre »): the season
+/// and the circumstances of every act.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Perceived {
+    /// The season, 0 (spring) to 3 (winter).
+    pub season: usize,
+    /// The others, as perceived.
+    pub around: [Circumstance; 4],
+}
+
+impl Perceived {
+    /// The season alone.
+    #[must_use]
+    pub fn season(season: usize) -> Self {
+        Perceived {
+            season,
+            around: [Circumstance::None; 4],
+        }
+    }
+}
+
+/// The places a count keeps for its circumstances other than the season:
+/// a circumstance first met when they are all taken is not compared (a
+/// simplification, named; 8, « réglé »: room for the four kinds perceived
+/// twice).
+const AROUND: usize = 8;
 
 /// The count of a thing held: lived and heard apart.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -99,6 +162,16 @@ pub struct Tally {
     /// before any, what it heard told, at `heard_percent` × the credit.
     /// 0 for a count no pain marked.
     pub felt: u32,
+    /// What the good brought as it was felt, in per mille of a day of
+    /// need: the mean of its good occasions that brought anything (lot 1
+    /// of « apprendre », 16 December 2026: a way of doing is counted by
+    /// its value, gained or lost). 0 while a good occasion only means the
+    /// bad did not come.
+    pub gained: u32,
+    /// The lived occasions again, in each other circumstance it perceived
+    /// then (L2): what it compares done and not done within, to read its
+    /// count where it is now ([`Tally::value_in`]).
+    pub around: [(Circumstance, [u16; 4]); AROUND],
 }
 
 impl Tally {
@@ -124,6 +197,46 @@ impl Tally {
         self.live(cell, season);
         let felt = (u64::from(self.felt) * before + u64::from(price)) / (before + 1);
         self.felt = u32::try_from(felt).unwrap_or(u32::MAX);
+    }
+
+    /// One lived occasion gone well in `cell`, having brought `gain` as
+    /// felt, in the season `season`: counted, and what the good brings
+    /// the mean of its good occasions that brought anything.
+    pub fn live_good(&mut self, cell: usize, season: usize, gain: u32) {
+        self.live(cell, season);
+        if gain == 0 {
+            return;
+        }
+        let before = u64::from(self.lived[DONE_GOOD]) + u64::from(self.lived[NOT_GOOD]) - 1;
+        let gained = (u64::from(self.gained) * before + u64::from(gain)) / (before + 1);
+        self.gained = u32::try_from(gained).unwrap_or(u32::MAX);
+    }
+
+    /// One lived occasion in `cell`, in the circumstances `perceived`
+    /// other than the season (L2; the season is counted by the occasion
+    /// itself, [`Tally::live`]).
+    pub fn note(&mut self, cell: usize, perceived: &Perceived) {
+        for c in perceived.around {
+            if c == Circumstance::None {
+                continue;
+            }
+            let at = match self.around.iter().position(|(k, _)| *k == c) {
+                Some(i) => i,
+                None => match self
+                    .around
+                    .iter()
+                    .position(|(k, _)| *k == Circumstance::None)
+                {
+                    Some(i) => {
+                        self.around[i].0 = c;
+                        i
+                    }
+                    None => continue,
+                },
+            };
+            let cells = &mut self.around[at].1;
+            cells[cell] = cells[cell].saturating_add(1);
+        }
     }
 
     /// One lived occasion in `cell`, come in the season `season` (0 to 3).
@@ -209,6 +322,115 @@ impl Tally {
         self.shown_percent() < 100
     }
 
+    /// What its occasions done brought, on average, in per mille of a day
+    /// of need, signed (lot 1 of « apprendre », 16 December 2026; the
+    /// project lead: « le positif, le négatif… c'est juste un
+    /// apprentissage technique »): an occasion gone badly is worth minus
+    /// `foreseen`, what the plan that reads it would lose by it now (the
+    /// night out a walk lost in the dark lies, its own death to a beast:
+    /// the price is the plan's, the count gives how often); one gone well,
+    /// what it brought ([`Tally::gained`]); `None` with none done. What a
+    /// plan that does it, in its circumstances, carries: a fear of the
+    /// dark, the share of its walks so that ended lost × the night out
+    /// (before lot 1, its chance × the price: the same while nothing good
+    /// brought anything).
+    #[must_use]
+    pub fn mean_done(&self, foreseen: u32) -> Option<i64> {
+        let c = self.cells();
+        let n = c[DONE_GOOD] + c[DONE_BAD];
+        (n > 0).then(|| {
+            let (g, b) = (
+                i64::try_from(c[DONE_GOOD]).unwrap_or(0),
+                i64::try_from(c[DONE_BAD]).unwrap_or(0),
+            );
+            // Each side's share in per mille, as a chance is held.
+            let n = (g + b).max(1);
+            ((g * 1000 / n) * i64::from(self.gained) - (b * 1000 / n) * i64::from(foreseen)) / 1000
+        })
+    }
+
+    /// The mean value of `good` and `bad` occasions (in hundredths).
+    fn mean(&self, good: u64, bad: u64, foreseen: u32) -> i64 {
+        let n = i64::try_from(good + bad).unwrap_or(i64::MAX).max(1);
+        let worse = i64::from(if self.felt > 0 { self.felt } else { foreseen });
+        let (g, b) = (
+            i64::try_from(good).unwrap_or(0),
+            i64::try_from(bad).unwrap_or(0),
+        );
+        (g * i64::from(self.gained) - b * worse) / n
+    }
+
+    /// What doing it changes, in per mille of a day of need, signed (lot 1
+    /// of « apprendre »): the mean value of its occasions done less that
+    /// of those not done (Rescorla 1968, by magnitude, Rescorla and Wagner
+    /// 1972), compared within each circumstance and pooled, as the effect
+    /// is; with no circumstance holding both sides, the sides whole, an
+    /// empty side read 0. What a plan that does it carries more than the
+    /// same plan without it, when that plan's own price leaves out what
+    /// comes without it (a gathering priced without the walk back its full
+    /// arms cost). Never zeroed by a mixed count: what a body noticed it
+    /// acts on (the fall alone asks the count to show it, `falls`).
+    #[must_use]
+    pub fn value_permille(&self, foreseen: u32) -> i64 {
+        let bad = i64::from(if self.felt > 0 { self.felt } else { foreseen });
+        let (effect, weight) = self.pooled();
+        if weight > 0 {
+            // The share of good done less not done, times the step from a
+            // bad occasion to a good one.
+            return effect * (i64::from(self.gained) + bad) / 1000;
+        }
+        let c = self.cells();
+        let side = |g: u64, b: u64| {
+            if g + b == 0 {
+                0
+            } else {
+                self.mean(g, b, foreseen)
+            }
+        };
+        side(c[DONE_GOOD], c[DONE_BAD]) - side(c[NOT_GOOD], c[NOT_BAD])
+    }
+
+    /// [`Tally::value_permille`] read where it is now (L2 of « apprendre »,
+    /// 16 December 2026; « on apprend quand ça marche »): within the
+    /// circumstances it perceives now, its season among them, those where
+    /// it lived both sides, pooled as its seasons are; none such, its
+    /// whole count. An occasion lies in several circumstances at once and
+    /// weighs in each (a simplification, named).
+    #[must_use]
+    pub fn value_in(&self, foreseen: u32, now: &Perceived) -> i64 {
+        let mut strata: Vec<[u16; 4]> = Vec::new();
+        if let Some(s) = self.seasons.get(now.season) {
+            strata.push(*s);
+        }
+        for c in now.around {
+            if c == Circumstance::None {
+                continue;
+            }
+            if let Some((_, cells)) = self.around.iter().find(|(k, _)| *k == c) {
+                strata.push(*cells);
+            }
+        }
+        let (mut sum, mut weight) = (0i128, 0u64);
+        for c in strata {
+            let c = c.map(|n| u64::from(n) * u64::from(WHOLE));
+            let (done, not) = (c[DONE_GOOD] + c[DONE_BAD], c[NOT_GOOD] + c[NOT_BAD]);
+            if done == 0 || not == 0 {
+                continue;
+            }
+            let good_done = i128::from(c[DONE_GOOD] * 1000 / done);
+            let good_not = i128::from(c[NOT_GOOD] * 1000 / not);
+            let k = done * not / (done + not);
+            sum += (good_done - good_not) * i128::from(k);
+            weight += k;
+        }
+        if weight == 0 {
+            return self.value_permille(foreseen);
+        }
+        let effect = i64::try_from(sum / i128::from(weight)).unwrap_or(0);
+        let bad = i64::from(if self.felt > 0 { self.felt } else { foreseen });
+        effect * (i64::from(self.gained) + bad) / 1000
+    }
+
     /// Its doubt, 0 (sure) to 100 (nothing known), the state of the count
     /// (the study, §6.4 (1)): the most of three parts, **short** (a side
     /// under `each_side` occasions), **mixed** (the difference shown
@@ -264,6 +486,10 @@ pub struct Counted {
     /// The game minutes its doing took since its problem's last
     /// occasion.
     pub spent_since: u32,
+    /// Done since its problem's last occasion (lot 1 of « apprendre »):
+    /// the next occasion counts it done already, and doing it again
+    /// changes nothing the count can see.
+    pub done_since: bool,
     /// The game minutes its doing took over its lived occasions.
     pub spent: u32,
     /// The day of its last renewal: born, done again, or heard.
@@ -279,7 +505,7 @@ impl Counted {
     #[must_use]
     pub fn deed(&self) -> Deed {
         match self.cause {
-            Cause::Deed(d) => d,
+            Cause::Act(Act::Hands(d)) => d,
         }
     }
 
@@ -340,7 +566,9 @@ impl Counts {
     }
 
     pub(super) fn at(&self, deed: Deed) -> Option<usize> {
-        self.held.iter().position(|c| c.cause == Cause::Deed(deed))
+        self.held
+            .iter()
+            .position(|c| c.cause == Cause::Act(Act::Hands(deed)))
     }
 
     /// The count of `deed`, if it holds one.
@@ -402,8 +630,13 @@ fn news(id: BodyId, deed: Deed, problem: Option<u8>, step: CountStep, at: u64) -
 
 /// `deed` became a deed `mind`'s hands keep, from `problem` (D66): its
 /// count is born, one occasion done and good (the occasion that kept
-/// it), on `day`. Nothing without the content's `causes`.
+/// it), and, its trial begun from that problem lived, that occasion
+/// without it, gone badly at what the problem cost as felt (lot 1 of
+/// « apprendre », 16 December 2026: both lived; before, the first alone,
+/// and a way kept was worth nothing until a season without it), on
+/// `day`. Nothing without the content's `causes`.
 pub(super) fn born(
+    world: &World,
     rules: &Content,
     mind: &mut Mind,
     (deed, problem): (Deed, Option<u8>),
@@ -412,6 +645,9 @@ pub(super) fn born(
     if rules.needs.causes.is_none() {
         return;
     }
+    let price = problem.map_or(0, |kind| {
+        minutes_permille(world, rules, mind, mind.counts.felt_minutes(kind))
+    });
     let counts = &mut mind.counts;
     if let Some(i) = counts.at(deed) {
         counts.held.remove(i);
@@ -419,15 +655,17 @@ pub(super) fn born(
     let mut tally = Tally::default();
     if problem.is_some() {
         tally.live(DONE_GOOD, season);
+        tally.live_bad(NOT_BAD, season, price);
     }
     counts.held.push(Counted {
-        cause: Cause::Deed(deed),
+        cause: Cause::Act(Act::Hands(deed)),
         problem,
         tally,
         heard_from: None,
         credit: 0,
         last_done: Some(now),
         spent_since: 0,
+        done_since: false,
         spent: 0,
         renewed: day,
         counted: day,
@@ -445,13 +683,14 @@ pub(super) fn known(rules: &Content, mind: &mut Mind, (deed, problem): (Deed, u8
         return;
     }
     mind.counts.held.push(Counted {
-        cause: Cause::Deed(deed),
+        cause: Cause::Act(Act::Hands(deed)),
         problem: Some(problem),
         tally: Tally::default(),
         heard_from: None,
         credit: 0,
         last_done: None,
         spent_since: 0,
+        done_since: false,
         spent: 0,
         renewed: day,
         counted: day,
@@ -469,6 +708,7 @@ pub(super) fn done(mind: &mut Mind, deed: Deed, minutes: u32, (day, now): (u32, 
     };
     let c = &mut counts.held[i];
     c.last_done = Some(now);
+    c.done_since = true;
     c.spent_since = c.spent_since.saturating_add(minutes);
     c.renewed = c.renewed.max(day);
 }
@@ -501,6 +741,10 @@ pub(super) fn occasion(
     if !good {
         mind.counts.feel(kind, felt);
     }
+    // What the bad cost, in the weighing's currency (lot 1 of
+    // « apprendre »): its minutes at the price of a minute.
+    let price = minutes_permille(world, rules, mind, felt);
+    let around = perceived(world, rules, id);
     let mut counting: Vec<usize> = Vec::new();
     for (i, c) in mind.counts.held.iter_mut().enumerate() {
         if c.problem != Some(kind) {
@@ -513,25 +757,122 @@ pub(super) fn occasion(
             (false, true) => NOT_GOOD,
             (false, false) => NOT_BAD,
         };
-        c.tally.live(cell, season);
+        if good {
+            c.tally.live_good(cell, season, 0);
+        } else {
+            c.tally.live_bad(cell, season, price);
+        }
+        c.tally.note(cell, &around);
         c.spent = c.spent.saturating_add(std::mem::take(&mut c.spent_since));
+        c.done_since = false;
         (c.counted, c.fresh) = (day, true);
         counting.push(i);
     }
     let worth = mind.counts.felt_minutes(kind);
+    let foreseen = minutes_permille(world, rules, mind, worth);
     let mut out = Vec::new();
     for i in counting.into_iter().rev() {
         let c = mind.counts.held[i];
-        if falls(causes, &c.tally, worth, c.cost_minutes()) {
+        let cost = minutes_permille(world, rules, mind, c.cost_minutes());
+        if falls(causes, &c.tally, foreseen, cost) {
             let lived_alone = Tally {
                 heard: [0; 4],
                 ..c.tally
             };
-            let heard = !falls(causes, &lived_alone, worth, c.cost_minutes());
+            let heard = !falls(causes, &lived_alone, foreseen, cost);
             out.push(fall(rules, (id, mind), i, (worth, heard), now));
         }
     }
     out
+}
+
+/// What `id` perceives where it stands now (L2 of « apprendre », 16
+/// December 2026): the season, the light it sees by, the ground under its
+/// feet, the land around it as far as it sees (rising all around, falling
+/// all around, or neither: the eight ways at its sight's reach, the
+/// evident shape of the land), the kind of thing in its hand. The same
+/// list for every act.
+pub(super) fn perceived(world: &World, rules: &Content, id: BodyId) -> Perceived {
+    let season = usize::from(super::season_of_day(
+        world,
+        u64::from(super::today_u32(world)),
+    ));
+    let mut out = Perceived::season(season);
+    let Some(body) = world.body(id) else {
+        return out;
+    };
+    let here = body.pos();
+    let map = world.map();
+    out.around[0] = Circumstance::Light(super::light_seen(world, rules, here));
+    if let Some(t) = map.get(here) {
+        out.around[1] = Circumstance::Ground(t as u8);
+    }
+    if let Some(h) = map.elevation(here) {
+        let reach = i32::try_from(world.sight_tiles_at(here, rules)).unwrap_or(1);
+        let (mut above, mut below) = (true, true);
+        for (dx, dy) in [
+            (1, 0),
+            (1, 1),
+            (0, 1),
+            (-1, 1),
+            (-1, 0),
+            (-1, -1),
+            (0, -1),
+            (1, -1),
+        ] {
+            let at = crate::Pos::new(here.x + dx * reach, here.y + dy * reach);
+            if let Some(e) = map.elevation(at) {
+                above &= h > e;
+                below &= h < e;
+            }
+        }
+        out.around[2] = Circumstance::Height(match (below, above) {
+            (true, _) => 0,
+            (_, true) => 2,
+            _ => 1,
+        });
+    }
+    if let Some(kind) = body
+        .held()
+        .and_then(|i| world.item(i))
+        .and_then(|t| super::handwork::kind_of(world, rules, t))
+    {
+        out.around[3] = Circumstance::Held(kind);
+    }
+    out
+}
+
+/// `minutes` of a body's time in the weighing's currency, per mille of a
+/// day of need (lot 1 of « apprendre », 16 December 2026): at the price
+/// of a minute of its usual day, its day's worth over the day's light
+/// (the weighing's usual price of a minute, [`super::shadow`]).
+pub(super) fn minutes_permille(world: &World, rules: &Content, mind: &Mind, minutes: u32) -> u32 {
+    let light = 1_440 * u64::from(rules.needs.night_from_percent.get(world.time().season)) / 100;
+    let worth = mind.walk(rules).day_worth;
+    u32::try_from(u64::from(minutes) * worth / light.max(1)).unwrap_or(u32::MAX)
+}
+
+/// What a way of doing `c` is worth to `mind` now, per mille of a day of
+/// need, signed (lot 1 of « apprendre »): its count's value read in what
+/// it perceives `now` ([`Tally::value_in`]), the bad never felt at what its problem
+/// cost it as felt; nothing when done since its problem last came (its
+/// next occasion counts it done already). Its cost is not in it: the
+/// weighing pays its minutes.
+pub(super) fn worth_of(
+    world: &World,
+    rules: &Content,
+    mind: &Mind,
+    (c, now): (&Counted, &Perceived),
+) -> i64 {
+    let foreseen = c.problem.map_or(0, |kind| {
+        minutes_permille(world, rules, mind, mind.counts.felt_minutes(kind))
+    });
+    if c.done_since {
+        // Done since its problem last came: its next occasion counts it
+        // done already; doing it again changes nothing.
+        return 0;
+    }
+    c.tally.value_in(foreseen, now)
 }
 
 /// Whether a count `tally` makes its thing fall (D66): both sides counted
@@ -547,17 +888,19 @@ pub fn falls(causes: &Rules, tally: &Tally, worth: u32, cost: u32) -> bool {
     balance(tally, worth, cost) < 0
 }
 
-/// The balance of a count, in game minutes an occasion (D66): what doing
-/// it changes times `worth`, less `cost`. A difference the count cannot
-/// show ([`Tally::mixed`]) is nothing: a body acts on what it noticed.
+/// The balance of a count, per mille of a day of need an occasion (D66;
+/// in game minutes before lot 1 of « apprendre »): its value
+/// ([`Tally::value_permille`], the bad never felt at `worth`), less
+/// `cost`. To fall, a difference the count cannot show
+/// ([`Tally::mixed`]) is nothing.
 #[must_use]
 pub fn balance(tally: &Tally, worth: u32, cost: u32) -> i64 {
-    let effect = if tally.mixed() {
+    let value = if tally.mixed() {
         0
     } else {
-        tally.effect_permille()
+        tally.value_permille(worth)
     };
-    effect * i64::from(worth) / 1000 - i64::from(cost)
+    value - i64::from(cost)
 }
 
 /// The thing at `i` of `id`'s counts fell (D66): its hands no longer keep
@@ -805,7 +1148,9 @@ impl Brains {
         };
         let worth = mind.counts.felt_minutes(kind);
         let held = mind.counts.held[i];
-        if falls(causes, &held.tally, worth, held.cost_minutes()) {
+        let foreseen = minutes_permille(world, rules, mind, worth);
+        let cost = minutes_permille(world, rules, mind, held.cost_minutes());
+        if falls(causes, &held.tally, foreseen, cost) {
             let news = fall(rules, (id, mind), i, (worth, true), now);
             self.news.push(news);
         }
@@ -868,7 +1213,13 @@ mod tests {
         let cold = rules.needs.problems.kind_of("cold").unwrap();
         let mind = brains.minds.get_mut(&id).unwrap();
         mind.ways.hands.add(deed);
-        born(rules, mind, (deed, Some(cold)), (0, 0, world.tick().0));
+        born(
+            world,
+            rules,
+            mind,
+            (deed, Some(cold)),
+            (0, 0, world.tick().0),
+        );
     }
 
     /// A dawn for `id`: done or not (taking `minutes`), woken cold or
@@ -942,8 +1293,9 @@ mod tests {
         let mind = &brains.minds[&a];
         assert!(mind.ways.hands.contains(deed));
         let c = mind.counts.of(deed).unwrap();
-        // Born done and good, then six a side.
-        assert_eq!(c.tally.lived, [4, 3, 3, 3]);
+        // Born done and good, and without it, gone badly (the occasion
+        // its trial began from, lot 1 of « apprendre »), then six a side.
+        assert_eq!(c.tally.lived, [4, 3, 3, 4]);
         assert_eq!(c.cost_minutes(), 0);
     }
 
@@ -963,7 +1315,8 @@ mod tests {
             "an hour for 192 minutes of cold spared"
         );
         // The first cold dawn only put the cold on its mind.
-        assert_eq!(mind.counts.of(deed).unwrap().tally.lived, [5, 0, 0, 4]);
+        // Born with the occasion its trial began from, without it.
+        assert_eq!(mind.counts.of(deed).unwrap().tally.lived, [5, 0, 0, 5]);
     }
 
     #[test]
@@ -987,11 +1340,11 @@ mod tests {
         let heard = brains.minds[&b].counts.of(deed).unwrap();
         let credit = u64::from(heard.credit);
         let told = brains.minds[&a].counts.of(deed).unwrap().tally.lived;
-        assert_eq!(told, [1, 0, 2, 0]);
+        assert_eq!(told, [1, 0, 2, 1]);
         for (k, (&h, &t)) in heard.tally.heard.iter().zip(&told).enumerate() {
             assert_eq!(u64::from(h), u64::from(t) * 30 * credit / 100, "cell {k}");
         }
-        assert_eq!(heard.tally.lived, [1, 0, 0, 0], "its own count apart");
+        assert_eq!(heard.tally.lived, [1, 0, 0, 1], "its own count apart");
         assert_eq!(heard.heard_from.map(|h| h.0), Some(a));
         // Told again with nothing newer: no news (no echo).
         brains.minds.get_mut(&a).unwrap().counts.held[0].fresh = true;
@@ -1256,8 +1609,10 @@ mod tests {
     fn a_count_is_light() {
         // The study supposed some 150 bytes for eight things held; one
         // thing held is this, sixteen at most a body.
-        // 104 before lot D2: the price felt (4 bytes) and its alignment.
-        assert_eq!(std::mem::size_of::<Counted>(), 112);
+        // 104 before lot D2: the price felt (4 bytes) and its alignment;
+        // 112 before lot 1 of « apprendre »: what the good brought (4) and
+        // the circumstances other than the season (8 of 10 bytes, L2).
+        assert_eq!(std::mem::size_of::<Counted>(), 208);
         assert_eq!(std::mem::size_of::<Felt>(), 12);
     }
 

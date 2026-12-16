@@ -499,6 +499,13 @@ pub struct Handwork {
     /// Its store is not met this turn (O40, 4 December 2026): a gesture's
     /// time would be gathering it lacks, so it draws none.
     pub(super) owes: bool,
+    /// Its weighing chose the next act of a way of doing it keeps (lot 1
+    /// of « apprendre », 16 December 2026): only then do its hands do a
+    /// kept deed outside a trial ([`way_now`]).
+    pub(super) chosen: bool,
+    /// The act and its worth the weighing was last offered of a way of
+    /// doing it keeps, for the measure ([`way_now`]).
+    pub(super) offered: Option<(Deed, i64)>,
     /// What it steps to, and the deed it would do there.
     pub(super) to: Option<(HandTarget, Deed)>,
     /// The deed it is doing, on what (the thing picked, the tool, the
@@ -602,6 +609,10 @@ pub struct Handwork {
     /// own measure, whatever the thing and whatever lay in it
     /// ([`Handwork::eased_by`]).
     pub(super) eased: Vec<(ItemId, u16)>,
+    /// The problem that eased last through one of them (lot 1 of
+    /// « apprendre », 16 December 2026): what a deed kept from a trial
+    /// begun on no problem is counted on.
+    pub(super) eased_of: Option<u8>,
     /// The deeds a trial's end just left kept: said in the news at its
     /// hands' next thought.
     pub(super) kept_news: Vec<KeptNow>,
@@ -962,7 +973,8 @@ impl Handwork {
     /// A problem it lived eased through `thing`, `held` (a kind) lying in
     /// it then, in the trial under way (D57, amended 1 December 2026):
     /// remembered once, at most [`THREAD`] such.
-    pub(super) fn eased_by(&mut self, thing: ItemId, held: u16) {
+    pub(super) fn eased_by(&mut self, thing: ItemId, held: u16, problem: Option<u8>) {
+        self.eased_of = problem.or(self.eased_of);
         if !self.eased.contains(&(thing, held)) && self.eased.len() < THREAD {
             self.eased.push((thing, held));
         }
@@ -1028,6 +1040,7 @@ impl Handwork {
         self.trial_seen.clear();
         self.thread.clear();
         self.eased.clear();
+        self.eased_of = None;
         self.sought = None;
         self.clearing = None;
     }
@@ -1855,7 +1868,8 @@ pub(super) fn note_served(world: &World, rules: &Content, id: BodyId, mind: &mut
             // In a trial of its hands: this very thing served (amended
             // 28 November 2026, fourth round).
             if trying {
-                mind.handwork.eased_by(thing, held);
+                let full = rules.needs.problems.kind_of("full");
+                mind.handwork.eased_by(thing, held, full);
             }
         }
     }
@@ -1892,7 +1906,7 @@ pub(super) fn note_quenched(
     {
         return false;
     }
-    hands.eased_by(hollow, water);
+    hands.eased_by(hollow, water, rules.needs.problems.kind_of("thirst"));
     if let Some(kind) = world.item(hollow).and_then(|t| kind_of(world, rules, t)) {
         hands.serve(kind);
     }
@@ -2031,6 +2045,54 @@ pub(super) fn hands_turn(
     turn
 }
 
+/// The next act of the ways of doing its hands keep, as its weighing
+/// sees it (lot 1 of « apprendre », 16 December 2026): the gesture its
+/// hands would do here for what they lack, walked back from the thing
+/// lacked ([`needed`]: a put-in into a hollow it carries, the hollow
+/// taken up where it lies, or made), the deed and where it is done. Read
+/// only: the weighing prices it by the way's count
+/// ([`super::causes::worth_of`]) against everything else it could do,
+/// and its hands do it only if it wins ([`Handwork::chosen`]). Nothing in
+/// a trial (its own step draws and does its deeds) or with no deed kept.
+pub(super) fn way_now(
+    world: &World,
+    rules: &Content,
+    (id, here): (BodyId, Pos),
+    mind: &Mind,
+) -> Option<(Deed, Pos)> {
+    if !rules.needs.hands.on()
+        || mind.ways.hands.is_empty()
+        || mind.trial.is_some_and(|t| t.way == Way::Hands)
+    {
+        return None;
+    }
+    let body = world.body(id)?;
+    if body.making().is_some() {
+        return None;
+    }
+    let near = i32::try_from(rules.needs.hands.near_tiles).unwrap_or(4);
+    let have = at_hand(world, rules, here, mind, carried(world, rules, id));
+    let deeds = wanted(rules, mind, false);
+    let ends = ends(rules, mind, After::of(rules, mind, false));
+    let ((target, deed), _) = needed(
+        world,
+        rules,
+        (id, here),
+        (&deeds, &ends),
+        (&have, near),
+        mind,
+    )?;
+    let at = match target {
+        HandTarget::Item(_, pos) => pos,
+        HandTarget::Lay { at, .. } => at,
+        HandTarget::Tree { at, .. }
+        | HandTarget::LayTree { at, .. }
+        | HandTarget::Break { at, .. } => at.tile(),
+        _ => here,
+    };
+    Some((deed, at))
+}
+
 /// After a thing taken up or laid down by its hands, they go on at the
 /// next tick with no thought ([`hands_piece`]).
 fn go_on_after(mind: &mut Mind, decision: &Decision) {
@@ -2092,7 +2154,13 @@ fn hands_look(
     for kept in std::mem::take(&mut mind.handwork.kept_news) {
         // Its count is born (D66): the occasion that kept it, in its season.
         let (day, season) = super::day_and_season(world);
-        super::causes::born(rules, mind, (kept.deed, kept.problem), (day, season, now));
+        super::causes::born(
+            world,
+            rules,
+            mind,
+            (kept.deed, kept.problem),
+            (day, season, now),
+        );
         news.push(News::DeedKept {
             body: id,
             deed: kept.deed,
@@ -2163,8 +2231,17 @@ fn hands_think(
         }
     }
     // The deeds it keeps, and those its trial is after, the later steps
-    // first, when it lacks what they give ([`wanted`]).
-    let deeds = wanted(rules, mind, trying);
+    // first, when it lacks what they give ([`wanted`]). Out of a trial, a
+    // deed it keeps is done only when its weighing chose it (lot 1 of
+    // « apprendre », 16 December 2026: the kept deed left the written
+    // rank, [`way_now`]; before, its hands did it whenever they lacked
+    // what it gives, and put food into a hollow whenever their arms were
+    // full, without a thought).
+    let deeds = if trying || std::mem::take(&mut mind.handwork.chosen) {
+        wanted(rules, mind, trying)
+    } else {
+        Vec::new()
+    };
     let found = if deeds.is_empty() {
         None
     } else {
@@ -4527,6 +4604,11 @@ pub(super) fn keep_what_was_new(rules: &Content, mind: &mut Mind, kind: u8) -> b
 /// its problem, not every deed its hands keep (D50, amended 1 December
 /// 2026: "problem X, gesture Y, it worked").
 fn keep(rules: &Content, mind: &mut Mind, deeds: &[Deed], problem: Option<u8>) -> bool {
+    // Kept from a trial begun on no problem, what served eased a problem
+    // it lived: its count counts that problem's occasions (lot 1 of
+    // « apprendre », 16 December 2026; before, it had none and only
+    // faded, a way of doing no count could judge nor the weighing price).
+    let problem = problem.or(mind.handwork.eased_of);
     // A gesture of the thread that burnt its hand gave the pain, no thing
     // that served ([`burnt_by`]): its thread stays, to tell what each
     // thing it holds came of.
@@ -4815,6 +4897,20 @@ fn resolve(
 mod tests {
     use super::super::{Act, Brains, HeardDays, Lately, News, Said, Trial, Ways, start_trial};
     use super::*;
+
+    /// Its hands' turn, the weighing having chosen the next act of a way
+    /// of doing it keeps (lot 1 of « apprendre »: out of a trial, its
+    /// hands do a kept deed only then; [`super::way_now`]).
+    fn hands_turn(
+        world: &World,
+        rules: &Content,
+        at: (BodyId, Pos),
+        mind: &mut Mind,
+        draw: (u64, &mut Vec<News>),
+    ) -> HandsTurn {
+        mind.handwork.chosen = true;
+        super::hands_turn(world, rules, at, mind, draw)
+    }
     use crate::Event;
     use crate::memory::{Access, Record};
     use crate::time::Calendar;
@@ -5445,6 +5541,7 @@ mod tests {
         for _ in 0..12 {
             let mind = brains.minds.get_mut(&id).unwrap();
             let mut news = Vec::new();
+            mind.handwork.chosen = true;
             match hands_think(&world, &rules, (id, here), mind, (7, &mut news)) {
                 HandsTurn::Decide(Some(decision)) => {
                     assert!(
@@ -7073,6 +7170,88 @@ mod tests {
     }
 
     #[test]
+    fn a_way_of_doing_kept_is_counted_by_its_value_and_done_when_its_weighing_chooses_it() {
+        // Lot 1 of « apprendre » (16 December 2026): the container kept,
+        // counted, carried by the weighing, no written reflex.
+        let (rules, mut world, mut brains, id, _) = by_a_birch();
+        let full = rules.needs.problems.kind_of("full").unwrap();
+        let hollow = with_a_hollow(&mut world, &rules, id);
+        let put = Deed {
+            gesture: Gesture::PutIn,
+            on: material(&rules, "berries"),
+            with: material(&rules, "birch_bark") | HOLLOW,
+        };
+        let (day, season) = super::super::day_and_season(&world);
+        let now = world.tick().0;
+        {
+            let mind = brains.minds.get_mut(&id).unwrap();
+            // Full, it walked home and back an hour for what it left.
+            super::super::causes::occasion(&world, &rules, (id, mind), (full, false, 60));
+            // Its trial kept the put-in: its count is born of both
+            // occasions lived, the one that kept it (done, gone well) and
+            // the one that began it (without it, gone badly).
+            mind.ways.hands.add(put);
+            super::super::causes::born(&world, &rules, mind, (put, Some(full)), (day, season, now));
+            let c = *mind.counts.of(put).unwrap();
+            assert_eq!(c.tally.lived, [1, 0, 0, 1]);
+            let price = super::super::causes::minutes_permille(&world, &rules, mind, 60);
+            assert!(price > 0);
+            assert_eq!(c.tally.felt, price);
+            // Worth the walk it spared, in the weighing's currency.
+            let here = super::super::causes::perceived(&world, &rules, id);
+            let worth = super::super::causes::worth_of(&world, &rules, mind, (&c, &here));
+            assert_eq!(worth, i64::from(price));
+        }
+        // Its arms full: no written reflex puts the food in its hollow.
+        let nuts = [
+            loaded(&mut world, &rules, id, "hazelnuts", 600),
+            loaded(&mut world, &rules, id, "hazelnuts", 400),
+        ];
+        assert_eq!(world.body(id).unwrap().food_room_g(&rules.movement), 0);
+        let here = world.body(id).unwrap().pos();
+        let mind = brains.minds.get_mut(&id).unwrap();
+        assert_eq!(
+            super::hands_turn(&world, &rules, (id, here), mind, (7, &mut Vec::new())),
+            HandsTurn::Free,
+            "out of a trial, the hands do a kept deed only when weighed"
+        );
+        // The weighing sees the next act of its way, and prices it by its
+        // count.
+        assert_eq!(way_now(&world, &rules, (id, here), mind), Some((put, here)));
+        // A whole thought: the weighing chooses it, its hands do it (a
+        // pile laid at its feet first, to free them, then the put-in).
+        let mut events = Vec::new();
+        let mut put_in = None;
+        for _ in 0..4 {
+            let decisions = brains.think(&world, &rules, &events);
+            let Some((_, d)) = decisions.into_iter().find(|(b, _)| *b == id) else {
+                events.clear();
+                world.advance(1, &rules, &mut events);
+                continue;
+            };
+            assert_eq!(d.why, Why::Hands, "{d:?}");
+            if let Intention::PutIn { item, into, .. } = d.intention {
+                put_in = Some((item, into));
+                break;
+            }
+            events.clear();
+            world.queue(d.intention);
+            world.advance(1, &rules, &mut events);
+        }
+        assert!(
+            put_in.is_some_and(|(item, into)| nuts.contains(&item) && into == hollow),
+            "{put_in:?}"
+        );
+        assert!(
+            brains
+                .news
+                .iter()
+                .any(|n| matches!(n, News::WayChosen { body, deed, worth, .. } if *body == id && *deed == put && *worth > 0)),
+            "chosen by its weighing"
+        );
+    }
+
+    #[test]
     fn a_body_that_knows_a_put_in_empties_its_full_arms_in_the_hollow_without_a_thought() {
         let (rules, mut world, mut brains, id, _) = by_a_birch();
         let _here = world.body(id).unwrap().pos();
@@ -7196,9 +7375,9 @@ mod tests {
         // a hollow of the same kind made in another trial, had it held
         // the food, would keep none of this.
         let mut other = mind.clone();
-        other.handwork.eased_by(ItemId(999), put.on);
+        other.handwork.eased_by(ItemId(999), put.on, None);
         assert!(!keep_what_served(&rules, &mut other, None) && other.ways.hands.is_empty());
-        mind.handwork.eased_by(hollow, put.on);
+        mind.handwork.eased_by(hollow, put.on, None);
         keep_what_served(&rules, mind, None);
         let mut served = bark_deeds(&rules, birch);
         served.add(put);
@@ -7251,7 +7430,7 @@ mod tests {
         // The hollow held food beyond its arms: kept, whatever its days
         // say (they say nothing better: no day was lived), the chain its
         // own, and the judgement told is a success with the chain.
-        mind.handwork.eased_by(hollow, put.on);
+        mind.handwork.eased_by(hollow, put.on, None);
         let (kept, judged) = judge_trial(&rules, 64, mind, &trial);
         let mut served = bark_deeds(&rules, birch);
         served.add(put);
@@ -7286,7 +7465,7 @@ mod tests {
         let hollow = mind
             .handwork
             .threaded(bark_deeds(&rules, birch).iter().chain([put]), 900);
-        mind.handwork.eased_by(hollow, put.on);
+        mind.handwork.eased_by(hollow, put.on, None);
         let (kept, judged) = judge_trial(&rules, 64, mind, &trial);
         let mut served = bark_deeds(&rules, birch);
         served.add(put);
@@ -8226,7 +8405,7 @@ mod tests {
         // The hollow held food beyond its arms: kept, the chain its own,
         // its will taught a success, the tale a success.
         let mind = brains.minds.get_mut(&id).unwrap();
-        mind.handwork.eased_by(hollow, put.on);
+        mind.handwork.eased_by(hollow, put.on, None);
         let mut taught = mind.clone();
         taught.learn_will(&rules, true);
         brains.start_move(
@@ -9013,14 +9192,14 @@ mod tests {
         // Eased with pebbles lying in it: the pebbles' put-in is the
         // chain's, not the berries'. Nothing in the judge says food.
         let mut stones = mind.clone();
-        stones.handwork.eased_by(hollow, pebble);
+        stones.handwork.eased_by(hollow, pebble, None);
         assert!(keep_what_served(&rules, &mut stones, None));
         let mut kept = chain;
         kept.add(put(pebble));
         assert_eq!(stones.ways.hands, kept);
         // Eased with berries lying in it: theirs, not the pebbles'.
         let mut food = mind.clone();
-        food.handwork.eased_by(hollow, berries);
+        food.handwork.eased_by(hollow, berries, None);
         assert!(keep_what_served(&rules, &mut food, None));
         let mut kept = chain;
         kept.add(put(berries));

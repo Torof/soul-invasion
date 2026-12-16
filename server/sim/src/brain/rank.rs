@@ -32,15 +32,15 @@ use super::{
     Body, BodyId, Content, DarkFear, Decision, Doing, Food, Goal, Going, Group, Intention, Land,
     Means, Mind, News, NightLived, Origin, Placed, Pos, RouteStep, Store, TripChoice, TripWhen,
     Turn, Wake, Way, Why, World, at_place, barred_food_detour, carer, carried_believed,
-    carried_food, carried_kj, carte, clear_line, dark_turn, detour_step, end_goal, far, fears,
-    feet_clear, fire, follow_or_wait, food_to_go_for, found_again, go_back, go_for, go_looking,
-    goal, goal_ends, group_turn, handwork, hears_camp, hollow_to_drink, home_ground, home_reason,
-    home_walk_stopped, in_the_dark, keep_obstacle, knows_camp, lies_rather, light_left_umin,
-    look_out, lost_in_the_dark, move_turn, need_kj_per_day, nothing_home, objective, on_the_way,
-    pasts, place_of, place_side, planned, point_reached, pooling, problems, ripe_known, search,
-    see_mates_gone, seen_on_line, set_off, setting_off, sight_at, skirted_on_line, stand_on,
-    stopped_short, store, today, too_dark, trip_turn, water_by, way_back, way_remembered, weigh,
-    within,
+    carried_food, carried_kj, carte, causes, clear_line, dark_turn, detour_step, end_goal, far,
+    fears, feet_clear, fire, follow_or_wait, food_to_go_for, found_again, go_back, go_for,
+    go_looking, goal, goal_ends, group_turn, handwork, hears_camp, hollow_to_drink, home_ground,
+    home_reason, home_walk_stopped, in_the_dark, keep_obstacle, knows_camp, lies_rather,
+    light_left_umin, look_out, lost_in_the_dark, move_turn, need_kj_per_day, nothing_home,
+    objective, on_the_way, pasts, place_of, place_side, planned, point_reached, pooling, problems,
+    ripe_known, search, see_mates_gone, seen_on_line, set_off, setting_off, sight_at,
+    skirted_on_line, stand_on, stopped_short, store, today, too_dark, trip_turn, water_by,
+    way_back, way_remembered, weigh, within,
 };
 use crate::Condition;
 
@@ -709,8 +709,36 @@ fn weighed(t: &mut Thought<'_>, mind: &mut Mind) -> Option<Offer> {
             Step::EatCarried => eat_carried(t, mind),
             Step::EatAtHearth => eat_at_hearth(t, mind),
             Step::Hunger => hunger(t, mind),
+            Step::Hands => kept_way(t, mind),
             _ => None,
         },
+    }
+}
+
+/// The next act of a way of doing it keeps, its weighing having chosen it
+/// (lot 1 of « apprendre », 16 December 2026; [`handwork::way_now`]):
+/// its hands do the deed they lack, as they did when the written rank
+/// reached them.
+fn kept_way(t: &mut Thought<'_>, mind: &mut Mind) -> Option<Offer> {
+    let (world, rules, id, here, seed) = (t.world, t.rules, t.id, t.here, t.seed);
+    mind.handwork.chosen = true;
+    let turn = handwork::hands_turn(world, rules, (id, here), mind, (seed, t.news));
+    mind.handwork.chosen = false;
+    match turn {
+        handwork::HandsTurn::Decide(decision) => {
+            if decision.is_some()
+                && let Some((deed, worth)) = mind.handwork.offered
+            {
+                t.news.push(News::WayChosen {
+                    body: id,
+                    deed,
+                    worth,
+                    at: world.tick().0,
+                });
+            }
+            Some(Offer::of(decision).says(Means::HandsKept))
+        }
+        handwork::HandsTurn::Free => None,
     }
 }
 
@@ -1013,6 +1041,38 @@ fn rivals(t: &mut Thought<'_>, mind: &mut Mind) -> (Vec<(i64, Rival)>, Option<i6
             if let Some(piece) = piece {
                 offer(&mut out, mind, Step::Hunger, piece);
             }
+        }
+    }
+    // The next act of a way of doing it keeps, priced by its count (lot 1
+    // of « apprendre », 16 December 2026): weighed as any other act.
+    let now = (!t.night && !t.going_home && !t.held_home && !mind.counts.held.is_empty())
+        .then(|| causes::perceived(world, rules, id));
+    // Its ways worth nothing now, no act of theirs is looked for.
+    if let Some(now) = now
+        && mind
+            .counts
+            .held
+            .iter()
+            .any(|c| causes::worth_of(world, rules, mind, (c, &now)) > 0)
+        && let Some((deed, at)) = handwork::way_now(world, rules, (id, here), mind)
+    {
+        let gain = mind.counts.of(deed).map_or_else(
+            // A deed that feeds a way it keeps, uncounted itself: what
+            // the ways it keeps are worth, the best.
+            || {
+                mind.counts
+                    .held
+                    .iter()
+                    .map(|c| causes::worth_of(world, rules, mind, (c, &now)))
+                    .max()
+                    .unwrap_or(0)
+            },
+            |c| causes::worth_of(world, rules, mind, (c, &now)),
+        );
+        mind.handwork.offered = Some((deed, gain));
+        if gain > 0 {
+            let minutes = u64::from(rules.needs.hands.gesture_minutes);
+            offer(&mut out, mind, Step::Hands, Piece::way(at, minutes, gain));
         }
     }
     out.sort_by_key(|(b, _)| std::cmp::Reverse(*b));

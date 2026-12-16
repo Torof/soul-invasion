@@ -175,6 +175,7 @@ pub(super) fn heard(rules: &Content, told: &Tally, credit: u8) -> Tally {
         count.heard[i] = cell(whole * share / 10_000);
     }
     count.felt = u32::try_from(u64::from(told.felt) * share / 10_000).unwrap_or(u32::MAX);
+    count.gained = u32::try_from(u64::from(told.gained) * share / 10_000).unwrap_or(u32::MAX);
     count
 }
 
@@ -192,6 +193,7 @@ pub(super) fn news(body: BodyId, what: NightLived, at: u64) -> News {
 
 /// The share of its occasions in the circumstances it accuses that went
 /// badly, in per mille; `None` with no such occasion.
+#[cfg(test)]
 pub(super) fn chance_permille(count: &Tally) -> Option<i64> {
     let at = |i: usize| u64::from(count.lived[i]) * WHOLE + u64::from(count.heard[i]);
     let (bad, good) = (at(DONE_BAD), at(DONE_GOOD));
@@ -199,14 +201,24 @@ pub(super) fn chance_permille(count: &Tally) -> Option<i64> {
     (all > 0).then(|| i64::try_from(bad * 1000 / all).unwrap_or(1000))
 }
 
-/// What a fear `held` puts on a plan whose bad costs `price` per mille of
-/// a day of need: its chance × the price, half once its belief is older
-/// than its whole seasons (D59's fading).
+/// What a fear `held` puts on a plan whose bad would cost `price` per
+/// mille of a day of need: what a plan in its circumstances carries by
+/// its count, a loss ([`Tally::mean_done`], lot 1 of « apprendre », 16
+/// December 2026: one law for what is sought and what is shunned, each
+/// plan carrying the side of the count it is on, the bad at `price`),
+/// half once its belief is older than
+/// its whole seasons (D59's fading). The plan that shuns it (the way
+/// round, the night lain out) is priced by its own pieces: what came
+/// without its circumstances is not taken off (the study `brulures-
+/// croyance`, lot 2ter, and this lot's first judging round: read as a
+/// contrast, a fear of the dark lost without its suspects too weighed
+/// nothing, and nights out went from 72 to 257 on seed 611).
 pub(super) fn weight(world: &World, rules: &Content, held: &Held, price: i64) -> i64 {
-    let Some(chance) = chance_permille(&held.count) else {
+    let price = u32::try_from(price.max(0)).unwrap_or(u32::MAX);
+    let Some(mean) = held.count.mean_done(price) else {
         return 0;
     };
-    let w = chance * price.max(0) / 1000;
+    let w = (-mean).max(0);
     let whole = rules.needs.learning.as_ref().map_or(u32::MAX, |l| {
         l.belief_days(world.calendar().days_per_cycle()).0
     });
@@ -363,6 +375,8 @@ pub(super) fn occasion(
     }
     let beast = night_kind(rules, kind);
     let season = usize::from(season_of_day(world, today(world)));
+    // What it perceives now, the same for every act (L2 of « apprendre »).
+    let around = super::causes::perceived(world, rules, id);
     for held in mind.learner.beliefs.iter_mut().filter(|h| h.kind == kind) {
         let Some(Record::Belief { suspects, .. }) = memory.get(held.access.record) else {
             continue;
@@ -379,6 +393,7 @@ pub(super) fn occasion(
         } else {
             held.count.live(at, season);
         }
+        held.count.note(at, &around);
         if let Some(beast) = beast {
             news.push(News::Night {
                 body: id,
@@ -654,6 +669,10 @@ mod tests {
         }
         let after_safe = chance(&mind);
         assert!(after_safe < after_lost && after_safe < 250, "{after_safe}");
+        // Nothing lived without the dark: its weight is the chance × the
+        // price of being lost.
+        let held = mind.learner.beliefs[0];
+        assert_eq!(weight(&world, &rules, &held, 400), after_safe * 400 / 1000);
         // A walk set off in the light it does not accuse: nothing moves.
         walk(&mut mind, &mut news, 0, true);
         assert_eq!(chance(&mind), after_safe);
@@ -668,7 +687,9 @@ mod tests {
                 ..
             }
         )));
-        // Its weight is the chance × the price of being lost.
+        // Lost without the dark too: a plan in the dark still carries what
+        // its walks so brought (lot 1 of « apprendre »: what comes without
+        // its circumstances is the plan that shuns them, priced apart).
         let held = mind.learner.beliefs[0];
         assert_eq!(weight(&world, &rules, &held, 400), after_safe * 400 / 1000);
     }

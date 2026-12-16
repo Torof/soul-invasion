@@ -151,6 +151,9 @@ pub struct CountProbe {
     /// Counts heard by one who keeps the same deed, of them fallen.
     heard: u64,
     heard_fell: u64,
+    /// The acts of the ways of doing kept its weighing chose (lot 1 of
+    /// « apprendre », 16 December 2026), by the kind of act.
+    chosen: BTreeMap<String, u64>,
     /// The `each_side` of the content (0: the count is off).
     each_side: u32,
 }
@@ -177,6 +180,10 @@ struct CountLife {
     /// count can show, in percent.
     effect: i64,
     shown: u64,
+    /// What its count said it is worth when last seen, per mille of a
+    /// day of need, and the times its weighing chose it.
+    worth: i64,
+    chosen: u32,
 }
 
 impl CountProbe {
@@ -201,6 +208,8 @@ impl CountProbe {
             doubt: 100,
             effect: 0,
             shown: 0,
+            worth: 0,
+            chosen: 0,
         });
         self.open.insert((body, deed), at);
     }
@@ -240,6 +249,16 @@ impl CountProbe {
                 self.heard += 1;
                 self.heard_fell += u64::from(fell);
             }
+        }
+    }
+
+    /// Its weighing chose the act `deed` of a way of doing, worth `worth`.
+    fn chosen(&mut self, (body, deed): (BodyId, Deed), name: String, worth: i64) {
+        *self.chosen.entry(name).or_default() += 1;
+        if let Some(&at) = self.open.get(&(body, deed)) {
+            let life = &mut self.lives[at];
+            life.chosen += 1;
+            life.worth = worth;
         }
     }
 
@@ -350,6 +369,8 @@ impl CountProbe {
                     "doubt": l.doubt,
                     "effect_permille": l.effect,
                     "shown_percent": l.shown,
+                    "worth_permille": l.worth,
+                    "chosen": l.chosen,
                     "journees_held": l.end.map_or(last_day, |e| e.0).saturating_sub(l.kept_day),
                 })
             })
@@ -363,6 +384,7 @@ impl CountProbe {
             "told_listeners": self.told_listeners,
             "heard": self.heard,
             "heard_fell": self.heard_fell,
+            "chosen": self.chosen,
             "lives": lives,
         })
     }
@@ -408,6 +430,12 @@ impl JudgeProbe {
                     ..
                 } => {
                     self.began_heard.insert((*body, *kind), *heard);
+                }
+                News::WayChosen {
+                    body, deed, worth, ..
+                } => {
+                    self.counts
+                        .chosen((*body, *deed), deed_name(content, *deed), *worth);
                 }
                 News::DeedKept {
                     body,
