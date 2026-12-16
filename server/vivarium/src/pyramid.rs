@@ -32,7 +32,8 @@
 //!
 //! **Reserves** are drawn evenly between [`RESERVE_PERCENT`] of full for
 //! each body but the infants (who are nursed): the band is born at the
-//! start of spring, after a winter. **With child**: of the wed women of the
+//! start of spring, after a winter, at the low of a forager's year
+//! (Pontzer et al. 2012; Wilmsen 1978). **With child**: of the wed women of the
 //! fertile years who nurse no infant, three in eight (rounded) are with
 //! child, some days into it (a birth every four years, nursing two of them
 //! and nine months with child, leaves a woman who nurses nobody with child
@@ -75,8 +76,32 @@ pub const ROSTER: [(u32, Sex); 25] = [
 ];
 
 /// The share of a full reserve each body is born with, drawn evenly
-/// between the two, in per cent.
-pub const RESERVE_PERCENT: (u32, u32) = (45, 90);
+/// between the two, in per cent: what a living forager holds at the end
+/// of the lean season, the world's first day being one day of a life
+/// under way.
+///
+/// - The year's level: Hadza adults hold 13.5 ± 4.2 % fat of 50.9 kg
+///   (men) and 20.9 ± 4.6 % of 43.4 kg (women), by isotope dilution
+///   (Pontzer et al. 2012, PLOS ONE 7: e40503, table 1): 6.9 and 9.1 kg of
+///   fat, at 37.7 kJ a gram 86 % of a man's full reserve (`reserve_kj`,
+///   300 MJ) and 81 % of a woman's (140 % of his), one standard deviation
+///   27 and 18 points.
+/// - The swing: the !Kung, weighed seven times over a year, lose up to 6 %
+///   of their body weight by the end of the dry season (Wilmsen 1978, as
+///   Speth 1990 reports it; skinfolds follow, Truswell and Hansen 1976):
+///   3.1 kg for a man, 2.6 for a woman, at `reserve_kj`'s own 30 MJ a kilo
+///   of fat tissue 31 and 19 points. Lee (1979) weighed less: 0.7 to
+///   2.3 % from October to January.
+/// - The start: spring's first day, after a winter, the year's low: the
+///   level less half the swing, 71 % for a man and 72 % for a woman, give
+///   or take one standard deviation: 44 to 98 % and 54 to 90 %.
+///
+/// Réglé: the Hadza's measure taken as the middle of their year; the
+/// weight lost counted as fat tissue; the even draw over one standard
+/// deviation; one range for both sexes, the mean of theirs; all the fat
+/// counted as reserve. The children by the same share (the code sizes
+/// their reserve by age, as any body's).
+pub const RESERVE_PERCENT: (u32, u32) = (49, 94);
 /// A woman weds from this age, in tenths of an age-year.
 const WED_FROM_TENTHS: u32 = 200;
 /// Her husband is nearest this many tenths older than her…
