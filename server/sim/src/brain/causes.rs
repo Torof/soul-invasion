@@ -85,11 +85,11 @@ pub enum Act {
 /// A thing a body holds for a cause (D66): a way of doing, an act counted
 /// by its value (lot 1 of « apprendre »). A fear (D59) is the same unit
 /// read the other way: its act is going into the circumstances its
-/// belief accuses, its count the belief's own ([`super::learning`]'s
+/// belief accuses, its count the belief's own (`learning`'s
 /// `Held::count`), its value read by the same law
 /// ([`Tally::value_permille`]). Each act is counted alone, so that a
 /// superstitious one falls by its own count; the weighing composes them
-/// into short sequences ([`super::shadow`]).
+/// into short sequences (`shadow`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Cause {
     /// An act it does.
@@ -369,7 +369,7 @@ impl Tally {
     /// same plan without it, when that plan's own price leaves out what
     /// comes without it (a gathering priced without the walk back its full
     /// arms cost). Never zeroed by a mixed count: what a body noticed it
-    /// acts on (the fall alone asks the count to show it, [`falls`]).
+    /// acts on (the fall alone asks the count to show it, `falls`).
     #[must_use]
     pub fn value_permille(&self, foreseen: u32) -> i64 {
         let bad = i64::from(if self.felt > 0 { self.felt } else { foreseen });
