@@ -60,10 +60,7 @@ fn put(world: &mut World, rules: &Content, id: BodyId, at: Pos) {
 
 /// `id` asked to walk to `to`, one tick of the world.
 fn walk(world: &mut World, rules: &Content, id: BodyId, to: Pos) {
-    world.queue(Intention::MoveTo {
-        body: id,
-        target: to,
-    });
+    world.queue(Intention::move_to(id, to));
     world.step(rules, &mut Vec::new());
 }
 
@@ -99,10 +96,7 @@ fn turn(
 
 fn walk_to(target: Pos) -> Decision {
     Decision {
-        intention: Intention::MoveTo {
-            body: BodyId(0),
-            target,
-        },
+        intention: Intention::move_to(BodyId(0), target),
         why: Why::Gather,
     }
 }
@@ -317,10 +311,7 @@ fn its_walk_into_a_wood_where_it_would_lose_her_is_not_taken() {
         let mind = brains.minds.get_mut(&child).unwrap();
         mind.carer.leash = Some(Pos::new(70, 10));
         let walk = Decision {
-            intention: Intention::MoveTo {
-                body: child,
-                target: Pos::new(20, 10),
-            },
+            intention: Intention::move_to(child, Pos::new(20, 10)),
             why: Why::Gather,
         };
         let kept = carer::leashed(&world, &rules, (here, mind), Some(walk));

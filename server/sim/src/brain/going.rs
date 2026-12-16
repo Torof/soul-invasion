@@ -22,7 +22,7 @@
 //!   yields less, the next plant does not pay its step, its arms are
 //!   full or its store is met.
 //! - **A meal**: mouthful after mouthful of what it carries while its
-//!   hunger lasts (its `fed_under`).
+//!   room to eat lasts.
 //! - **Laying down** at its hearth's reserve, heap after heap, and
 //!   **feeding a young one** mouthful after mouthful (D58).
 //! - **A leg** of a walk by its map: at a point of its way that is not the
@@ -733,7 +733,7 @@ fn leg(
         return None;
     }
     Some(Decision {
-        intention: Intention::MoveTo { body: id, target },
+        intention: Intention::move_to(id, target),
         why,
     })
 }

@@ -18,7 +18,8 @@
 //! - **The grown's intake**: by season, eaten against the day's need.
 //! - **Hunger while carrying for the hearth**: at each thought of a body
 //!   holding food for its hearth, its hunger in tenths of the gauge (as
-//!   the brain reads it: [`sim::brain::HUNGRY`] is 50), by what it did;
+//!   the gauge, its room to eat), when it feels its day's hunger
+//!   ([`sim::brain::hungry`]), by what it did;
 //!   and once a game hour, every body holding some.
 //!
 //! It only reads the world, the brains and their news: a run gives the
@@ -28,7 +29,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use serde_json::{Value, json};
-use sim::brain::{Brains, Decision, HUNGRY, News, carried_kj};
+use sim::brain::{Brains, Decision, News, carried_kj, hungry};
 use sim::content::Content;
 use sim::crops::Source;
 use sim::map::{ChunkPos, FinePos, Pos};
@@ -276,7 +277,7 @@ pub struct Carrying {
     pub ate_hearth: Hist,
     /// A thought to eat food lying about, holding some.
     pub ate_lying: Hist,
-    /// A thought, hungry ([`HUNGRY`] or more), holding some, to put it
+    /// A thought, hungry ([`hungry`]), holding some, to put it
     /// down at its hearth.
     pub hungry_putting_down: Hist,
     /// Any other thought, hungry, holding some, all it carries its
@@ -571,10 +572,10 @@ impl CarryProbe {
             let Some(b) = world.body(*body) else {
                 continue;
             };
-            let hunger = b.condition().hunger.points();
             // A body not hungry and not eating is not counted, whatever
             // it carries: what it carries is not weighed then.
-            if hunger < HUNGRY && !matches!(decision.intention, Intention::Eat { .. }) {
+            let felt = hungry(world, content, b, Some(mind));
+            if !felt && !matches!(decision.intention, Intention::Eat { .. }) {
                 continue;
             }
             let carried = carried_kj(world, content, *body);
@@ -598,7 +599,7 @@ impl CarryProbe {
                         &mut c.ate_lying
                     }
                 }
-                _ if hunger < HUNGRY => continue,
+                _ if !felt => continue,
                 Intention::Drop { .. } if put > 0 => &mut c.hungry_putting_down,
                 _ if carried <= held => &mut c.hungry_blocked,
                 _ => &mut c.hungry_own_left,
@@ -766,7 +767,7 @@ mod tests {
     fn the_tenths_cut_the_gauge_by_ten_points() {
         assert_eq!(tenth(0), 0);
         assert_eq!(tenth(9), 0);
-        assert_eq!(tenth(HUNGRY), 5);
+        assert_eq!(tenth(50), 5);
         assert_eq!(tenth(99), 9);
         assert_eq!(tenth(100), 10);
         assert_eq!(tenth(u32::MAX), TENTHS - 1);
@@ -853,9 +854,5 @@ mod tests {
         .map(|k| e[k].as_u64().unwrap())
         .sum();
         assert_eq!(eaten, pooling["totals"]["eaten_kj"].as_u64().unwrap());
-        let c = &probe.carrying;
-        for h in [c.hungry_putting_down, c.hungry_blocked, c.hungry_own_left] {
-            assert_eq!(h.tenths[..tenth(HUNGRY)].iter().sum::<u64>(), 0, "{h:?}");
-        }
     }
 }

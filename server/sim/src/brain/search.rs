@@ -1457,10 +1457,7 @@ pub(super) fn turn(
         }
         mind.doing = Doing::Search;
         Turn::Decide(Some(Decision {
-            intention: Intention::MoveTo {
-                body: id,
-                target: to,
-            },
+            intention: Intention::move_to(id, to),
             why: Why::Search,
         }))
     };

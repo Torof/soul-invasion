@@ -2276,10 +2276,7 @@ mod tests {
         let mut events = Vec::new();
         world.advance(1, &rules, &mut events);
         let here = body(&world, id).pos();
-        world.queue(Intention::MoveTo {
-            body: id,
-            target: Pos::new(here.x + 3, here.y),
-        });
+        world.queue(Intention::move_to(id, Pos::new(here.x + 3, here.y)));
         world.advance(1, &rules, &mut events);
         assert!(body(&world, id).making().is_none());
     }

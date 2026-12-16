@@ -10,11 +10,12 @@
 //! - **Home now**: the walk home its map gives ([`Mind::walk_home`]), at
 //!   its pace in the dark as it learnt it for the part past the light, in
 //!   the state it is in ([`worth::trip_worth`]); the night with its
-//!   family and company; hungry, the share of its hearth's reserve it
-//!   knows of; the risk its beliefs put on that walk (the dark, as it
+//!   family and company; the share of its hearth's reserve it knows of,
+//!   as much as its stomach takes; the risk its beliefs put on that walk (the dark, as it
 //!   accuses a walk set off in the light it sees now).
 //! - **Lie here**: the walk home tomorrow, rested; the night with whom it
-//!   would lie here; hungry, the food it sees and its hearth's share,
+//!   would lie here; the food it sees and its hearth's share, as much as
+//!   its stomach takes,
 //!   which waits for it until the morning (a meal sooner is no more food;
 //!   the pain of a hungry night is not priced: a simplification, named);
 //!   the risk its beliefs put on a night out here ([`night_out_risk`]).
@@ -104,8 +105,6 @@ impl Plans {
 /// reading).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct Seen {
-    /// It is hungry.
-    pub hungry: bool,
     /// It sees food around it ([`super::sees_food`]).
     pub sighted: bool,
     /// What it still wants to gather today, in kilojoules (its store not
@@ -172,13 +171,11 @@ pub(super) fn plans(
     let dark_min = dark_minutes(mind, (walk_min, light_min));
     let lie_risk =
         night_risk * i64::try_from(night_left * 1000 / night_whole.max(1)).unwrap_or(1000) / 1000;
-    // Hungry, a meal tonight: at its hearth, or what it sees here; at most
-    // its hunger.
-    let hunger_kj = if seen.hungry {
-        u64::from(body.condition().hunger.points()) * need_kj.max(1) / 100
-    } else {
-        0
-    };
+    // A meal tonight: at its hearth, or what it sees here; at most what its
+    // stomach takes, its room to eat (lot S2, 16 December 2026: as the
+    // weighing of its day prices a meal; before, only hungry, the line
+    // `HUNGRY` read yes or no).
+    let hunger_kj = u64::from(body.condition().hunger.points()) * need_kj.max(1) / 100;
     let sight_kj = if seen.sighted {
         best_in_sight_kj(world, rules, here, mind).unwrap_or(0)
     } else {

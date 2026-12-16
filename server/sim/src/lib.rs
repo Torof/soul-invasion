@@ -284,6 +284,16 @@ pub struct Condition {
     /// content's whole reserve spent (lot 3).
     #[serde(default)]
     pub deficit_j: u64,
+    /// What its liver's store of sugar lacks, in joules: 0 full, the
+    /// content's `liver_kj` to its size empty (lot S2, 16 December 2026).
+    /// Absent from a snapshot when full: an older snapshot loads fed.
+    #[serde(default, skip_serializing_if = "is_zero_ticks")]
+    pub sugar_lack_j: u64,
+    /// Its ketosis, in millionths (lot S2): it rises with what it burns
+    /// while its liver is empty and stills the day's hunger. Absent from a
+    /// snapshot when none.
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
+    pub ketosis: u32,
     /// What it ate since the day began, in joules: a day's intake has a
     /// ceiling.
     #[serde(default)]
@@ -345,6 +355,14 @@ fn is_zero_ticks(value: &u64) -> bool {
     reason = "serde's skip_serializing_if passes a reference"
 )]
 fn is_zero_u8(value: &u8) -> bool {
+    *value == 0
+}
+
+#[allow(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "serde's skip_serializing_if passes a reference"
+)]
+fn is_zero_u32(value: &u32) -> bool {
     *value == 0
 }
 
@@ -525,6 +543,8 @@ impl Condition {
             wounds: Vec::new(),
             pain: 0,
             deficit_j: 0,
+            sugar_lack_j: 0,
+            ketosis: 0,
             eaten_today_j: 0,
             size_permille: 1000,
             reserve_permille: 1000,
@@ -721,13 +741,93 @@ impl Condition {
     /// weak, tired and dried ([`Condition::dry_pace_percent`]).
     #[must_use]
     pub fn pace_at(&self, needs: &content::Needs, spent: content::Spent) -> u32 {
-        let weak = if self.is_weak(needs) {
-            needs.weak_pace_percent
-        } else {
-            100
-        };
+        let weak = self.fat_pace_percent(needs);
         let tired = needs.tiredness.as_ref().map_or(100, |t| t.percent(spent));
         weak.min(tired).min(self.dry_pace_percent(needs)) * self.age_pace_percent / 100
+    }
+
+    /// What the fat it spent leaves of its pace, in percent (lot S2, 16
+    /// December 2026): whole at a full reserve, then a straight line
+    /// through the content's point of weakness (`weak_pace_percent` with
+    /// `weak_percent` of its reserve left: 70 % at a fifth) down to its
+    /// reserve spent (62.5 % with those). The straight line is réglé
+    /// (Keys et al. 1950: strength falls as the body wastes). Before, a
+    /// step: whole, then 70 % at once under a fifth.
+    #[must_use]
+    pub fn fat_pace_percent(&self, needs: &content::Needs) -> u32 {
+        let reserve = self.reserve_j(needs).max(1);
+        // Its reserve left, in thousandths; whole above thin.
+        let left = self.reserve_left_j(needs) * 1000 / reserve;
+        let thin = u64::from(needs.thin_percent.min(100)) * 10;
+        if left >= thin {
+            return 100;
+        }
+        let span = thin
+            .saturating_sub(u64::from(needs.weak_percent) * 10)
+            .max(1);
+        let fall = u64::from(100 - needs.weak_pace_percent.min(100));
+        let lost = fall * (thin - left) / span;
+        100 - u32::try_from(lost.min(100)).unwrap_or(100)
+    }
+
+    /// Its liver's store of sugar, full, in joules: the content's
+    /// `liver_kj` to its size (lot S2).
+    #[must_use]
+    pub fn liver_j(&self, needs: &content::Needs) -> u64 {
+        u64::from(needs.liver_kj) * u64::from(self.size_permille.min(1000))
+    }
+
+    /// The day's hunger as it feels it, in thousandths of a point (0 to
+    /// 100,000; lot S2, 16 December 2026): what its stomach can still take
+    /// today (its hunger gauge, [`Condition::room_j`]: food eaten stills it
+    /// at once, Cummings et al. 2001), stilled by its ketosis (Cahill 2006;
+    /// Johnstone 2015: in a fast, hunger falls after the first days) and by
+    /// its thirst felt (Adolph 1947: thirst cuts the appetite), each in
+    /// proportion. Before, the gauge alone, full from a day without food to
+    /// its death.
+    #[must_use]
+    pub fn hunger_felt(&self, needs: &content::Needs) -> u64 {
+        let room = self.hunger.0 / (GAUGE_SCALE / 1000);
+        let ketosis = 1_000_000 - u64::from(self.ketosis.min(1_000_000));
+        let thirst = 100_000 - self.thirst_felt(needs).min(100_000);
+        room.min(100_000) * ketosis / 1_000_000 * thirst / 100_000
+    }
+
+    /// A tick passes for its liver (lot S2, 16 December 2026): its brain
+    /// draws its sugar (the content's `brain_kj_per_day`, to what it
+    /// burns), the remainders carried over the day as its burn's; with its
+    /// liver empty, what it `burnt` this tick raises its ketosis, whole
+    /// once it has burnt `ketosis_days` of its need so (Cahill 2006); its
+    /// ketosis is never more than the share of its liver that neither its
+    /// liver nor the food in its gut fills: food eaten, the insulin stills
+    /// it within hours.
+    fn feed_brain(&mut self, needs: &content::Needs, burnt: u64, (tick, per_day): (u64, u64)) {
+        let whole = self.liver_j(needs);
+        if whole == 0 {
+            return;
+        }
+        let rate = u64::from(needs.brain_kj_per_day) * u64::from(self.burn_permille);
+        let draw = rate * tick / per_day - rate * tick.saturating_sub(1) / per_day;
+        let empty = self.sugar_lack_j >= whole;
+        self.sugar_lack_j = (self.sugar_lack_j + draw).min(whole);
+        if empty && needs.ketosis_days > 0 {
+            let need = self.need_j_per_day(needs).max(1) * u64::from(needs.ketosis_days);
+            let rise = u32::try_from(burnt * 1_000_000 / need).unwrap_or(u32::MAX);
+            self.ketosis = self.ketosis.saturating_add(rise);
+        }
+        let lack = self.sugar_lack_j.saturating_sub(self.gut_j);
+        let most = u32::try_from(1_000_000 * lack / whole).unwrap_or(1_000_000);
+        self.ketosis = self.ketosis.min(most);
+    }
+
+    /// Its exhaustion as it feels it, in thousandths of a point (0 to
+    /// 100,000; lot S2): the share of its own fat reserve spent, in a
+    /// straight line (a woman, her reserve larger, feels it later:
+    /// Zarulli et al. 2018).
+    #[must_use]
+    pub fn exhaustion_felt(&self, needs: &content::Needs) -> u64 {
+        let reserve = self.reserve_j(needs).max(1);
+        100_000 * self.deficit_j.min(reserve) / reserve
     }
 
     /// What the water it lost leaves of its pace, in percent (lot S1, 15
@@ -805,6 +905,38 @@ struct Goal {
     looked_from: u64,
 }
 
+/// The ground as a walk heeding what burns reads it (block 4, 16
+/// December 2026): the ground's own, and `heed` more on each tile of
+/// `burning`, as a dearer ground ([`World::plan_heeded`]).
+struct Heeding<'a, 'g> {
+    ground: &'a ground::FootLookup<'g>,
+    burning: &'a BTreeSet<Pos>,
+    heed: u32,
+}
+
+impl map::Footing for Heeding<'_, '_> {
+    fn cost_at(&self, pos: Pos) -> Option<u32> {
+        let cost = self.ground.cost_at(pos)?;
+        Some(if self.burning.contains(&pos) {
+            cost.saturating_add(self.heed)
+        } else {
+            cost
+        })
+    }
+
+    fn barred(&self, pos: Pos) -> bool {
+        self.ground.barred(pos)
+    }
+
+    fn stands(&self, pos: Pos) -> bool {
+        self.ground.stands(pos)
+    }
+
+    fn cheapest(&self) -> u32 {
+        self.ground.cheapest()
+    }
+}
+
 /// An inhabitant's body: where it is, where it is going, how it fares.
 ///
 /// It stands at a fine position (millimetres, D32) and walks along a
@@ -831,6 +963,11 @@ pub struct Body {
     /// number. Cleared with `skirted`; never stored, a restart forgets it.
     #[serde(skip)]
     went: Vec<Pos>,
+    /// What a step onto a tile it sees burning costs its walk, as its
+    /// last order said ([`Intention::MoveTo`]'s `heed`): kept for the
+    /// looks again of the same walk. Never stored, a restart forgets it.
+    #[serde(skip)]
+    heed: u32,
     condition: Condition,
     /// The item in hand, if any: visible to all, the tool or weapon (D35).
     held: Option<ItemId>,
@@ -1559,6 +1696,13 @@ pub enum Intention {
         body: BodyId,
         /// Where to.
         target: Pos,
+        /// What a step onto a tile it sees burning costs its walk, in the
+        /// walk's units (10 a tile of the reference ground): its mind's
+        /// price of a burn as it learnt or was told it, against its price
+        /// of a tile walked (block 4, 16 December 2026). 0 for one who
+        /// knows nothing of it, or a player's pilot.
+        #[serde(default)]
+        heed: u32,
     },
     /// Eat an item within reach on the ground, or carried.
     Eat {
@@ -1792,6 +1936,20 @@ pub enum Intention {
         /// The hollow drunk from.
         hollow: ItemId,
     },
+}
+
+impl Intention {
+    /// A walk of `body` to `target` that heeds nothing burning
+    /// ([`Intention::MoveTo`]'s `heed` 0): a player's, or one whose mind
+    /// knows nothing of the burn, until the brain's weighing sets it.
+    #[must_use]
+    pub fn move_to(body: BodyId, target: Pos) -> Self {
+        Self::MoveTo {
+            body,
+            target,
+            heed: 0,
+        }
+    }
 }
 
 impl Intention {
@@ -4223,6 +4381,7 @@ impl World {
         let id = BodyId(self.next_body);
         self.next_body += 1;
         self.bodies.push(Body {
+            heed: 0,
             id,
             at: pos.centre(),
             route: VecDeque::new(),
@@ -4330,6 +4489,11 @@ impl World {
         let size = rules.needs.ages.reserve_permille(age, body.sex);
         let whole = rules.needs.reserve_j() * u64::from(size) / 1000;
         body.condition.deficit_j = whole * u64::from(100 - percent.min(100)) / 100;
+        // Full, it is fed: its liver full, no ketosis (lot S2).
+        if percent >= 100 {
+            body.condition.sugar_lack_j = 0;
+            body.condition.ketosis = 0;
+        }
         self.grow_due = true;
     }
 
@@ -4442,6 +4606,17 @@ impl World {
         Some(item)
     }
 
+    /// A walk ordered to `body` toward `target`: its search asked in its
+    /// lane, with what a step into flames costs it (`heed`, block 4, 16
+    /// December 2026), kept for its searches and looks again.
+    fn order_walk(&mut self, body: BodyId, target: Pos, heed: u32) {
+        if let Some(index) = self.index_of(body) {
+            self.bodies[index].heed = heed;
+        }
+        let lane = self.lane(body);
+        self.searches.ask(body, Some(target), lane);
+    }
+
     /// Queues an intention for the next tick.
     pub fn queue(&mut self, intention: Intention) {
         // A walk's target is brought near the map here, before any lane
@@ -4450,9 +4625,10 @@ impl World {
         // November 2026). A target off the map stays off the map: the
         // walk toward it stops at the map's edge, as before.
         let intention = match intention {
-            Intention::MoveTo { body, target } => Intention::MoveTo {
+            Intention::MoveTo { body, target, heed } => Intention::MoveTo {
                 body,
                 target: self.map.clamp(target),
+                heed,
             },
             Intention::Follow {
                 body,
@@ -4578,8 +4754,8 @@ impl World {
                 self.stir(index, rules, events);
             }
             if infant {
-                if let Intention::MoveTo { body, target } | Intention::Follow { body, target, .. } =
-                    intention
+                if let Intention::MoveTo { body, target, .. }
+                | Intention::Follow { body, target, .. } = intention
                 {
                     events.push(Event::MoveRefused {
                         body,
@@ -4600,9 +4776,8 @@ impl World {
                 }
                 let lane = self.lane(body);
                 self.searches.ask(body, Some(target), lane);
-            } else if let Intention::MoveTo { body, target } = intention {
-                let lane = self.lane(body);
-                self.searches.ask(body, Some(target), lane);
+            } else if let Intention::MoveTo { body, target, heed } = intention {
+                self.order_walk(body, target, heed);
             } else {
                 self.apply(&intention, rules, events);
             }
@@ -4966,9 +5141,12 @@ impl World {
                 toil.exertion
             };
             let rate = c.burn_j_per_day(needs, exertion);
-            // The gut passes on what was eaten at its steady rate.
+            // The gut passes on what was eaten at its steady rate: to its
+            // liver's store of sugar first, till it is full (lot S2).
             if c.gut_j > 0 {
-                c.gut_j = c.gut_j.saturating_sub(passed);
+                let moved = c.gut_j.min(passed);
+                c.gut_j -= moved;
+                c.sugar_lack_j = c.sugar_lack_j.saturating_sub(moved);
             }
             let burn = rate * tick / per_day - rate * tick.saturating_sub(1) / per_day;
             let walked_j = std::mem::take(&mut c.walked_j);
@@ -4979,6 +5157,8 @@ impl World {
                     c.eaten_today_j = 0;
                 }
                 c.deficit_j = c.deficit_j.saturating_sub(burn);
+                c.sugar_lack_j = 0;
+                c.ketosis = 0;
                 c.set_appetite(needs);
                 c.vitality.raise(step(needs.vitality_regain_per_day));
                 c.thirst = Gauge::at(0);
@@ -4994,6 +5174,7 @@ impl World {
                 continue;
             }
             c.deficit_j = (c.deficit_j + burn).min(c.reserve_j(needs));
+            c.feed_brain(needs, burn + walked_j, (tick, per_day));
             if day_start {
                 c.eaten_today_j = 0;
             }
@@ -5260,7 +5441,11 @@ impl World {
                 source,
                 ref gives,
             } => self.gather(id, chunk, source, gives, rules, events),
-            Intention::MoveTo { body: id, target } => {
+            Intention::MoveTo {
+                body: id,
+                target,
+                heed,
+            } => {
                 let Some(index) = self.index_of(id) else {
                     events.push(Event::MoveRefused {
                         body: id,
@@ -5270,6 +5455,7 @@ impl World {
                     return;
                 };
                 self.wake(index, events);
+                self.bodies[index].heed = heed;
                 self.set_off(index, target, true, rules, events);
             }
             Intention::Teleport { body: id, target } => self.teleport(id, target, rules, events),
@@ -6225,6 +6411,12 @@ impl World {
         c.eaten_today_j += eaten_j;
         if needs.gut_kj_per_hour > 0 {
             c.gut_j += eaten_j;
+        } else {
+            c.sugar_lack_j = c.sugar_lack_j.saturating_sub(eaten_j);
+            c.ketosis = c.ketosis.min(
+                u32::try_from(1_000_000 * c.sugar_lack_j / c.liver_j(needs).max(1))
+                    .unwrap_or(1_000_000),
+            );
         }
         c.set_appetite(needs);
         let by = Some(self.bodies[eater].id);
@@ -6824,6 +7016,24 @@ impl World {
         self.plans.settle(self.ground_cache.fellings());
         let body = &self.bodies[index];
         let ground = self.foot(rules);
+        // A walk that heeds what burns, something seen burning: its own
+        // search, the burning tiles priced as dearer ground (block 4, 16
+        // December 2026), never read back nor kept (the fires change by
+        // the minute). No way found, the walk as ever.
+        if body.heed > 0 {
+            let burning = self.burning_tiles_seen(body.at.tile(), rules);
+            if !burning.is_empty()
+                && let Some((plan, work)) = Self::plan_heeded(
+                    &ground,
+                    body.at,
+                    (target, sight),
+                    (&burning, body.heed),
+                    rules,
+                )
+            {
+                return (plan, work, "heeded");
+            }
+        }
         if let Some((plan, work)) = Self::straight_step_on(&ground, body.at, (target, sight), rules)
         {
             return (plan, work, "step");
@@ -6847,6 +7057,42 @@ impl World {
         drop(ground);
         self.plans.keep(key, &plan, work);
         (plan, work, "searched")
+    }
+
+    /// The way a walk heeding what burns takes from `from` toward
+    /// `target` within `sight` (block 4, 16 December 2026; the project
+    /// lead: a fire on the way is met as an obstacle, gone round by
+    /// choice): the search of [`World::plan_searched_on`] over the ground
+    /// where each tile of `burning` costs `heed` more ([`Heeding`]), pulled
+    /// taut over the same ground. The way round costs less than the step
+    /// into the flames, it goes round; else it crosses. `None` when no way
+    /// is found, a target beyond its sight among them (the walk as ever,
+    /// straight on: a fire on that line is not gone round, a leftover).
+    fn plan_heeded(
+        ground: &ground::FootLookup<'_>,
+        from: FinePos,
+        (target, sight): (Pos, i32),
+        (burning, heed): (&BTreeSet<Pos>, u32),
+        rules: &Content,
+    ) -> Option<(Plan, u32)> {
+        let tile = from.tile();
+        let budget = rules.movement.path_budget_tiles;
+        // No way the search may find costs more than its budget of tiles
+        // each at the dearest ground, diagonally: a dearer step weighs as
+        // that (a bound of the search, not of the burn), and the sums stay
+        // within their integers.
+        let dearest = ground.rule().iter().filter_map(|c| *c).max().unwrap_or(0);
+        let bound = budget.saturating_mul(dearest).saturating_mul(2);
+        let heeding = Heeding {
+            ground,
+            burning,
+            heed: heed.min(bound),
+        };
+        let mask = ground::walkable_mask(|t| rules.movement.cost(t));
+        let (path, work) = Map::search_by(&heeding, (tile, target), (sight, budget), || {
+            ground.may_join(tile, target, sight, mask)
+        });
+        path.map(|p| (Plan::Path(Map::pull_by(&heeding, from, &p)), work))
     }
 
     /// The way `body`, set off now on a new order toward `target`, would
@@ -7944,10 +8190,7 @@ mod tests {
     }
 
     fn go(world: &mut World, target: Pos) {
-        world.queue(Intention::MoveTo {
-            body: BodyId(1),
-            target,
-        });
+        world.queue(Intention::move_to(BodyId(1), target));
     }
 
     /// Runs until body 1 stops, returning the ticks it took.
@@ -8061,7 +8304,7 @@ mod tests {
             Pos::new(-2_145_000, 7),
         ] {
             let mut events = Vec::new();
-            w.queue(Intention::MoveTo { body, target });
+            w.queue(Intention::move_to(body, target));
             // Sixty ticks: the overflow came on the first one; the body
             // must stay alive on this cold valley long enough.
             w.advance(60, &rules, &mut events);
@@ -8311,10 +8554,7 @@ mod tests {
         let far = w.spawn_body(Pos::new(leader.x + FOLLOW_TILES + 3, leader.y));
         let mut events = Vec::new();
         let target = Pos::new(leader.x + 20, leader.y + 12);
-        w.queue(Intention::MoveTo {
-            body: BodyId(1),
-            target,
-        });
+        w.queue(Intention::move_to(BodyId(1), target));
         w.step(&rules, &mut events);
         let way: Vec<FinePos> = w.body(BodyId(1)).unwrap().route().collect();
         assert_ne!(way, Vec::<FinePos>::new());
@@ -8359,10 +8599,7 @@ mod tests {
         let mut w = open_field();
         let mut events = Vec::new();
         go(&mut w, Pos::new(50, 50));
-        w.queue(Intention::MoveTo {
-            body: BodyId(9),
-            target: Pos::new(1, 1),
-        });
+        w.queue(Intention::move_to(BodyId(9), Pos::new(1, 1)));
         w.step(&rules(), &mut events);
         assert_eq!(
             events,
@@ -8968,10 +9205,7 @@ mod tests {
                 } else {
                     Pos::new(at.x, at.y + 150)
                 };
-                w.queue(Intention::MoveTo {
-                    body: BodyId(id),
-                    target,
-                });
+                w.queue(Intention::move_to(BodyId(id), target));
             }
             let mut ticks = Vec::new();
             for _ in 0..3 {
@@ -9003,10 +9237,7 @@ mod tests {
         w.set_piloted((41..=45).map(BodyId));
         let order = |w: &mut World, id: u32| {
             let at = w.body(BodyId(id)).expect("body").pos();
-            w.queue(Intention::MoveTo {
-                body: BodyId(id),
-                target: Pos::new(at.x + 30, at.y),
-            });
+            w.queue(Intention::move_to(BodyId(id), Pos::new(at.x + 30, at.y)));
         };
         for id in 1..=40 {
             order(&mut w, id);
@@ -9051,10 +9282,7 @@ mod tests {
         for tick in 0..12u32 {
             for id in tick * 5 + 1..=tick * 5 + 5 {
                 let at = w.body(BodyId(id)).expect("body").pos();
-                w.queue(Intention::MoveTo {
-                    body: BodyId(id),
-                    target: Pos::new(at.x + 30, at.y),
-                });
+                w.queue(Intention::move_to(BodyId(id), Pos::new(at.x + 30, at.y)));
             }
             let mut events = Vec::new();
             w.step(&rules, &mut events);
@@ -9965,10 +10193,7 @@ mod tests {
         assert_eq!(w.dark_pace_permille(wood, &rules), 500, "under the trees");
         // The same walk under the trees, by night, takes twice the ticks.
         let id = w.spawn_body(Pos::new(2, 1));
-        w.queue(Intention::MoveTo {
-            body: id,
-            target: Pos::new(30, 1),
-        });
+        w.queue(Intention::move_to(id, Pos::new(30, 1)));
         w.step(&rules, &mut events);
         let from = w.body(id).unwrap().at;
         w.step(&rules, &mut events);
@@ -9976,10 +10201,7 @@ mod tests {
         let mut day = World::empty(Calendar::new(1, 2400).unwrap(), land());
         day.advance(800, &rules, &mut events);
         let id = day.spawn_body(Pos::new(2, 1));
-        day.queue(Intention::MoveTo {
-            body: id,
-            target: Pos::new(30, 1),
-        });
+        day.queue(Intention::move_to(id, Pos::new(30, 1)));
         day.step(&rules, &mut events);
         let from = day.body(id).unwrap().at;
         day.step(&rules, &mut events);
@@ -10134,10 +10356,7 @@ mod tests {
         w.bodies[0].condition.fatigue = Gauge::at(10);
         w.queue(Intention::Wake { body: id });
         w.advance(1, &rules, &mut events);
-        w.queue(Intention::MoveTo {
-            body: id,
-            target: w.bodies[0].pos(),
-        });
+        w.queue(Intention::move_to(id, w.bodies[0].pos()));
         w.advance(1, &rules, &mut events);
         assert!(!w.bodies[0].is_lying());
         // Standing at the collapse, it is overcome where it stands.
@@ -10781,10 +11000,7 @@ mod tests {
         let weak = w.spawn_body(Pos::new(1, 2));
         w.bodies[1].condition.deficit_j = rules.needs.reserve_j() * 9 / 10;
         for (body, y) in [(fit, 1), (weak, 2)] {
-            w.queue(Intention::MoveTo {
-                body,
-                target: Pos::new(60, y),
-            });
+            w.queue(Intention::move_to(body, Pos::new(60, y)));
         }
         let mut events = Vec::new();
         w.advance(100, &rules, &mut events);
@@ -10792,7 +11008,9 @@ mod tests {
         let (fit_mm, weak_mm) = (x(fit) - 1500, x(weak) - 1500);
         assert!(fit_mm > 0);
         let percent = weak_mm * 100 / fit_mm;
-        assert!((68..=72).contains(&percent), "{percent} %");
+        // A tenth of its reserve left: from thin (a half) the straight
+        // line through 70 % at a fifth gives 60 % (lot S2).
+        assert!((58..=62).contains(&percent), "{percent} %");
     }
 
     /// A grass strip with a woman of 25 and an infant of half a year she
@@ -10920,10 +11138,7 @@ mod tests {
         // She walks a third slower than alone over the same ground.
         let walked = |w: &mut World| {
             let from = w.body(mother).unwrap().at();
-            w.queue(Intention::MoveTo {
-                body: mother,
-                target: Pos::new(60, 1),
-            });
+            w.queue(Intention::move_to(mother, Pos::new(60, 1)));
             let mut events = Vec::new();
             w.advance(20, &rules, &mut events);
             w.body(mother).unwrap().at().x - from.x
@@ -10942,10 +11157,7 @@ mod tests {
         );
         let free = {
             let from = alone.body(lone).unwrap().at();
-            alone.queue(Intention::MoveTo {
-                body: lone,
-                target: Pos::new(60, 1),
-            });
+            alone.queue(Intention::move_to(lone, Pos::new(60, 1)));
             alone.advance(20, &rules, &mut events);
             alone.body(lone).unwrap().at().x - from.x
         };
@@ -10964,14 +11176,8 @@ mod tests {
         let capacity = w.body(mother).unwrap().capacity_g(&rules.movement);
         let alone = rules.movement.carry_capacity_g * 850 / 1000;
         assert!(capacity < alone - 5000, "{capacity} g left of {alone}");
-        w.queue(Intention::MoveTo {
-            body: mother,
-            target: Pos::new(40, 1),
-        });
-        w.queue(Intention::MoveTo {
-            body: infant,
-            target: Pos::new(1, 6),
-        });
+        w.queue(Intention::move_to(mother, Pos::new(40, 1)));
+        w.queue(Intention::move_to(infant, Pos::new(1, 6)));
         events.clear();
         w.advance(200, &rules, &mut events);
         assert!(
@@ -11039,10 +11245,7 @@ mod tests {
         );
         let mum = w.body(mother).unwrap();
         assert_eq!(mum.condition().burn_permille, 850, "no more milk to make");
-        w.queue(Intention::MoveTo {
-            body: infant,
-            target: Pos::new(1, 6),
-        });
+        w.queue(Intention::move_to(infant, Pos::new(1, 6)));
         w.advance(200, &rules, &mut events);
         assert_ne!(w.body(infant).unwrap().at(), w.body(mother).unwrap().at());
     }
@@ -11319,6 +11522,70 @@ mod tests {
         w.advance(per_day + 1, &rules, &mut Vec::new());
         assert_eq!(w.lying_dead(BodyId(1), corpse), None, "weathered away");
         assert!(w.remains.is_empty(), "and no entry left");
+    }
+
+    #[test]
+    fn hunger_has_two_signals_the_days_fading_in_a_fast_exhaustion_rising_and_strength_from_thin() {
+        // Lot S2 (16 December 2026): the liver feeds the brain and empties
+        // without food; with it empty, what the body burns raises its
+        // ketosis, which stills the day's hunger; exhaustion is the share
+        // of the fat spent; the pace is whole above thin, then falls in a
+        // straight line through the point of weakness. The sample: 825 kJ
+        // a day, a reserve of 3,300 (four days); a liver of 400 kJ that
+        // its brain's 400 a day empties in a day; ketosis whole after one
+        // day of need burnt with the liver empty.
+        let mut w = fed_world();
+        let mut rules = without_thirst();
+        rules.needs.cold_per_day_at_night = 0;
+        rules.needs.liver_kj = 400;
+        rules.needs.brain_kj_per_day = 400;
+        rules.needs.ketosis_days = 1;
+        let n = rules.needs.clone();
+        let mut events = Vec::new();
+        w.advance(500, &rules, &mut events);
+        let c = condition(&w);
+        assert_eq!(c.sugar_lack_j, c.liver_j(&n) / 2, "half its liver drawn");
+        assert_eq!(c.ketosis, 0);
+        assert_eq!(
+            c.hunger_felt(&n),
+            c.hunger.0 / 1000,
+            "the room it has, felt whole"
+        );
+        w.advance(500, &rules, &mut events);
+        assert_eq!(
+            condition(&w).sugar_lack_j,
+            condition(&w).liver_j(&n),
+            "empty"
+        );
+        w.advance(500, &rules, &mut events);
+        let c = condition(&w);
+        assert!((400_000..=600_000).contains(&c.ketosis), "{}", c.ketosis);
+        assert!(c.hunger_felt(&n) < c.hunger.0 / 1000 * 6 / 10, "fading");
+        assert_eq!(c.fat_pace_percent(&n), 100, "not yet thin");
+        w.advance(500, &rules, &mut events);
+        let c = condition(&w);
+        assert_eq!(c.ketosis, 1_000_000, "whole");
+        assert_eq!(c.hunger_felt(&n), 0, "the day's hunger gone");
+        assert!(c.hunger.points() > 0, "though it could eat");
+        assert_eq!(c.exhaustion_felt(&n), 50_000, "half its fat spent");
+        assert_eq!(c.fat_pace_percent(&n), 100, "at thin, whole");
+        w.advance(1_200, &rules, &mut events);
+        let c = condition(&w);
+        assert_eq!(c.exhaustion_felt(&n), 80_000);
+        assert_eq!(c.fat_pace_percent(&n), n.weak_pace_percent, "at a fifth");
+        // Food in its gut fills its liver; the sugar back stills its
+        // ketosis.
+        rules.needs.gut_kj_per_hour = 400;
+        w.bodies[0].condition.gut_j = 100_000;
+        w.advance(20, &rules, &mut events);
+        let c = condition(&w);
+        assert_eq!(c.gut_j, 0);
+        assert!(c.sugar_lack_j < c.liver_j(&n));
+        assert!(
+            u64::from(c.ketosis) <= 1_000_000 * c.sugar_lack_j / c.liver_j(&n),
+            "never more than its liver's empty share"
+        );
+        assert!(c.hunger_felt(&n) > 0, "hungry again");
     }
 
     #[test]
@@ -11749,10 +12016,7 @@ mod tests {
         assert_eq!(ids(&w, 1, 0), vec![b, c]);
         assert_eq!(ids(&w, 2, 0), vec![]);
         let mut events = Vec::new();
-        w.queue(Intention::MoveTo {
-            body: a,
-            target: Pos::new(34, 5),
-        });
+        w.queue(Intention::move_to(a, Pos::new(34, 5)));
         for _ in 0..200 {
             w.step(&rules(), &mut events);
             if !w.body(a).unwrap().is_walking() {
@@ -11785,10 +12049,7 @@ mod tests {
         let mut w = open_field();
         go(&mut w, Pos::new(3, 3));
         w.step(&rules(), &mut Vec::new());
-        w.queue(Intention::MoveTo {
-            body: BodyId(1),
-            target: Pos::new(5, 5),
-        });
+        w.queue(Intention::move_to(BodyId(1), Pos::new(5, 5)));
         let text = serde_json::to_string(&w).unwrap();
         let back: World = serde_json::from_str(&text).unwrap();
         assert_eq!(back.pending, Vec::new());
@@ -12507,10 +12768,7 @@ mod tests {
         );
         // It walks.
         let target = Pos::new(out.x + 3, out.y);
-        back.queue(Intention::MoveTo {
-            body: caught,
-            target,
-        });
+        back.queue(Intention::move_to(caught, target));
         let mut events = Vec::new();
         back.step(&rules, &mut events);
         assert!(

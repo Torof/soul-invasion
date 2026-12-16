@@ -1,0 +1,86 @@
+//! The hunger's two signals (lot S2, 16 December 2026), read from each
+//! person's signals sampled 24 times a journée: the hours by tenths of its
+//! day's hunger felt and of its exhaustion felt, the hours in ketosis (half
+//! or more), and its fasts: each spell from the first sample with its
+//! liver's sugar spent (0 %) to the first sample with some back, with its
+//! length, the peak of its day's hunger felt and its ketosis at its end. A
+//! spell still open at a death or the run's end is counted, its figures
+//! kept. Grown bodies (16 and over at the sample) apart from the young.
+//! Display only, never simulation.
+
+use serde_json::{Value, json};
+
+impl crate::Report {
+    /// The `hunger_signals` JSON.
+    pub(crate) fn hunger_signals_json(&self) -> Value {
+        let per_day = self.ticks_per_day().max(1);
+        let hour = (per_day / 24).max(1);
+        // By band: day's hunger tenths, exhaustion tenths, ketosis hours,
+        // and the fasts (hours, peak felt, ketosis at end).
+        let mut day = [[0_u64; 11]; 2];
+        let mut exhausted = [[0_u64; 11]; 2];
+        let mut ketotic = [0_u64; 2];
+        let mut fasts: [Vec<(u64, u32, u32)>; 2] = [Vec::new(), Vec::new()];
+        // The fasts of a journée or more, one by one: (person, start, end).
+        let mut long: Vec<(u32, u64, u64)> = Vec::new();
+        for (id, person) in &self.people {
+            let mut open: Option<(u64, u32, u32, usize)> = None;
+            for &(tick, felt, exh, ketosis, liver) in &person.hunger_signals {
+                let d = i64::try_from(tick / per_day).unwrap_or(0);
+                let band = usize::from(self.age_milli(person, d) < 16_000);
+                day[band][(felt / 10).min(10) as usize] += 1;
+                exhausted[band][(exh / 10).min(10) as usize] += 1;
+                ketotic[band] += u64::from(ketosis >= 50);
+                match (&mut open, liver == 0) {
+                    (None, true) => open = Some((tick, felt, ketosis, band)),
+                    (Some(o), true) => {
+                        o.1 = o.1.max(felt);
+                        o.2 = ketosis;
+                    }
+                    (Some(o), false) => {
+                        fasts[o.3].push(((tick - o.0) / hour, o.1, o.2));
+                        if tick - o.0 >= per_day {
+                            long.push((id.0, o.0, tick));
+                        }
+                        open = None;
+                    }
+                    (None, false) => {}
+                }
+            }
+            if let (Some(o), Some(last)) = (open, person.hunger_signals.last()) {
+                fasts[o.3].push(((last.0 - o.0) / hour, o.1, o.2));
+                if last.0 - o.0 >= per_day {
+                    long.push((id.0, o.0, last.0));
+                }
+            }
+        }
+        let band = |b: usize| {
+            let list = &fasts[b];
+            let mut hours: Vec<u64> = list.iter().map(|f| f.0).collect();
+            let mut peaks: Vec<u32> = list.iter().map(|f| f.1).collect();
+            let mut keto: Vec<u32> = list.iter().map(|f| f.2).collect();
+            hours.sort_unstable();
+            peaks.sort_unstable();
+            keto.sort_unstable();
+            let at = |n: usize, permille: usize| (n * permille / 1000).min(n.saturating_sub(1));
+            json!({
+                "hours_by_day_hunger_tenths": day[b].to_vec(),
+                "hours_by_exhaustion_tenths": exhausted[b].to_vec(),
+                "hours_in_ketosis": ketotic[b],
+                "fasts": {
+                    "n": list.len(),
+                    "over_a_journee": hours.iter().filter(|&&h| h >= 24).count(),
+                    "hours": {"median": hours.get(at(hours.len(), 500)), "p90": hours.get(at(hours.len(), 900)), "max": hours.last()},
+                    "peak_day_hunger": {"median": peaks.get(at(peaks.len(), 500)), "max": peaks.last()},
+                    "ketosis_at_end_percent": {"median": keto.get(at(keto.len(), 500)), "max": keto.last()},
+                },
+            })
+        };
+        json!({
+            "samples_a_journee": 24,
+            "grown": band(0),
+            "young": band(1),
+            "fasts_over_a_journee": long,
+        })
+    }
+}

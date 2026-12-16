@@ -941,7 +941,7 @@ pub(super) fn thirst(
     let map = world.map();
     let walk = |target| {
         Some(Decision {
-            intention: Intention::MoveTo { body: id, target },
+            intention: Intention::move_to(id, target),
             why: Why::Thirst,
         })
     };

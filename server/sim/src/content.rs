@@ -675,6 +675,18 @@ fn percent_20() -> u32 {
     20
 }
 
+fn liver_kj_1600() -> u32 {
+    1600
+}
+
+fn brain_kj_1920() -> u32 {
+    1920
+}
+
+fn days_2() -> u32 {
+    2
+}
+
 fn percent_70() -> u32 {
     70
 }
@@ -772,6 +784,26 @@ pub struct Needs {
     /// and the body counts as fed always, as before the gut was kept.
     #[serde(default)]
     pub gut_kj_per_hour: u32,
+    /// The liver's store of sugar, full, in kilojoules for a grown body,
+    /// to its size (lot S2, 16 December 2026): what feeds the brain
+    /// between meals, refilled by what the gut passes on, spent in about a
+    /// day without food (Cahill 2006). Apart from the muscles' store, which
+    /// only effort spends ([`Tiredness::store_kj`]). The day's hunger reads
+    /// it with the gut ([`crate::Condition::hunger_felt`]). 1,600 when
+    /// absent.
+    #[serde(default = "liver_kj_1600")]
+    pub liver_kj: u32,
+    /// The sugar the brain draws from the liver a day, in kilojoules for a
+    /// grown body, to what it burns (lot S2; Cahill 2006). 1,920 when
+    /// absent.
+    #[serde(default = "brain_kj_1920")]
+    pub brain_kj_per_day: u32,
+    /// The days of its own need a body burns with its liver empty for its
+    /// ketosis to be whole (lot S2; Cahill 2006: ketosis sets in over two
+    /// to three days of fasting, the liver empty after the first). 2 when
+    /// absent; 0: no ketosis.
+    #[serde(default = "days_2")]
+    pub ketosis_days: u32,
     /// Cold rises this much per day of night, without warmth.
     pub cold_per_day_at_night: u32,
     /// The night's cold by season, in percent of `cold_per_day_at_night`:
@@ -4908,11 +4940,6 @@ pub struct Thought {
     /// `movement.ron`): a bush is told from the grass closer than a lake
     /// or a walker.
     pub plant_sight_tiles: u32,
-    /// Hungry from the brain's threshold (50), a body counts as fed again
-    /// only under this many points of hunger: one does not re-decide a
-    /// meal at every mouthful, nor think of hunger ninety times a day
-    /// while it hovers at the threshold.
-    pub fed_under: u32,
     /// The side, in tiles, of a place a body remembers trees and plants
     /// bearing food by (a corner, not a bush): divides a chunk's side
     /// ([`crate::map::CHUNK_SIZE`]), so a place lies in one chunk.
@@ -5086,7 +5113,6 @@ impl Default for Thought {
     fn default() -> Self {
         Self {
             plant_sight_tiles: 30,
-            fed_under: 30,
             place_tiles: 16,
             places_remembered: 48,
             patch_tiles: 4,
@@ -5102,11 +5128,6 @@ impl Thought {
         if self.plant_sight_tiles == 0 {
             return Err(ContentError::Needs(
                 "thought: plant_sight_tiles is 1 tile or more",
-            ));
-        }
-        if self.fed_under > 100 {
-            return Err(ContentError::Needs(
-                "thought: fed_under is a point of a 0 to 100 gauge",
             ));
         }
         if self.place_tiles == 0 || !CHUNK_SIZE.is_multiple_of(self.place_tiles) {

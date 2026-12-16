@@ -49,7 +49,6 @@
 //! a reason to try it.
 
 use super::{Brains, Judged, Mind, News, Trial, Way, before_trial, causes, handwork, today};
-use crate::brain::HUNGRY;
 use crate::content::Content;
 use crate::r#gen::scatter::{self, purpose};
 use crate::map::Pos;
@@ -561,7 +560,7 @@ fn lived(
     }
     let again = handwork::Again::of(world, rules, day);
     let thirst = is_thirst(rules, kind);
-    if free(rules, body)
+    if free(world, rules, body, mind)
         && handwork::something_new(world, rules, (id, body.pos()), mind, (again, thirst))
     {
         news.extend(begin(
@@ -600,12 +599,14 @@ fn is_thirst(rules: &Content, kind: u8) -> bool {
     rules.needs.problems.kind_of("thirst") == Some(kind)
 }
 
-/// Free of an urgent need (D50, amended 26 November 2026): its hunger
-/// under the line the day's distress counts (`HUNGRY`), its thirst not
-/// felt (lot S1, 15 December 2026: before, under the line `THIRSTY`).
-fn free(rules: &Content, body: &Body) -> bool {
+/// Free of an urgent need (D50, amended 26 November 2026): not hungry
+/// ([`crate::brain::hungry`]: a minute of its hunger costs less than a
+/// minute of its work; lot S2, 16 December 2026: before, under the line
+/// `HUNGRY`), its thirst not felt (lot S1, 15 December 2026: before, under the line
+/// `THIRSTY`).
+fn free(world: &World, rules: &Content, body: &Body, mind: &Mind) -> bool {
     let c = body.condition();
-    c.hunger.points() < HUNGRY && c.thirst_felt(&rules.needs) == 0
+    !crate::brain::hungry(world, rules, body, Some(mind)) && c.thirst_felt(&rules.needs) == 0
 }
 
 /// Whether a trial from the problem `kind` may begin now: a kind the
@@ -689,7 +690,7 @@ pub(super) fn moment_due(
     let near = i64::from(rules.needs.hands.near_tiles);
     !p.looked
         .is_some_and(|(d, at)| d == day && super::far(at, here) <= near)
-        && world.body(id).is_some_and(|b| free(rules, b))
+        && world.body(id).is_some_and(|b| free(world, rules, b, mind))
         && may_begin(rules, p.kind, mind)
 }
 
@@ -721,7 +722,7 @@ pub(super) fn free_moment(
     let near = i64::from(rules.needs.hands.near_tiles);
     if p.looked
         .is_some_and(|(d, at)| d == day && super::far(at, here) <= near)
-        || !world.body(id).is_some_and(|b| free(rules, b))
+        || !world.body(id).is_some_and(|b| free(world, rules, b, mind))
         || !may_begin(rules, p.kind, mind)
     {
         return Vec::new();
@@ -1606,7 +1607,7 @@ mod tests {
         willing(&mut brains, id, 100);
         arms_full(&mut world, &rules, id);
         // Hungry where it lives it: not free, it waits on its list.
-        hunger(&mut world, &rules, id, HUNGRY + 5);
+        hunger(&mut world, &rules, id, crate::brain::TEST_HUNGER + 5);
         flint_here(&mut world, id);
         stopped(&mut world, &rules, &mut brains, id);
         assert!(brains.minds[&id].trial.is_none());
@@ -1994,10 +1995,7 @@ mod tests {
         let mind = brains.minds.get_mut(&id).unwrap();
         let (a, b) = (Pos::new(3, 3), Pos::new(30, 3));
         let walk = |why| super::super::Decision {
-            intention: Intention::MoveTo {
-                body: id,
-                target: b,
-            },
+            intention: Intention::move_to(id, b),
             why,
         };
         thirst_called(mind, a, &walk(super::super::Why::Thirst));

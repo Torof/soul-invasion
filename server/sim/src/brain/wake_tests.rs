@@ -144,7 +144,7 @@ fn glanced(world: &World, rules: &Content, brains: &mut Brains, id: BodyId, watc
 
 /// One tick with `body` walking to `to`.
 fn walk(world: &mut World, rules: &Content, body: BodyId, to: Pos) {
-    world.queue(Intention::MoveTo { body, target: to });
+    world.queue(Intention::move_to(body, to));
     world.step(rules, &mut Vec::new());
 }
 
@@ -283,7 +283,7 @@ fn a_parent_judges_its_day_at_the_camp_by_the_children_it_sees() {
     world.set_birth(mother, 30 * year, crate::Sex::Female);
     // The one away is hungry; the one by its mother is not.
     let away_body = world.bodies.iter_mut().find(|b| b.id() == away).unwrap();
-    away_body.condition.hunger = crate::Gauge::at(70);
+    away_body.condition.hunger = crate::Gauge::at(super::TEST_HUNGER);
     assert!(!super::kin_fed(&world, &rules, &brains.minds, &brains.reserves)[&mother]);
     rules.needs.temperance.kin_seen = true;
     assert!(super::kin_fed(&world, &rules, &brains.minds, &brains.reserves)[&mother]);

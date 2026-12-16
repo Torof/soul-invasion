@@ -1348,7 +1348,7 @@ pub(super) fn to_wood(id: BodyId, target: Pos, mind: &mut Mind) -> Decision {
     mind.doing = Doing::ToHands;
     mind.handwork.to = None;
     Decision {
-        intention: Intention::MoveTo { body: id, target },
+        intention: Intention::move_to(id, target),
         why: Why::Hands,
     }
 }
@@ -2520,7 +2520,7 @@ fn laid_choice(
     };
     let kept: Vec<Deed> = mind.ways.hands.iter().collect();
     let keeps = used(rules, mind, &kept);
-    let hungry = body.condition().hunger.points() >= super::HUNGRY;
+    let hungry = super::hungry(world, rules, body, Some(mind));
     let is_food = |i: &crate::Item| {
         rules
             .material(i.material())
@@ -2658,10 +2658,7 @@ fn back_to_laid(
     mind.doing = Doing::ToHands;
     mind.handwork.to = None;
     Some(Decision {
-        intention: Intention::MoveTo {
-            body: id,
-            target: far.at,
-        },
+        intention: Intention::move_to(id, far.at),
         why: Why::Hands,
     })
 }
@@ -4084,10 +4081,7 @@ pub(super) fn go_do(
     mind.doing = Doing::ToHands;
     mind.handwork.to = Some((target, deed));
     Decision {
-        intention: Intention::MoveTo {
-            body: id,
-            target: to,
-        },
+        intention: Intention::move_to(id, to),
         why: Why::Hands,
     }
 }
@@ -8631,7 +8625,7 @@ mod tests {
         // Hungry: its food first, then what served, what a kept deed
         // uses, the rest.
         let (mut hungry_world, mut hungry_brains) = (world.clone(), brains.clone());
-        hunger(&mut hungry_world, &rules, id, super::super::HUNGRY);
+        hunger(&mut hungry_world, &rules, id, super::super::TEST_HUNGER);
         assert_eq!(
             leaving(
                 &mut hungry_world,
@@ -8739,19 +8733,13 @@ mod tests {
         assert!(have.iter().any(|&(i, _)| i == berries));
         // It stays: no step, nothing taken. It leaves: its things first,
         // in the tick of its step.
-        let stay = Intention::MoveTo {
-            body: id,
-            target: here,
-        };
+        let stay = Intention::move_to(id, here);
         let away = (2..40)
             .map(|d| Pos::new(here.x + d, here.y))
             .chain((2..40).map(|d| Pos::new(here.x, here.y + d)))
             .find(|&p| world.map().is_passable(p))
             .expect("open ground away");
-        let go = Intention::MoveTo {
-            body: id,
-            target: away,
-        };
+        let go = Intention::move_to(id, away);
         assert!(!leaves(&stay, here) && leaves(&go, here));
         let mind = brains.minds.get_mut(&id).unwrap();
         leave_with(&world, &rules, (id, here), mind, &mut news);

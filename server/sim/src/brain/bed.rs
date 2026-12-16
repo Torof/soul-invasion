@@ -736,10 +736,7 @@ pub(super) fn place(
     }
     if spot != here {
         return Some(Decision {
-            intention: Intention::MoveTo {
-                body: id,
-                target: spot,
-            },
+            intention: Intention::move_to(id, spot),
             why: Why::Night,
         });
     }

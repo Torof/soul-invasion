@@ -263,10 +263,7 @@ mod tests {
                 world.spawn_item("berries", 300, Pos::new(20, 20))
             };
             // The layer walks away; the other grows hungry beside it.
-            world.queue(Intention::MoveTo {
-                body: layer,
-                target: Pos::new(60, 20),
-            });
+            world.queue(Intention::move_to(layer, Pos::new(60, 20)));
             let body = world.bodies.iter_mut().find(|b| b.id() == hungry).unwrap();
             body.condition.deficit_j = 60 * u64::from(rules.needs.kj_per_hunger_point) * 1000;
             body.condition.hunger = Gauge::at(60);

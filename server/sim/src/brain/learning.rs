@@ -1545,11 +1545,22 @@ impl Brains {
                 tradition: true,
                 strength: u8::try_from(drawn.min(100)).unwrap_or(100),
                 lesson: false,
-                // The tradition's count of a fear of the night (P).
+                // The tradition's count of a fear of the night (P), or of
+                // the burn, with what the burn is told to cost (16
+                // December 2026).
                 count: start
                     .count
-                    .filter(|_| super::fears::night_kind(rules, kind).is_some())
-                    .map(|c| super::fears::tradition(rules, c))
+                    .filter(|_| {
+                        super::fears::night_kind(rules, kind).is_some()
+                            || super::fears::burn_kind(rules, kind)
+                    })
+                    .map(|c| {
+                        let mut count = super::fears::tradition(rules, c);
+                        if super::fears::burn_kind(rules, kind) {
+                            count.felt = super::fears::burn_told_price(world, rules);
+                        }
+                        count
+                    })
                     .unwrap_or_default(),
             });
             self.news.push(News::Learning {
@@ -3396,8 +3407,9 @@ pub(super) mod tests {
             .into_iter()
             .filter(|s| matches!(s, LearnStep::Told { .. }))
             .collect();
-        // Two beliefs, each told once though two hold it.
-        assert_eq!(told.len(), 2, "{told:?}");
+        // Three beliefs (the dark's, the beast's, the burn's), each told
+        // once though two hold it.
+        assert_eq!(told.len(), 3, "{told:?}");
         let beast = rules.needs.problems.kind_of("beast").unwrap();
         assert!(
             brains
@@ -3442,8 +3454,9 @@ pub(super) mod tests {
         brains.start_beliefs(&world, &rules, grown);
         brains.start_beliefs(&world, &rules, child);
         let held = brains.beliefs();
-        // The dark's and the beast's (5 December 2026), both the grown's.
-        assert_eq!(held.len(), 2);
+        // The dark's, the beast's (5 December 2026) and the burn's (16
+        // December 2026), all the grown's.
+        assert_eq!(held.len(), 3);
         assert!(held.iter().all(|h| h.body == grown));
         let beast = rules.needs.problems.kind_of("beast");
         let b = held

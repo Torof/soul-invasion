@@ -252,10 +252,7 @@ mod tests {
         let mut w = World::with_valley(Calendar::new(10, 100).unwrap(), &Content::sample(), 256);
         let body = w.spawn_at_camp().expect("grass by the camp");
         let at = w.body(body).expect("just born").pos();
-        w.queue(sim::Intention::MoveTo {
-            body,
-            target: sim::Pos::new(at.x + 5, at.y),
-        });
+        w.queue(sim::Intention::move_to(body, sim::Pos::new(at.x + 5, at.y)));
         let mut counted = 0;
         let s = run_headless(&mut w, &Content::sample(), 1, |_, ev| counted += ev.len());
         assert!(counted > 5, "the body walked: {counted} events");

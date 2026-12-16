@@ -120,10 +120,7 @@ fn a_walk_home_by_its_map_is_one_thought_and_its_legs_are_walked_with_none() {
     let points = mind.carte.walk.as_ref().unwrap().points.len();
     assert!(points >= 4, "{points} points");
     let decision = Decision {
-        intention: Intention::MoveTo {
-            body: id,
-            target: step,
-        },
+        intention: Intention::move_to(id, step),
         why: Why::Home,
     };
     mind.doing = Doing::Home;
@@ -368,7 +365,7 @@ fn run_hungry(
         world.step(rules, &mut events);
         for body in &mut world.bodies {
             body.condition.thirst = Gauge::at(0);
-            body.condition.hunger = Gauge::at(super::HUNGRY + 10);
+            body.condition.hunger = Gauge::at(super::TEST_HUNGER + 10);
             body.condition.fatigue = Gauge::at(0);
         }
         for (_, decision) in brains.think(world, rules, &events) {
@@ -438,7 +435,7 @@ fn a_find_on_its_search_wakes_its_thought() {
     let to = mind.leg.expect("a leg").to;
     world.teleport(id, to, &rules, &mut Vec::new());
     for body in &mut world.bodies {
-        body.condition.hunger = Gauge::at(super::HUNGRY + 10);
+        body.condition.hunger = Gauge::at(super::TEST_HUNGER + 10);
     }
     let stop = |brains: &mut Brains| {
         let mind = brains.minds.get_mut(&id).unwrap();

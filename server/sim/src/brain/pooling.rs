@@ -83,9 +83,7 @@
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::{
-    Brains, Content, Decision, Doing, HOME_TILES, HUNGRY, Intention, Mind, News, need_kj_per_day,
-};
+use super::{Brains, Content, Decision, Doing, HOME_TILES, Intention, Mind, News, need_kj_per_day};
 use crate::content::HungerTier;
 use crate::map::{ChunkPos, Pos};
 use crate::{Body, BodyId, ItemId, World};
@@ -952,7 +950,7 @@ fn hungry_young_seen(
             let c = y.condition();
             c.vitality.points() > 0
                 && !c.asleep
-                && c.hunger.points() >= HUNGRY
+                && super::hungry(world, rules, y, None)
                 && !world.is_infant(y, rules)
                 && (y.pos().x - here.x).abs() <= HOME_TILES
                 && (y.pos().y - here.y).abs() <= HOME_TILES
@@ -1027,12 +1025,12 @@ pub(super) fn feed_young(
     // The hunger bar holds for the giver too (D58, amended 25 November
     // 2026): hungry, and its hunger giving way, it eats; it gives nothing.
     if !pooling.giver_care
-        && body.condition().hunger.points() >= HUNGRY
+        && super::hungry(world, rules, body, Some(mind))
         && gives_way(world, rules, body, mind).is_some()
     {
         return None;
     }
-    let short = pooling.giver_care && short_giver(rules, body);
+    let short = pooling.giver_care && short_giver(world, rules, body, mind);
     // Starving, it eats first and gives nothing, even to its own (the
     // project lead, 26 November 2026: his hunger bar kept, its floor at
     // `giver_starving_fat_percent` for the giver).
@@ -1116,14 +1114,14 @@ pub(super) fn feed_young(
         return None;
     }
     mind.doing = Doing::ToFeed(young);
-    decision(Intention::MoveTo { body: id, target })
+    decision(Intention::move_to(id, target))
 }
 
 /// Whether `body` is short as a giver (D58, amended 26 November 2026,
 /// `pooling.giver_care`): hungry, or under `giver_short_fat_percent` of
 /// its fat reserve left.
-fn short_giver(rules: &Content, body: &Body) -> bool {
-    body.condition().hunger.points() >= HUNGRY
+fn short_giver(world: &World, rules: &Content, body: &Body, mind: &Mind) -> bool {
+    super::hungry(world, rules, body, Some(mind))
         || fat_left_percent(rules, body) < u64::from(rules.needs.pooling.giver_short_fat_percent)
 }
 
@@ -1293,10 +1291,7 @@ pub(super) fn eat_at_hearth(
         return None;
     }
     mind.doing = Doing::ToReserve(at);
-    decision(Intention::MoveTo {
-        body: id,
-        target: at,
-    })
+    decision(Intention::move_to(id, at))
 }
 
 /// Back at its camp, `id` puts down at its hearth's reserve a heap of
@@ -1432,10 +1427,7 @@ pub(super) fn put_down(
     }
     mind.doing = Doing::ToReserve(tile);
     Some(Decision {
-        intention: Intention::MoveTo {
-            body: id,
-            target: tile,
-        },
+        intention: Intention::move_to(id, tile),
         why,
     })
 }
@@ -1551,6 +1543,21 @@ fn lay_of(events: &[crate::Event]) -> BTreeMap<ItemId, Pos> {
         .collect()
 }
 
+/// The hungry ones among `bodies` ([`super::hungry`]), each by its own
+/// mind.
+fn hungry_of<'w>(
+    brains: &Brains,
+    world: &World,
+    rules: &Content,
+    bodies: &[&'w Body],
+) -> Vec<&'w Body> {
+    bodies
+        .iter()
+        .copied()
+        .filter(|b| brains.hungry(world, rules, b))
+        .collect()
+}
+
 impl Brains {
     /// At dawn, each hearth's circle (D55) sees its reserve (D58): who lay
     /// down there sees what it holds and the hunger of its own present,
@@ -1591,6 +1598,7 @@ impl Brains {
             let bodies: Vec<&Body> = present.iter().filter_map(|&b| world.body(b)).collect();
             let eaters = u64::try_from(bodies.len()).unwrap_or(u64::MAX);
             self.reserves.eaters.insert(camp, eaters);
+            let hungry = hungry_of(self, world, rules, &bodies);
             if pooling.hearth_look {
                 // The circle sees its reserve (step 4).
                 for body in &bodies {
@@ -1627,12 +1635,11 @@ impl Brains {
                 };
                 let own_need = need_kj_per_day(rules, body).max(1);
                 let stock = mind.stores.wanted();
-                let hungry_own: u64 = bodies
+                let hungry_own: u64 = hungry
                     .iter()
                     .filter(|o| {
                         o.id() != body.id() && is_own(world, rules, &self.reserves, (body, o))
                     })
-                    .filter(|o| o.condition().hunger.points() >= HUNGRY)
                     .map(|o| need_kj_per_day(rules, o) * stock / own_need)
                     .sum();
                 let seen = hungry_own.saturating_sub(reserve_kj);
@@ -1927,6 +1934,8 @@ impl Brains {
 
 #[cfg(test)]
 mod tests {
+    /// A hunger that counts ([`super::super::hungry`]).
+    const H: u32 = super::super::TEST_HUNGER;
     use super::super::{BEARER_CHUNKS, Food, Land, Lru, Placed, Store, decide};
     use super::*;
 
@@ -2014,6 +2023,8 @@ mod tests {
         body.condition.deficit_j =
             u64::from(points) * u64::from(rules.needs.kj_per_hunger_point) * 1000;
         body.condition.hunger = Gauge::at(points);
+        // No thirst felt: it stills the day's hunger (lot S2).
+        body.condition.thirst = Gauge::at(0);
     }
 
     fn think(world: &World, rules: &Content, brains: &mut Brains, id: BodyId) -> Option<Decision> {
@@ -2067,7 +2078,7 @@ mod tests {
             let year = u64::from(world.calendar().days_per_age_year());
             world.set_birth(id, 5 * year, Sex::Female);
             world.step(&rules, &mut Vec::new());
-            hungry(&mut world, &rules, id, 70);
+            hungry(&mut world, &rules, id, H);
             let mut brains = Brains::new(7);
             let at = world.body(id).unwrap().pos();
             brains.adopt_at(&world, &rules, id, at);
@@ -2126,7 +2137,7 @@ mod tests {
             let year = u64::from(world.calendar().days_per_age_year());
             world.set_birth(id, years * year, Sex::Female);
             world.step(&rules, &mut Vec::new());
-            hungry(&mut world, &rules, id, 70);
+            hungry(&mut world, &rules, id, H);
             let mut brains = Brains::new(7);
             // Its home by the bramble: the walk home weighs every plant
             // alike (the net rate, D53 amended 2 December 2026).
@@ -2195,7 +2206,7 @@ mod tests {
         world.spawn_item("berries", 100, Pos::new(at.x + 1000, at.y));
         assert!(holds(&brains, &world), "laid elsewhere, its reading holds");
         // A bite from its first heap.
-        hungry(&mut world, &rules, id, 70);
+        hungry(&mut world, &rules, id, H);
         world.queue(Intention::Eat {
             body: id,
             item: heaps[0],
@@ -2694,7 +2705,7 @@ mod tests {
             let camp = camp_of(&brains.reserves, at);
             brains.see_hearths(&world, &rules, &[(camp, ids.clone())]);
             for &child in &ids[1..] {
-                hungry(&mut world, &rules, child, 70);
+                hungry(&mut world, &rules, child, H);
             }
             let room = |id| world.body(id).unwrap().condition().room_j(&rules.needs) / 1000;
             let need = need_kj_per_day(&rules, world.body(ids[2]).unwrap());
@@ -2752,7 +2763,8 @@ mod tests {
         brains.see_hearths(&world, &rules, &[(camp, ids.clone())]);
         // It shows hunger, though its stomach has no room left today.
         let b = world.bodies.iter_mut().find(|b| b.id() == child).unwrap();
-        b.condition.hunger = Gauge::at(70);
+        b.condition.hunger = Gauge::at(H);
+        b.condition.thirst = Gauge::at(0);
         b.condition.deficit_j = 0;
         assert_eq!(b.condition.room_j(&rules.needs), 0);
         let seen = hungry_young_seen(&world, &rules, &brains.reserves, (grown, at, camp), |_| {
@@ -2826,13 +2838,12 @@ mod tests {
             let item = world.spawn_item("berries", 400, at);
             world.queue(Intention::PickUp { body: grown, item });
             world.step(&rules, &mut Vec::new());
-            hungry(&mut world, &rules, child, 70);
-            hungry(&mut world, &rules, grown, 60);
-            if starving {
-                // A tenth of its fat left: its hunger gives way.
-                let b = world.bodies.iter_mut().find(|b| b.id() == grown).unwrap();
-                b.condition.deficit_j = b.condition.reserve_j(&rules.needs) * 9 / 10;
-            }
+            hungry(&mut world, &rules, child, H);
+            hungry(&mut world, &rules, grown, H);
+            // A tenth of its fat left: its hunger gives way; else whole.
+            let b = world.bodies.iter_mut().find(|b| b.id() == grown).unwrap();
+            b.condition.deficit_j =
+                b.condition.reserve_j(&rules.needs) * if starving { 9 } else { 0 } / 10;
             let body = world.body(grown).unwrap();
             let mind = brains.minds.get_mut(&grown).unwrap();
             let gives = feed_young(
@@ -2887,12 +2898,10 @@ mod tests {
         let item = world.spawn_item("berries", 400, at);
         world.queue(Intention::PickUp { body: grown, item });
         world.step(&rules, &mut Vec::new());
-        hungry(&mut world, &rules, child, 70);
+        hungry(&mut world, &rules, child, H);
         hungry(&mut world, &rules, grown, hunger);
-        if fat_left < 100 {
-            let b = world.bodies.iter_mut().find(|b| b.id() == grown).unwrap();
-            b.condition.deficit_j = b.condition.reserve_j(&rules.needs) * (100 - fat_left) / 100;
-        }
+        let b = world.bodies.iter_mut().find(|b| b.id() == grown).unwrap();
+        b.condition.deficit_j = b.condition.reserve_j(&rules.needs) * (100 - fat_left) / 100;
         let body = world.body(grown).unwrap();
         let mind = brains.minds.get_mut(&grown).unwrap();
         mind.care = care;
@@ -2916,18 +2925,18 @@ mod tests {
             // Not short: it gives, whatever its care.
             (0, 0, 0, 100, true),
             // Hungry: its care decides for a stranger's child.
-            (0, 0, 60, 100, false),
-            (100, 0, 60, 100, true),
+            (0, 0, H, 100, false),
+            (100, 0, H, 100, true),
             // Under a quarter of its fat: never for a stranger's child.
-            (100, 0, 60, 20, false),
+            (100, 0, H, 20, false),
             // Its own: its care doubled.
-            (50, 1, 60, 20, true),
-            (50, 2, 60, 20, true),
-            (0, 1, 60, 20, false),
+            (50, 1, H, 20, true),
+            (50, 2, H, 20, true),
+            (0, 1, H, 20, false),
             // Starving, under 15 %: it eats first, even its own waits (the
             // lead's hunger bar: "on mange la nourriture").
-            (100, 1, 60, 10, false),
-            (100, 2, 60, 10, false),
+            (100, 1, H, 10, false),
+            (100, 2, H, 10, false),
         ];
         for (care, kin, hunger, fat_left, gives) in cases {
             assert_eq!(
@@ -2946,6 +2955,8 @@ mod tests {
         for seen in [false, true] {
             let mut rules = pooled();
             rules.needs.pooling.young_seen = seen;
+            // No thirst: felt, it stills the day's hunger (lot S2).
+            rules.needs.thirst_per_day = 0;
             let at = Pos::new(5, 5);
             let (mut world, mut brains, ids) = field(&rules, &[(at, 30), (Pos::new(7, 6), 5)]);
             let (grown, child) = (ids[0], ids[1]);
@@ -2957,9 +2968,9 @@ mod tests {
             let item = world.spawn_item("berries", 1000, at);
             world.queue(Intention::PickUp { body: grown, item });
             world.step(&rules, &mut Vec::new());
-            hungry(&mut world, &rules, child, 90);
+            hungry(&mut world, &rules, child, H);
             // It waits, its hunger already known to it: nothing wakes it.
-            let past = super::super::pasts(&world, &rules, child, false);
+            let past = super::super::pasts(&world, &rules, child, None);
             let child_mind = brains.minds.get_mut(&child).unwrap();
             (child_mind.due, child_mind.wake_at, child_mind.past) = (false, None, past);
             brains
@@ -2983,7 +2994,11 @@ mod tests {
             assert!(!thought, "the child thought nothing of it");
             // A mouthful after another, until it is no longer hungry.
             let after = world.body(child).unwrap().condition().hunger.points();
-            assert_eq!(after < HUNGRY, seen, "young_seen {seen}: hunger {after}");
+            assert_eq!(
+                after < super::super::TEST_HUNGER,
+                seen,
+                "young_seen {seen}: hunger {after}"
+            );
         }
     }
 
@@ -3025,7 +3040,7 @@ mod tests {
             let item = world.spawn_item("berries", 1000, at);
             world.queue(Intention::PickUp { body: giver, item });
             world.step(&rules, &mut Vec::new());
-            hungry(&mut world, &rules, child, 90);
+            hungry(&mut world, &rules, child, H);
             let mind = &brains.minds[&giver];
             let body = world.body(giver).unwrap();
             assert_eq!(
@@ -3085,7 +3100,7 @@ mod tests {
         brains.see_dependent(&world, &rules);
         let camp = camp_of(&brains.reserves, at);
         brains.see_hearths(&world, &rules, &[(camp, ids.clone())]);
-        hungry(&mut world, &rules, child, 90);
+        hungry(&mut world, &rules, child, H);
         let takes = |world: &World, brains: &mut Brains| {
             think(world, &rules, brains, mother).is_some_and(
                 |d| matches!(d.intention, Intention::PickUp { item, .. } if item == heap),
@@ -3115,7 +3130,7 @@ mod tests {
             let (mother, child) = (ids[0], ids[1]);
             world.set_parents(child, Some(mother), None);
             if child_hungry {
-                hungry(&mut world, &rules, child, 70);
+                hungry(&mut world, &rules, child, H);
             }
             brains.minds.get_mut(&mother).unwrap().care = 50;
             let camp = camp_of(&brains.reserves, at);
@@ -3202,7 +3217,7 @@ mod tests {
         let pooled = world.spawn_item("berries", 100, at);
         brains.reserves.open(camp, at);
         brains.reserves.young.insert(camp, vec![(child, true)]);
-        hungry(&mut world, rules, child, 70);
+        hungry(&mut world, rules, child, H);
         thin(&mut world, rules, grown, left);
         brains.minds.get_mut(&grown).unwrap().will = will;
         (world, brains, grown, pooled)
@@ -3244,7 +3259,7 @@ mod tests {
         world.bodies[0].condition.fatigue = Gauge::at(80);
         world.queue(Intention::Sleep { body: sleeper });
         world.step(&rules, &mut Vec::new());
-        hungry(&mut world, &rules, waiting, 60);
+        hungry(&mut world, &rules, waiting, H);
         assert!(world.body(sleeper).unwrap().condition().asleep);
         assert!(!world.body(waiting).unwrap().condition().asleep);
         // A heap laid at the hearth's reserve, at the camp where both are.
