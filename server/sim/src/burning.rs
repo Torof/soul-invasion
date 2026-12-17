@@ -606,6 +606,10 @@ pub struct Fires {
     light: Vec<Source>,
     /// Every source exactly, for the warmth.
     heat: Vec<Source>,
+    /// The tiles burning, the ground or a thing lying there, and whether
+    /// in flames, as the last step found them, west to east
+    /// ([`World::burning_lately`]).
+    on_ground: Vec<(Pos, bool)>,
     /// The thousandths of the night's cold each body is spared now.
     warmth: BTreeMap<BodyId, u32>,
     /// The flammable natural items of the chunks where something burns,
@@ -825,6 +829,15 @@ impl World {
             }
         }
         seen
+    }
+
+    /// The tiles burning, the ground or a thing lying there, and whether
+    /// in flames, as the fires' last step found them, once a minute of the
+    /// clock as their light; west to east. What a walk reads first of
+    /// what it might see burning ([`World::see_burning_ahead`]), before
+    /// it looks ([`World::burning_tiles_seen`]).
+    pub(crate) fn burning_lately(&self) -> &[(Pos, bool)] {
+        &self.fires.on_ground
     }
 
     /// Whether the ground of `pos` burns now, and in flames or embers.
@@ -1379,9 +1392,13 @@ impl World {
             self.draw_lightning(law, rules);
         }
         if self.fires.quiet() {
-            if !self.fires.light.is_empty() || !self.fires.warmth.is_empty() {
+            if !self.fires.light.is_empty()
+                || !self.fires.warmth.is_empty()
+                || !self.fires.on_ground.is_empty()
+            {
                 self.fires.light.clear();
                 self.fires.heat.clear();
+                self.fires.on_ground.clear();
                 self.fires.warmth.clear();
             }
             return;
@@ -2169,18 +2186,22 @@ impl World {
             }
         };
         let mut heat = Vec::new();
+        let mut on_ground = Vec::new();
         for (id, b) in &self.fires.things {
             let Some(item) = self.items.get(id) else {
                 continue;
             };
+            let flames = now < b.flames_end;
             let pos = match item.place {
-                Place::Ground { pos } => pos,
+                Place::Ground { pos } => {
+                    on_ground.push((pos, flames));
+                    pos
+                }
                 Place::Carried { body } => match self.body(body) {
                     Some(c) => c.pos(),
                     None => continue,
                 },
             };
-            let flames = now < b.flames_end;
             let start = f64::from(b.start_g);
             let w = if flames {
                 watts(start * flame_share, b.flames_end - b.lit)
@@ -2214,6 +2235,7 @@ impl World {
         let mut chunks: BTreeMap<(ChunkPos, bool), Source> = BTreeMap::new();
         for (pos, g) in &self.fires.ground {
             let flames = now < g.flames_end;
+            on_ground.push((*pos, flames));
             let fuel = f64::from(g.fuel_g);
             let w = if flames {
                 watts(fuel * flame_share, g.flames_end - g.lit)
@@ -2240,6 +2262,8 @@ impl World {
         light.extend(chunks.into_values());
         self.fires.heat = heat;
         self.fires.light = light;
+        on_ground.sort_unstable_by_key(|&(p, _)| (p.x, p.y));
+        self.fires.on_ground = on_ground;
     }
 
     /// The warmth each body receives at night, and what the measures
