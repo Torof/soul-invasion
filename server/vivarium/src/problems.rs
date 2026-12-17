@@ -158,6 +158,19 @@ pub struct CountProbe {
     each_side: u32,
     /// The looks (lot 2 of « apprendre »).
     looks: LookProbe,
+    /// Seeing is learning (lot 3a of « apprendre »): the occasions seen,
+    /// gone well and badly, and the deeds kept by sight.
+    seen: SeenProbe,
+}
+
+/// The deeds learnt by sight (lot 3a of « apprendre », 17 December 2026):
+/// occasions seen gone well and badly, and each deed a body's hands kept
+/// from what it saw: the day, who saw, who did it, the deed.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct SeenProbe {
+    good: u64,
+    bad: u64,
+    learnt: Vec<(u64, BodyId, BodyId, String)>,
 }
 
 /// The looks far (lot 2 of « apprendre », 17 December 2026): by how they
@@ -264,9 +277,57 @@ struct CountLife {
     /// day of need, and the times its weighing chose it.
     worth: i64,
     chosen: u32,
+    /// Kept from what it saw another do (lot 3a of « apprendre »).
+    by_sight: bool,
+}
+
+impl SeenProbe {
+    /// The object `seen` of the counts: the occasions seen, the deeds
+    /// learnt by sight, held, fallen and chosen, by deed, one by one.
+    fn json(&self, lives: &[CountLife]) -> Value {
+        let by_sight = || lives.iter().filter(|l| l.by_sight);
+        let mut by_deed: BTreeMap<&str, u64> = BTreeMap::new();
+        for l in &self.learnt {
+            *by_deed.entry(l.3.as_str()).or_default() += 1;
+        }
+        json!({
+            "good": self.good,
+            "bad": self.bad,
+            "learnt": self.learnt.len(),
+            "learnt_held": by_sight().filter(|l| l.end.is_none() && !l.died).count(),
+            "learnt_fell": by_sight().filter(|l| l.end.is_some_and(|e| e.1)).count(),
+            "learnt_chosen": by_sight().map(|l| u64::from(l.chosen)).sum::<u64>(),
+            "by_deed": by_deed,
+            "list": self.learnt.iter().map(|(day, body, from, deed)| json!({
+                "day": day, "body": body.0, "from": from.0, "deed": deed,
+            })).collect::<Vec<Value>>(),
+        })
+    }
 }
 
 impl CountProbe {
+    /// `body` saw `from` do `deed` and what came of it (lot 3a of
+    /// « apprendre »); `new`, its hands keep it from now.
+    fn seen(
+        &mut self,
+        (body, from, deed): (BodyId, BodyId, Deed),
+        (good, new): (bool, bool),
+        (problem, name, day): (Option<u8>, String, u64),
+    ) {
+        if good {
+            self.seen.good += 1;
+        } else {
+            self.seen.bad += 1;
+        }
+        if new {
+            self.kept((body, deed), problem, false, day);
+            if let Some(life) = self.lives.last_mut() {
+                life.by_sight = true;
+            }
+            self.seen.learnt.push((day, body, from, name));
+        }
+    }
+
     fn kept(
         &mut self,
         (body, deed): (BodyId, Deed),
@@ -290,6 +351,7 @@ impl CountProbe {
             shown: 0,
             worth: 0,
             chosen: 0,
+            by_sight: false,
         });
         self.open.insert((body, deed), at);
     }
@@ -451,6 +513,7 @@ impl CountProbe {
                     "shown_percent": l.shown,
                     "worth_permille": l.worth,
                     "chosen": l.chosen,
+                    "by_sight": l.by_sight,
                     "journees_held": l.end.map_or(last_day, |e| e.0).saturating_sub(l.kept_day),
                 })
             })
@@ -466,6 +529,7 @@ impl CountProbe {
             "heard_fell": self.heard_fell,
             "chosen": self.chosen,
             "looks": self.looks.json(),
+            "seen": self.seen.json(&self.lives),
             "lives": lives,
         })
     }
@@ -511,6 +575,25 @@ impl JudgeProbe {
                     ..
                 } => {
                     self.began_heard.insert((*body, *kind), *heard);
+                }
+                News::SeenDone {
+                    body,
+                    from,
+                    deed,
+                    good,
+                    new,
+                    ..
+                } => {
+                    // The problem it is counted on: the seer's own count's.
+                    let problem = brains
+                        .mind(*body)
+                        .and_then(|m| m.counts().of(*deed))
+                        .and_then(|c| c.problem);
+                    self.counts.seen(
+                        (*body, *from, *deed),
+                        (*good, *new),
+                        (problem, deed_name(content, *deed), day),
+                    );
                 }
                 News::WayChosen {
                     body, deed, worth, ..

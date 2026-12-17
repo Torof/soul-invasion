@@ -143,6 +143,7 @@ mod rank_tests;
 mod search;
 #[cfg(test)]
 mod search_tests;
+mod seeing;
 mod shadow;
 mod store;
 pub mod trusted;
@@ -3176,6 +3177,24 @@ pub enum News {
         body: BodyId,
         /// The deed.
         deed: Deed,
+        /// The tick.
+        at: u64,
+    },
+    /// `body` saw `from` do `deed` and what came of it (lot 3a of
+    /// « apprendre », 17 December 2026): gone well or badly, counted on
+    /// the seen side of its count; `new` when its hands did not keep it
+    /// before. A measure.
+    SeenDone {
+        /// Who saw.
+        body: BodyId,
+        /// Who did it.
+        from: BodyId,
+        /// The deed.
+        deed: Deed,
+        /// What came of it showed good.
+        good: bool,
+        /// New to its hands: kept from now.
+        new: bool,
         /// The tick.
         at: u64,
     },
@@ -9275,6 +9294,7 @@ impl Brains {
         self.count_gathers(events, world, rules);
         self.count_effort(events, world.tick().0, rules);
         self.stores_events(events, world, rules);
+        self.see_done(world, rules);
         self.live_problems(events, world, rules);
         self.learn_events(events, world, rules);
         self.search_events(events, rules);

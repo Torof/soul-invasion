@@ -4273,6 +4273,7 @@ pub fn run_watched(
                 | News::DeedSeen { .. }
                 | News::DeedKept { .. }
                 | News::WayChosen { .. }
+                | News::SeenDone { .. }
                 | News::Look { .. }
                 | News::NotAsTold { .. }
                 | News::TaleKnown { .. }

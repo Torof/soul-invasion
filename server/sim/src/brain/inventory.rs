@@ -151,6 +151,9 @@ impl Mind {
         inv.add("mind/handwork/heavy", hands.heavy.len());
         inv.add("mind/handwork/taking", hands.taking.len());
         inv.add("mind/handwork/along", hands.along.len());
+        inv.add("mind/handwork/watched", hands.watched.len());
+        inv.add("mind/handwork/watched/bytes", heap_bytes(&hands.watched));
+        inv.add("events/mind/handwork/shown", hands.shown.len());
         inv.add("events/mind/handwork/kept_news", hands.kept_news.len());
         self.carte.inventory(inv);
         self.stores.inventory(inv);

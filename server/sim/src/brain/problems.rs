@@ -144,8 +144,12 @@ impl Brains {
                 ..
             } = event
                 && let (Some(mind), Some(b)) = (self.minds.get_mut(body), world.body(*body))
+                && let Some(deed) =
+                    handwork::burnt_by(world, rules, (mind, b.condition().pain), *item)
             {
-                handwork::burnt_by(world, rules, (mind, b.condition().pain), *item);
+                // Seen by those around: the cry, the thing let go (lot
+                // 3a of « apprendre »).
+                self.see_hurt(world, rules, (*body, deed), b.condition().pain);
             }
         }
         let kinds = &rules.needs.problems;
@@ -186,6 +190,17 @@ impl Brains {
                 Some(hollow) => drank_thirsty(world, rules, within, (id, body, kind), hollow, mind),
             };
             self.news.extend(news);
+            // What the eye of those around shows of it (lot 3a of
+            // « apprendre »): food carried in things beyond the arms;
+            // water drunk from a hollow away from any drinking place.
+            let things = match drank {
+                None => handwork::food_beyond_arms_in(world, rules, id),
+                Some(Some(hollow)) if super::water_by(world.map(), body.pos()).is_none() => {
+                    vec![hollow]
+                }
+                Some(_) => Vec::new(),
+            };
+            self.see_eased(world, rules, (id, kind), &things);
         }
     }
 }

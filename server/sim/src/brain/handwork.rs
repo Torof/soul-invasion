@@ -466,7 +466,7 @@ fn used_by(target: Option<HandTarget>) -> [Option<ItemId>; 2] {
 
 /// The most gestures a trial's thread holds, the oldest going beyond: a
 /// guard, a trial makes a few dozen things.
-const THREAD: usize = 256;
+pub(super) const THREAD: usize = 256;
 
 /// A deed a trial's end just left kept ([`Handwork::kept_news`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -659,6 +659,16 @@ pub struct Handwork {
     /// The things laid at its feet it takes up as it leaves, before the
     /// step it decided: said with that decision ([`along`]).
     pub(super) along: Vec<ItemId>,
+    /// The gestures it did since the others last looked (lot 3a of
+    /// « apprendre », 17 December 2026): each with the things it was done
+    /// on and with and the thing that came, shown to whoever has it in
+    /// sight ([`super::Brains::see_done`]).
+    pub(super) shown: Vec<Made>,
+    /// The gestures it saw others do (lot 3a of « apprendre »): who, the
+    /// gesture with its things, and the tick; the oldest first, at most
+    /// [`THREAD`], each forgotten once older than the longest window a
+    /// problem reads. What an occasion it sees walks back.
+    pub(super) watched: Vec<(BodyId, Made, u64)>,
 }
 
 impl Handwork {
@@ -698,7 +708,7 @@ impl Handwork {
     /// remembers that it gives a thing (one result a deed: that one
     /// failed for the moment's sake). `most` is a guard, the oldest
     /// forgotten beyond it.
-    fn fail(&mut self, deed: Deed, most: u32) {
+    pub(super) fn fail(&mut self, deed: Deed, most: u32) {
         if self.seen.contains(&deed) {
             return;
         }
@@ -1873,6 +1883,25 @@ pub(super) fn note_served(world: &World, rules: &Content, id: BodyId, mind: &mut
             }
         }
     }
+}
+
+/// The things `id`'s food lies in while it carries more than its arms
+/// alone hold (lot 3a of « apprendre »): what an eye sees serve it, as
+/// its own body lives it ([`note_served`]).
+pub(super) fn food_beyond_arms_in(world: &World, rules: &Content, id: BodyId) -> Vec<ItemId> {
+    let Some(body) = world.body(id) else {
+        return Vec::new();
+    };
+    if body.food_g() <= body.arms_g(&rules.movement) {
+        return Vec::new();
+    }
+    let have = carried(world, rules, id);
+    let mut out: Vec<ItemId> = holding(world, rules, body, &have)
+        .into_iter()
+        .map(|(thing, ..)| thing)
+        .collect();
+    out.dedup();
+    out
 }
 
 /// Thirst came and `mind` drank from `hollow` where it stood (D57,
@@ -4681,7 +4710,7 @@ fn keep(rules: &Content, mind: &mut Mind, deeds: &[Deed], problem: Option<u8>) -
 /// gave one, and then the same from the things those were done on and
 /// with, added to `out` in that order when not there yet. A taking out
 /// gives back a thing put in: it made nothing.
-fn back_from(
+pub(super) fn back_from(
     thread: &[Made],
     seeds: &[ItemId],
     took_part: impl Fn(&Made) -> bool,
@@ -4775,6 +4804,19 @@ fn took(world: &World, rules: &Content, mind: &mut Mind, deed: Deed) {
     }
 }
 
+/// `deed`, just done, gave `gave`: shown to whoever has the body in
+/// sight (lot 3a of « apprendre »), with the things it was done on and
+/// with ([`super::Brains::see_done`]).
+fn show(mind: &mut Mind, deed: Deed, gave: Option<ItemId>) {
+    let hands = &mut mind.handwork;
+    if let Some(gave) = gave
+        && hands.shown.len() < THREAD
+    {
+        let used = used_by(hands.last);
+        hands.shown.push(Made { deed, used, gave });
+    }
+}
+
 /// What came of the deed it was doing (D57). In a trial of its hands, a
 /// deed that gave a thing is seen, not kept (amended 28 November 2026,
 /// the project lead: "si c'est « j'ai eu de l'écorce » et que cette
@@ -4857,18 +4899,19 @@ fn resolve(
         }
         return None;
     }
+    let gave = if deed.gesture == Gesture::PickUp {
+        Some(item)
+    } else {
+        came
+    };
+    show(mind, deed, gave);
     // In a trial of its hands, the thread: this gesture, the very things
     // it was done on and with, the very thing that came (amended 28
     // November 2026, fourth round): what the trial's end walks back.
-    if mind.trial.is_some_and(|t| t.way == Way::Hands) {
-        let gave = if deed.gesture == Gesture::PickUp {
-            Some(item)
-        } else {
-            came
-        };
-        if let Some(gave) = gave {
-            mind.handwork.spin(deed, gave);
-        }
+    if mind.trial.is_some_and(|t| t.way == Way::Hands)
+        && let Some(gave) = gave
+    {
+        mind.handwork.spin(deed, gave);
     }
     let tool = (deed.gesture == Gesture::PickUp && mind.handwork.fetch == Some(item)).then(|| {
         mind.handwork.fetch = None;
@@ -7278,6 +7321,142 @@ mod tests {
                 .any(|n| matches!(n, News::WayChosen { body, deed, worth, .. } if *body == id && *deed == put && *worth > 0)),
             "chosen by its weighing"
         );
+    }
+
+    #[test]
+    #[allow(clippy::too_many_lines, reason = "one small world, read in order")]
+    fn a_way_seen_done_with_what_it_gave_is_known_first_hand_and_chosen_a_look_seen_teaches_nothing()
+     {
+        // Lot 3a of « apprendre » (17 December 2026): seeing is learning.
+        let (rules, mut world, mut brains, doer, _) = by_a_birch();
+        let full = rules.needs.problems.kind_of("full").unwrap();
+        let at = world.body(doer).unwrap().pos();
+        let free = |world: &World, from: i32| {
+            (from..from + 40)
+                .flat_map(|d| [Pos::new(at.x + d, at.y), Pos::new(at.x - d, at.y)])
+                .find(|&p| world.map().is_passable(p))
+                .expect("room")
+        };
+        let (near, away) = (free(&world, 2), free(&world, 80));
+        let eye = world.spawn_body(near);
+        let far = world.spawn_body(away);
+        brains.adopt(&world, &rules, eye);
+        brains.adopt(&world, &rules, far);
+        let hollow = with_a_hollow(&mut world, &rules, doer);
+        let put = Deed {
+            gesture: Gesture::PutIn,
+            on: material(&rules, "hazelnuts"),
+            with: material(&rules, "birch_bark") | HOLLOW,
+        };
+        let (day, season) = super::super::day_and_season(&world);
+        let now = world.tick().0;
+        for id in [doer, eye, far] {
+            // Each lived its arms full: a walk home and back of an hour.
+            let mind = brains.minds.get_mut(&id).unwrap();
+            super::super::causes::occasion(&world, &rules, (id, mind), (full, false, 60));
+        }
+        {
+            let mind = brains.minds.get_mut(&doer).unwrap();
+            mind.ways.hands.add(put);
+            super::super::causes::born(&world, &rules, mind, (put, Some(full)), (day, season, now));
+        }
+        assert!(brains.minds[&eye].counts.of(put).is_none());
+        // The doer's arms full, its weighing chooses the put-in.
+        loaded(&mut world, &rules, doer, "hazelnuts", 600);
+        loaded(&mut world, &rules, doer, "hazelnuts", 400);
+        let here = world.body(doer).unwrap().pos();
+        let mind = brains.minds.get_mut(&doer).unwrap();
+        let turn = hands_turn(&world, &rules, (doer, here), mind, (7, &mut Vec::new()));
+        let HandsTurn::Decide(Some(decision)) =
+            settled(&mut world, &rules, &mut brains, doer, turn)
+        else {
+            panic!("a put-in");
+        };
+        assert!(matches!(decision.intention, Intention::PutIn { into, .. } if into == hollow));
+        done(&mut world, &rules, &mut brains, doer, &decision);
+        // Those around look: the gesture is seen within sight only.
+        brains.see_done(&world, &rules);
+        assert!(
+            brains.minds[&eye]
+                .handwork
+                .watched
+                .iter()
+                .any(|(w, m, _)| *w == doer && m.deed == put)
+        );
+        assert!(
+            brains.minds[&far].handwork.watched.is_empty(),
+            "out of sight"
+        );
+        // It gathers on beyond its arms: food carried in the hollow, the
+        // full arms eased, shown to the eye.
+        loaded(&mut world, &rules, doer, "hazelnuts", 1000);
+        assert_ne!(food_beyond_arms_in(&world, &rules, doer), Vec::new());
+        stopped_full(&world, &rules, &mut brains, doer);
+        assert!(brains.news.iter().any(|n| matches!(n,
+            News::SeenDone { body, from, deed, good: true, new: true, .. }
+                if *body == eye && *from == doer && *deed == put)));
+        // First-hand: its hands keep it, its count born on the seen side,
+        // and its own occasion without it, lived.
+        let mind = &brains.minds[&eye];
+        assert!(mind.ways.hands.contains(put));
+        let c = *mind.counts.of(put).unwrap();
+        assert_eq!(
+            (c.tally.seen, c.tally.lived, c.tally.heard),
+            ([1, 0, 0, 0], [0, 0, 0, 1], [0; 4])
+        );
+        assert!(
+            !brains.minds[&far].ways.hands.contains(put),
+            "the far one saw nothing"
+        );
+        // A look by another is no deed: nothing it saw fills a look's
+        // count.
+        assert!(
+            mind.counts
+                .held
+                .iter()
+                .all(|c| c.deed().is_some() || c.tally.seen == [0; 4])
+        );
+        // Its own arms full and a hollow of its own: its weighing offers
+        // the way it saw and its hands do it.
+        let own_hollow = with_a_hollow(&mut world, &rules, eye);
+        let nuts = [
+            loaded(&mut world, &rules, eye, "hazelnuts", 600),
+            loaded(&mut world, &rules, eye, "hazelnuts", 400),
+        ];
+        let here = world.body(eye).unwrap().pos();
+        let mind = brains.minds.get_mut(&eye).unwrap();
+        let worth = {
+            let now = super::super::causes::perceived(&world, &rules, eye);
+            let c = *mind.counts.of(put).unwrap();
+            super::super::causes::worth_of(&world, &rules, mind, (&c, &now))
+        };
+        assert!(worth > 0, "{worth}");
+        assert_eq!(
+            way_now(&world, &rules, (eye, here), mind),
+            Some((put, here))
+        );
+        let mut events = Vec::new();
+        let mut put_in = None;
+        for _ in 0..4 {
+            let decisions = brains.think(&world, &rules, &events);
+            events.clear();
+            let Some((_, d)) = decisions.into_iter().find(|(b, _)| *b == eye) else {
+                world.advance(1, &rules, &mut events);
+                continue;
+            };
+            if let Intention::PutIn { item, into, .. } = d.intention {
+                put_in = Some((item, into));
+                break;
+            }
+            world.queue(d.intention);
+            world.advance(1, &rules, &mut events);
+        }
+        assert!(
+            put_in.is_some_and(|(item, into)| nuts.contains(&item) && into == own_hollow),
+            "{put_in:?}"
+        );
+        assert!(brains.news.iter().any(|n| matches!(n,
+            News::WayChosen { body, deed, worth, .. } if *body == eye && *deed == put && *worth > 0)));
     }
 
     #[test]

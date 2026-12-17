@@ -155,7 +155,12 @@ pub struct Tally {
     /// The count it heard, in hundredths of an occasion, already weighed
     /// by `heard_percent` and its credit in the teller.
     pub heard: [u16; 4],
-    /// The lived occasions again, each in the season it came in (spring
+    /// The occasions it saw another live, the deed done within its sight
+    /// and what came of it shown to its eye (lot 3a of « apprendre », 17
+    /// December 2026: seeing is learning, Bandura 1977): first-hand, read
+    /// as a lived one, its own side named apart.
+    pub seen: [u16; 4],
+    /// The lived and seen occasions again, each in the season it came in (spring
     /// to winter): the circumstance of each. All zero for a count kept
     /// without it, which is then read whole.
     pub seasons: [[u16; 4]; 4],
@@ -178,11 +183,22 @@ pub struct Tally {
 }
 
 impl Tally {
-    /// Its four cells, lived and heard, in hundredths of an occasion.
+    /// Its four cells, lived, seen and heard, in hundredths of an
+    /// occasion.
     fn cells(&self) -> [u64; 4] {
         std::array::from_fn(|i| {
-            u64::from(self.lived[i]) * u64::from(WHOLE) + u64::from(self.heard[i])
+            u64::from(self.first_hand(i)) * u64::from(WHOLE) + u64::from(self.heard[i])
         })
+    }
+
+    /// The occasions of `cell` it lived or saw: first-hand, whole.
+    fn first_hand(&self, cell: usize) -> u32 {
+        u32::from(self.lived[cell]) + u32::from(self.seen[cell])
+    }
+
+    /// Its occasions lived or seen, by cell.
+    fn first_hands(&self) -> [u16; 4] {
+        std::array::from_fn(|i| u16::try_from(self.first_hand(i)).unwrap_or(u16::MAX))
     }
 
     /// Its occasions done and not done, in hundredths.
@@ -196,8 +212,25 @@ impl Tally {
     /// the season `season`: counted, and its price felt the mean of its
     /// bad occasions lived (the first replaces what was heard).
     pub fn live_bad(&mut self, cell: usize, season: usize, price: u32) {
-        let before = u64::from(self.lived[DONE_BAD]) + u64::from(self.lived[NOT_BAD]);
-        self.live(cell, season);
+        self.bad(cell, season, price, false);
+    }
+
+    /// One occasion gone badly in `cell` that it saw another live (lot 3a
+    /// of « apprendre »), of `price` as its eye showed the pain: counted
+    /// as a lived one, on its seen side.
+    pub fn see_bad(&mut self, cell: usize, season: usize, price: u32) {
+        self.bad(cell, season, price, true);
+    }
+
+    /// One occasion gone well in `cell` that it saw another live (lot 3a
+    /// of « apprendre »): counted as a lived one, on its seen side.
+    pub fn see_good(&mut self, cell: usize, season: usize) {
+        self.mark(cell, season, true);
+    }
+
+    fn bad(&mut self, cell: usize, season: usize, price: u32, seen: bool) {
+        let before = u64::from(self.first_hand(DONE_BAD)) + u64::from(self.first_hand(NOT_BAD));
+        self.mark(cell, season, seen);
         let felt = (u64::from(self.felt) * before + u64::from(price)) / (before + 1);
         self.felt = u32::try_from(felt).unwrap_or(u32::MAX);
     }
@@ -210,7 +243,8 @@ impl Tally {
         if gain == 0 {
             return;
         }
-        let before = u64::from(self.lived[DONE_GOOD]) + u64::from(self.lived[NOT_GOOD]) - 1;
+        let before =
+            u64::from(self.first_hand(DONE_GOOD)) + u64::from(self.first_hand(NOT_GOOD)) - 1;
         let gained = (u64::from(self.gained) * before + u64::from(gain)) / (before + 1);
         self.gained = u32::try_from(gained).unwrap_or(u32::MAX);
     }
@@ -244,7 +278,18 @@ impl Tally {
 
     /// One lived occasion in `cell`, come in the season `season` (0 to 3).
     pub fn live(&mut self, cell: usize, season: usize) {
-        self.lived[cell] = self.lived[cell].saturating_add(1);
+        self.mark(cell, season, false);
+    }
+
+    /// One occasion in `cell`, come in the season `season`, lived or
+    /// `seen`.
+    fn mark(&mut self, cell: usize, season: usize, seen: bool) {
+        let side = if seen {
+            &mut self.seen
+        } else {
+            &mut self.lived
+        };
+        side[cell] = side[cell].saturating_add(1);
         if let Some(s) = self.seasons.get_mut(season) {
             s[cell] = s[cell].saturating_add(1);
         }
@@ -448,7 +493,7 @@ impl Tally {
             .iter()
             .filter_map(share)
             .chain(self.around.iter().filter_map(|(_, c)| share(c)))
-            .chain(share(&self.lived))
+            .chain(share(&self.first_hands()))
             .max()
             .unwrap_or(0);
         i64::try_from(best * u64::from(self.gained) / 1000).unwrap_or(i64::MAX)
@@ -489,7 +534,7 @@ impl Tally {
             .fold((0u64, 0u64), |(s, w), (share, n)| (s + share * n, w + n));
         let share = sum
             .checked_div(weight)
-            .or_else(|| share(&self.lived).map(|s| s.0));
+            .or_else(|| share(&self.first_hands()).map(|s| s.0));
         share.map_or(0, |s| {
             i64::try_from(s * u64::from(self.gained) / 1000).unwrap_or(i64::MAX)
         })
@@ -849,6 +894,102 @@ pub(super) fn occasion(
         }
     }
     out
+}
+
+/// What `id`'s eye showed it of another's occasion (lot 3a of
+/// « apprendre », 17 December 2026; the project lead, 9 December 2026:
+/// « copier demande de voir »): `from`, within its sight, did `deed`
+/// within the problem `kind`'s window before an occasion of it, and the
+/// occasion showed `good` (food carried in a thing beyond the arms, water
+/// drunk from a hollow away from the water), or showed the deed's pain
+/// (`price`, a burn: the cry, the thing let go). Counted as a lived one,
+/// on the count's seen side, in what `from` perceived then (the act's
+/// circumstances are evident: the light, the ground, the land, the thing
+/// in its hand). A deed it does not keep, seen to serve, becomes a deed
+/// its hands keep, its count born of that occasion and, when it lived the
+/// problem, of that occasion without it at what the problem cost it as
+/// felt ([`born`]'s law); seen to hurt, its hands remember it as a
+/// gesture that gave pain (the doer's own reading, `handwork::burnt_by`).
+/// Whether the deed was new to its hands, and its fall's news; `None`
+/// when nothing was counted. Nothing without the content's `causes`.
+pub(super) fn seen(
+    world: &World,
+    rules: &Content,
+    (id, mind): (BodyId, &mut Mind),
+    (from, deed, kind): (BodyId, Deed, Option<u8>),
+    (good, price): (bool, u32),
+) -> Option<(bool, Option<News>)> {
+    let causes = rules.needs.causes.as_ref()?;
+    let now = world.tick().0;
+    let day = super::today_u32(world);
+    let season = usize::from(super::season_of_day(world, u64::from(day)));
+    let around = perceived(world, rules, from);
+    let i = match mind.counts.at(deed) {
+        Some(i) => i,
+        None if !good => {
+            if !mind.ways.hands.contains(deed) {
+                mind.handwork.seen.retain(|d| *d != deed);
+                mind.handwork.fail(deed, rules.needs.hands.failures_kept);
+                return Some((false, None));
+            }
+            return None;
+        }
+        None => {
+            if !mind.ways.hands.add(deed) {
+                return None;
+            }
+            mind.handwork.seen.retain(|d| *d != deed);
+            mind.handwork.failed.remove(&deed);
+            let felt = kind.map_or(0, |k| mind.counts.felt_minutes(k));
+            let own = minutes_permille(world, rules, mind, felt);
+            let mut tally = Tally::default();
+            tally.see_good(DONE_GOOD, season);
+            tally.note(DONE_GOOD, &around);
+            if felt > 0 {
+                tally.live_bad(NOT_BAD, season, own);
+            }
+            mind.counts.held.push(Counted {
+                cause: Cause::Act(Act::Hands(deed)),
+                problem: kind,
+                tally,
+                heard_from: None,
+                credit: 0,
+                last_done: None,
+                spent_since: 0,
+                done_since: false,
+                spent: 0,
+                renewed: day,
+                counted: day,
+                fresh: false,
+            });
+            return Some((true, None));
+        }
+    };
+    let c = &mut mind.counts.held[i];
+    let cell = if good { DONE_GOOD } else { DONE_BAD };
+    if good {
+        c.tally.see_good(cell, season);
+    } else {
+        c.tally.see_bad(cell, season, price);
+    }
+    c.tally.note(cell, &around);
+    (c.renewed, c.counted, c.fresh) = (c.renewed.max(day), day, true);
+    let c = mind.counts.held[i];
+    let Some(problem) = c.problem else {
+        return Some((false, None));
+    };
+    let worth = mind.counts.felt_minutes(problem);
+    let foreseen = minutes_permille(world, rules, mind, worth);
+    let cost = minutes_permille(world, rules, mind, c.cost_minutes());
+    if !falls(causes, &c.tally, foreseen, cost) {
+        return Some((false, None));
+    }
+    let lived_alone = Tally {
+        heard: [0; 4],
+        ..c.tally
+    };
+    let heard = !falls(causes, &lived_alone, foreseen, cost);
+    Some((false, Some(fall(rules, (id, mind), i, (worth, heard), now))))
 }
 
 /// What `id` perceives where it stands now (L2 of « apprendre », 16
@@ -1745,7 +1886,8 @@ mod tests {
         // 104 before lot D2: the price felt (4 bytes) and its alignment;
         // 112 before lot 1 of « apprendre »: what the good brought (4) and
         // the circumstances other than the season (8 of 10 bytes, L2).
-        assert_eq!(std::mem::size_of::<Counted>(), 208);
+        // 208 before lot 3a: the seen side (8).
+        assert_eq!(std::mem::size_of::<Counted>(), 216);
         assert_eq!(std::mem::size_of::<Felt>(), 12);
     }
 
