@@ -5142,14 +5142,15 @@ impl Mind {
     /// ends, the time it walked along it back to the landmark it set off
     /// from; from the landmark it lived in `from`'s square; then its
     /// routes from that landmark home, each the time it lived on it, the
-    /// shortest in time (a way learnt as a chain of landmarks before any
-    /// survey of the land: Siegel and White 1975, *Advances in Child
-    /// Development and Behavior* 10: 9–55). Between a spot and a
-    /// landmark, and with no way it lived home, the straight line at the
-    /// time it took to walk a tile of it ([`Mind::straight_permille`]),
-    /// a guess. Within [`HOME_TILES`] of home, the straight steps. Never
-    /// shorter than the straight line. Before, the straight line or the
-    /// routes' length at the reference pace.
+    /// shortest in time (a way learnt as a chain of landmarks: Siegel
+    /// and White 1975, *Advances in Child Development and Behavior* 10:
+    /// 9–55). Between a spot and a landmark, the straight line at the
+    /// time it took to walk a tile of it ([`Mind::straight_permille`]).
+    /// The straight line home at that time is a way it believes too, a
+    /// guess: the shortest of them is its walk. Within [`HOME_TILES`] of
+    /// home, the straight steps. Never shorter than the straight line.
+    /// Before, the straight line or the routes' length at the reference
+    /// pace.
     pub(super) fn way_home(&self, rules: &Content, from: Pos) -> (u64, bool) {
         let home = self.ways.home;
         let tiles = |a: Pos, b: Pos| u64::try_from(far(a, b).isqrt()).unwrap_or(u64::MAX);
@@ -5184,9 +5185,18 @@ impl Mind {
             let walk = on.saturating_add(guess(from, at));
             best = Some(best.map_or(walk, |b| b.min(walk)));
         }
+        // The shortest it believes: a way it lived, or the line it kept
+        // of its walk home as it went (path integration, its error
+        // growing with the walk and its turns: Loomis et al. 1993,
+        // *Journal of Experimental Psychology: General* 122: 73–91), at
+        // the time it lived a tile of straight line, a guess whose doubt
+        // its guessed returns learn.
+        let guessed = guess(from, home).max(tiles(from, home));
         match best {
-            Some(walk) => (walk.max(tiles(from, home)), false),
-            None => (guess(from, home).max(tiles(from, home)), true),
+            Some(walk) if walk.max(tiles(from, home)) <= guessed => {
+                (walk.max(tiles(from, home)), false)
+            }
+            _ => (guessed, true),
         }
     }
 
@@ -26997,6 +27007,68 @@ mod tests {
         );
         // By the camp, the steps straight.
         assert_eq!(mind.walk_home(&rules, Pos::new(42, 7)), 2);
+    }
+
+    #[test]
+    fn the_way_home_is_the_time_it_walked_out_and_a_drink_on_the_way_erases_no_return() {
+        // The way home is the way lived (17 December 2026; the project
+        // lead: « On se souvient, on fait une estimation du temps de marche
+        // que ça nous a pris pour venir là où on en est »): out on a
+        // winding way to a water, it believes its walk home the time it
+        // walked out, not the straight line; walking home, a drink on the
+        // way ends a leg, never the return: home, its legs are learnt
+        // together against what it expected of each.
+        let rules = carte_rules();
+        let map = Map::filled(300, 300, Terrain::Grass);
+        let home = Pos::new(10, 10);
+        let mut world = World::empty(Calendar::new(1, 7200).unwrap(), map.clone());
+        let id = world.spawn_body(home);
+        let mut mind = Mind::new(home);
+        let water = Pos::new(30, 130);
+        let way = [
+            line_of(home, Pos::new(130, 10)),
+            line_of(Pos::new(130, 10), Pos::new(130, 130)),
+            line_of(Pos::new(130, 130), water),
+        ]
+        .concat();
+        walk_mind(&map, &rules, &mut mind, &way);
+        mind.arrive(&map, &rules, (carte::Kind::Water, water, 0));
+        let straight = u64::try_from(far(water, home).isqrt()).unwrap();
+        let lived = mind.carte.routes()[0].lived / 1000;
+        // Its 340 tiles walked, timed from the step around its home.
+        assert!(lived >= 320, "{lived}");
+        let (walk, _) = mind.way_home(&rules, water);
+        assert!(walk.abs_diff(lived) <= 1, "{walk} {lived}");
+        assert!(walk > 2 * straight, "not the {straight} tiles straight: {walk}");
+        // Home from the water, a drink on the way, then home.
+        let expect = |world: &World, mind: &Mind, p: Pos| {
+            let body = world.body(id).unwrap();
+            clock::walk_ticks(world, &rules, body, mind.way_home(&rules, p).0)
+        };
+        let homeward = |world: &mut World, mind: &mut Mind, (p, now): (Pos, u64)| {
+            world.bodies[0].at = p.centre();
+            clock::homeward(world, &rules, world.body(id).unwrap(), mind, now);
+        };
+        mind.doing = Doing::Home;
+        let set_off = expect(&world, &mind, water);
+        homeward(&mut world, &mut mind, (water, 1_000));
+        // Halfway, after all the time it expected, it turns to drink.
+        let drink = Pos::new(20, 70);
+        mind.doing = Doing::Nothing;
+        let at_drink = expect(&world, &mind, drink);
+        homeward(&mut world, &mut mind, (drink, 1_000 + set_off));
+        assert!(mind.homeward.is_some(), "a drink erases no return");
+        mind.doing = Doing::Home;
+        homeward(&mut world, &mut mind, (drink, 2_000 + set_off));
+        homeward(&mut world, &mut mind, (home, 2_000 + set_off + at_drink));
+        assert!(mind.homeward.is_none(), "home");
+        // Its legs: the whole walk it expected at first, then its walk
+        // from the drink as expected; it took the first leg's time more.
+        let expected = set_off - at_drink + at_drink;
+        let over = set_off + at_drink - expected;
+        let returns = [mind.overruns.as_slice(), mind.guessed.as_slice()].concat();
+        assert_eq!(returns, vec![over * 1000 / expected]);
+        assert!(!mind.guessed.is_empty(), "home from ground it never walked: a guess");
     }
 
     #[test]

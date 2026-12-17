@@ -419,7 +419,8 @@ pub struct Carte {
     /// December 2026), its loops cut with their points.
     thread_lived: Vec<u32>,
     /// The time walked along the thread from `from` to where it stands,
-    /// as [`Route::lived`] counts it ([`Carte::walking`]).
+    /// as [`Route::lived`] counts it ([`Carte::walking`]), from where it
+    /// left the step around `from`.
     walked: u64,
     /// The walk by the map it walks now.
     pub(super) walk: Option<Walk>,
@@ -1920,7 +1921,11 @@ impl Carte {
             .fold((0_u64, 0_u64), |(w, s), (t, d)| {
                 (w.saturating_add(t), s.saturating_add(d))
             });
-        let lived = (walked > 0).then(|| walked.checked_div(straight)).flatten();
+        // Rounded up: the straight line at it is never less than the
+        // time it walked a route.
+        let lived = (walked > 0)
+            .then(|| walked.div_ceil(straight.max(1)))
+            .filter(|_| straight > 0);
         self.from_mark.0.borrow_mut().2 = Some(lived);
         lived
     }
