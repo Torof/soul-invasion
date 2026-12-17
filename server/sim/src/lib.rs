@@ -4707,6 +4707,14 @@ impl World {
     fn order_walk(&mut self, body: BodyId, target: Pos, heed: u32) {
         if let Some(index) = self.index_of(body) {
             self.bodies[index].heed = heed;
+            // An order that heeds what burns is weighed against what the
+            // body sees burning now (`plan_kept_how`): until it is, the
+            // body does not walk on along a way that did not weigh it (the
+            // attention lot, 17 December 2026: a walk never steps onto a
+            // tile it sees burning that its way did not price).
+            if heed > 0 {
+                self.bodies[index].route.clear();
+            }
         }
         let lane = self.lane(body);
         self.searches.ask(body, Some(target), lane);

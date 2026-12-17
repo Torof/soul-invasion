@@ -9356,7 +9356,7 @@ impl Brains {
         // The bodies that go on with what they are about, piece after
         // piece, with no thought (the light brain, lot 3, [`going`]):
         // seeing no next piece, or a bell rung, they think with the due.
-        self.see_walking(world, rules, &mut due);
+        let urgent = self.see_walking(world, rules, &mut due);
         let pieces = self.go_on(world, rules, &mut due);
         // The due think, by their ids from the first one the last turn
         // left waiting, while the turn's share of work lasts.
@@ -9366,6 +9366,8 @@ impl Brains {
         let from = self.next.take().unwrap_or(BodyId(0));
         let first = due.partition_point(|&id| id < from);
         due.rotate_left(first);
+        // A danger on its way: it thinks first, before its next step.
+        due.sort_by_key(|id| !urgent.contains(id));
         let mut decisions = Vec::new();
         let seed = self.seed;
         let mut land = Land {
@@ -9387,7 +9389,7 @@ impl Brains {
         let mut claimed: BTreeSet<Pos> = BTreeSet::new();
         let mut pending = Vec::new();
         for (i, &id) in due.iter().enumerate() {
-            if used >= allowance {
+            if used >= allowance && !urgent.contains(&id) {
                 self.next = Some(id);
                 self.waiting = due.len() - i;
                 break;
@@ -9469,6 +9471,19 @@ impl Brains {
                 // the other way, out of its sight of her, every tick).
                 .and_then(|d| carer::leashed(world, rules, (body.pos(), mind), Some(d)))
                 .and_then(|d| not_again(world, rules, (id, body), mind, d))
+                // A danger met on its way, its walk kept: its walk is ordered
+                // again, weighed against what it sees burning now (the
+                // attention lot, 17 December 2026).
+                .or_else(|| {
+                    urgent
+                        .contains(&id)
+                        .then(|| body.walk_end().filter(|_| body.is_walking()))
+                        .flatten()
+                        .map(|end| Decision {
+                            intention: Intention::move_to(id, end),
+                            why: Why::Explore,
+                        })
+                })
                 .map(|d| heeded(world, rules, body, (mind, land.memory), d));
             let now = world.tick().0;
             if let Some(shadowing) = self.count_thoughts {
@@ -9602,8 +9617,16 @@ impl Brains {
     /// [`eye`]): each tile a body awake steps on, what it sees burning on
     /// its way; each chunk it enters, the water and food in its sight, the
     /// trees and plants when its walk is for food, kept as at any look.
-    /// What could change what it weighs wakes it ([`Wake::Seen`]).
-    fn see_walking(&mut self, world: &World, rules: &Content, due: &mut Vec<BodyId>) {
+    /// What could change what it weighs wakes it ([`Wake::Seen`]). Gives
+    /// back those a danger on their way woke: they think before their next
+    /// step, this turn, whatever the turn's share of work.
+    fn see_walking(
+        &mut self,
+        world: &World,
+        rules: &Content,
+        due: &mut Vec<BodyId>,
+    ) -> Vec<BodyId> {
+        let mut urgent = Vec::new();
         let mut land = Land {
             groups: &mut self.groups,
             bearers: &mut self.bearers,
@@ -9632,6 +9655,9 @@ impl Brains {
                 continue;
             }
             let mut seen = eye::danger_ahead(world, rules, body, mind);
+            if seen {
+                urgent.push(id);
+            }
             if new_chunk && !seen {
                 if !refreshed {
                     land.food.refresh(world, rules);
@@ -9661,6 +9687,7 @@ impl Brains {
         }
         due.sort_unstable();
         due.dedup();
+        urgent
     }
 
     /// The bodies of this turn's goers do the next piece of what they are
