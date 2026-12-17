@@ -3999,14 +3999,22 @@ pub struct Mind {
     /// refound, 7 December 2026, [`clock`]): one alarm for the whole
     /// outing; `None` at its camp.
     clock: Option<clock::Clock>,
-    /// Its walk home under way, away from its camp: the tick it set off
-    /// and the ticks it expected it to take ([`clock::homeward`]).
-    homeward: Option<(u64, u64)>,
-    /// By how much its last returns overran the walk it expected, in
-    /// thousandths of that walk (16 December 2026: a share, the scalar
-    /// property of timing), the oldest first ([`clock::RETURNS_KEPT`] at most): its margin is read
-    /// from them ([`clock::margin_ticks`]).
+    /// Its walk home under way, away from its camp: its legs toward its
+    /// camp and what it expected of them ([`clock::homeward`]).
+    homeward: Option<clock::Homeward>,
+    /// By how much its last returns home by a way it lived overran the
+    /// walk it expected, in thousandths of that walk (16 December 2026: a
+    /// share, the scalar property of timing), the oldest first
+    /// ([`clock::RETURNS_KEPT`] at most): its margin is read from them
+    /// ([`clock::margin_ticks`]).
     overruns: Vec<u64>,
+    /// The same of its returns home by a walk it guessed, on ground it
+    /// never walked (the way home is the way lived, 17 December 2026).
+    guessed: Vec<u64>,
+    /// The time a founder brings for a tile of straight line on ground
+    /// it never walked, until it lives its own routes
+    /// ([`Mind::straight_permille`], `trips.lived_straight_permille`).
+    straight_kit: Option<u64>,
     /// Its searches of a way round as it lived them (the light brain, lot
     /// 3): found (the line to its goal came open), given up.
     searches: (u32, u32),
@@ -4489,6 +4497,8 @@ impl Mind {
             clock: None,
             homeward: None,
             overruns: Vec::new(),
+            guessed: Vec::new(),
+            straight_kit: None,
             searches: (0, 0),
             reputed: Vec::new(),
             companions: Vec::new(),
@@ -4895,7 +4905,7 @@ impl Mind {
             map,
             &sight,
             (kind, at, place_of(at, side), day),
-            (self.tile_umin, self.keep(rules)),
+            self.keep(rules),
         )
     }
 
@@ -5108,33 +5118,90 @@ impl Mind {
         tiles(here, to).saturating_mul(self.carte.detour_permille()) / 1000
     }
 
-    /// What the walk home from `from` is, as its map knows it, in tiles
-    /// (lot A of the search for food, 5 December 2026): from the landmark
-    /// it lived in `from`'s square, its routes to the landmark of its home
-    /// (walked either way), with the steps from each to where it stands;
-    /// else the straight line times its learnt detour, as
-    /// [`Mind::walk_cost`]. Within [`HOME_TILES`] of home, the straight
-    /// steps. Before, every walk home a choice weighed was the straight
-    /// line.
+    /// The walk home it believes from `from`, with its doubt (the way
+    /// home is the way lived, 17 December 2026): its walk as it lived it
+    /// ([`Mind::way_home`]) and the margin its will reads from its
+    /// returns of the kind ([`clock::margin_ticks`]). The one estimate of
+    /// its walk home every weighing reads (« une seule pesée »), in the
+    /// tiles a rested body walks on the reference ground in that time:
+    /// at its pace now by [`clock::walk_ticks`] and
+    /// [`worth::walk_minutes`]. Before, the weighings read the straight
+    /// line or the routes' length at the reference pace, without doubt;
+    /// only the hour of the outing read the margin.
     pub(super) fn walk_home(&self, rules: &Content, from: Pos) -> u64 {
+        let (walk, guess) = self.way_home(rules, from);
+        walk.saturating_add(clock::margin_ticks(self, walk, guess))
+    }
+
+    /// Its walk home from `from` as it lived it, without its doubt, and
+    /// whether it guesses it (the way home is the way lived, 17 December
+    /// 2026; the project lead: « On se souvient, on fait une estimation
+    /// du temps de marche que ça nous a pris pour venir là où on en
+    /// est »), in the tiles a rested body walks on the reference ground
+    /// in that time ([`carte::Route::lived`]): from where its thread
+    /// ends, the time it walked along it back to the landmark it set off
+    /// from; from the landmark it lived in `from`'s square; then its
+    /// routes from that landmark home, each the time it lived on it, the
+    /// shortest in time (a way learnt as a chain of landmarks before any
+    /// survey of the land: Siegel and White 1975, *Advances in Child
+    /// Development and Behavior* 10: 9–55). Between a spot and a
+    /// landmark, and with no way it lived home, the straight line at the
+    /// time it took to walk a tile of it ([`Mind::straight_permille`]),
+    /// a guess. Within [`HOME_TILES`] of home, the straight steps. Never
+    /// shorter than the straight line. Before, the straight line or the
+    /// routes' length at the reference pace.
+    pub(super) fn way_home(&self, rules: &Content, from: Pos) -> (u64, bool) {
         let home = self.ways.home;
         let tiles = |a: Pos, b: Pos| u64::try_from(far(a, b).isqrt()).unwrap_or(u64::MAX);
         if within(from, home, HOME_TILES) {
-            return tiles(from, home);
+            return (tiles(from, home), false);
         }
+        let per_tile = self.straight_permille();
+        let guess = |a: Pos, b: Pos| tiles(a, b).saturating_mul(per_tile) / 1000;
         let side = place_side(rules);
-        if let (Some(at_home), Some(lived)) = (
-            self.carte.lived_in(place_of(home, side)),
-            self.carte.lived_in(place_of(from, side)),
-        ) && let Some((way, home_mark, mark)) = self.carte.between(at_home, lived)
-        {
-            // Never shorter than the straight line ([`Mind::walk_cost`]).
-            return way
-                .saturating_add(tiles(home_mark, home))
-                .saturating_add(tiles(mark, from))
-                .max(tiles(from, home));
+        let at_home = self.carte.lived_in(place_of(home, side));
+        // From the landmark `mark` home by its routes as it lived them,
+        // and where `mark` stands.
+        let lived_home = |mark: u32| {
+            let (lived, home_mark, at) = self.carte.between(at_home?, mark)?;
+            Some(((lived / 1000).saturating_add(guess(home_mark, home)), at))
+        };
+        let mut best: Option<u64> = None;
+        // Back along its thread, from where it ends.
+        if let Some((walked, start, start_at)) = self.carte.thread_back() {
+            let end = self.carte.thread().last().copied().unwrap_or(start_at);
+            if within(from, end, i32::try_from(carte::TRAIL_STEP_TILES).unwrap_or(i32::MAX))
+                && let Some((on, _)) = lived_home(start)
+            {
+                let walk = (walked / 1000).saturating_add(on).saturating_add(guess(from, end));
+                best = Some(best.map_or(walk, |b| b.min(walk)));
+            }
         }
-        tiles(from, home).saturating_mul(self.carte.detour_permille()) / 1000
+        // From the landmark it lived in `from`'s square.
+        if let Some(mark) = self.carte.lived_in(place_of(from, side))
+            && let Some((on, at)) = lived_home(mark)
+        {
+            let walk = on.saturating_add(guess(from, at));
+            best = Some(best.map_or(walk, |b| b.min(walk)));
+        }
+        match best {
+            Some(walk) => (walk.max(tiles(from, home)), false),
+            None => (guess(from, home).max(tiles(from, home)), true),
+        }
+    }
+
+    /// The time it took to walk a tile of straight line on ground it
+    /// never walked, in thousandths of the time a rested body walks a tile
+    /// of the reference ground (the way home is the way lived, 17 December
+    /// 2026): by its routes as it lived them ([`carte::Carte::lived_permille`]);
+    /// a founder with none, the start kit's (the Hadza's walks home, 1.38
+    /// to 1.50 times the straight line: Wood et al. 2021, *Nature Human
+    /// Behaviour* 5: 1007–1017); else the straight line.
+    pub(super) fn straight_permille(&self) -> u64 {
+        self.carte
+            .lived_permille()
+            .or(self.straight_kit)
+            .unwrap_or(1000)
     }
 
     /// The way its map knows from `here` to the spot `to` of a square it
@@ -9275,6 +9342,7 @@ impl Brains {
                 mind.wake(Wake::Turn);
             }
             clock::homeward(world, rules, body, mind, now);
+            walking_tick(world, rules, body, mind);
             if mind.glance.is_some() {
                 glance(world, rules, groups, (id, body), mind, now);
             }
@@ -23050,6 +23118,31 @@ fn paced_cm(rules: &Content, body: &Body, speed_cm: u32) -> u64 {
     u64::from(speed_cm) * pace / 100
 }
 
+/// A tick of `body`'s walk, or of its carrier's, counted on its thread
+/// as the time it took (the way home is the way lived, 17 December
+/// 2026; [`carte::Route::lived`]): the thousandths of the tiles a rested
+/// body walks on the reference ground in a tick, at its pace now (its
+/// fatigue and its pain, [`paced_cm`]); its stops not counted. The
+/// ground, its slope, its wood and its load are in the time it took.
+fn walking_tick(world: &World, rules: &Content, body: &Body, mind: &mut Mind) {
+    let walker = match body.carried_by() {
+        Some(carrier) => world.body(carrier),
+        None => Some(body),
+    };
+    let Some(walker) = walker.filter(|w| w.is_walking()) else {
+        return;
+    };
+    let reference = rules.movement.walk_speed_cm_per_s;
+    let tps = u64::from(world.calendar().ticks_per_second()).max(1);
+    let pace = u64::from(walker.condition().walk_pace_percent(&rules.needs)).max(1);
+    // A tick at `pace` percent of a rested body's speed is `pace`
+    // percent of a tick of a rested body, who walks `reference`
+    // centimetres a second: ten times its centimetres are its
+    // thousandths of a tile.
+    mind.carte
+        .walking(u64::from(reference) * 10 * pace / (tps * 100));
+}
+
 /// What a tile walked at `speed_cm` per second takes, in millionths of a
 /// game minute, a game minute being a 1,440th of the game day (11.25
 /// seconds of the calendar v1's 16,200-second day, some 16 tiles on the
@@ -26884,15 +26977,24 @@ mod tests {
         // across the river.
         let (_, _, mind, _, there) = a_crossing();
         let rules = carte_rules();
-        let route = u64::from(mind.carte.routes()[0].tiles);
-        assert!(route > 300, "{route}");
-        assert_eq!(mind.walk_home(&rules, there), route);
-        // Where it lived nothing: the straight line, times its detour.
+        // The time it lived on it (17 December 2026), walked rested on
+        // the reference ground: its tiles walked, more than its route's
+        // coarse length.
+        let route = &mind.carte.routes()[0];
+        assert!(route.tiles > 300, "{}", route.tiles);
+        assert!(route.lived >= u64::from(route.tiles) * 1000, "{}", route.lived);
+        assert_eq!(mind.way_home(&rules, there), (route.lived / 1000, false));
+        assert_eq!(mind.walk_home(&rules, there), route.lived / 1000);
+        // Where it lived nothing: the straight line at the time it lived
+        // a tile of straight line, a guess.
         let elsewhere = Pos::new(150, 150);
         let straight = u64::try_from(far(elsewhere, Pos::new(40, 5)).isqrt()).unwrap();
-        let detour = mind.carte.detour_permille();
-        assert!(detour > 1000);
-        assert_eq!(mind.walk_home(&rules, elsewhere), straight * detour / 1000);
+        let per_tile = mind.straight_permille();
+        assert!(per_tile > 1000);
+        assert_eq!(
+            mind.way_home(&rules, elsewhere),
+            (straight * per_tile / 1000, true)
+        );
         // By the camp, the steps straight.
         assert_eq!(mind.walk_home(&rules, Pos::new(42, 7)), 2);
     }
@@ -27161,10 +27263,18 @@ mod tests {
 
     /// Walks `mind` along `steps`, a tile after the other, on `day`: what
     /// each landmark arrived at made of its thread.
+    /// Each step walked rested on the reference ground: its time, a
+    /// tile's ([`carte::Carte::walking`]).
     fn walk_mind(map: &Map, rules: &Content, mind: &mut Mind, steps: &[Pos]) -> Vec<Learnt> {
+        let mut before: Option<Pos> = None;
         steps
             .iter()
-            .filter_map(|&p| mind.walked_to(map, rules, p, 0).map(|(l, _)| l))
+            .filter_map(|&p| {
+                let step = before.map_or(0, |b| far(b, p).isqrt().unsigned_abs() * 1000);
+                before = Some(p);
+                mind.carte.walking(step);
+                mind.walked_to(map, rules, p, 0).map(|(l, _)| l)
+            })
             .collect()
     }
 

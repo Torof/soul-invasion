@@ -909,8 +909,8 @@ impl<'a> Laws<'a> {
     }
 
     /// The straight line to `to` times its learnt detour, in tiles; to its
-    /// camp, the way home its map knows, as the evening's plans read it
-    /// ([`Mind::walk_home`]).
+    /// camp, the walk home it believes, as the evening's plans read it
+    /// ([`Mind::walk_home`]: the time it lived, with its doubt).
     fn tiles(&self, from: Pos, to: Pos) -> u64 {
         if to == self.mind.ways.home && from != to {
             return self.mind.walk_home(self.rules, from);
@@ -936,6 +936,13 @@ impl<'a> Laws<'a> {
         // « apprendre », lot 2: the world's law, Tobler and Minetti; the
         // ground between read as one grade, a simplification, named).
         let (pace, effort) = slope_of(world, (s.pos, to));
+        // Its walk home is the time it lived it, its slopes in it (the
+        // way home is the way lived, 17 December 2026): no slope again.
+        let pace = if to == self.mind.ways.home && s.pos != to {
+            1000
+        } else {
+            pace
+        };
         let m = worth::walk_minutes(world, rules, body, tiles) * 1000 / u64::from(pace.max(1));
         let dark_min = (s.min + m).saturating_sub(s.min.max(self.light_min));
         if dark_min > 0 {
