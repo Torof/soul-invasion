@@ -314,35 +314,44 @@ fn away_from_its_camp_it_sets_its_hour_once_and_it_rings_then() {
     // Its margin from its returns, each a share of its walk: the cautious
     // leave at the worst, the bold at the middle, so earlier and later;
     // a walk twice as long, a margin twice as long (the scalar property).
+    // Its walk there guessed (no way it lived), its margin from its
+    // guessed returns; its walk home with that doubt is what the hour
+    // reads (the way home is the way lived, 17 December 2026).
+    let (way, guess) = mind.way_home(&rules, here);
+    assert!(guess, "never walked there");
     for (ticks, walk) in [(0, 1000), (6, 1000), (60, 1000), (600, 1000)] {
-        clock::overran(mind, ticks, walk);
+        clock::overran(&mut mind.guessed, ticks, walk);
     }
-    assert_eq!(mind.overruns, vec![0, 6, 60, 600]);
+    assert_eq!(mind.guessed, vec![0, 6, 60, 600]);
+    assert!(mind.overruns.is_empty(), "no return by a way it lived");
     mind.will = 0;
-    assert_eq!(clock::margin_ticks(mind, 1000), 600);
-    assert_eq!(clock::margin_ticks(mind, 2000), 1200);
+    assert_eq!(clock::margin_ticks(mind, 1000, true), 600);
+    assert_eq!(clock::margin_ticks(mind, 2000, true), 1200);
+    assert_eq!(clock::margin_ticks(mind, 1000, false), 0);
     let cautious = clock::reckon(&world, &rules, body, mind, here).unwrap().at;
-    mind.will = 100;
-    assert_eq!(clock::margin_ticks(mind, 1000), 6);
-    let bold = clock::reckon(&world, &rules, body, mind, here).unwrap().at;
-    let walk = clock::walk_ticks(&world, &rules, body, mind.walk_home(&rules, here));
     assert_eq!(
-        bold - cautious,
-        clock::margin_ticks(
-            &{
-                let mut m = mind.clone();
-                m.will = 0;
-                m
-            },
-            walk
-        ) - clock::margin_ticks(mind, walk)
+        mind.walk_home(&rules, here),
+        way + clock::margin_ticks(mind, way, true)
     );
-    assert_eq!(clock.at - bold, clock::margin_ticks(mind, walk));
+    mind.will = 100;
+    assert_eq!(clock::margin_ticks(mind, 1000, true), 6);
+    let bold = clock::reckon(&world, &rules, body, mind, here).unwrap().at;
+    assert!(
+        cautious < bold && bold <= clock.at,
+        "{cautious} {bold} {}",
+        clock.at
+    );
+    let walk = clock::walk_ticks(&world, &rules, body, mind.walk_home(&rules, here));
+    let dusk = world.tick().0
+        + world
+            .light_left_ticks_at(here, &rules)
+            .unwrap_or_else(|| super::light_left_ticks(&world, &rules));
+    assert_eq!(bold, dusk - walk);
     // Its last eight returns only.
     for _ in 0..clock::RETURNS_KEPT {
-        clock::overran(mind, 5, 10);
+        clock::overran(&mut mind.guessed, 5, 10);
     }
-    assert_eq!(mind.overruns, vec![500; clock::RETURNS_KEPT]);
+    assert_eq!(mind.guessed, vec![500; clock::RETURNS_KEPT]);
     // The glance rings once, at the hour.
     mind.clock = Some(clock);
     assert!(!clock::ring(mind, clock.at - 1));

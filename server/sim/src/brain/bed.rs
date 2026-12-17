@@ -1504,10 +1504,11 @@ mod tests {
         let mut mind = Mind::new(tile);
         mind.will = 0;
         for over in [0, 50, 100, 200] {
-            super::super::clock::overran(&mut mind, over, 1000);
+            super::super::clock::overran(&mut mind.overruns, over, 1000);
         }
-        assert_eq!(super::super::clock::margin_ticks(&mind, 600), 120);
-        assert_eq!(super::super::clock::margin_ticks(&mind, 1200), 240);
+        assert_eq!(super::super::clock::margin_ticks(&mind, 600, false), 120);
+        assert_eq!(super::super::clock::margin_ticks(&mind, 1200, false), 240);
+        assert_eq!(super::super::clock::margin_ticks(&mind, 600, true), 0);
     }
 
     #[test]

@@ -1728,8 +1728,19 @@
     //                        replacing these: the cautious take the worst,
     //                        the bold the middle. A newborn has none and
     //                        learns them.
+    // lived_straight_permille: [1380, 1500] — the start kit's walks home
+    //                        against the straight line (the way home is
+    //                        the way lived, 17 December 2026): the Hadza's
+    //                        walks back to camp, 1.38 to 1.50 times the
+    //                        straight line (Wood et al. 2021, Nature Human
+    //                        Behaviour 5, GPS, 1,526 trips), the two ends
+    //                        of their range; a founder holds their mean as
+    //                        the time a tile of straight line takes on
+    //                        ground it never walked, until its own routes
+    //                        replace it. A newborn has none.
     trips: Some((
         lived_overruns_permille: [0, 0, 0, 0, 20, 64, 115, 199],
+        lived_straight_permille: [1380, 1500],
     )),
     // The tiredness from effort (D61; the project lead, 30 November and 1
     // December 2026: "la fatigue monte avec l'effort et redescend avec le

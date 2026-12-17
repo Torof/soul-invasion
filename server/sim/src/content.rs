@@ -1734,6 +1734,14 @@ pub struct Trips {
     /// own returns replace them. Empty: none.
     #[serde(default)]
     pub lived_overruns_permille: Vec<u32>,
+    /// The start kit's time for a tile of straight line on ground never
+    /// walked (the way home is the way lived, 17 December 2026): what a
+    /// founder's walks home took against the straight line, in
+    /// thousandths of the time a rested body walks a tile of the
+    /// reference ground; a founder holds their mean until its own routes
+    /// replace it. Empty: none.
+    #[serde(default)]
+    pub lived_straight_permille: Vec<u32>,
 }
 
 /// The body's tiredness from effort (D61; the project lead, 30 November
@@ -2585,6 +2593,7 @@ impl Trips {
     pub fn placeholders() -> Self {
         Self {
             lived_overruns_permille: vec![0, 0, 0, 0, 20, 64, 115, 199],
+            lived_straight_permille: vec![1380, 1500],
         }
     }
 

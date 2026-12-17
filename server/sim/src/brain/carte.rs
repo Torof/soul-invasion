@@ -302,9 +302,12 @@ pub(super) struct Route {
     pub elbows: Vec<Pos>,
     /// Its length along the elbows, in tiles.
     pub tiles: u32,
-    /// The walk it felt the last time, in thousandths of a game minute at
-    /// its pace then (D53, amended 26 November 2026: one clock).
-    pub milliminutes: u64,
+    /// The time it walked it the last time on the way it keeps, as it
+    /// lived it (the way home is the way lived, 17 December 2026: before,
+    /// its length times its pace, never lived and never read): the
+    /// thousandths of the tiles a rested body walks in that time on the
+    /// reference ground ([`Carte::walking`]), its stops not counted.
+    pub lived: u64,
     /// The times it walked it.
     pub times: u32,
     /// The last journée it did.
@@ -411,6 +414,14 @@ pub struct Carte {
     /// The day's thread: the way walked since `from`, a point each
     /// [`TRAIL_STEP_TILES`], its loops cut.
     thread: Vec<Pos>,
+    /// The time walked from `from` to each point of the thread, as
+    /// [`Route::lived`] counts it (the way home is the way lived, 17
+    /// December 2026), its loops cut with their points.
+    thread_lived: Vec<u32>,
+    /// The time walked along the thread from `from` to where it stands,
+    /// as [`Route::lived`] counts it ([`Carte::walking`]), from where it
+    /// left the step around `from`.
+    walked: u64,
     /// The walk by the map it walks now.
     pub(super) walk: Option<Walk>,
     /// The obstacles let go since last read, and why, for the measures
@@ -611,11 +622,16 @@ struct Reached {
 }
 
 /// What [`Carte::between`] and [`Carte::detour_permille`] found last: the
-/// landmark the ways start from and each landmark's tiles by its routes,
-/// and the learnt detour. A cache, as [`Ways`]: let go by every change of
+/// landmark the ways start from and each landmark's time by its routes,
+/// the learnt detour, and the time it lived a tile of straight line
+/// ([`Carte::lived_permille`]). A cache, as [`Ways`]: let go by every change of
 /// the map.
 #[derive(Debug, Clone, Default)]
-struct FromMark(RefCell<(Option<FromLandmark>, Option<u64>)>);
+struct FromMark(RefCell<FromMarkKept>);
+
+/// The ways from a landmark, the learnt detour, the time a tile of
+/// straight line took ([`FromMark`]).
+type FromMarkKept = (Option<FromLandmark>, Option<u64>, Option<Option<u64>>);
 
 /// The tiles from one landmark (its index) to every other.
 type FromLandmark = (usize, Arc<Vec<u64>>);
@@ -782,6 +798,7 @@ impl Carte {
                 .map(|r| r.elbows.capacity() * pos)
                 .sum::<usize>();
         let thread = self.thread.capacity() * pos
+            + self.thread_lived.capacity() * size_of::<u32>()
             + self.walk.as_ref().map_or(0, |w| w.points.capacity() * pos);
         let arc = 2 * size_of::<usize>();
         let memos = self.memo.bytes()
@@ -878,7 +895,7 @@ impl Carte {
         let held = self.held_ways();
         self.cost.thrown.set(self.cost.thrown.get() + held);
         self.moved();
-        *self.from_mark.0.get_mut() = (None, None);
+        *self.from_mark.0.get_mut() = (None, None, None);
         *self.lived_index.0.get_mut() = None;
         *self.neighbours.0.get_mut() = None;
     }
@@ -902,10 +919,12 @@ impl Carte {
     }
 
     /// How long the way by its routes from the landmark `from` to the
-    /// landmark `to` is, in tiles, with where each stands (lot A of the
-    /// search for food, 5 December 2026: the walk home from a place, the
-    /// routes walked either way). The ways from `from` to every landmark
-    /// are found once while the map holds. `None`: no way it knows.
+    /// landmark `to` took it, as it lived each route ([`Route::lived`]),
+    /// with where each stands (lot A of the search for food, 5 December
+    /// 2026: the walk home from a place, the routes walked either way; by
+    /// their time lived since 17 December 2026, the shortest in time).
+    /// The ways from `from` to every landmark are found once while the
+    /// map holds. `None`: no way it knows.
     pub(super) fn between(&self, from: u32, to: u32) -> Option<(u64, Pos, Pos)> {
         let (a, b) = (self.index(from)?, self.index(to)?);
         let kept = self
@@ -917,7 +936,7 @@ impl Carte {
             .filter(|(at, _)| *at == a)
             .map(|(_, cost)| Arc::clone(cost));
         let cost = kept.unwrap_or_else(|| {
-            let cost = Arc::new(self.shortest_all(&[(a, 0, false)]).0);
+            let cost = Arc::new(self.shortest_all(&[(a, 0, false)], |r| r.lived).0);
             self.from_mark.0.borrow_mut().0 = Some((a, Arc::clone(&cost)));
             cost
         });
@@ -983,7 +1002,7 @@ impl Carte {
             }
         }
         entries.extend(onto.iter().map(|&(i, c, _)| (i, c, false)));
-        let (cost, via, by_thread) = self.shortest_all(&entries);
+        let (cost, via, by_thread) = self.shortest_all(&entries, |r| u64::from(r.tiles));
         Reached {
             here,
             view,
@@ -1083,11 +1102,42 @@ impl Carte {
         self.marks.iter().find(|m| m.kind == kind && m.key == key)
     }
 
-    /// Its thread laid as `thread` (a test's shortcut for a walk).
+    /// Its thread laid as `thread` (a test's shortcut for a walk), walked
+    /// rested on the reference ground: each point's time its length from
+    /// the landmark it started at.
     #[cfg(test)]
     pub(super) fn set_thread(&mut self, thread: Vec<Pos>) {
         self.changed();
+        let mut before = self.start().map(|m| m.at);
+        let mut walked = 0_u64;
+        self.thread_lived = thread
+            .iter()
+            .map(|&p| {
+                walked += u64::from(before.map_or(0, |b| dist(b, p))) * 1000;
+                before = Some(p);
+                u32::try_from(walked).unwrap_or(u32::MAX)
+            })
+            .collect();
+        self.walked = walked;
         self.thread = thread;
+    }
+
+    /// It walked a tick along its thread, `step` of the time
+    /// [`Route::lived`] counts (the way home is the way lived, 17
+    /// December 2026: a duration remembered, Wearden 1991, *Learning and
+    /// Motivation* 22: 59–83; the project lead: « on fait une estimation
+    /// du temps de marche que ça nous a pris pour venir là où on en est »).
+    pub(super) fn walking(&mut self, step: u64) {
+        if self.from.is_some() {
+            self.walked = self.walked.saturating_add(step);
+        }
+    }
+
+    /// The time it walked along its thread from the landmark it started
+    /// at to where it stands, and where that landmark stands ([`Route::lived`]).
+    pub(super) fn thread_back(&self) -> Option<(u64, u32, Pos)> {
+        let start = self.start()?;
+        Some((self.walked, start.id, start.at))
     }
 
     /// Its routes.
@@ -1124,7 +1174,11 @@ impl Carte {
             return;
         };
         let before = self.thread.last().copied();
-        extend_way(map, &mut self.thread, (start, to));
+        extend_way(
+            map,
+            (&mut self.thread, &mut self.thread_lived, &mut self.walked),
+            (start, to),
+        );
         if self.thread.last() == Some(&to) && before != Some(to) {
             self.stood_beyond(map, to, day);
         }
@@ -1381,9 +1435,10 @@ impl Carte {
     /// It arrived at a landmark of `kind` at `at`, in the square `key`,
     /// on `day` (the study, § 3.2.1): the thread from the landmark it
     /// started at becomes a route, kept coarse ([`coarse`], `sight` the
-    /// day's sight at a point); a route it knew is walked again: one time
-    /// more, the shorter of its two ways kept, the walk felt now
-    /// (`tile_umin`, its pace). An obstacle the route went past is lived
+    /// day's sight at a point), with the time it walked it
+    /// ([`Route::lived`]); a route it knew is walked again: one time
+    /// more, the shorter of its two ways kept, with the time it lived on
+    /// it. An obstacle the route went past is lived
     /// again and keeps it as its passage. The thread starts again from
     /// here. A landmark arrived at from another counts one use more.
     /// Within `keep` ([`Keep`]).
@@ -1392,7 +1447,7 @@ impl Carte {
         map: &Map,
         sight: &dyn Fn(Pos) -> i32,
         (kind, at, key, day): (Kind, Pos, PlaceKey, u32),
-        (tile_umin, keep): (u64, Keep),
+        keep: Keep,
     ) -> Learnt {
         // Its thread ends here; its landmarks and routes change only by
         // what follows, each change letting its caches go (the light
@@ -1418,7 +1473,7 @@ impl Carte {
                 way.push(at);
                 let way = coarse(map, sight, &way);
                 self.passed((from, id), map, (start, at), day);
-                Some(self.walked_route((from, id), &way, (tile_umin, day)))
+                Some(self.walked_route((from, id), &way, (self.walked, day)))
             }
             _ => None,
         };
@@ -1433,6 +1488,8 @@ impl Carte {
         }
         self.from = Some(id);
         self.thread.clear();
+        self.thread_lived.clear();
+        self.walked = 0;
         self.moved();
         self.make_room(map, keep, day);
         Learnt {
@@ -1468,16 +1525,13 @@ impl Carte {
             .extend(std::iter::repeat_n(MapNews::Crossed, crossed));
     }
 
-    /// The route `ends` walked along `way` (its ends included): a new
-    /// one, or one it knew walked again (`true`).
-    fn walked_route(
-        &mut self,
-        ends: (u32, u32),
-        way: &[Pos],
-        (tile_umin, day): (u64, u32),
-    ) -> bool {
+    /// The route `ends` walked along `way` (its ends included) in the
+    /// time `lived` ([`Route::lived`]): a new one, or one it knew walked
+    /// again (`true`). Walked again by the way it keeps or a shorter one,
+    /// its time is this walk's; by a longer one, the time it lived on the
+    /// way it keeps stays.
+    fn walked_route(&mut self, ends: (u32, u32), way: &[Pos], (lived, day): (u64, u32)) -> bool {
         let tiles = length(way);
-        let milliminutes = u64::from(tiles).saturating_mul(tile_umin) / 1000;
         let elbows = way[1..way.len() - 1].to_vec();
         let known = self
             .routes
@@ -1486,7 +1540,11 @@ impl Carte {
         if let Some(route) = known {
             route.times = route.times.saturating_add(1);
             route.day = day;
-            route.milliminutes = u64::from(tiles.min(route.tiles)).saturating_mul(tile_umin) / 1000;
+            if tiles <= route.tiles && route.lived != lived {
+                route.lived = lived;
+                // Its ways by time between landmarks change with it.
+                *self.from_mark.0.get_mut() = (None, None, None);
+            }
             if tiles < route.tiles {
                 route.ends = ends;
                 route.elbows = elbows;
@@ -1501,7 +1559,7 @@ impl Carte {
             ends,
             elbows,
             tiles,
-            milliminutes,
+            lived,
             times: 1,
             day,
         });
@@ -1651,7 +1709,9 @@ impl Carte {
     pub(super) fn let_go(&mut self, p: Pos) {
         self.moved();
         if let Some(i) = self.thread.iter().position(|&t| t == p) {
+            self.walked = self.thread_lived.get(i).map_or(0, |&t| u64::from(t));
             self.thread.truncate(i);
+            self.thread_lived.truncate(i);
         }
     }
 
@@ -1843,6 +1903,37 @@ impl Carte {
         detour
     }
 
+    /// How long it took it to walk a tile of straight line, by its
+    /// routes as it lived them (the way home is the way lived, 17
+    /// December 2026): the time it walked them ([`Route::lived`]) over
+    /// the straight lines between their ends, in thousandths of the time
+    /// a rested body walks a tile of the reference ground; `None` with
+    /// none lived. Its estimate of a way on ground it never walked, as
+    /// [`Carte::detour_permille`] is its estimate of a way's length.
+    pub(super) fn lived_permille(&self) -> Option<u64> {
+        if let Some(kept) = self.from_mark.0.borrow().2 {
+            return kept;
+        }
+        let (walked, straight) = self
+            .routes
+            .iter()
+            .filter(|r| r.lived > 0)
+            .filter_map(|r| {
+                let (a, b) = (self.mark(r.ends.0)?, self.mark(r.ends.1)?);
+                Some((r.lived, u64::from(dist(a.at, b.at))))
+            })
+            .fold((0_u64, 0_u64), |(w, s), (t, d)| {
+                (w.saturating_add(t), s.saturating_add(d))
+            });
+        // Rounded up: the straight line at it is never less than the
+        // time it walked a route.
+        let lived = (walked > 0)
+            .then(|| walked.div_ceil(straight.max(1)))
+            .filter(|_| straight > 0);
+        self.from_mark.0.borrow_mut().2 = Some(lived);
+        lived
+    }
+
     /// Whether its routes join the landmarks `from` and `to` (lot 3): a
     /// way it knows between them, whatever lies on the straight line.
     pub(super) fn joined(&self, from: u32, to: u32) -> bool {
@@ -1925,15 +2016,17 @@ impl Carte {
     }
 
     /// The shortest ways by its routes from `entries` (as
-    /// [`Carte::shortest`]) to every landmark at once (lot 3d): each
-    /// landmark's tiles (`u64::MAX` unreached), its route and landmark
+    /// [`Carte::shortest`]) to every landmark at once (lot 3d), each
+    /// route weighing its `weight` (its tiles, or its time lived): each
+    /// landmark's cost (`u64::MAX` unreached), its route and landmark
     /// before it, and whether its entry was by the thread. The same ways
-    /// as [`Carte::shortest`] to each: a landmark's way is settled before
-    /// the search goes on from it.
+    /// as [`Carte::shortest`] to each by tiles: a landmark's way is
+    /// settled before the search goes on from it.
     #[allow(clippy::type_complexity)]
     fn shortest_all(
         &self,
         entries: &[(usize, u64, bool)],
+        weight: impl Fn(&Route) -> u64,
     ) -> (Vec<u64>, Vec<Option<(usize, usize)>>, Vec<bool>) {
         let _timer = self.cost.path();
         let n = self.marks.len();
@@ -1954,7 +2047,7 @@ impl Carte {
                 continue;
             }
             for &(r, j) in &out[i] {
-                let next = c.saturating_add(u64::from(self.routes[r].tiles));
+                let next = c.saturating_add(weight(&self.routes[r]));
                 if next < cost[j] {
                     cost[j] = next;
                     via[j] = Some((i, r));
@@ -2053,10 +2146,18 @@ fn length(way: &[Pos]) -> u32 {
 /// starts again; a point is kept each [`TRAIL_STEP_TILES`] from the last;
 /// a loop is cut back to an earlier point only when that point lies
 /// within a step along a clear line, never across water or rock.
-fn extend_way(map: &Map, way: &mut Vec<Pos>, (start, to): (Pos, Pos)) {
+/// Each point keeps the time `walked` to it (`lived`): a loop cut, the
+/// time walked is the point's it was cut back to.
+fn extend_way(
+    map: &Map,
+    (way, lived, walked): (&mut Vec<Pos>, &mut Vec<u32>, &mut u64),
+    (start, to): (Pos, Pos),
+) {
     let step = TRAIL_STEP_TILES * TRAIL_STEP_TILES;
     if far(to, start) < step {
         way.clear();
+        lived.clear();
+        *walked = 0;
         return;
     }
     // Not a step from the last point yet: nothing new.
@@ -2068,29 +2169,37 @@ fn extend_way(map: &Map, way: &mut Vec<Pos>, (start, to): (Pos, Pos)) {
         .position(|&p| far(p, to) < step && clear_line(map, p, to))
     {
         way.truncate(i + 1);
+        lived.truncate(i + 1);
+        *walked = lived.get(i).map_or(*walked, |&t| u64::from(t));
         return;
     }
     way.push(to);
+    lived.push(u32::try_from(*walked).unwrap_or(u32::MAX));
     if way.len() > TRAIL_MAX {
-        thin_way(map, way);
+        thin_way(map, (way, lived));
     }
 }
 
 /// A way grown past [`TRAIL_MAX`]: the points whose two neighbours see
 /// each other along a clear line are let go, the oldest first, until a
 /// quarter of the way is gone; if that is not enough, the oldest points.
-fn thin_way(map: &Map, way: &mut Vec<Pos>) {
+/// Each point's time (`lived`) goes with it.
+fn thin_way(map: &Map, (way, lived): (&mut Vec<Pos>, &mut Vec<u32>)) {
     let keep = TRAIL_MAX * 3 / 4;
     let mut i = 1;
     while way.len() > keep && i + 1 < way.len() {
         if clear_line(map, way[i - 1], way[i + 1]) {
             way.remove(i);
+            if i < lived.len() {
+                lived.remove(i);
+            }
         }
         i += 1;
     }
     if way.len() > keep {
         let cut = way.len() - keep;
         way.drain(..cut);
+        lived.drain(..cut.min(lived.len()));
     }
 }
 
@@ -2167,7 +2276,7 @@ mod tests {
         let map = Map::filled(400, 400, Terrain::Grass);
         let mut carte = Carte::default();
         let home = (0, 0);
-        let caps = (100, ((8, 8), home, 16));
+        let caps = ((8, 8), home, 16);
         let mut acts: Vec<Act> = vec![
             Box::new(|c| {
                 c.arrive(&map, &sight, (Kind::Home, Pos::new(5, 5), (0, 0), 1), caps);
@@ -2251,14 +2360,14 @@ mod tests {
             &map,
             &sight,
             (Kind::Home, Pos::new(5, 5), (0, 0), 1),
-            (100, ((8, 8), home, 16)),
+            ((8, 8), home, 16),
         );
         carte.walked(&map, Pos::new(100, 5), 1);
         carte.arrive(
             &map,
             &sight,
             (Kind::Water, Pos::new(200, 5), (12, 0), 1),
-            (100, ((8, 8), home, 16)),
+            ((8, 8), home, 16),
         );
         for y in 20..=200 {
             carte.walked(&map, Pos::new(200, y), 1);
@@ -2267,7 +2376,7 @@ mod tests {
             &map,
             &sight,
             (Kind::Gathered, Pos::new(200, 200), (12, 12), 2),
-            (100, ((8, 8), home, 16)),
+            ((8, 8), home, 16),
         );
         assert_eq!((grove.new_landmark, grove.route), (true, Some(false)));
         assert_eq!(carte.size().routes, 2);
@@ -2517,7 +2626,7 @@ mod tests {
             ends: (a, b),
             elbows: vec![Pos::new(100, 0), Pos::new(200, 0)],
             tiles: 300,
-            milliminutes: 0,
+            lived: 0,
             times: 1,
             day: 1,
         });
@@ -2549,32 +2658,34 @@ mod tests {
         let home = carte.add(Kind::Home, Pos::new(0, 0), (0, 0), 1);
         let ford = carte.add(Kind::Ford, Pos::new(0, 300), (0, 9), 1);
         let place = carte.add(Kind::Gathered, Pos::new(100, 0), (3, 0), 1);
+        // Each walked rested on the reference ground: its time its tiles.
         for (ends, tiles) in [((home, ford), 310), ((place, ford), 320)] {
             carte.routes.push(Route {
                 ends,
                 elbows: Vec::new(),
                 tiles,
-                milliminutes: 0,
+                lived: u64::from(tiles) * 1000,
                 times: 1,
                 day: 1,
             });
         }
-        // Round by the ford, not the 100 tiles straight.
+        // Round by the ford, not the 100 tiles straight: the time it
+        // lived on its routes (17 December 2026).
         assert_eq!(
             carte.between(home, place),
-            Some((630, Pos::new(0, 0), Pos::new(100, 0)))
+            Some((630_000, Pos::new(0, 0), Pos::new(100, 0)))
         );
         assert_eq!(
             carte.between(place, home),
-            Some((630, Pos::new(100, 0), Pos::new(0, 0)))
+            Some((630_000, Pos::new(100, 0), Pos::new(0, 0)))
         );
         // A route walked straight: the map changed, the way is the new one.
         carte.walked_route(
             (home, place),
             &[Pos::new(0, 0), Pos::new(100, 0)],
-            (1000, 2),
+            (100_000, 2),
         );
-        assert_eq!(carte.between(home, place).map(|w| w.0), Some(100));
+        assert_eq!(carte.between(home, place).map(|w| w.0), Some(100_000));
         // No route to a landmark: no way known.
         let alone = carte.add(Kind::Water, Pos::new(900, 900), (28, 28), 2);
         assert_eq!(carte.between(home, alone), None);
@@ -2597,7 +2708,7 @@ mod tests {
                 ends,
                 elbows,
                 tiles,
-                milliminutes: 0,
+                lived: 0,
                 times: 1,
                 day: 1,
             });
@@ -2640,7 +2751,9 @@ mod tests {
                 Pos::new(if i % 2 == 0 { 42 } else { 45 }, 1 + (i % 180))
             })
             .collect();
-        thin_way(&map, &mut long);
+        let mut times = vec![0; long.len()];
+        thin_way(&map, (&mut long, &mut times));
+        assert_eq!(times.len(), long.len());
         assert!(long.len() <= TRAIL_MAX * 3 / 4);
         // A zigzag between two rows of water, each point dry: no point's
         // neighbours see each other, so the oldest go, the latest kept.
@@ -2657,7 +2770,9 @@ mod tests {
             rows.set(p, Terrain::Grass);
         }
         let mut wide = zigzag.clone();
-        thin_way(&rows, &mut wide);
+        let mut times = vec![0; wide.len()];
+        thin_way(&rows, (&mut wide, &mut times));
+        assert_eq!(times.len(), wide.len());
         assert_eq!(wide.len(), TRAIL_MAX * 3 / 4);
         assert_eq!(wide.last(), zigzag.last());
         assert!(wide.windows(2).all(|w| w[0].y != w[1].y));
@@ -2670,7 +2785,7 @@ mod tests {
             ends,
             elbows,
             tiles: 100,
-            milliminutes: 0,
+            lived: 0,
             times,
             day,
         }
@@ -2701,7 +2816,7 @@ mod tests {
         // counts once), the water used more than a grove lived lately
         // goes last.
         let mut carte = Carte::default();
-        let keep = (100, ((3, 8), (0, 0), 16));
+        let keep = ((3, 8), (0, 0), 16);
         carte.arrive(&map, &sight, (Kind::Home, Pos::new(5, 5), (0, 0), 1), keep);
         for day in 1..4 {
             carte.arrive(
