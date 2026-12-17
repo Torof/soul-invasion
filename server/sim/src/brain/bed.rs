@@ -173,11 +173,6 @@ pub(super) struct Bed {
     /// seen, the flames, its fire): kept until something new seen says
     /// otherwise; forgotten at dawn.
     spot: Option<(Pos, bool, Pos)>,
-    /// Tonight's bed is a goal it holds (B, 15 December 2026): its
-    /// evening's plan chose to sleep there, or it chose its spot there;
-    /// lying elsewhere loses what it expects of it, at its aversion to a
-    /// loss ([`super::weigh::plans`]). Forgotten at dawn.
-    pub(super) held: bool,
     /// Tonight's bed as an idea (B, 15 December 2026): the place it chose
     /// to lie at for its reasons ([`choose_tonight`]), before it chose its
     /// spot there; forgotten at dawn.
@@ -735,7 +730,6 @@ pub(super) fn place(
     if kept.is_none() {
         let served = at_home && seen.serves(world, spot, &mind.bed);
         mind.bed.spot = Some((spot, served, anchor.unwrap_or(here)));
-        mind.bed.held = at_home;
     }
     if spot != here {
         return Some(Decision {
@@ -781,7 +775,6 @@ pub(super) fn dawn(
     // A new day: what it saw last night, and its spot, are of last night.
     bed.saw.clear();
     bed.spot = None;
-    bed.held = false;
     bed.idea = None;
     let tonight = bed.tonight.take();
     let woken = bed.woken.take();

@@ -78,7 +78,7 @@ fn turned(
         rules,
         (id, body, body.pos()),
         &mut mind,
-        (&food, false, (0, u64::MAX)),
+        (&food, false, (0, u64::MAX), true),
         (&crate::memory::Store::new(), &mut news),
     );
     match news[..] {

@@ -60,7 +60,7 @@
 
 use super::cost::CornerEnd;
 use super::{
-    Aim, Bears, Decision, Doing, ELBOW_TILES, Land, Mind, PlaceKey, Target, TripChoice, Why, carer,
+    Aim, Bears, Decision, Doing, ELBOW_TILES, Land, Mind, PlaceKey, Target, Why, carer,
     carried_believed, carried_food, carte, clock, far, go_gather, handwork, kj_of_an_hour, load,
     on_the_way, pays, place_centre, place_of, place_open, place_side, pooling, read_place,
     seen_at_work, store, today, too_dark, way_back, within,
@@ -499,10 +499,7 @@ fn corner(
         return ended(mind, CornerEnd::Sleep);
     }
     let day = today(world);
-    if mind
-        .out
-        .is_some_and(|(d, c)| d == day && c == TripChoice::Home)
-    {
+    if mind.turned_home(day) {
         return ended(mind, CornerEnd::GoingHome);
     }
     if pooling::fed_by_hearth(world, rules, land.reserves, body) {
