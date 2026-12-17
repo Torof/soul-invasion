@@ -164,6 +164,17 @@
         // markedly), a placeholder for both levels.
         pace_sight_mm: 10000,
         pace_slowest_permille: 500,
+        // The fear of the falling light (17 December 2026; the project lead:
+        // « on a tous peur du noir… ça va jouer en fonction du niveau de
+        // courage »): innate, read from the light where the body stands.
+        // Nothing at or above 50 lux: walkers rated their safety by night
+        // as by day on the same paths above some 50 lux, and a little more
+        // light reassured them the more the darker it was (Boyce, Eklund,
+        // Hamilton & Bruno 2000, Lighting Research and Technology 32:
+        // 79-91). Whole at the dark where fruit at hand is no longer seen;
+        // between, along the logarithm of the light, as the eye feels it
+        // (the line between the cited ends: « réglé »).
+        fear_from_lux: 50,
     ),
     terrain_costs: {
         grass: Some(10),

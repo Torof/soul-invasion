@@ -123,6 +123,8 @@ mod evening_tests;
 mod eye;
 #[cfg(test)]
 mod eye_tests;
+#[cfg(test)]
+mod falling_light_tests;
 mod fears;
 pub mod fire;
 mod going;
@@ -3993,6 +3995,9 @@ pub struct Mind {
     /// kilojoules (the one weighing, 5 December 2026; [`Trip::out_kj`]),
     /// read at each thought.
     out_kj: u64,
+    /// What a per mille minute of the fear of the falling light costs it,
+    /// read at each thought ([`weigh::dread`], [`Trip::dread`]).
+    dread: u64,
     /// The places its notebook forgot for want of room, and the tiles from
     /// home they lay at, summed: a measure.
     forgotten: (u64, u64),
@@ -4518,6 +4523,7 @@ impl Mind {
             light_umin: u64::MAX,
             dark_fear: None,
             out_kj: u64::MAX,
+            dread: 0,
             forgotten: (0, 0),
             gathered: (0, 0),
             habit: Vec::new(),
@@ -4720,6 +4726,11 @@ impl Mind {
             return_permille: 1000,
             night_pace_permille: u64::from(self.night_pace.unwrap_or(1000)),
             out_kj: self.out_kj,
+            dread: self.dread,
+            rest: {
+                let (at, warmth) = bed::tonight(self);
+                (at, warmth > 0)
+            },
         }
     }
 
@@ -5671,16 +5682,18 @@ impl Mind {
 
 /// The alarm `body`, with `mind`, feels, in thousandths (D69, step 2;
 /// Bowlby's natural clues to danger): its fullest gauge of hunger,
-/// thirst, cold and fatigue; whole when it is sick, in the `dark`, alone
-/// (no other living body within its sight) or on a place it never saw
-/// (amended for step 3, the project lead, 3 December 2026: « l'alarme
-/// gagne être seul, le noir, un lieu jamais vu »). A place it knows: its
-/// home's surroundings within its sight, a place of its notebook, a
-/// drinking place's chunk it knows (a simplification, named: it keeps no
-/// list of every tile it saw).
-fn alarm_permille(world: &World, rules: &Content, (body, mind): (&Body, &Mind), dark: bool) -> u64 {
+/// thirst, cold and fatigue, and its fear of the dark, `dark` (the falling
+/// light, 17 December 2026: the same graded reading of the light as every
+/// body's, [`World::dark_fear_permille`]; before, whole in the dark and
+/// nothing out of it); whole when it is sick, alone (no other living body
+/// within its sight) or on a place it never saw (amended for step 3, the
+/// project lead, 3 December 2026: « l'alarme gagne être seul, le noir, un
+/// lieu jamais vu »). A place it knows: its home's surroundings within its
+/// sight, a place of its notebook, a drinking place's chunk it knows (a
+/// simplification, named: it keeps no list of every tile it saw).
+fn alarm_permille(world: &World, rules: &Content, (body, mind): (&Body, &Mind), dark: u32) -> u64 {
     let c = body.condition();
-    if dark || c.sick.is_some() {
+    if c.sick.is_some() {
         return 1000;
     }
     let here = body.pos();
@@ -5699,6 +5712,7 @@ fn alarm_permille(world: &World, rules: &Content, (body, mind): (&Body, &Mind), 
         .map(|g| u64::from(g.points()) * 10)
         .max()
         .unwrap_or(0)
+        .max(u64::from(dark))
         .min(1000)
 }
 
@@ -5712,7 +5726,7 @@ fn keeps_to(
     world: &World,
     rules: &Content,
     (body, mind): (&Body, &Mind),
-    dark: bool,
+    dark: u32,
 ) -> Option<BodyId> {
     let dep = &rules.needs.dependence;
     if !dep.decides() || body.carried_by().is_some() {
@@ -5747,7 +5761,7 @@ fn voiced_by_other(
     world: &World,
     rules: &Content,
     (body, mind): (&Body, &Mind),
-    dark: bool,
+    dark: u32,
     fallback_milli: u64,
 ) -> bool {
     if rules.needs.dependence.decides() {
@@ -5782,14 +5796,14 @@ fn raised_by_mother(world: &World, rules: &Content, body: BodyId, mind: &mut Min
 /// The force of `body`'s attachment now, in per mille of a day of need
 /// (D69, amended 8 December 2026; the project lead: « c'est la loi de
 /// l'attachement… une loi du cerveau »): its living figure's
-/// [`attachment_strength`], `dark` when the dark around it raises its
-/// alarm whole (the child's leash by day and night, [`carer`]). 0 without
-/// a living figure.
+/// [`attachment_strength`], `dark` its fear of the falling light, in per
+/// mille, raising its alarm ([`alarm_permille`]; the child's leash by day
+/// and night, [`carer`]). 0 without a living figure.
 fn attachment_force_in(
     world: &World,
     rules: &Content,
     (body, mind): (&Body, &Mind),
-    dark: bool,
+    dark: u32,
 ) -> i64 {
     if figure_of(world, mind).is_none() {
         return 0;
@@ -5801,12 +5815,13 @@ fn attachment_force_in(
 /// that one is and wherever (D69; the groups held in minds, lot 1: what
 /// its notebook weighs its figure, [`Mind::tie_of`]): the content's full
 /// force times the curve at its age, which stops, its innate attachment
-/// and its alarm, `dark` raising it whole. 0 without the law.
+/// and its alarm, `dark` (its fear of the falling light) raising it. 0
+/// without the law.
 fn attachment_strength(
     world: &World,
     rules: &Content,
     (body, mind): (&Body, &Mind),
-    dark: bool,
+    dark: u32,
 ) -> i64 {
     let dep = &rules.needs.dependence;
     if !dep.decides() || dep.attachment_permille == 0 || mind.attach == 0 {
@@ -10348,7 +10363,7 @@ impl Brains {
                 // What it knows bare holds while no crop came on.
                 mind.fade_bare(mind.ways.home, mind.seasons.comings);
                 // Grown: one that lives by its own voice (D69, step 3).
-                let grown = !voiced_by_other(world, rules, (body, mind), false, 16_000);
+                let grown = !voiced_by_other(world, rules, (body, mind), 0, 16_000);
                 let news = change_or_move(
                     world,
                     rules,
@@ -10572,7 +10587,7 @@ impl Brains {
             let Some(mind) = self.minds.get(&b.id()) else {
                 continue;
             };
-            let Some(p) = keeps_to(world, rules, (b, mind), false) else {
+            let Some(p) = keeps_to(world, rules, (b, mind), 0) else {
                 continue;
             };
             let near = world
@@ -11646,7 +11661,7 @@ impl Brains {
                 world
                     .body(id)
                     .zip(self.minds.get(&id))
-                    .is_some_and(|(b, m)| !voiced_by_other(world, rules, (b, m), true, 16_000))
+                    .is_some_and(|(b, m)| !voiced_by_other(world, rules, (b, m), 1000, 16_000))
             })
             .collect();
         let grown = |id: BodyId| grown_ones.contains(&id);
@@ -11865,7 +11880,7 @@ impl Brains {
                 world
                     .body(id)
                     .zip(self.minds.get(&id))
-                    .is_some_and(|(b, m)| !voiced_by_other(world, rules, (b, m), true, 16_000))
+                    .is_some_and(|(b, m)| !voiced_by_other(world, rules, (b, m), 1000, 16_000))
             })
             .collect();
         let grown = |id: BodyId| grown_ones.contains(&id);
@@ -12412,7 +12427,7 @@ impl Brains {
                         .body(id)
                         .zip(self.minds.get(&id))
                         .is_some_and(|(b, m)| {
-                            voiced_by_other(world, rules, (b, m), true, fed_milli)
+                            voiced_by_other(world, rules, (b, m), 1000, fed_milli)
                         })
             })
             .collect();
@@ -12424,7 +12439,7 @@ impl Brains {
             .iter()
             .filter_map(|&id| {
                 let (body, mind) = (world.body(id)?, self.minds.get(&id)?);
-                let p = keeps_to(world, rules, (body, mind), true)?;
+                let p = keeps_to(world, rules, (body, mind), 1000)?;
                 present.contains(&p).then_some((id, p))
             })
             .collect();
@@ -13366,7 +13381,7 @@ impl Brains {
             .filter_map(|&id| {
                 let body = world.body(id)?;
                 let to = if rules.needs.dependence.decides() {
-                    keeps_to(world, rules, (body, self.minds.get(&id)?), true)?
+                    keeps_to(world, rules, (body, self.minds.get(&id)?), 1000)?
                 } else if world.age_milli(body) < child_years {
                     body.mother()?
                 } else {
@@ -15336,6 +15351,13 @@ struct Trip {
     /// lying out is no plan of its (a child the hearth feeds, but while
     /// it searches its way home, [`weigh::out_kj`]).
     out_kj: u64,
+    /// What a per mille minute of the fear of the falling light costs it,
+    /// by its caution, in ten-billionths of a kilojoule ([`weigh::dread`]).
+    dread: u64,
+    /// Where it would rest at its camp tonight, and whether it believes a
+    /// fire burns there ([`bed::tonight`]): what a trip's minutes are
+    /// weighed against for its fear of the falling light.
+    rest: (Pos, bool),
 }
 
 /// A body's fears of a walk in the dark as it weighs a trip (2 December
@@ -15535,11 +15557,12 @@ fn dark_kj(
     (to, there, home, gathered_umin): (Pos, u64, u64, u64),
     trip: Trip,
 ) -> u64 {
+    let innate = innate_dark_kj(world, rules, (to, there, home, gathered_umin), trip);
     let Some(fear) = fear else {
-        return 0;
+        return innate;
     };
     if trip.light_umin == u64::MAX || within(to, trip.home, HOME_TILES) {
-        return 0;
+        return innate;
     }
     let there_umin = there.saturating_mul(trip.tile_umin);
     let gathered = gathered_umin.min(trip.light_umin.saturating_sub(there_umin));
@@ -15549,15 +15572,55 @@ fn dark_kj(
     } else if leaves.saturating_add(home.saturating_mul(trip.tile_umin)) > trip.light_umin {
         2
     } else {
-        return 0;
+        return innate;
     };
     let dark_min = fear.dark_min((leaves, home.saturating_mul(trip.tile_umin), trip.light_umin));
-    fear.risk_kj(
-        world,
-        rules,
-        (to, trip.home, home, trip.tile_umin),
-        (set_off, dark_min.max(1)),
-    )
+    innate
+        + fear.risk_kj(
+            world,
+            rules,
+            (to, trip.home, home, trip.tile_umin),
+            (set_off, dark_min.max(1)),
+        )
+}
+
+/// The fear of the falling light a trip from here to gather at `to` puts
+/// on it, in kilojoules, by its caution (the falling light, 17 December
+/// 2026): the fear it would feel over the trip's minutes (its walk there
+/// and its gathering at `to`, its walk home half there and half at its
+/// camp, the part past the light at its pace in the dark), over what it
+/// would feel resting at its camp the while, as awake. Read on the sky's
+/// course where it would be ([`World::dark_fear_ahead`]): a fire it
+/// believes at its camp lights its rest there. The same fear as the
+/// evening's plans ([`weigh::plans`]); 0 for a trip in a whole day's light
+/// or near its camp.
+fn innate_dark_kj(
+    world: &World,
+    rules: &Content,
+    (to, there, home, gathered_umin): (Pos, u64, u64, u64),
+    trip: Trip,
+) -> u64 {
+    if trip.dread == 0 || trip.light_umin == u64::MAX || within(to, trip.home, HOME_TILES) {
+        return 0;
+    }
+    let per_minute = (world.calendar().ticks_per_day() / 1440).max(1);
+    let there_umin = there.saturating_mul(trip.tile_umin);
+    let gathered = gathered_umin.min(trip.light_umin.saturating_sub(there_umin));
+    let leaves = there_umin.saturating_add(gathered);
+    let walk = home.saturating_mul(trip.tile_umin);
+    let pace = trip.night_pace_permille.clamp(1, 1000);
+    let past = leaves
+        .saturating_add(walk)
+        .saturating_sub(leaves.max(trip.light_umin));
+    let end = leaves
+        .saturating_add(walk - past.min(walk))
+        .saturating_add(past.saturating_mul(1000) / pace);
+    let tick = |umin: u64| umin / 1_000_000 * per_minute;
+    let half = leaves + (end - leaves) / 2;
+    let out = world.dark_fear_ahead(to, rules, (0, tick(half)), false)
+        + world.dark_fear_ahead(trip.home, rules, (tick(half), tick(end)), false);
+    let rest = world.dark_fear_ahead(trip.rest.0, rules, (0, tick(end)), trip.rest.1);
+    out.saturating_sub(rest).saturating_mul(trip.dread) / 10_000_000_000
 }
 
 /// The food lying it remembers that a hungry body at `here` goes for
@@ -20530,7 +20593,7 @@ fn hands_hold(
         || mind.search.is_some()
         || mind.turned_home(day)
         || goal_ends(world, rules, (id, body, here), mind, (thirsty, hungry)).is_some()
-        || carer::carer_of(world, rules, (body, mind), false).is_some()
+        || carer::carer_of(world, rules, (body, mind), 0).is_some()
         || pooling::may_feed(world, rules, reserves, (id, body, here), mind)
         || problems::moment_due(world, rules, (id, here, day), mind)
     {
@@ -20624,7 +20687,7 @@ fn look_on(
     mind.light_umin = light_left_umin(world, rules);
     mind.room_g = body.food_room_g(&rules.movement);
     if goal_ends(world, rules, (id, body, here), mind, (thirsty, hungry)).is_some()
-        || carer::carer_of(world, rules, (body, mind), false).is_some()
+        || carer::carer_of(world, rules, (body, mind), 0).is_some()
         || pooling::may_feed(world, rules, land.reserves, (id, body, here), mind)
         || pooling::fed_by_hearth(world, rules, land.reserves, body)
     {
@@ -20725,7 +20788,7 @@ fn trip_turn(
             world,
             rules,
             (body, mind),
-            false,
+            0,
             u64::from(rules.needs.pooling.fed_until_years) * 1000,
         );
     let plans = weigh::plans(
@@ -22695,7 +22758,7 @@ fn weigh_move(
             .figure
             .filter(|&f| mind.close(f).is_some())
             .is_some_and(|f| matches!(lives(f), Some(Lives::At(p)) if within(p, to, chain)))
-            && attachment_strength(world, rules, (body, mind), false) > 0;
+            && attachment_strength(world, rules, (body, mind), 0) > 0;
         weighed.doubted = if caller == id || own.is_some() {
             Doubted::Own
         } else if follows_figure {
@@ -23584,6 +23647,8 @@ mod tests {
                     1 => 0,
                     _ => roll(3_000),
                 },
+                dread: 0,
+                rest: (Pos::new(0, 0), false),
             };
             let load = (roll(20_000), roll(200) * 1_000_000);
             let walks = (roll(800), roll(800));
@@ -25269,6 +25334,8 @@ mod tests {
             return_permille: 1000,
             night_pace_permille: 1000,
             out_kj: u64::MAX,
+            dread: 0,
+            rest: (Pos::new(0, 0), false),
         };
         let crumb = (190, gather_umin(190, 2850));
         let full = (2850, HOUR_UMIN);
@@ -25311,6 +25378,8 @@ mod tests {
             return_permille: 1000,
             night_pace_permille: 1000,
             out_kj: u64::MAX,
+            dread: 0,
+            rest: (Pos::new(0, 0), false),
         };
         let far_off = Pos::new(480, 0);
         let by_arms = worth(load(Some(pears), 9600, 1000), home, far_off, trip);
@@ -25334,6 +25403,8 @@ mod tests {
             return_permille: 1000,
             night_pace_permille: 1000,
             out_kj: u64::MAX,
+            dread: 0,
+            rest: (Pos::new(0, 0), false),
         };
         let (rich, crumbs) = ((2400, 15_000_000), (600, 15_000_000));
         let (far_off, near) = (Pos::new(240, 0), Pos::new(32, 0));
@@ -25932,6 +26003,8 @@ mod tests {
             return_permille: 1000,
             night_pace_permille: 1000,
             out_kj: u64::MAX,
+            dread: 0,
+            rest: (Pos::new(0, 0), false),
         };
         let learnt = Trip {
             night_pace_permille: 500,
@@ -25985,6 +26058,8 @@ mod tests {
             return_permille: 1000,
             night_pace_permille: 1000,
             out_kj: u64::MAX,
+            dread: 0,
+            rest: (Pos::new(0, 0), false),
         };
         let tenth = Trip {
             return_permille: 100,
@@ -26025,6 +26100,8 @@ mod tests {
             return_permille: 1000,
             night_pace_permille: 1000,
             out_kj: u64::MAX,
+            dread: 0,
+            rest: (Pos::new(0, 0), false),
         };
         // At home: an hour of a plant giving 2,500 kJ nets 1,880.
         assert_eq!(worth((2500, HOUR_UMIN), home, home, trip), 1880);
@@ -26769,6 +26846,8 @@ mod tests {
             return_permille: 1000,
             night_pace_permille: 1000,
             out_kj: u64::MAX,
+            dread: 0,
+            rest: (Pos::new(0, 0), false),
         }
     }
 
@@ -28169,7 +28248,7 @@ mod tests {
         let away = price(&world, &brains);
         assert!(away < u64::MAX);
         let body = world.body(child).unwrap();
-        let force = attachment_force_in(&world, &rules, (body, &brains.minds[&child]), true);
+        let force = attachment_force_in(&world, &rules, (body, &brains.minds[&child]), 1000);
         assert!(force > 1_000, "{force}");
         brains.minds.get_mut(&child).unwrap().figure = None;
         let none = price(&world, &brains);
@@ -31224,6 +31303,8 @@ mod tests {
                                     return_permille: 1000,
                                     night_pace_permille: 1000,
                                     out_kj: u64::MAX,
+                                    dread: 0,
+                                    rest: (Pos::new(0, 0), false),
                                 },
                             ),
                         )),
@@ -34279,7 +34360,7 @@ mod tests {
         }
         let body = world.body(id).unwrap();
         let mind = &brains.minds[&id];
-        assert_eq!(keeps_to(&world, &rules, (body, mind), false), None);
+        assert_eq!(keeps_to(&world, &rules, (body, mind), 0), None);
         let most = |b: BodyId| (2..=5).contains(&b.0);
         let few = |b: BodyId| b == other;
         // Its hearth never pulls it (amended 8 December 2026: attachment

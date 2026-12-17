@@ -1302,7 +1302,7 @@ fn believes_as_child(
     mind: &Mind,
 ) -> bool {
     let child_milli = u64::from(learning.child_years) * 1000;
-    super::voiced_by_other(world, rules, (body, mind), false, child_milli)
+    super::voiced_by_other(world, rules, (body, mind), 0, child_milli)
 }
 
 /// The kin relation of the sick `sick` to `seer` (D59): its weight in

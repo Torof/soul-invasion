@@ -472,7 +472,7 @@ fn around(
 /// its alarm whole (the dark among it, D69): its spouse, its person by
 /// its count, the ones it fed lately; none when its alarm is not whole.
 fn own_ones(world: &World, rules: &Content, body: &crate::Body, mind: &Mind) -> Vec<BodyId> {
-    let dark = super::too_dark(world, rules, body.pos());
+    let dark = world.dark_fear_permille(body.pos(), rules);
     if super::alarm_permille(world, rules, (body, mind), dark) < 1000 {
         return Vec::new();
     }

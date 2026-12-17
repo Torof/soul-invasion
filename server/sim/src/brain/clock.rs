@@ -161,13 +161,60 @@ pub(super) fn reckon(
         .unwrap_or_else(|| light_left_ticks(world, rules));
     let walk = walk_ticks(world, rules, body, mind.walk_home(rules, from));
     let dusk = now.saturating_add(light);
+    let last = dusk.saturating_sub(walk).max(now);
     Some(Clock {
-        at: dusk.saturating_sub(walk).max(now),
+        at: leave_at(world, rules, (body, mind), from, (now, last, walk)),
         key: place_of(from, place_side(rules)),
         day: today(world),
         rung: false,
         answered: false,
     })
+}
+
+/// The tick it means to leave `from` at, `last` the latest its walk home
+/// of `walk` ticks ends before its dark (the falling light, 17 December
+/// 2026; Charnov 1976: a forager leaves a patch when what the next minute
+/// gives falls under what that minute costs): the first minute from `now`
+/// at which a minute more gathering there gives less than what it costs,
+/// the minute it then arrives home walked rather than rested by its bed,
+/// its fear of the falling light and its cold there more than by the fire
+/// it believes at its bed ([`super::weigh::dread_tenths`]). Without a fire
+/// at its bed, that minute costs it the same walking or resting: `last`.
+fn leave_at(
+    world: &World,
+    rules: &Content,
+    (body, mind): (&Body, &Mind),
+    from: Pos,
+    (now, last, walk): (u64, u64, u64),
+) -> u64 {
+    let (bed_at, warmth) = super::bed::tonight(mind);
+    if warmth == 0 || last <= now {
+        return last;
+    }
+    let burn = i64::try_from(mind.effort_j.1 / 1000).unwrap_or(0);
+    let rate = super::best_in_sight_kj(world, rules, from, mind)
+        .and_then(|kj| i64::try_from(kj).ok())
+        .unwrap_or(0);
+    let net = (rate - burn).max(0);
+    let need = i128::from(super::need_kj_per_day(rules, body).max(1));
+    let gain = i128::from(net) * 1000 * 10_000_000_000 / 60 / need;
+    let caution = super::weigh::caution_percent(rules, mind.will);
+    let dread = super::weigh::dread_tenths(world, rules, body, mind, caution);
+    let per_minute = (world.calendar().ticks_per_day() / 1440).max(1);
+    let camp = mind.ways.home;
+    let mut t = now;
+    while t < last {
+        let a = t - now + walk;
+        let fear = i128::from(world.dark_fear_ahead(camp, rules, (a, a + per_minute), false))
+            - i128::from(world.dark_fear_ahead(bed_at, rules, (a, a + per_minute), true));
+        let night = world.night_ticks_ahead(rules, (a, a + per_minute));
+        let cold = super::weigh::cold_ticks_tenths(world, rules, night) * i128::from(warmth) / 1000;
+        if gain < fear * dread + cold {
+            return t;
+        }
+        t += per_minute;
+    }
+    last
 }
 
 /// It goes to `to` (an activity there, step 3 of the core refound):

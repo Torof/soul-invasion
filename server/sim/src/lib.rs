@@ -4673,6 +4673,29 @@ impl World {
                 * self.calendar.ticks_per_day()
     }
 
+    /// How many of the ticks `from..to` from now are night ([`World::is_night`]):
+    /// the ticks the night's cold raises a body out of every warmth by the
+    /// law of the body (the falling light, 17 December 2026: the cold a
+    /// body will feel, read on the world's own law).
+    #[must_use]
+    pub fn night_ticks_ahead(&self, rules: &Content, (from, to): (u64, u64)) -> u64 {
+        let per_day = self.calendar.ticks_per_day().max(1);
+        let now = self.tick.0;
+        let (mut t, end) = (now.saturating_add(from), now.saturating_add(to));
+        let mut night = 0;
+        while t < end {
+            let time = self.calendar.time_at(Tick(t));
+            let start = t - time.tick_of_day;
+            let dusk = start
+                + (u64::from(rules.needs.night_from_percent.get(time.season)) * per_day)
+                    .div_ceil(100);
+            let stop = end.min(start + per_day);
+            night += stop.saturating_sub(dusk.max(t));
+            t = stop;
+        }
+        night
+    }
+
     /// Items lying on `pos` or on one of its eight neighbours, stored and
     /// natural, in id order.
     pub fn items_within_reach(&self, pos: Pos) -> Vec<Item> {
@@ -7625,6 +7648,87 @@ impl World {
             rules,
             sky::through_canopy(light, sky, self.map.get(pos) == Some(Terrain::Forest)),
         )
+    }
+
+    /// The fear of the falling light a body standing on `pos` feels now,
+    /// in per mille (the falling light, 17 December 2026): read from the
+    /// light on the ground there ([`World::lux_at`]: the sky's, through a
+    /// canopy, and of what burns near), whole where fruit at hand is no
+    /// longer seen ([`sky::fear_permille`]): whole in the dark, nothing out
+    /// of it, without the fear in the content (`light.fear_from_lux` 0); in
+    /// a world whose content has no light, whole by night.
+    #[must_use]
+    pub fn dark_fear_permille(&self, pos: Pos, rules: &Content) -> u32 {
+        let (Some(light), Some(sky)) = (rules.movement.light.as_ref(), self.sky_now(rules)) else {
+            return if self.is_night(rules) { 1000 } else { 0 };
+        };
+        let lux = self.lux_under(pos, rules, sky);
+        let mm = sky::seen_mm(light, &light.fruit, sky::ground_luminance(light, lux));
+        if mm < light.reach_mm {
+            return 1000;
+        }
+        sky::fear_permille(light, lux)
+    }
+
+    /// The fear of the falling light a body standing on `pos` would feel
+    /// over the ticks `from..to` from now, summed, in per mille minutes
+    /// (the falling light, 17 December 2026): as the sky's course gives
+    /// the light there (the sun's, the moon's, the stars'), through a
+    /// canopy where one stands, and by the light of what burns near it now
+    /// when `fire` (what burns is seen; its burning on is taken as it is).
+    /// 0 in a world whose content has no light.
+    #[must_use]
+    pub fn dark_fear_ahead(
+        &self,
+        pos: Pos,
+        rules: &Content,
+        (from, to): (u64, u64),
+        fire: bool,
+    ) -> u64 {
+        let Some(light) = rules.movement.light.as_ref() else {
+            return 0;
+        };
+        if light.fear_from_lux == 0 || to <= from {
+            return 0;
+        }
+        let forest = self.map.get(pos) == Some(Terrain::Forest);
+        // What burns near is read once, and only when the sky leaves a
+        // fear for it to lower.
+        let mut burning: Option<f64> = (!fire || !self.lights_burn()).then_some(0.0);
+        let per_day = self.calendar.ticks_per_day().max(1);
+        let now = self.tick.0;
+        let (mut t, end) = (now.saturating_add(from), now.saturating_add(to));
+        let mut sum = 0_u64;
+        while t < end {
+            let time = self.calendar.time_at(Tick(t));
+            let dusk = per_day * u64::from(rules.needs.night_from_percent.get(time.season)) / 100;
+            let day_end = t - time.tick_of_day + per_day;
+            let stop = end.min(day_end);
+            let a = usize::try_from(time.tick_of_day * 1440 / per_day).unwrap_or(1440);
+            let b = usize::try_from((stop - (t - time.tick_of_day)) * 1440 / per_day)
+                .unwrap_or(1440)
+                .min(1440);
+            let table = sky::fear_day(light, time.day, per_day, dusk, forest);
+            let plain = if b > a {
+                table.sum[b] - table.sum[a]
+            } else {
+                0
+            };
+            let near = if plain == 0 {
+                0.0
+            } else {
+                *burning.get_or_insert_with(|| self.fire_lux(pos, rules))
+            };
+            if near > 0.0 {
+                for &lux in table.sky.get(a..b).unwrap_or(&[]) {
+                    sum += u64::from(sky::fear_lit(light, lux, forest, near));
+                }
+            } else {
+                sum += plain;
+            }
+            t = stop;
+        }
+        sum
     }
 
     /// The sun's height above (or under) the horizon now, in whole

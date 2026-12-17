@@ -55,7 +55,7 @@
 //! walks away, stops, comes into or goes out of its sight.
 
 use super::objective::Means;
-use super::{Decision, Doing, Mind, News, Turn, Why, sight_at, too_dark, within};
+use super::{Decision, Doing, Mind, News, Turn, Why, sight_at, within};
 use crate::content::Content;
 use crate::{Body, BodyId, Intention, Pos, World};
 
@@ -97,14 +97,14 @@ pub(super) fn carer_of(
     world: &World,
     rules: &Content,
     (body, mind): (&Body, &Mind),
-    night: bool,
+    dark: u32,
 ) -> Option<BodyId> {
     let dep = &rules.needs.dependence;
     if dep.decides() && dep.attachment_permille > 0 {
-        return by_attachment(world, rules, (body, mind), night);
+        return by_attachment(world, rules, (body, mind), dark);
     }
     if dep.decides() {
-        return super::keeps_to(world, rules, (body, mind), night);
+        return super::keeps_to(world, rules, (body, mind), dark);
     }
     let young = u64::from(rules.needs.decisions.follows_mother_years) * 1000;
     if world.age_milli(body) >= young || world.is_infant(body, rules) {
@@ -134,14 +134,14 @@ fn by_attachment(
     world: &World,
     rules: &Content,
     (body, mind): (&Body, &Mind),
-    night: bool,
+    dark: u32,
 ) -> Option<BodyId> {
     let dep = &rules.needs.dependence;
     if body.carried_by().is_some() || dep.keeps_to_permille == 0 {
         return None;
     }
     let figure = super::figure_of(world, mind)?;
-    let force = super::attachment_force_in(world, rules, (body, mind), night);
+    let force = super::attachment_force_in(world, rules, (body, mind), dark);
     let needed = i64::from(dep.attachment_permille) * i64::from(dep.keeps_to_permille) / 1000;
     (force >= needed).then_some(figure)
 }
@@ -214,8 +214,10 @@ pub(super) fn turn(
     let watch_was = mind.carer.watch.take();
     let called = std::mem::take(&mut mind.carer.called);
     mind.carer.leash = None;
-    let night = too_dark(world, rules, here);
-    let Some(carer) = carer_of(world, rules, (body, mind), night) else {
+    // Its fear of the falling light, whole in the dark: one reading.
+    let dark = world.dark_fear_permille(here, rules);
+    let night = dark >= 1000;
+    let Some(carer) = carer_of(world, rules, (body, mind), dark) else {
         mind.carer = Carer::default();
         return Turn::Go;
     };
@@ -472,7 +474,7 @@ pub(super) fn behind_again(
     mind: &mut Mind,
     fed: bool,
 ) -> Option<Decision> {
-    let carer = carer_of(world, rules, (body, mind), false)?;
+    let carer = carer_of(world, rules, (body, mind), 0)?;
     let her = world
         .body(carer)
         .filter(|b| b.condition().vitality.points() > 0)?;
