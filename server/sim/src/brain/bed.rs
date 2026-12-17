@@ -329,6 +329,7 @@ impl Bed {
     pub(super) fn tradition(&self, percent: u32) -> Self {
         let heard = |t: &Tally| Tally {
             lived: [0; 4],
+            seen: [0; 4],
             seasons: [[0; 4]; 4],
             heard: std::array::from_fn(|i| {
                 u16::try_from(u32::from(t.lived[i]) * percent).unwrap_or(u16::MAX)
