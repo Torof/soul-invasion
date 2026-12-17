@@ -481,6 +481,7 @@ struct Detour {
 /// oldest forgotten first. Not a give-up: going on is weighed
 /// ([`search_kj`]).
 const SEARCH_POINTS: usize = 32;
+const _: () = assert!(SEARCH_POINTS <= 32, "a bit of `Searched::left` a point");
 
 /// The goals a mind keeps given up at once (lot 3e of the mental map,
 /// decided by the coordinator on 5 December 2026): the last four.
@@ -494,6 +495,9 @@ struct Searched {
     points: [Pos; SEARCH_POINTS],
     len: usize,
     news: u32,
+    /// Of each point, a bit: whether it walked out of sight of it since
+    /// it reached it ([`Searched::came_round`]).
+    left: u32,
 }
 
 impl Searched {
@@ -502,6 +506,7 @@ impl Searched {
             points: [Pos::new(0, 0); SEARCH_POINTS],
             len: 0,
             news,
+            left: 0,
         }
     }
 
@@ -517,10 +522,38 @@ impl Searched {
         }
         if self.len == SEARCH_POINTS {
             self.points.copy_within(1.., 0);
+            self.left >>= 1;
             self.len -= 1;
         }
         self.points[self.len] = here;
+        self.left &= !(1 << self.len);
         self.len += 1;
+    }
+
+    /// Whether, standing at `here` and seeing `sight` tiles, it is back in
+    /// sight of a point it reached after walking out of sight of it: its
+    /// search went round (the law of where it began, [`detour_step`], for
+    /// every point it reached; the way home is the way lived, 17 December
+    /// 2026: before, only its start was asked, and a body whose search
+    /// went round a pocket of the shore 250 to 450 tiles from where it
+    /// began, each lap 10 to 20 tiles off the last, walked it some 300
+    /// legs a journée for 15 journées, seed 611, person 45). In sight is
+    /// on a clear line (the bank across a water is not where it walked),
+    /// and never nearer than the points are kept apart ([`ELBOW_TILES`],
+    /// [`Searched::reach`]): seeing a metre in the dark, a point it stands
+    /// within is where it is. The points out of its sight now are marked
+    /// walked out of.
+    fn came_round(&mut self, map: &Map, here: Pos, sight: i32) -> bool {
+        let sight = sight.max(ELBOW_TILES);
+        let mut round = false;
+        for (i, &p) in self.points[..self.len].iter().enumerate() {
+            if !within(p, here, sight) {
+                self.left |= 1 << i;
+            } else if self.left & (1 << i) != 0 && clear_line(map, p, here) {
+                round = true;
+            }
+        }
+        round
     }
 
     /// Whether `end` lies within [`ELBOW_TILES`] of a point reached other
@@ -16081,9 +16114,10 @@ const BEARINGS: i32 = 24;
 /// toward that side, the first whose line it sees open to its sight's
 /// end (or the goal's distance) and its map does not bar. The side is
 /// chosen once, the one whose first open bearing ends nearer the goal,
-/// and held. Back in sight of where its search began after walking out
-/// of sight of it, that side went round: it tries the other once, then
-/// knows no way round (`None`, as when hemmed in). The lines are seen
+/// and held. Back in sight of where its search began, or of any point it
+/// reached, after walking out of sight of it, that side went round
+/// ([`Searched::came_round`]): it tries the other once, then knows no way
+/// round (`None`, as when hemmed in). The lines are seen
 /// from where the body `id` stands, to the millimetre (a line from its
 /// tile's centre may pass a bank its feet touch), its first step clear of
 /// a trunk; stopped where it chose its last point, that point's way is
@@ -16187,9 +16221,10 @@ fn detour_step(
     if mind.blocked.is_some() {
         d.stopped = Some(here);
     }
-    if !again && !within(here, d.start, sight) {
+    let round = d.searched.came_round(world.map(), here, sight);
+    if !again && !round && !within(here, d.start, sight) {
         d.away = true;
-    } else if d.away || again {
+    } else if d.away || again || round {
         if d.turned {
             mind.detour = None;
             mind.detour_news.push(DetourStep::GaveUp);
@@ -16204,6 +16239,9 @@ fn detour_step(
             turned: true,
             ..d
         };
+        // The other side from here: the points it sees now are where it
+        // turns, not where it came round to.
+        d.searched.left = 0;
     }
     let look = (from, goal, sight, not);
     let searched = d.searched;
@@ -16231,6 +16269,7 @@ fn detour_step(
                 turned: true,
                 ..d
             };
+            d.searched.left = 0;
             open_bearing(world, mind, (look, &searched), d.side)
         }),
     };
