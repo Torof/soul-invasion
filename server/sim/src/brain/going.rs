@@ -710,11 +710,8 @@ fn leg(
             }
             next?
         }
+        // The place seen closed wakes it by its eye ([`super::eye`]).
         (carte::Goal::Place(key), Doing::ToPlace(k)) if k == key => {
-            let side = place_side(rules);
-            if !place_open(world, rules, mind, (key, side, here)) {
-                return None;
-            }
             super::point_reached(mind, here);
             mind.carte.walk.as_ref()?.point()?
         }

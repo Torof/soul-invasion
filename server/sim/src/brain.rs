@@ -118,6 +118,9 @@ mod dependence;
 mod doubt;
 mod ears;
 mod effort;
+mod eye;
+#[cfg(test)]
+mod eye_tests;
 mod fears;
 pub mod fire;
 mod going;
@@ -3937,6 +3940,9 @@ pub struct Mind {
     weighed: Option<shadow::Shade>,
     need_glance: shadow::Glance,
     held_at: Option<shadow::Where>,
+    /// Its eye on its walk (the attention lot, 17 December 2026): where
+    /// it last looked from, and the burning tiles it met on its way.
+    eye: eye::Eye,
     /// Its fire (block 2, lot L3): the wood it holds for it, the warmth it
     /// felt by flames, the fire as it last saw it from home.
     fire: fire::Kept,
@@ -4463,6 +4469,7 @@ impl Mind {
             home_seen: (0, 0),
             weighed: None,
             need_glance: shadow::Glance::default(),
+            eye: eye::Eye::default(),
             held_at: None,
             fire: fire::Kept::default(),
             light_umin: u64::MAX,
@@ -9349,6 +9356,7 @@ impl Brains {
         // The bodies that go on with what they are about, piece after
         // piece, with no thought (the light brain, lot 3, [`going`]):
         // seeing no next piece, or a bell rung, they think with the due.
+        self.see_walking(world, rules, &mut due);
         let pieces = self.go_on(world, rules, &mut due);
         // The due think, by their ids from the first one the last turn
         // left waiting, while the turn's share of work lasts.
@@ -9414,7 +9422,7 @@ impl Brains {
             used += 1 + look_timed(
                 world,
                 rules,
-                (id, body.pos()),
+                (id, body.pos(), true),
                 mind,
                 &mut land,
                 (&mut self.cost, &self.pinches),
@@ -9499,6 +9507,13 @@ impl Brains {
                 going::set_going(world, rules, (id, body.pos()), mind, decision.as_ref());
             }
             set_off_at(mind, body.pos(), decision.as_ref());
+            if decision
+                .as_ref()
+                .is_some_and(|d| matches!(d.intention, Intention::MoveTo { .. }))
+            {
+                // Its way weighed anew, against what it sees burning now.
+                mind.eye.walk_weighed();
+            }
             note_busy(world, land.groups, id, mind, decision.as_ref());
             settle_objective(
                 world,
@@ -9583,6 +9598,71 @@ impl Brains {
         decisions
     }
 
+    /// The eyes of the walking (the attention lot, 17 December 2026,
+    /// [`eye`]): each tile a body awake steps on, what it sees burning on
+    /// its way; each chunk it enters, the water and food in its sight, the
+    /// trees and plants when its walk is for food, kept as at any look.
+    /// What could change what it weighs wakes it ([`Wake::Seen`]).
+    fn see_walking(&mut self, world: &World, rules: &Content, due: &mut Vec<BodyId>) {
+        let mut land = Land {
+            groups: &mut self.groups,
+            bearers: &mut self.bearers,
+            shores: &mut self.shores,
+            laid_food: &mut self.laid_food,
+            food: &mut self.food,
+            memory: &mut self.memory,
+            news: &mut self.news,
+            reserves: &mut self.reserves,
+        };
+        let (bodies, mut at) = (world.bodies(), 0);
+        let mut refreshed = false;
+        for (&id, mind) in &mut self.minds {
+            while bodies.get(at).is_some_and(|b| b.id() < id) {
+                at += 1;
+            }
+            let Some(body) = bodies.get(at).filter(|b| b.id() == id) else {
+                continue;
+            };
+            if !body.is_walking() || body.condition().asleep {
+                mind.eye.rest();
+                continue;
+            }
+            let (new_tile, new_chunk) = mind.eye.step(body.pos());
+            if !new_tile || mind.due || world.is_infant(body, rules) {
+                continue;
+            }
+            let mut seen = eye::danger_ahead(world, rules, body, mind);
+            if new_chunk && !seen {
+                if !refreshed {
+                    land.food.refresh(world, rules);
+                    refreshed = true;
+                }
+                let here = body.pos();
+                let before = eye::known(world, rules, here, mind);
+                let looked = Instant::now();
+                look_timed(
+                    world,
+                    rules,
+                    (id, here, eye::reads_plants(world, rules, here, mind)),
+                    mind,
+                    &mut land,
+                    (&mut self.cost, &self.pinches),
+                );
+                self.cost.nanos.look += cost::since(looked);
+                if !mind.unseen.is_empty() {
+                    self.pending.insert(id);
+                }
+                seen = eye::wakes(world, rules, (id, body), mind, &before);
+            }
+            if seen {
+                mind.wake(Wake::Seen);
+                due.push(id);
+            }
+        }
+        due.sort_unstable();
+        due.dedup();
+    }
+
     /// The bodies of this turn's goers do the next piece of what they are
     /// about, with no thought (the light brain, lot 3, [`going::piece`]);
     /// at the end of a leg of a walk by its map, a body looks around
@@ -9590,6 +9670,10 @@ impl Brains {
     /// sees no next piece, or whose bell rang, joins `due` and thinks,
     /// woken by what ended its piece; what the piece's reading moved in its
     /// mind is put back for its thought.
+    #[allow(
+        clippy::too_many_lines,
+        reason = "each goer in turn: its look, its eye, its piece or its thought"
+    )]
     fn go_on(
         &mut self,
         world: &World,
@@ -9623,13 +9707,15 @@ impl Brains {
                 continue;
             }
             let going = mind.going;
-            if matches!(going, Some(going::Going::Leg(_) | going::Going::Look)) {
+            // What it sees at its elbow wakes it as on its way ([`eye`]).
+            let noticed = matches!(going, Some(going::Going::Leg(_) | going::Going::Look)) && {
                 land.food.refresh(world, rules);
+                let before = eye::known(world, rules, body.pos(), mind);
                 let looked = Instant::now();
                 look_timed(
                     world,
                     rules,
-                    (id, body.pos()),
+                    (id, body.pos(), true),
                     mind,
                     &mut land,
                     (&mut self.cost, &self.pinches),
@@ -9646,6 +9732,13 @@ impl Brains {
                 if !mind.unseen.is_empty() {
                     self.pending.insert(id);
                 }
+                eye::wakes(world, rules, (id, body), mind, &before)
+            };
+            if noticed {
+                mind.going = None;
+                mind.wake(Wake::Seen);
+                due.push(id);
+                continue;
             }
             let (walk, doing, held) = (mind.carte.walk.clone(), mind.doing, mind.corner);
             // As at a thought, the time it set itself is let go and set
@@ -9676,6 +9769,9 @@ impl Brains {
                 }
                 (mind.stopped, mind.blocked) = (false, None);
                 note_busy(world, land.groups, id, mind, Some(&decision));
+                if matches!(decision.intention, Intention::MoveTo { .. }) {
+                    mind.eye.walk_weighed();
+                }
                 mind.told = Some(decision.intention.clone());
                 mind.told_kind = Some(cost::OrderKind::of(&decision.intention, body.pos()));
                 pieces.push((id, decision));
@@ -14040,7 +14136,7 @@ fn look(
     look_timed(
         world,
         rules,
-        (id, at),
+        (id, at, true),
         mind,
         land,
         (&mut cost, &BTreeMap::new()),
@@ -14057,7 +14153,7 @@ fn look(
 fn look_timed(
     world: &World,
     rules: &Content,
-    (id, at): (BodyId, Pos),
+    (id, at, plants): (BodyId, Pos, bool),
     mind: &mut Mind,
     land: &mut Land<'_>,
     (cost, pinches): (&mut Cost, &BTreeMap<ChunkPos, u64>),
@@ -14251,11 +14347,13 @@ fn look_timed(
     // the brains place a chunk's plants once, but a meadow holds
     // thousands to look over. Seen closer than the horizon (D53,
     // [`plant_sight_at`]): the chunks within that sight.
-    let moved = mind
-        .plants_from
-        .is_none_or(|from| (from.x - at.x).abs().max((from.y - at.y).abs()) >= LOOK_STEP);
+    // The eye on a walk not for food reads none ([`eye::reads_plants`]).
+    let moved = plants
+        && mind
+            .plants_from
+            .is_none_or(|from| (from.x - at.x).abs().max((from.y - at.y).abs()) >= LOOK_STEP);
     let mut read = 0;
-    if !moved {
+    if plants && !moved {
         cost.looks[0] += 1;
     }
     if moved {
@@ -20266,10 +20364,11 @@ fn turn_holds(world: &World, rules: &Content, here: Pos, mind: &mut Mind) -> boo
 /// trouver ça, sinon demi-tour »; Simon's satisficing). The thought that
 /// set it off fixed what it looks for, food for its hunger, and how far,
 /// its hour to turn home ([`going::back_before_dark`]); at each stop it
-/// looks, and goes on while nothing it sees looks like food and nothing
-/// its thought reads before its search ([`decide_own`]) could choose
-/// otherwise. A thought comes on a find (a place it knows bearing in its
-/// sight, food lying in its sight, food in its arms); on a surprise (its
+/// looks, and goes on while nothing its thought reads before its search
+/// ([`decide_own`]) could choose otherwise. What it finds wakes it by its
+/// eye, on its way as at its stops (the attention lot, 17 December 2026,
+/// [`eye`]: before, a find of its own here, for food only). A thought
+/// comes on food in its arms; on a surprise (its
 /// thirst, its hunger met, the dark, drowsiness, its walk barred, its
 /// carer calling or to keep to, a young one to feed, a goal ending, kin
 /// sought, home reached, its group leading, nothing it knows in season);
@@ -20308,21 +20407,6 @@ fn look_on(
     // the room in its arms.
     mind.light_umin = light_left_umin(world, rules);
     mind.room_g = body.food_room_g(&rules.movement);
-    // A find: food it sees, lying or on a place it knows bearing; or,
-    // from where it stands now, food it remembers lying or a place it
-    // knows bearing worth the trip, as its thought weighs them
-    // ([`food_to_go_for`], [`place_to_gather`]): its known land looks
-    // otherwise from here than from where it set off.
-    let (sight, side) = (sight_at(world, rules, here), place_side(rules));
-    if sees_food(world, rules, (id, here), mind, land.food)
-        || mind.food.values().any(|&(p, _)| within(p, here, sight))
-        || food_to_go_for(world, rules, (here, sight), mind, None).is_some()
-        || (mind.room_g > 0
-            && (place_open(world, rules, mind, (place_of(here, side), side, here))
-                || place_to_gather(world, rules, here, mind, side, None).is_some()))
-    {
-        return false;
-    }
     if goal_ends(world, rules, (id, body, here), mind, (thirsty, hungry)).is_some()
         || carer::carer_of(world, rules, (body, mind), false).is_some()
         || pooling::may_feed(world, rules, land.reserves, (id, body, here), mind)
