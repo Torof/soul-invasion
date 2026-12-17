@@ -903,7 +903,11 @@ impl<'a> Laws<'a> {
         if tiles == 0 {
             return;
         }
-        let m = worth::walk_minutes(world, rules, body, tiles);
+        // The slope between its ends, on the straight line (M2 of
+        // « apprendre », lot 2: the world's law, Tobler and Minetti; the
+        // ground between read as one grade, a simplification, named).
+        let (pace, effort) = slope_of(world, (s.pos, to));
+        let m = worth::walk_minutes(world, rules, body, tiles) * 1000 / u64::from(pace.max(1));
         let dark_min = (s.min + m).saturating_sub(s.min.max(self.light_min));
         if dark_min > 0 {
             let (by_walk, by_night) = *self.dark.get_or_init(self.dark_of);
@@ -913,7 +917,8 @@ impl<'a> Laws<'a> {
             s.value -= self.cold(i64::try_from(dark_min).unwrap_or(0), 0);
         }
         self.pass(s, m, Spend::Walk);
-        s.value -= i64::try_from(tiles).unwrap_or(i64::MAX) * self.kilotile;
+        s.value -=
+            i64::try_from(tiles).unwrap_or(i64::MAX) * self.kilotile * i64::from(effort) / 1000;
         s.pos = to;
     }
 
@@ -1170,7 +1175,9 @@ pub(super) fn bound(
     let need = need_kj_per_day(rules, body).max(1);
     let kilotile = i64::try_from(mind.walk(rules).kilotile).unwrap_or(i64::MAX);
     let detour = i64::try_from(mind.carte.detour_permille()).unwrap_or(1000);
-    let walk = far(body.pos(), piece.key.at).isqrt() * detour / 1000 * kilotile;
+    let (_, effort) = slope_of(world, (body.pos(), piece.key.at));
+    let walk =
+        far(body.pos(), piece.key.at).isqrt() * detour / 1000 * kilotile * i64::from(effort) / 1000;
     let appetite = u64::from(c.hunger.points()) * u64::from(rules.needs.kj_per_hunger_point);
     // A meal: its kilojoules as days of need, and the share of its road's
     // death they walk back (lot S2, [`FoodLaw::relief`]).
@@ -1819,6 +1826,24 @@ pub(super) fn weigh(
         plan,
         served,
     })
+}
+
+/// The pace and the effort, per mille of the flat's, of the straight walk
+/// from `from` to `to` (M2 of « apprendre », lot 2): the grade between
+/// its ends' heights; the flat's on a map with no heights.
+fn slope_of(world: &World, (from, to): (Pos, Pos)) -> (u32, u32) {
+    let (Some(a), Some(b)) = (world.height_dm(from), world.height_dm(to)) else {
+        return (1000, 1000);
+    };
+    let run = far(from, to).isqrt().max(1);
+    // Decimetres over tiles (metres): a hundred per mille a decimetre a
+    // tile.
+    let grade = i64::from(i32::from(b) - i32::from(a)) * 100 / run;
+    let grade = i32::try_from(grade).unwrap_or(0);
+    (
+        crate::slope_pace_permille(grade),
+        crate::slope_effort_permille(grade),
+    )
 }
 
 #[cfg(test)]

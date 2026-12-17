@@ -80,6 +80,9 @@ const WHOLE: u32 = 100;
 pub enum Act {
     /// A deed its hands keep (D57).
     Hands(Deed),
+    /// A look: it stands and looks far (lot 2 of « apprendre », 17
+    /// December 2026): what it saw is worth the walk it spares (L4).
+    Look,
 }
 
 /// A thing a body holds for a cause (D66): a way of doing, an act counted
@@ -431,6 +434,67 @@ impl Tally {
         effect * (i64::from(self.gained) + bad) / 1000
     }
 
+    /// The most an occasion of a one-sided count brings in any stratum it
+    /// counted ([`Tally::mean_done_in`]): a bound, read before any place
+    /// is (lot 2 of « apprendre »).
+    #[must_use]
+    pub fn mean_done_best(&self) -> i64 {
+        let share = |c: &[u16; 4]| {
+            let n = u64::from(c[DONE_GOOD]) + u64::from(c[DONE_BAD]);
+            (n > 0).then(|| u64::from(c[DONE_GOOD]) * 1000 / n)
+        };
+        let best = self
+            .seasons
+            .iter()
+            .filter_map(share)
+            .chain(self.around.iter().filter_map(|(_, c)| share(c)))
+            .chain(share(&self.lived))
+            .max()
+            .unwrap_or(0);
+        i64::try_from(best * u64::from(self.gained) / 1000).unwrap_or(i64::MAX)
+    }
+
+    /// What an occasion of a one-sided count brings in the circumstances
+    /// `now` (lot 2 of « apprendre », 17 December 2026; L4): the share of
+    /// its occasions that brought anything in the strata `now` falls in
+    /// (its season and each circumstance it perceives), weighed by their
+    /// occasions, times the mean of what those brought ([`Tally::gained`],
+    /// one mean for all: a simplification, named); with no stratum met,
+    /// its whole count's share.
+    #[must_use]
+    pub fn mean_done_in(&self, now: &Perceived) -> i64 {
+        let share = |c: &[u16; 4]| {
+            let n = u64::from(c[DONE_GOOD]) + u64::from(c[DONE_BAD]);
+            (n > 0).then(|| (u64::from(c[DONE_GOOD]) * 1000 / n, n))
+        };
+        let mut strata: Vec<(u64, u64)> = Vec::new();
+        if let Some(s) = self.seasons.get(now.season).and_then(share) {
+            strata.push(s);
+        }
+        for c in now.around {
+            if c == Circumstance::None {
+                continue;
+            }
+            if let Some(s) = self
+                .around
+                .iter()
+                .find(|(k, _)| *k == c)
+                .and_then(|(_, cells)| share(cells))
+            {
+                strata.push(s);
+            }
+        }
+        let (sum, weight) = strata
+            .iter()
+            .fold((0u64, 0u64), |(s, w), (share, n)| (s + share * n, w + n));
+        let share = sum
+            .checked_div(weight)
+            .or_else(|| share(&self.lived).map(|s| s.0));
+        share.map_or(0, |s| {
+            i64::try_from(s * u64::from(self.gained) / 1000).unwrap_or(i64::MAX)
+        })
+    }
+
     /// Its doubt, 0 (sure) to 100 (nothing known), the state of the count
     /// (the study, §6.4 (1)): the most of three parts, **short** (a side
     /// under `each_side` occasions), **mixed** (the difference shown
@@ -503,9 +567,10 @@ pub struct Counted {
 impl Counted {
     /// The deed it holds.
     #[must_use]
-    pub fn deed(&self) -> Deed {
+    pub fn deed(&self) -> Option<Deed> {
         match self.cause {
-            Cause::Act(Act::Hands(d)) => d,
+            Cause::Act(Act::Hands(d)) => Some(d),
+            Cause::Act(Act::Look) => None,
         }
     }
 
@@ -793,6 +858,36 @@ pub(super) fn occasion(
 /// evident shape of the land), the kind of thing in its hand. The same
 /// list for every act.
 pub(super) fn perceived(world: &World, rules: &Content, id: BodyId) -> Perceived {
+    let Some(here) = world.body(id).map(crate::Body::pos) else {
+        let season = usize::from(super::season_of_day(
+            world,
+            u64::from(super::today_u32(world)),
+        ));
+        return Perceived::season(season);
+    };
+    perceived_at(world, rules, id, (here, None))
+}
+
+/// What `id` would perceive standing at `here` ([`perceived`]), the light
+/// `light` when given (the sky's over a few tens of metres: a point in
+/// view read as where it stands, lot 2 of « apprendre »).
+pub(super) fn perceived_at(
+    world: &World,
+    rules: &Content,
+    id: BodyId,
+    (here, light): (crate::Pos, Option<u8>),
+) -> Perceived {
+    perceived_seen(world, rules, id, (here, light, None))
+}
+
+/// [`perceived_at`], the sight `sight` when given (a point in view read
+/// with the sight where it stands: the same sky, lot 2 of « apprendre »).
+pub(super) fn perceived_seen(
+    world: &World,
+    rules: &Content,
+    id: BodyId,
+    (here, light, sight): (crate::Pos, Option<u8>, Option<i32>),
+) -> Perceived {
     let season = usize::from(super::season_of_day(
         world,
         u64::from(super::today_u32(world)),
@@ -801,14 +896,15 @@ pub(super) fn perceived(world: &World, rules: &Content, id: BodyId) -> Perceived
     let Some(body) = world.body(id) else {
         return out;
     };
-    let here = body.pos();
     let map = world.map();
-    out.around[0] = Circumstance::Light(super::light_seen(world, rules, here));
+    out.around[0] =
+        Circumstance::Light(light.unwrap_or_else(|| super::light_seen(world, rules, here)));
     if let Some(t) = map.get(here) {
         out.around[1] = Circumstance::Ground(t as u8);
     }
-    if let Some(h) = map.elevation(here) {
-        let reach = i32::try_from(world.sight_tiles_at(here, rules)).unwrap_or(1);
+    if let Some(h) = world.height_dm(here) {
+        let reach =
+            sight.unwrap_or_else(|| i32::try_from(world.sight_tiles_at(here, rules)).unwrap_or(1));
         let (mut above, mut below) = (true, true);
         for (dx, dy) in [
             (1, 0),
@@ -821,7 +917,7 @@ pub(super) fn perceived(world: &World, rules: &Content, id: BodyId) -> Perceived
             (1, -1),
         ] {
             let at = crate::Pos::new(here.x + dx * reach, here.y + dy * reach);
-            if let Some(e) = map.elevation(at) {
+            if let Some(e) = world.height_dm(at) {
                 above &= h > e;
                 below &= h < e;
             }
@@ -888,6 +984,17 @@ pub fn falls(causes: &Rules, tally: &Tally, worth: u32, cost: u32) -> bool {
     balance(tally, worth, cost) < 0
 }
 
+/// Whether a count with no side « not done » by its nature makes its thing
+/// fall (a look: not looking learns nothing, lot 2 of « apprendre »):
+/// done `each_side` times or more, and the mean of what its occasions
+/// brought ([`Tally::value_permille`]) under `cost`.
+#[must_use]
+pub fn falls_alone(causes: &Rules, tally: &Tally, cost: u32) -> bool {
+    let (done, _) = tally.sides();
+    done >= u64::from(causes.each_side) * u64::from(WHOLE)
+        && tally.value_permille(0) < i64::from(cost)
+}
+
 /// The balance of a count, per mille of a day of need an occasion (D66;
 /// in game minutes before lot 1 of « apprendre »): its value
 /// ([`Tally::value_permille`], the bad never felt at `worth`), less
@@ -914,7 +1021,16 @@ fn fall(
     now: u64,
 ) -> News {
     let c = mind.counts.held.remove(i);
-    let deed = c.deed();
+    let Some(deed) = c.deed() else {
+        // A look fell: its count is gone, told by nobody yet (lot 3).
+        return News::Look {
+            body: id,
+            step: super::LookStep::Fell {
+                looks: u32::from(c.tally.lived[DONE_GOOD]) + u32::from(c.tally.lived[DONE_BAD]),
+            },
+            at: now,
+        };
+    };
     mind.handwork
         .unkeep(&mut mind.ways.hands, deed, rules.needs.hands.seen_kept);
     mind.counts.fallen.push(c);
@@ -953,7 +1069,17 @@ pub(super) fn fade(world: &World, rules: &Content, (id, mind): (BodyId, &mut Min
             continue;
         }
         mind.counts.held.remove(i);
-        let deed = c.deed();
+        let Some(deed) = c.deed() else {
+            // A look not done for so long: forgotten.
+            out.push(News::Look {
+                body: id,
+                step: super::LookStep::Fell {
+                    looks: u32::from(c.tally.lived[DONE_GOOD]) + u32::from(c.tally.lived[DONE_BAD]),
+                },
+                at: now,
+            });
+            continue;
+        };
         mind.handwork
             .unkeep(&mut mind.ways.hands, deed, rules.needs.hands.seen_kept);
         out.push(news(
@@ -1022,10 +1148,13 @@ impl Brains {
                 let counts = &mut mind.counts;
                 let mut told = 0;
                 for c in std::mem::take(&mut counts.fallen) {
+                    let Some(deed) = c.deed() else {
+                        continue;
+                    };
                     if told < most && !self.ears.of(id).is_empty() {
                         tellings.push(Telling {
                             teller: id,
-                            deed: c.deed(),
+                            deed,
                             problem: c.problem,
                             lived: c.tally.lived,
                             counted: c.counted,
@@ -1035,17 +1164,21 @@ impl Brains {
                         told += 1;
                     }
                 }
+                // A look's count is not told yet (lot 3 of « apprendre »).
                 let mut fresh: Vec<usize> = (0..counts.held.len())
-                    .filter(|&i| counts.held[i].fresh)
+                    .filter(|&i| counts.held[i].fresh && counts.held[i].deed().is_some())
                     .collect();
                 fresh.sort_by_key(|&i| std::cmp::Reverse(counts.held[i].counted));
                 for i in fresh {
                     let c = &mut counts.held[i];
                     c.fresh = false;
+                    let Some(deed) = c.deed() else {
+                        continue;
+                    };
                     if told < most && !self.ears.of(id).is_empty() {
                         tellings.push(Telling {
                             teller: id,
-                            deed: c.deed(),
+                            deed,
                             problem: c.problem,
                             lived: c.tally.lived,
                             counted: c.counted,

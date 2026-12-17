@@ -146,6 +146,7 @@ const GROUND_SOURCES: &[(&str, &[u8])] = &[
 const NOT_LAND_SOURCES: &[&str] = &[
     "lib.rs",
     "beasts.rs",
+    "far.rs",
     "brain.rs",
     "burning.rs",
     "campement.rs",

@@ -14,7 +14,7 @@
 use std::collections::BTreeMap;
 
 use serde_json::{Value, json};
-use sim::brain::{Brains, CountStep, Deed, News, ProblemStep};
+use sim::brain::{Brains, CountStep, Deed, LookHow, LookStep, News, ProblemStep};
 use sim::content::Content;
 use sim::hands::Gesture;
 use sim::{BodyId, World};
@@ -156,6 +156,86 @@ pub struct CountProbe {
     chosen: BTreeMap<String, u64>,
     /// The `each_side` of the content (0: the count is off).
     each_side: u32,
+    /// The looks (lot 2 of « apprendre »).
+    looks: LookProbe,
+}
+
+/// The looks far (lot 2 of « apprendre », 17 December 2026): by how they
+/// came (leg, chosen, drawn) and the land around (0 rising, 1 neither, 2
+/// falling all around): how many, how many brought anything, and their
+/// gain summed (per mille of a day of need); the waters and woods they
+/// found; the looks chosen, of them elsewhere than where it stood; the
+/// counts of looks fallen.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct LookProbe {
+    looks: [[u64; 3]; 3],
+    gaining: [[u64; 3]; 3],
+    gain: [[i64; 3]; 3],
+    waters: u64,
+    woods: u64,
+    chosen: u64,
+    chosen_elsewhere: u64,
+    fell: u64,
+}
+
+impl LookProbe {
+    fn step(&mut self, step: &LookStep) {
+        match *step {
+            LookStep::Looked {
+                how,
+                height,
+                waters,
+                woods,
+                gain,
+            } => {
+                let h = match how {
+                    LookHow::Leg => 0,
+                    LookHow::Chosen => 1,
+                    LookHow::Drawn => 2,
+                };
+                let up = usize::from(height.min(2));
+                self.looks[h][up] += 1;
+                if gain > 0 {
+                    self.gaining[h][up] += 1;
+                    self.gain[h][up] += gain;
+                }
+                self.waters += u64::from(waters);
+                self.woods += u64::from(woods);
+            }
+            LookStep::Chosen { tiles, .. } => {
+                self.chosen += 1;
+                if tiles > 1 {
+                    self.chosen_elsewhere += 1;
+                }
+            }
+            LookStep::Fell { .. } => self.fell += 1,
+        }
+    }
+
+    fn json(&self) -> Value {
+        let by = |a: &[[u64; 3]; 3]| {
+            json!({
+                "leg": {"rising": a[0][0], "neither": a[0][1], "falling": a[0][2]},
+                "chosen": {"rising": a[1][0], "neither": a[1][1], "falling": a[1][2]},
+                "drawn": {"rising": a[2][0], "neither": a[2][1], "falling": a[2][2]},
+            })
+        };
+        let gain = &self.gain;
+        json!({
+            "looks": by(&self.looks),
+            "gaining": by(&self.gaining),
+            "gain_permille": {
+                "leg": {"rising": gain[0][0], "neither": gain[0][1], "falling": gain[0][2]},
+                "chosen": {"rising": gain[1][0], "neither": gain[1][1], "falling": gain[1][2]},
+                "drawn": {"rising": gain[2][0], "neither": gain[2][1], "falling": gain[2][2]},
+            },
+            "waters_found": self.waters,
+            "woods_found": self.woods,
+            "chosen": self.chosen,
+            "chosen_elsewhere": self.chosen_elsewhere,
+            "fell": self.fell,
+        })
+    }
 }
 
 /// A deed kept and its count's life ([`CountProbe`]).
@@ -385,6 +465,7 @@ impl CountProbe {
             "heard": self.heard,
             "heard_fell": self.heard_fell,
             "chosen": self.chosen,
+            "looks": self.looks.json(),
             "lives": lives,
         })
     }
@@ -486,6 +567,7 @@ impl JudgeProbe {
                 News::Count {
                     body, deed, step, ..
                 } => self.counts.step((*body, *deed), step, day),
+                News::Look { step, .. } => self.counts.looks.step(step),
                 _ => {}
             }
         }

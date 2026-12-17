@@ -20,6 +20,7 @@ pub mod campement;
 pub mod changes;
 pub mod content;
 pub mod crops;
+pub mod far;
 pub mod flora;
 pub mod geology;
 pub mod hands;
@@ -581,7 +582,20 @@ impl Condition {
     /// it burns at rest (D50, amended 24 November 2026; D61, amended 1
     /// December 2026).
     pub fn walked(&mut self, mm_squared: u64, load_permille: u32, needs: &content::Needs) {
-        let mm = mm_squared.isqrt();
+        self.walked_on(mm_squared, load_permille, 1000, needs);
+    }
+
+    /// [`Condition::walked`] on a slope whose walk costs `effort_permille`
+    /// of the flat's a metre (M2 of « apprendre », lot 2: Minetti et al.
+    /// 2002, [`slope_effort_permille`]): its energy and its tiredness.
+    pub fn walked_on(
+        &mut self,
+        mm_squared: u64,
+        load_permille: u32,
+        effort_permille: u32,
+        needs: &content::Needs,
+    ) {
+        let mm = mm_squared.isqrt() * u64::from(effort_permille) / 1000;
         let size = u64::from(self.size_permille.min(1000));
         let load =
             100_000 + u64::from(needs.walk_load_percent) * u64::from(load_permille.min(1000));
@@ -937,6 +951,20 @@ impl map::Footing for Heeding<'_, '_> {
     }
 }
 
+/// The grade a body last read under its feet ([`Body`]'s `grade`): a memo
+/// of what the map gives, never a state of the body, so two bodies differ
+/// never by it.
+#[derive(Debug, Clone, Copy, Default)]
+struct GradeMemo(Option<(Pos, Pos, Option<i32>)>);
+
+impl PartialEq for GradeMemo {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+impl Eq for GradeMemo {}
+
 /// An inhabitant's body: where it is, where it is going, how it fares.
 ///
 /// It stands at a fine position (millimetres, D32) and walks along a
@@ -963,6 +991,11 @@ pub struct Body {
     /// number. Cleared with `skirted`; never stored, a restart forgets it.
     #[serde(skip)]
     went: Vec<Pos>,
+    /// The grade it last read under its feet (M2 of « apprendre », lot
+    /// 2): the tile it stood on, the tile it headed for, and the grade,
+    /// read again only when either changes. Never stored.
+    #[serde(skip)]
+    grade: GradeMemo,
     /// What a step onto a tile it sees burning costs its walk, as its
     /// last order said ([`Intention::MoveTo`]'s `heed`): kept for the
     /// looks again of the same walk. Never stored, a restart forgets it.
@@ -3319,6 +3352,46 @@ impl World {
         self.let_out_of_trunks(content);
     }
 
+    /// The canopy over a wood, in decimetres, as the far sight reads it
+    /// ([`far`], lot 2 of « apprendre »): the mean grown height of the
+    /// world's kinds of tree (a simplification, named: a wood read as
+    /// one cover).
+    #[must_use]
+    pub fn canopy_dm(&self) -> i32 {
+        let n = self.species.len().max(1);
+        let sum: f64 = self.species.iter().map(|s| f64::from(s.height_m)).sum();
+        #[allow(
+            clippy::cast_possible_truncation,
+            clippy::cast_precision_loss,
+            clippy::float_arithmetic,
+            reason = "a content figure, rounded to whole decimetres"
+        )]
+        let dm = (sum * 10.0 / n as f64).round() as i32;
+        dm
+    }
+
+    /// The ground's height at `pos`, in decimetres above the sea
+    /// ([`Map::elevation`]), held a while.
+    #[must_use]
+    pub fn height_dm(&self, pos: Pos) -> Option<i16> {
+        self.ground_cache.height_dm(&self.map, pos)
+    }
+
+    /// The id of the kind of tree numbered `species` (its place in the
+    /// world's kinds of tree, as [`trees::Tree::species`]).
+    #[must_use]
+    pub fn tree_kind_name(&self, species: usize) -> Option<&str> {
+        self.species.get(species).map(|s| s.id.as_str())
+    }
+
+    /// `chunk` as the far sight reads it ([`far::summary`], lot 2 of
+    /// « apprendre »), made once and held.
+    #[must_use]
+    pub fn far_summary(&self, chunk: ChunkPos) -> Option<far::Summary> {
+        self.ground_cache
+            .far_summary(&self.map, chunk, self.canopy_dm())
+    }
+
     /// The trees standing in `chunk`, placed from the map and the seed
     /// ([`trees::trees_in`]) the first time they are asked for and held a
     /// while ([`ground::Ground`]), less those men felled (D57, amended 27
@@ -4399,6 +4472,7 @@ impl World {
             goal: None,
             skirted: Skirted::Not,
             went: Vec::new(),
+            grade: GradeMemo::default(),
             condition: Condition::healthy(),
             held: None,
             carried: Vec::new(),
@@ -4776,11 +4850,23 @@ impl World {
                 / 1000;
             let before = self.bodies[index].pos().chunk();
             let from = self.bodies[index].at;
+            // The slope it walks on (M2 of « apprendre », lot 2), read
+            // again when it steps onto a new tile or heads elsewhere.
+            let toward = self.bodies[index].route.front().copied();
+            let key = (from.tile(), toward.map_or(from.tile(), FinePos::tile));
+            let grade = match self.bodies[index].grade.0 {
+                Some((tile, to, grade)) if (tile, to) == key => grade,
+                _ => {
+                    let grade = grade_permille(|p| self.height_dm(p), from, toward);
+                    self.bodies[index].grade.0 = Some((key.0, key.1, grade));
+                    grade
+                }
+            };
             walk(
                 &mut self.bodies[index],
                 &self.map,
                 &rules.movement,
-                speed,
+                (speed, grade.map_or(1000, slope_pace_permille)),
                 per_second,
                 events,
             );
@@ -4792,9 +4878,10 @@ impl World {
             let capacity = u64::from(rules.movement.carry_capacity_g.max(1));
             let load_permille =
                 u32::try_from((u64::from(body.load_g) * 1000 / capacity).min(1000)).unwrap_or(1000);
-            body.condition.walked(
+            body.condition.walked_on(
                 dx.unsigned_abs().pow(2) + dy.unsigned_abs().pow(2),
                 load_permille,
+                grade.map_or(1000, slope_effort_permille),
                 &rules.needs,
             );
             let after = self.bodies[index].pos().chunk();
@@ -8011,7 +8098,7 @@ fn walk(
     body: &mut Body,
     map: &Map,
     movement: &Movement,
-    speed_percent: u32,
+    (speed_percent, slope): (u32, u32),
     ticks_per_second: f64,
     events: &mut Vec<Event>,
 ) {
@@ -8021,7 +8108,7 @@ fn walk(
         &mut body.route,
         map,
         movement,
-        speed_percent,
+        (speed_percent, slope),
         ticks_per_second,
         |_| {},
     );
@@ -8052,7 +8139,7 @@ fn pace(
     at: FinePos,
     map: &Map,
     movement: &Movement,
-    speed_percent: u32,
+    (speed_percent, slope): (u32, u32),
     ticks_per_second: f64,
 ) -> f64 {
     let terrain = map.get(at.tile()).unwrap_or(Terrain::Rock);
@@ -8063,8 +8150,108 @@ fn pace(
         0 => movement.slowest_speed_cm_per_s(),
         speed => speed,
     };
+    // On a slope (`slope`, per mille of the flat's pace), slower up and
+    // steep down, a little faster gently down (M2 of « apprendre », lot
+    // 2: Tobler 1993, [`slope_pace_permille`]).
     // Millimetres this tick: 143 cm/s at 10 ticks/s is exactly 143 mm.
-    f64::from(speed * 10 * speed_percent) / 100.0 / ticks_per_second
+    f64::from(speed * 10 * speed_percent) / 100.0 / ticks_per_second * f64::from(slope) / 1000.0
+}
+
+/// The run a slope is read over ahead of a walker, in millimetres
+/// (« réglé »: the map's heights are whole decimetres; over 8 m a grade
+/// is read to about one per cent).
+const SLOPE_RUN_MM: f64 = 8000.0;
+
+/// The grade a walker at `at` heading to `toward` walks on, in per mille
+/// (rise over run): the ground's height under it and [`SLOPE_RUN_MM`]
+/// ahead, rounded to ten per mille; `None` on a map with no heights, or
+/// standing.
+#[allow(
+    clippy::cast_possible_truncation,
+    clippy::float_arithmetic,
+    reason = "a grade bounded by the map's heights, rounded to whole per mille"
+)]
+fn grade_permille(
+    height: impl Fn(Pos) -> Option<i16>,
+    at: FinePos,
+    toward: Option<FinePos>,
+) -> Option<i32> {
+    let next = toward?;
+    let d = at.distance_to(next);
+    if d < 1.0 {
+        return None;
+    }
+    let run = d.min(SLOPE_RUN_MM);
+    let ratio = run / d;
+    let ahead = FinePos::new(
+        at.x + (f64::from(next.x - at.x) * ratio).round() as i32,
+        at.y + (f64::from(next.y - at.y) * ratio).round() as i32,
+    );
+    let (e0, e1) = (height(at.tile())?, height(ahead.tile())?);
+    // Decimetres to millimetres: a hundred.
+    let grade = f64::from(i32::from(e1) - i32::from(e0)) * 100.0 / run * 1000.0;
+    Some(((grade / 10.0).round() as i32) * 10)
+}
+
+/// A walker's pace on a grade of `grade` per mille, in per mille of its
+/// pace on the flat: Tobler's hiking function (Tobler 1993,
+/// `6·e^(−3.5·|s + 0.05|)` km/h) over its value at `s = 0`.
+#[allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    clippy::float_arithmetic,
+    reason = "a bounded factor rounded to whole per mille"
+)]
+#[must_use]
+pub fn slope_pace_permille(grade: i32) -> u32 {
+    // On grades of whole hundredths `n`, the exponent is `−0.035·m` with
+    // `m = |n + 5| − 5`: `e^(−0.035)` raised to `m` by multiplications
+    // alone (D24: no transcendental function), the same per mille.
+    const STEP: f64 = 0.965_605_416_257_566_5;
+    let m = (grade.div_euclid(10) + 5).abs() - 5;
+    let v = if m >= 0 {
+        power(STEP, m.unsigned_abs())
+    } else {
+        power(1.0 / STEP, m.unsigned_abs())
+    };
+    (v * 1000.0).round().max(1.0) as u32
+}
+
+/// `base` to the power `n`, by squaring: multiplications alone.
+#[allow(
+    clippy::float_arithmetic,
+    reason = "basic arithmetic, the same on every machine"
+)]
+fn power(mut base: f64, mut n: u32) -> f64 {
+    let mut out = 1.0;
+    while n > 0 {
+        if n & 1 == 1 {
+            out *= base;
+        }
+        base *= base;
+        n >>= 1;
+    }
+    out
+}
+
+/// What a metre walked on a grade of `grade` per mille costs, in per mille
+/// of a metre on the flat: Minetti et al. 2002's cost of walking,
+/// `C(i) = 280.5 i⁵ − 58.7 i⁴ − 76.8 i³ + 51.9 i² + 19.6 i + 2.5` J/(kg·m),
+/// over `C(0)`, `i` within the grades measured (±0.45).
+#[allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    clippy::float_arithmetic,
+    reason = "a bounded factor rounded to whole per mille"
+)]
+#[must_use]
+pub fn slope_effort_permille(grade: i32) -> u32 {
+    let i = (f64::from(grade) / 1000.0).clamp(-0.45, 0.45);
+    let c = |i: f64| {
+        // Horner's form: multiplications alone (D24).
+        ((((280.5 * i - 58.7) * i - 76.8) * i + 51.9) * i + 19.6) * i + 2.5
+    };
+    (c(i) / c(0.0) * 1000.0).round().max(1.0) as u32
 }
 
 /// One tick of a walk: as far along the route as the speed of the
@@ -8080,11 +8267,11 @@ fn stride(
     route: &mut VecDeque<FinePos>,
     map: &Map,
     movement: &Movement,
-    speed_percent: u32,
+    (speed_percent, slope): (u32, u32),
     ticks_per_second: f64,
     mut reached: impl FnMut(FinePos),
 ) {
-    let mut budget = pace(*at, map, movement, speed_percent, ticks_per_second);
+    let mut budget = pace(*at, map, movement, (speed_percent, slope), ticks_per_second);
     while budget > 0.0 {
         let Some(&next) = route.front() else {
             break;
@@ -8129,9 +8316,26 @@ pub fn timeline(
     let mut route: VecDeque<FinePos> = route.into_iter().collect();
     let (mut at, mut tick) = (at, now);
     let mut points = Vec::new();
-    let mut last_pace = pace(at, map, movement, speed_percent, ticks_per_second);
+    let slope = |at: FinePos, route: &VecDeque<FinePos>| {
+        grade_permille(|p| map.elevation(p), at, route.front().copied())
+            .map_or(1000, slope_pace_permille)
+    };
+    let mut last_pace = pace(
+        at,
+        map,
+        movement,
+        (speed_percent, slope(at, &route)),
+        ticks_per_second,
+    );
     while !route.is_empty() {
-        let this_pace = pace(at, map, movement, speed_percent, ticks_per_second);
+        let this_slope = slope(at, &route);
+        let this_pace = pace(
+            at,
+            map,
+            movement,
+            (speed_percent, this_slope),
+            ticks_per_second,
+        );
         if (this_pace - last_pace).abs() > f64::EPSILON
             && points.last().is_none_or(|&(p, _)| p != at)
         {
@@ -8146,7 +8350,7 @@ pub fn timeline(
             &mut route,
             map,
             movement,
-            speed_percent,
+            (speed_percent, this_slope),
             ticks_per_second,
             |p| turns.push(p),
         );
