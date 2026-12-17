@@ -15491,12 +15491,7 @@ fn food_to_go_for(
         .iter()
         .filter_map(|(&item, &(pos, kj))| {
             let d = far(pos, here);
-            let mut trip = mind.trip_now();
-            if within(pos, here, sight) {
-                trip.light_umin = u64::MAX;
-            }
-            let straight = (tiles(d), straight_tiles(pos, mind.ways.home));
-            let bound = worth_bound((kj, 0), straight, trip);
+            let (bound, trip, straight) = food_rough(mind, (here, sight), (pos, kj));
             (bound > bar).then_some((
                 (bound, std::cmp::Reverse((d, item))),
                 pos,
@@ -18007,15 +18002,15 @@ fn place_to_gather(
         .iter()
         .filter(|(key, place)| not != Some(**key) && !place.closed_now(&mind.seasons))
         .filter_map(|(key, place)| {
-            let seen = place.bearing(&mind.seasons)?;
-            let bears = mind.seasons.now(seen.kind).map(|b| mind.stores.believed(b));
-            let load = load(bears, seen.best_kj, mind.room_g);
-            let share = armful_permille(bears, load.0, mind.room_g);
-            let at = place_centre(*key, side);
-            let trip = Trip {
-                return_permille: share,
-                ..mind.trip_now()
-            };
+            let PlaceRough {
+                seen,
+                bears,
+                load,
+                share,
+                at,
+                trip,
+                bound,
+            } = place_rough(mind, here, (*key, place), side)?;
             if counting {
                 let seen_input = (
                     seen.kind,
@@ -18032,8 +18027,6 @@ fn place_to_gather(
                     (here, &trip),
                 );
             }
-            let straight = (straight_tiles(here, at), straight_tiles(at, mind.ways.home));
-            let bound = worth_bound(load, straight, trip);
             // At most nothing: no choice, whatever its dark.
             (bound > 0).then_some((
                 (bound, seen.holding, std::cmp::Reverse(*key)),
@@ -18084,6 +18077,73 @@ fn place_to_gather(
 /// first ranked by (branch and bound, 6 December 2026).
 fn straight_tiles(a: Pos, b: Pos) -> u64 {
     u64::try_from(far(a, b).isqrt()).unwrap_or(u64::MAX)
+}
+
+/// What a trip for the food at `pos` (`kj` of it) is worth at most from
+/// `here`, its walks by the straight line ([`worth_bound`]; in its
+/// `sight`, no walk home before the night asked): the rank the choice of
+/// food gives it ([`food_to_go_for`]) and the eye's measure of the food it
+/// sees new (the attention lot, 17 December 2026: one measure, shared
+/// with the choice); with its trip and its walks.
+fn food_rough(
+    mind: &Mind,
+    (here, sight): (Pos, i32),
+    (pos, kj): (Pos, u64),
+) -> (i64, Trip, (u64, u64)) {
+    let mut trip = mind.trip_now();
+    if within(pos, here, sight) {
+        trip.light_umin = u64::MAX;
+    }
+    let straight = (
+        straight_tiles(here, pos),
+        straight_tiles(pos, mind.ways.home),
+    );
+    (worth_bound((kj, 0), straight, trip), trip, straight)
+}
+
+/// A place bearing as the choice of a place ranks it from `here`
+/// ([`place_rough`]): what it saw there, what that bears, the load and the
+/// share of an armful a trip brings, its centre, the trip and what it is
+/// worth at most ([`worth_bound`], its walks by the straight line).
+struct PlaceRough {
+    seen: Seen,
+    bears: Option<Bears>,
+    load: (u64, u64),
+    share: u64,
+    at: Pos,
+    trip: Trip,
+    bound: i64,
+}
+
+/// The rank of the place `key` for the choice of a place
+/// ([`place_to_gather`]) and the eye's measure of a place it sees new
+/// (the attention lot, 17 December 2026: one measure, shared with the
+/// choice); none if it knows it bearing nothing now.
+fn place_rough(
+    mind: &Mind,
+    here: Pos,
+    (key, place): (PlaceKey, &Place),
+    side: i32,
+) -> Option<PlaceRough> {
+    let seen = place.bearing(&mind.seasons)?;
+    let bears = mind.seasons.now(seen.kind).map(|b| mind.stores.believed(b));
+    let load = load(bears, seen.best_kj, mind.room_g);
+    let share = armful_permille(bears, load.0, mind.room_g);
+    let at = place_centre(key, side);
+    let trip = Trip {
+        return_permille: share,
+        ..mind.trip_now()
+    };
+    let straight = (straight_tiles(here, at), straight_tiles(at, mind.ways.home));
+    Some(PlaceRough {
+        seen,
+        bears,
+        load,
+        share,
+        at,
+        trip,
+        bound: worth_bound(load, straight, trip),
+    })
 }
 
 /// A habit's byte (D56): the day it found a place new to it.

@@ -26,9 +26,12 @@
 //!   [`shadow::Glance::seen_wakes`]); a known water coming near counts, as
 //!   the walk to it melts;
 //! - **an answer to the need its walk is for**: one new to its memory
-//!   whose bound now beats the one it walks to (the answers it knew were
-//!   weighed when it chose): a water walking to drink, food lying walking
-//!   to eat or gather; a place bearing only looking for food (a place
+//!   that beats the one it walks to by the measure its choice counts (the
+//!   answers it knew were weighed when it chose): a water walking to drink
+//!   by its bound; food lying walking to eat or gather, a place bearing
+//!   looking for food, by what a trip there is worth at most against its
+//!   cost, the search worth the choice's zero line (`food_rough`,
+//!   `place_rough`; never the bound of a meal to the full) (a place
 //!   chosen to gather is kept while it holds, the light brain's lot 3: no
 //!   other place seen could change it);
 //! - **a danger on its way**: a tile it sees burning, not weighed by its
@@ -53,8 +56,8 @@ use std::collections::BTreeSet;
 
 use super::shadow::{self, Kind, Piece};
 use super::{
-    Doing, Mind, PlaceKey, Why, carried_kj, place_centre, place_open, place_side, plant_sight_at,
-    sight_at,
+    Doing, Mind, PlaceKey, Why, carried_kj, food_rough, place_centre, place_of, place_open,
+    place_rough, place_side, plant_sight_at, sight_at,
 };
 use crate::content::Content;
 use crate::{Body, BodyId, ChunkPos, ItemId, Pos, World, map};
@@ -206,39 +209,49 @@ pub(super) fn wakes(
         return true;
     }
     // Hunger: the food lying in its sight; on a walk for food, the places
-    // bearing it sees new.
-    let eat = |at: Pos| bound(Piece::at(Kind::Eat, at, u64::MAX));
+    // bearing it sees new. Judged on a walk for food by what the choice
+    // itself counts (the attention lot's fix, 17 December 2026: one
+    // measure, shared with the choice): a food or a place by what a trip
+    // there is worth at most against the trip's cost ([`food_rough`],
+    // [`place_rough`]), the search by the choice's zero line.
     let lying = mind.food.iter().filter(|(_, (p, _))| near(*p, sight));
+    let food = |at: Pos, kj: u64| food_rough(mind, (here, sight), (at, kj)).0;
+    let place = |key: PlaceKey| {
+        mind.places
+            .get(&key)
+            .filter(|p| !p.closed_now(&mind.seasons))
+            .and_then(|p| place_rough(mind, here, (key, p), side))
+            .map_or(0, |r| r.bound)
+    };
     let walked = match mind.doing {
-        Doing::ToEat(_, at) => Some(eat(at)),
-        Doing::ToGather(aim) => Some(eat(aim.at.tile())),
-        Doing::ToPlace(key) => Some(eat(place_centre(key, side))),
-        Doing::Exploring(Why::Hunger) => Some(bound(Piece::looked(
-            Kind::Eat,
-            Pos::new(here.x + sight, here.y),
-            u64::MAX,
-        ))),
+        Doing::ToEat(item, at) => Some(mind.food.get(&item).map_or(0, |&(_, kj)| food(at, kj))),
+        Doing::ToGather(aim) => Some(place(place_of(aim.at.tile(), side))),
+        Doing::ToPlace(key) => Some(place(key)),
+        Doing::Exploring(Why::Hunger) => Some(0),
         _ => None,
     };
     match walked {
         Some(walked) => {
+            let walked = walked.max(0);
             let reach = plant_sight_at(world, rules, here);
             lying
                 .filter(|(i, _)| !before.food.contains(i))
-                .any(|(_, (p, _))| eat(*p) > walked)
+                .any(|(_, &(p, kj))| food(p, kj) > walked)
                 || mind
                     .places
-                    .iter()
-                    .filter(|(k, p)| {
+                    .keys()
+                    .filter(|k| {
                         mind.doing == Doing::Exploring(Why::Hunger)
                             && !before.places.contains(k)
                             && near(place_centre(**k, side), reach)
-                            && p.bearing(&mind.seasons).is_some()
                     })
-                    .any(|(k, _)| eat(place_centre(*k, side)) > walked)
+                    .any(|&k| place(k) > walked)
         }
+        // Not walking for food: by the weighing's own measure of food
+        // remembered (its rival, [`shadow::bound`]), against its last
+        // answer (the glance).
         None => lying
-            .map(|(_, (p, _))| eat(*p))
+            .map(|(_, (p, _))| bound(Piece::at(Kind::Eat, *p, u64::MAX)))
             .max()
             .is_some_and(|best| mind.need_glance.seen_wakes(1, best)),
     }
