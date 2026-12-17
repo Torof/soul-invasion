@@ -834,7 +834,7 @@ impl World {
     /// The tiles burning, the ground or a thing lying there, and whether
     /// in flames, as the fires' last step found them, once a minute of the
     /// clock as their light; west to east. What a walk reads first of
-    /// what it might see burning ([`World::see_burning_ahead`]), before
+    /// what it might see burning (the brain's eye on its walk), before
     /// it looks ([`World::burning_tiles_seen`]).
     pub(crate) fn burning_lately(&self) -> &[(Pos, bool)] {
         &self.fires.on_ground

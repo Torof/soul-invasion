@@ -109,6 +109,10 @@ pub enum Wake {
     /// What it watched without a thought moved: its group's caller, the
     /// child it carries for.
     Glance,
+    /// Something its eye met on its walk, new to it, that could change
+    /// what it weighs (the attention lot, 17 December 2026: the brain's
+    /// eye).
+    Seen,
     /// Its own thought asked for another (stopped short of its goal).
     Again,
     /// The hearth: pooling, a meal handed, a child grown.
@@ -121,7 +125,7 @@ pub enum Wake {
 
 impl Wake {
     /// Every cause, in the order a thought is told by when several woke it.
-    pub const ALL: [Wake; 17] = [
+    pub const ALL: [Wake; 18] = [
         Wake::Blocked,
         Wake::Arrived,
         Wake::Ate,
@@ -135,6 +139,7 @@ impl Wake {
         Wake::Turn,
         Wake::Timer,
         Wake::Glance,
+        Wake::Seen,
         Wake::Again,
         Wake::Hearth,
         Wake::Search,
@@ -158,6 +163,7 @@ impl Wake {
             Wake::Turn => "turn",
             Wake::Timer => "timer",
             Wake::Glance => "glance",
+            Wake::Seen => "seen",
             Wake::Again => "again",
             Wake::Hearth => "hearth",
             Wake::Search => "search",
@@ -331,17 +337,17 @@ pub struct Parts {
 #[derive(Debug, Clone, Default)]
 pub struct Cost {
     /// Thoughts by cause ([`Wake::ALL`]'s order) and age group ([`AGES`]).
-    pub thoughts: [[u64; 4]; 17],
+    pub thoughts: [[u64; 4]; 18],
     /// The register of the door of wakes (6 December 2026): by cause
     /// ([`Wake::ALL`]'s order), the thoughts that changed something: what
     /// the mind is about, or a new order to its body (not the one its
     /// last thought or piece gave). The others took up the same thing
     /// again.
-    pub changed: [u64; 17],
+    pub changed: [u64; 18],
     /// The same register, coarse: by cause, the thoughts that took up the
     /// same thing again (`same_again`): the same activity at the same
     /// place, or what it did before a bite or a sip.
-    pub same: [u64; 17],
+    pub same: [u64; 18],
     /// The minds swept, summed over the ticks: a mind-tick each.
     pub mind_ticks: u64,
     /// The pieces of an activity a body did with no thought (the light

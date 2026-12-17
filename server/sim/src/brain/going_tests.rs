@@ -473,7 +473,7 @@ fn a_find_on_its_search_wakes_its_thought() {
     let pieces = seen.go_on(&world, &rules, &mut due);
     assert_eq!(pieces, [], "no piece");
     assert_eq!(due, [id], "food seen: it thinks");
-    assert_ne!(seen.minds[&id].woke & Wake::Arrived.bit(), 0);
+    assert_ne!(seen.minds[&id].woke & Wake::Seen.bit(), 0);
 }
 
 #[test]

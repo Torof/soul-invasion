@@ -1002,14 +1002,12 @@ pub struct Body {
     #[serde(skip)]
     heed: u32,
     /// The tiles it saw burning when its walk was last weighed against
-    /// what burns, and the tile it last looked from: its sight steers the
-    /// walk as it goes (Fajen & Warren 2003), a tile newly seen burning on
-    /// its way ahead weighs the way again ([`World::see_burning_ahead`]).
+    /// what burns: what its walk priced. Its mind's eye reads it on the
+    /// way: a tile it sees burning there that its walk did not weigh is
+    /// new to it (the attention lot, 17 December 2026, the brain's `eye`).
     /// Never stored, a restart forgets it.
     #[serde(skip)]
     burning_seen: BTreeSet<Pos>,
-    #[serde(skip)]
-    burning_looked: Option<Pos>,
     condition: Condition,
     /// The item in hand, if any: visible to all, the tool or weapon (D35).
     held: Option<ItemId>,
@@ -1337,6 +1335,19 @@ impl Body {
     #[must_use]
     pub fn is_lying(&self) -> bool {
         self.lying
+    }
+
+    /// What a step onto a tile it sees burning costs its walk, as its
+    /// last order said ([`Intention::MoveTo`]'s `heed`): 0, its walk
+    /// prices nothing burning.
+    pub(crate) fn heed(&self) -> u32 {
+        self.heed
+    }
+
+    /// The tiles it saw burning when its walk was last weighed: what its
+    /// walk priced (the attention lot, 17 December 2026).
+    pub(crate) fn burning_weighed(&self) -> &BTreeSet<Pos> {
+        &self.burning_seen
     }
 
     /// Is the body walking somewhere?
@@ -4465,7 +4476,6 @@ impl World {
         self.bodies.push(Body {
             heed: 0,
             burning_seen: BTreeSet::new(),
-            burning_looked: None,
             id,
             at: pos.centre(),
             route: VecDeque::new(),
@@ -4697,6 +4707,14 @@ impl World {
     fn order_walk(&mut self, body: BodyId, target: Pos, heed: u32) {
         if let Some(index) = self.index_of(body) {
             self.bodies[index].heed = heed;
+            // An order that heeds what burns is weighed against what the
+            // body sees burning now (`plan_kept_how`): until it is, the
+            // body does not walk on along a way that did not weigh it (the
+            // attention lot, 17 December 2026: a walk never steps onto a
+            // tile it sees burning that its way did not price).
+            if heed > 0 {
+                self.bodies[index].route.clear();
+            }
         }
         let lane = self.lane(body);
         self.searches.ask(body, Some(target), lane);
@@ -4727,109 +4745,6 @@ impl World {
             other => other,
         };
         self.pending.push(intention);
-    }
-
-    /// Walking is steered by what the walker sees as it goes: an obstacle
-    /// coming into view bends the way while it is walked (Fajen & Warren
-    /// 2003, block 4, 17 December 2026). A body on a walk that heeds what
-    /// burns looks, from each new tile it stands on, at what it sees
-    /// burning ([`World::burning_tiles_seen`]); a tile it sees burning
-    /// that its walk had not weighed, lying on its way ahead, makes it
-    /// look again from where it stands toward the same end
-    /// ([`World::look_again`]), its way weighed as any heeded walk's
-    /// ([`World::plan_heeded`]). Before, the way was weighed once, at the
-    /// order, against what burned in sight there: embers seen only within
-    /// their glow were walked into. Read only on a new tile, from the
-    /// fires' last list ([`World::burning_lately`]); it looks only when a
-    /// tile burning there that it did not weigh lies ahead.
-    fn see_burning_ahead(&mut self, rules: &Content) {
-        let Some(law) = rules.burning.as_ref() else {
-            return;
-        };
-        // What burns, read once a tick and only when a body looks; and the
-        // farthest any body sees flames or embers, to look no further.
-        let mut burning: Option<Vec<(Pos, bool)>> = None;
-        let widest = Terrain::ALL
-            .iter()
-            .map(|&t| rules.movement.sight_tiles(t))
-            .max()
-            .unwrap_or(0);
-        let widest = i32::try_from(widest).unwrap_or(i32::MAX);
-        let glow = i32::try_from(law.light.ember_seen_tiles).unwrap_or(i32::MAX);
-        for index in 0..self.bodies.len() {
-            let body = &self.bodies[index];
-            let tile = body.at.tile();
-            if body.heed == 0
-                || body.route.is_empty()
-                || body.burning_looked == Some(tile)
-                || self.searches.waiting.contains_key(&body.id)
-            {
-                continue;
-            }
-            self.bodies[index].burning_looked = Some(tile);
-            let all = burning.get_or_insert_with(|| self.burning_lately().to_vec());
-            let body = &self.bodies[index];
-            // The tiles burning within any sight its walk did not weigh,
-            // and of them those on its way ahead.
-            let (west, east) = (
-                all.partition_point(|&(p, _)| p.x < tile.x.saturating_sub(widest)),
-                all.partition_point(|&(p, _)| p.x <= tile.x.saturating_add(widest)),
-            );
-            let unweighed: Vec<(Pos, bool)> = all[west..east.max(west)]
-                .iter()
-                .copied()
-                .filter(|&(p, flames)| {
-                    let reach = if flames { widest } else { glow };
-                    (p.x - tile.x).abs() <= reach
-                        && (p.y - tile.y).abs() <= reach
-                        && !body.burning_seen.contains(&p)
-                })
-                .collect();
-            if unweighed.is_empty() {
-                continue;
-            }
-            // A leg is walked tile by tile only when one of them lies
-            // within its bounds.
-            let ahead = |tiles: &[(Pos, bool)]| {
-                std::iter::once(body.at)
-                    .chain(body.route.iter().copied())
-                    .zip(body.route.iter().copied())
-                    .any(|(a, b)| {
-                        let (a_t, b_t) = (a.tile(), b.tile());
-                        let near: Vec<Pos> = tiles
-                            .iter()
-                            .map(|&(t, _)| t)
-                            .filter(|t| {
-                                (a_t.x.min(b_t.x) - 1..=a_t.x.max(b_t.x) + 1).contains(&t.x)
-                                    && (a_t.y.min(b_t.y) - 1..=a_t.y.max(b_t.y) + 1).contains(&t.y)
-                            })
-                            .collect();
-                        !near.is_empty() && !map::line_clear(a, b, |p| !near.contains(&p))
-                    })
-            };
-            if !ahead(&unweighed) {
-                continue;
-            }
-            // It looks: what it sees burning now that its walk did not
-            // weigh, on its way ahead.
-            let seen: Vec<(Pos, bool)> = self
-                .burning_tiles_seen(tile, rules)
-                .difference(&body.burning_seen)
-                .map(|&p| (p, true))
-                .collect();
-            if seen.is_empty() || !ahead(&seen) {
-                continue;
-            }
-            let body = &mut self.bodies[index];
-            let end = body.goal.map(|g| g.target).or_else(|| body.walk_end());
-            if let Some(target) = end {
-                body.route.clear();
-                body.goal = Some(Goal {
-                    target,
-                    looked_from: u64::MAX,
-                });
-            }
-        }
     }
 
     /// Every body on a route walks its tick, and pays the walk (D50,
@@ -4983,7 +4898,6 @@ impl World {
                 self.apply(&intention, rules, events);
             }
         }
-        self.see_burning_ahead(rules);
         for index in 0..self.bodies.len() {
             let body = &self.bodies[index];
             if body.goal.is_some()
@@ -7007,7 +6921,6 @@ impl World {
         // The leader's way weighed what the leader saw burning, not what
         // it sees: it looks at its next step.
         body.burning_seen.clear();
-        body.burning_looked = None;
         body.goal = goal;
         body.route = route.iter().copied().collect();
         events.push(Event::BodyWalks {
@@ -7221,16 +7134,14 @@ impl World {
     ) -> (Plan, u32, &'static str) {
         self.plans.settle(self.ground_cache.fellings());
         // What it sees burning from where it stands, kept with the walk:
-        // what this plan weighed ([`World::see_burning_ahead`]).
+        // what this plan weighed ([`Body::burning_weighed`]).
         let tile = self.bodies[index].at.tile();
-        let (burning, looked) = if self.bodies[index].heed > 0 {
-            (self.burning_tiles_seen(tile, rules), Some(tile))
+        let burning = if self.bodies[index].heed > 0 {
+            self.burning_tiles_seen(tile, rules)
         } else {
-            (BTreeSet::new(), None)
+            BTreeSet::new()
         };
-        let body = &mut self.bodies[index];
-        body.burning_seen = burning;
-        body.burning_looked = looked;
+        self.bodies[index].burning_seen = burning;
         let body = &self.bodies[index];
         let ground = self.foot(rules);
         // A walk that heeds what burns, something seen burning: its own

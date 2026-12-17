@@ -109,7 +109,7 @@ impl Kind {
     }
 
     /// The need it answers: thirst (0) or hunger (1).
-    fn need(self) -> Option<usize> {
+    pub(super) fn need(self) -> Option<usize> {
         match self {
             Kind::Drink => Some(0),
             Kind::EatCarried | Kind::EatHearth | Kind::Eat => Some(1),
@@ -332,11 +332,17 @@ pub(super) struct Where {
 /// wakes the mind when what its answer gained meanwhile pays what it
 /// lacked. The price of time moving meanwhile is not followed (a
 /// simplification, named).
+///
+/// With them, the bound its best answer to each need had then
+/// ([`bound`]), for the eye on its walk (the attention lot, 17 December
+/// 2026, [`super::eye`]): an answer it sees on its way wakes it when its
+/// bound now beats that one's by what it lacked.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct Glance {
     at: [u32; 2],
     lack: [i64; 2],
     hunger_per_point: i64,
+    answer: [Option<i64>; 2],
 }
 
 impl Default for Glance {
@@ -345,6 +351,7 @@ impl Default for Glance {
             at: [0; 2],
             lack: [i64::MAX; 2],
             hunger_per_point: 0,
+            answer: [None; 2],
         }
     }
 }
@@ -359,6 +366,28 @@ impl Glance {
         };
         glance.lack[need] = lack;
         glance
+    }
+
+    /// With the bound its best answer to each need had at the thought
+    /// (thirst, hunger), `None` for a need with none offered.
+    pub(super) fn answered(mut self, answer: [Option<i64>; 2]) -> Self {
+        self.answer = answer;
+        self
+    }
+
+    /// Whether an answer to `need` its eye meets, of bound `now`, would
+    /// change what it weighed (the attention lot, 17 December 2026): it
+    /// beats the bound its best answer had at the thought by what that
+    /// answer lacked to win, and by something. A pure read of the glance:
+    /// no weighing.
+    pub(super) fn seen_wakes(&self, need: usize, now: i64) -> bool {
+        match (self.lack[need], self.answer[need]) {
+            (i64::MAX, _) | (_, None) => false,
+            (lack, Some(then)) => {
+                let gained = now.saturating_sub(then);
+                gained > 0 && gained >= lack
+            }
+        }
     }
 
     /// Whether its needs now (thirst, hunger) wake it, a drink at a thirst
@@ -1753,6 +1782,7 @@ pub(super) fn weigh(
         at: [c.thirst.points(), c.hunger.points()],
         lack: [i64::MAX; 2],
         hunger_per_point: laws.hunger_per_point(start.urgency),
+        answer: [None; 2],
     };
     let served = first_piece.and_then(|p| p.key.kind.need());
     for (need, lack) in glance.lack.iter_mut().enumerate() {

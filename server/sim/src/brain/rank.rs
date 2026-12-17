@@ -760,7 +760,7 @@ fn weigh_now(t: &mut Thought<'_>, mind: &mut Mind, store: bool) -> Option<shadow
     } else {
         shadow::held(world, rules, t.food, body, mind, store).piece()
     };
-    let (rivals, unweighed) = rivals(t, mind);
+    let (rivals, unweighed, best_answers) = rivals(t, mind);
     // Tonight's plan (lot P3 of the thought, the night weighed in the
     // group): away from its camp, its evening's plans say where it sleeps
     // ([`weigh::plans`]: home, or out where it stands), every sequence
@@ -865,13 +865,15 @@ fn weigh_now(t: &mut Thought<'_>, mind: &mut Mind, store: bool) -> Option<shadow
         if let Some(lack) = unweighed {
             let c = body.condition();
             mind.need_glance =
-                shadow::Glance::lacking([c.thirst.points(), c.hunger.points()], 0, lack);
+                shadow::Glance::lacking([c.thirst.points(), c.hunger.points()], 0, lack)
+                    .answered(best_answers);
         }
         return None;
     };
     if let Some(lack) = unweighed {
         weighed.unweighed(0, lack);
     }
+    weighed.glance = weighed.glance.answered(best_answers);
     Some(weighed)
 }
 
@@ -917,6 +919,10 @@ fn answers(t: &Thought<'_>, mind: &Mind, life: Pos) -> Vec<Piece> {
     out
 }
 
+/// The bound of its best answer to each need (thirst, hunger), for its
+/// glance ([`shadow::Glance::answered`]).
+type Answers = [Option<i64>; 2];
+
 /// The rivals the group's proposers offer, each the one answer its
 /// proposer would give, with its bound, best first ([`shadow::bound`]).
 /// Thirst: the water at its feet or in its hands, the nearest it knows
@@ -933,7 +939,7 @@ fn answers(t: &Thought<'_>, mind: &Mind, life: Pos) -> Vec<Piece> {
     clippy::too_many_lines,
     reason = "each proposer of the group's one answer, read in turn"
 )]
-fn rivals(t: &mut Thought<'_>, mind: &mut Mind) -> (Vec<(i64, Rival)>, Option<i64>) {
+fn rivals(t: &mut Thought<'_>, mind: &mut Mind) -> (Vec<(i64, Rival)>, Option<i64>, Answers) {
     let (world, rules, id, body, here) = (t.world, t.rules, t.id, t.body, t.here);
     let c = t.c;
     let carried = carried_kj(world, rules, id);
@@ -1117,7 +1123,14 @@ fn rivals(t: &mut Thought<'_>, mind: &mut Mind) -> (Vec<(i64, Rival)>, Option<i6
             };
             (bar - b).max(1)
         });
-    (out, unweighed)
+    // Its best answer to each need by its bound, for its glance: its
+    // drink's offered or not, its hunger's best offered.
+    let hunger = out
+        .iter()
+        .filter(|(_, r)| r.piece.key.kind.need() == Some(1))
+        .map(|(b, _)| *b)
+        .max();
+    (out, unweighed, [drink_bound, hunger])
 }
 
 /// Thirst.
