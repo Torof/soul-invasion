@@ -585,6 +585,7 @@ clock, the only field no seed decides.
 | `nights_out[].off_tile` | Those whose last lay since the dawn before (or where they stand, never lain) was farther from their home's tile than the fire's reach on either axis: the count before 16 December 2026, kept to read beside `away` | dawns |
 | `nights_out[].asleep` | Of them, asleep | dawns |
 | `nights_out[].in_company` | Of them, with two or more other grown bodies away from their own homes lying within the fire's reach: a group's night out | dawns |
+| `nights_out[].dark_walk_min` | The minutes the grown bodies walked in their nights, from the light's end (`night_from_percent`) to the dawn, all of them (17 December 2026, the evening one weighing: read beside `away`, whose half-night line a late return crosses by a few minutes); over `dawns`, a person-night's | minutes |
 | `nights_out_by_day` | The grown bodies' dawns and those of them away from home (as `nights_out[].away`), dawn by dawn, as `[dawns, away]` (1 December 2026: to read the nights out against the moon's phase) | list of pairs |
 | `pooling.on` | Food pooled at the hearth (D58, 25 November 2026), its own block: whether food was pooled (the content's `pooling` section on and the fire lit; `--no-pooling` turns it off) | `true` or `false` |
 | `pooling.care` | Whether the care for the young's coming days was on (`--no-care` turns it off) | `true` or `false` |
