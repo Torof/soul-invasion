@@ -308,8 +308,7 @@ pub(super) fn ties(
         collective: c_there.full,
     };
     let social = i64::from(mind.sociable.min(100));
-    let alarm =
-        i64::try_from(super::alarm_permille(world, rules, (body, mind), false)).unwrap_or(0);
+    let alarm = i64::try_from(super::alarm_permille(world, rules, (body, mind), 0)).unwrap_or(0);
     let raise = 100 + i64::from(rules.needs.dependence.alarm_percent) * alarm / 1000;
     let weigh = |permille: u32, fill: i64| i64::from(permille) * fill / 1000 * social / 100;
     // The intimate need: the figure's part at its attachment (a law of

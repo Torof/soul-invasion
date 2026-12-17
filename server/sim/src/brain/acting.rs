@@ -482,7 +482,7 @@ impl Brains {
                 continue;
             };
             // Grown: one that lives by its own voice (D69, step 3).
-            let grown = !super::voiced_by_other(world, rules, (body, mind), false, 16_000);
+            let grown = !super::voiced_by_other(world, rules, (body, mind), 0, 16_000);
             let home = place_of(mind.ways.home, side);
             let will = mind.will;
             let mut said = Vec::new();

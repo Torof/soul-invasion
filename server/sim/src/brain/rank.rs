@@ -391,6 +391,7 @@ pub(super) fn decide_own(
     // full (D57).
     mind.room_g = body.food_room_g(&rules.movement);
     mind.light_umin = light_left_umin(world, rules);
+    mind.dread = weigh::dread(world, rules, body, mind);
     mind.out_kj = weigh::out_kj(world, rules, (id, body, here), mind, memory);
     let mut dark_fear = mind.dark_fear.take();
     DarkFear::refresh(

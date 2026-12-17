@@ -49,6 +49,23 @@ struct Memo {
     /// found by a hash of its key (the tables by number, 8 December 2026:
     /// the tree's walk was 0.7 % of a run), its order never read.
     seen: HashMap<(u64, u32, u32), u32, BuildHasherDefault<Mix>>,
+    /// The lux of the dark ([`dark_lux`]).
+    dark_lux: Option<f64>,
+    /// A day's fear of the falling light minute by minute
+    /// ([`fear_day`]), by (day, ticks a day, dusk, under a canopy).
+    fear: BTreeMap<(u64, u64, u64, bool), std::rc::Rc<FearDay>>,
+}
+
+/// The fear of the falling light over a day, minute by minute
+/// ([`fear_day`]): the sky's own light each minute (the sun's, the moon's,
+/// the stars'), and the fear it gives summed from the dawn.
+#[derive(Debug)]
+pub struct FearDay {
+    /// The sky's light each minute of the day, in lux, before any canopy.
+    pub sky: Vec<f64>,
+    /// The fear summed from the dawn to each minute (its start), in per
+    /// mille minutes: `sum[m]` the minutes before `m`.
+    pub sum: Vec<u64>,
 }
 
 /// A hash of a few words, multiplied and folded in: a memo's, whose order
@@ -230,6 +247,111 @@ fn dark_tick_weighed(light: &Light, per_day: u64, dusk_tick: u64, forest: bool) 
         }
     }
     hi
+}
+
+/// The light on the ground under which fruit within a hand's reach is no
+/// longer seen, in lux: the dark as a body perceives it (the threshold of
+/// [`dark_tick`] and the brain's dark), whatever brings that light.
+#[must_use]
+pub fn dark_lux(light: &Light) -> f64 {
+    if let Some(lux) = memo(light, |m| m.dark_lux) {
+        return lux;
+    }
+    let dark = |log: f64| {
+        seen_mm_weighed(
+            light,
+            &light.fruit,
+            ground_luminance(light, 10f64.powf(log)),
+        ) < light.reach_mm
+    };
+    // Bisection on the logarithm of the light, from a millionth of a lux
+    // to a hundred thousand.
+    let (mut lo, mut hi) = (-6.0_f64, 5.0_f64);
+    for _ in 0..48 {
+        let mid = f64::midpoint(lo, hi);
+        if dark(mid) {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    let lux = 10f64.powf(hi);
+    memo(light, |m| m.dark_lux = Some(lux));
+    lux
+}
+
+/// The fear of the falling light at `lux` on the ground, in per mille
+/// (the falling light, 17 December 2026; Bowlby 1973: the dark is one of
+/// the natural clues to danger, feared unlearnt; Grillon et al. 1997: the
+/// dark alone raises the adult's startle): nothing at or above
+/// `fear_from_lux` (Boyce et al. 2000), whole at the dark ([`dark_lux`]),
+/// along the logarithm of the light between, as the eye feels it.
+#[must_use]
+pub fn fear_permille(light: &Light, lux: f64) -> u32 {
+    if light.fear_from_lux == 0 {
+        return 0;
+    }
+    let from = f64::from(light.fear_from_lux);
+    if lux >= from {
+        return 0;
+    }
+    let dark = dark_lux(light);
+    if lux <= dark || dark >= from {
+        return 1000;
+    }
+    ((from.ln() - lux.ln()) / (from.ln() - dark.ln()) * 1000.0)
+        .round()
+        .clamp(0.0, 1000.0) as u32
+}
+
+/// [`fear_permille`] under `sky` lux of open sky, through a canopy
+/// (`forest`) or not, with `fire` lux of what burns near: a fire adds
+/// nothing by day ([`crate::World::lux_at`]).
+#[must_use]
+pub fn fear_lit(light: &Light, sky: f64, forest: bool, fire: f64) -> u32 {
+    let ground = through_canopy(light, sky, forest);
+    let lit = if ground >= 100.0 {
+        ground
+    } else {
+        ground + fire
+    };
+    fear_permille(light, lit)
+}
+
+/// The fear of the falling light over the day `day` of `per_day` ticks
+/// whose dark begins at `dusk_tick`, under a canopy (`forest`) or in the
+/// open, minute by minute ([`FearDay`]): what the sky's course gives,
+/// read once a day.
+#[must_use]
+pub fn fear_day(
+    light: &Light,
+    day: u64,
+    per_day: u64,
+    dusk_tick: u64,
+    forest: bool,
+) -> std::rc::Rc<FearDay> {
+    let key = (day, per_day, dusk_tick, forest);
+    if let Some(f) = memo(light, |m| m.fear.get(&key).cloned()) {
+        return f;
+    }
+    let per_day = per_day.max(1);
+    let sky: Vec<f64> = (0..1440_u64)
+        .map(|m| sky_lux_weighed(light, day, m * per_day / 1440, per_day, dusk_tick))
+        .collect();
+    let mut sum = Vec::with_capacity(1441);
+    sum.push(0_u64);
+    for &lux in &sky {
+        let fear = fear_permille(light, through_canopy(light, lux, forest));
+        sum.push(sum.last().copied().unwrap_or(0) + u64::from(fear));
+    }
+    let f = std::rc::Rc::new(FearDay { sky, sum });
+    memo(light, |m| {
+        if m.fear.len() >= 16 {
+            m.fear.clear();
+        }
+        m.fear.insert(key, std::rc::Rc::clone(&f));
+    });
+    f
 }
 
 /// The sun's light on open ground at `altitude` degrees, in lux.

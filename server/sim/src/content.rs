@@ -499,6 +499,15 @@ pub struct Light {
     /// nothing at all. Absent: 500.
     #[serde(default = "pace_slowest_permille")]
     pub pace_slowest_permille: u32,
+    /// The light under which the dark is feared, in lux (the falling
+    /// light, 17 December 2026): walkers rated their safety by day and by
+    /// night on the same paths, and above some 50 lux the night was rated
+    /// as the day (Boyce, Eklund, Hamilton & Bruno 2000, *Lighting
+    /// Research and Technology* 32: 79–91). Under it the fear grows to
+    /// whole at the dark, where fruit at hand is no longer seen
+    /// ([`crate::sky::fear_permille`]). 0: no fear of the dark.
+    #[serde(default)]
+    pub fear_from_lux: u32,
 }
 
 /// [`Light::pace_sight_mm`] when the content does not say it.
@@ -548,6 +557,7 @@ impl Light {
             camp_known_m: 200,
             pace_sight_mm: pace_sight_mm(),
             pace_slowest_permille: pace_slowest_permille(),
+            fear_from_lux: 50,
         }
     }
 

@@ -102,15 +102,29 @@ pub(super) struct Parts {
     pub sleep: i64,
     /// Its thirst, felt until the drink the plan gives it.
     pub thirst: i64,
+    /// Its hunger, felt until the meal the plan gives it (the falling
+    /// light, 17 December 2026).
+    pub hunger: i64,
+    /// Its fear of the falling light over its minutes awake, by its
+    /// caution (the falling light, 17 December 2026).
+    pub fear: i64,
 }
 
 impl Parts {
     /// Its worth, the sum of its accounts.
     pub fn value(&self) -> i64 {
-        self.walk + self.ties + self.food + self.risk + self.cold + self.sleep + self.thirst
+        self.walk
+            + self.ties
+            + self.food
+            + self.risk
+            + self.cold
+            + self.sleep
+            + self.thirst
+            + self.hunger
+            + self.fear
     }
 
-    fn accounts(&self) -> [i64; 7] {
+    fn accounts(&self) -> [i64; 9] {
         [
             self.walk,
             self.ties,
@@ -119,6 +133,8 @@ impl Parts {
             self.cold,
             self.sleep,
             self.thirst,
+            self.hunger,
+            self.fear,
         ]
     }
 
@@ -247,6 +263,64 @@ pub(super) fn caution_percent(rules: &Content, will: u8) -> i64 {
     i64::from(last.1)
 }
 
+/// D61's minute: a minute of its light, worth its usual day's worth over
+/// the light, in thousandths of a per mille of its day of need (as
+/// [`super::hungry`] reads it).
+fn minute_worth(world: &World, rules: &Content, mind: &Mind) -> i64 {
+    let n = &rules.needs;
+    let light = (1_440 * u64::from(n.night_from_percent.get(world.time().season)) / 100).max(1);
+    i64::try_from(mind.walk(rules).day_worth * 1000 / light).unwrap_or(i64::MAX)
+}
+
+/// What a per mille minute of its fear of the falling light costs a body
+/// of `caution` (the falling light, 17 December 2026), in ten-billionths
+/// of a per mille of its day of need: felt as any need felt (D61: a
+/// minute of a need felt whole weighs `worth.need_percent` of a minute's
+/// worth more, [`minute_worth`]), by its caution
+/// (`worth.risk_percent_by_will`, [`caution_percent`]). No number of its
+/// own.
+pub(super) fn dread_tenths(
+    world: &World,
+    rules: &Content,
+    _body: &Body,
+    mind: &Mind,
+    caution: i64,
+) -> i128 {
+    i128::from(minute_worth(world, rules, mind))
+        * i128::from(rules.needs.worth.need_percent)
+        * i128::from(caution)
+}
+
+/// [`dread_tenths`] in ten-billionths of a kilojoule, at its caution: what
+/// a trip's fear of the falling light is priced by ([`super::Trip`]).
+pub(super) fn dread(world: &World, rules: &Content, body: &Body, mind: &Mind) -> u64 {
+    let caution = caution_percent(rules, mind.will);
+    let tenths = dread_tenths(world, rules, body, mind, caution)
+        * i128::from(need_kj_per_day(rules, body))
+        / 1000;
+    u64::try_from(tenths).unwrap_or(0)
+}
+
+/// The cold `ticks` of the world's night raise in a body out of every
+/// warmth, priced as D66 prices the cold felt (the time its relief
+/// takes; [`night_cold_ahead`]), in ten-billionths of a per mille of its
+/// day of need.
+pub(super) fn cold_ticks_tenths(world: &World, rules: &Content, ticks: u64) -> i128 {
+    let needs = &rules.needs;
+    let relief = i128::from(needs.cold_relief_per_day);
+    if relief == 0 {
+        return 0;
+    }
+    let per_day = i128::from(world.calendar().ticks_per_day().max(1));
+    let rise = i128::from(crate::night_cold(needs, world.time().season));
+    rise * i128::from(ticks) * 1000 * 10_000_000_000 / per_day / relief
+}
+
+/// [`cold_ticks_tenths`] in per mille of its day of need.
+fn cold_of_ticks(world: &World, rules: &Content, ticks: u64) -> i64 {
+    i64::try_from(cold_ticks_tenths(world, rules, ticks) / 10_000_000_000).unwrap_or(i64::MAX)
+}
+
 /// The plans of `id` at `here`, its camp `camp` ([`Plans`]).
 #[allow(
     clippy::too_many_lines,
@@ -268,7 +342,11 @@ pub(super) fn plans(
     let tiles = seen.home_tiles.unwrap_or(0);
     let tw = worth::trip_worth(world, rules, (id, body, here), mind, (tiles, None));
     let dark = too_dark(world, rules, here);
-    let light_min = if dark { 0 } else { mind.light_umin / 1_000_000 };
+    let light_min = if dark {
+        0
+    } else {
+        (mind.light_umin / 1_000_000).min(1_440)
+    };
     // Its fears of a night lying here, the night it has left; of its walk
     // home, by the unit of their count (D, 15 December 2026: one reading
     // of beliefs, [`fear_parts`]), its minutes in the dark at its learnt
@@ -317,13 +395,13 @@ pub(super) fn plans(
     );
     // What gathering gives over `minutes` of light at `rate` kilojoules an
     // hour, its picking burn taken: at most what it wants, and what its
-    // arms still take.
+    // arms still take; in kilojoules, then in per mille.
     let burn = i64::try_from(mind.effort_j.1 / 1000).unwrap_or(0);
     let bound = i64::try_from(seen.wanted_kj.min(room_left)).unwrap_or(i64::MAX);
-    let gathered = |rate: i64, minutes: u64| {
-        let net = (rate - burn).max(0) * i64::try_from(minutes).unwrap_or(0) / 60;
-        pm(net.min(bound))
+    let gathered_kj = |rate: i64, minutes: u64| {
+        ((rate - burn).max(0) * i64::try_from(minutes).unwrap_or(0) / 60).min(bound)
     };
+    let gathered = |rate: i64, minutes: u64| pm(gathered_kj(rate, minutes));
     // Its hope of the unknown, seeing nothing to gather here (On).
     let hope = (!seen.sighted && seen.wanted_kj > 0 && light_min > 0)
         .then(|| {
@@ -340,9 +418,55 @@ pub(super) fn plans(
     // 12 December 2026): lying here, as much as the fires near it spare it
     // of it; at its camp, as much as the fire it believes nearest its home
     // spares it (lot P3). Priced as D66 prices the cold felt, the time it
-    // takes to undo.
+    // takes to undo. The falling light (17 December 2026): its minutes
+    // before its dark that the world's night already cools
+    // ([`World::night_ticks_ahead`], the law of the body) are priced so too,
+    // where it would spend them; before, as if spent by a fire.
+    let per_minute = (world.calendar().ticks_per_day() / 1440).max(1);
     let cold = night_cold_ahead(world, rules, mind);
-    let lie_cold = cold * i64::from(1000 - world.warmth_permille(id)) / 1000;
+    let cold_of = |ticks: u64| cold_of_ticks(world, rules, ticks);
+    let twilight = world.night_ticks_ahead(rules, (0, light_min * per_minute));
+    let lie_cold = (cold + cold_of(twilight)) * i64::from(1000 - world.warmth_permille(id)) / 1000;
+    // Its fear of the falling light (17 December 2026): the fear it would
+    // feel over its minutes awake where each plan puts it, read on the
+    // sky's course there ([`World::dark_fear_ahead`]), felt as any need
+    // felt (D61: a minute at its whole weighs `worth.need_percent` of a
+    // minute's worth more), by its caution, over the same minutes awake
+    // in every plan: what differs is where it spends them (a wood's
+    // shade, a fire's light). Its hunger likewise felt each minute until the
+    // meal each plan gives it, as its thirst (lot S2, D61: before, « a
+    // meal sooner is no more food », a simplification named).
+    let dread = dread_tenths(world, rules, body, mind, caution);
+    let fear_pm = |fm: u64| i64::try_from(i128::from(fm) * dread / 10_000_000_000).unwrap_or(0);
+    let fear_at = |pos: Pos, (a, b): (u64, u64), fire: bool| {
+        world.dark_fear_ahead(pos, rules, (a * per_minute, b * per_minute), fire)
+    };
+    let hunger_k = i128::from(minute_worth(world, rules, mind))
+        * i128::from(rules.needs.worth.need_percent)
+        * i128::from(body.condition().hunger_felt(&rules.needs))
+        / 10_000_000;
+    let night_min = night_left / per_minute;
+    // Its hunger felt until it eats: `fills`, the food each source gives
+    // it (kilojoules) and the minutes until it eats it, in order; what
+    // they leave of its hunger waits `horizon` minutes.
+    let hunger_of = |fills: &[(u64, u64)], horizon: u64| -> i64 {
+        if hunger_k <= 0 || hunger_kj == 0 {
+            return 0;
+        }
+        let mut left = hunger_kj;
+        let mut waited = 0_u128;
+        for &(kj, wait) in fills {
+            let eat = kj.min(left);
+            left -= eat;
+            waited += u128::from(eat) * u128::from(wait);
+        }
+        waited += u128::from(left) * u128::from(horizon);
+        let minutes = i128::try_from(waited / u128::from(hunger_kj)).unwrap_or(i128::MAX);
+        -i64::try_from(hunger_k * minutes / 1000).unwrap_or(i64::MAX)
+    };
+    let carried_eat = carried.min(hunger_kj);
+    let tomorrow = worth::walk_minutes(world, rules, body, seen.home_tiles.unwrap_or(0));
+    let horizon = light_min + night_min;
     // Its thirst, as any need (the evening one weighing, 17 December 2026:
     // before, the dark weighed home against lying here knowing nothing of
     // it, and a thirsty body near water went to drink, turned home at the
@@ -351,8 +475,6 @@ pub(super) fn plans(
     // ([`super::shadow::ThirstLaw`]); the walk to the water the nearest it
     // knows open, from here or from its camp, walked tonight as any walk;
     // not drinking tonight, felt the night left.
-    let per_minute = (world.calendar().ticks_per_day() / 1440).max(1);
-    let night_min = night_left / per_minute;
     let thirst_kpm = (body.condition().thirst.points() > 0
         && world.water_carried(id, rules).is_empty())
     .then(|| {
@@ -372,6 +494,18 @@ pub(super) fn plans(
     let water_camp = thirst_kpm
         .and_then(|_| super::rank::known_water(world, rules, mind, camp))
         .map(|w| straight(camp, w));
+    // The minutes it is awake, whatever it does: until its dark, and
+    // through its walk home in the dark (lying or walking, the dark is the
+    // same dark; a simplification, named: its sleep's onset is not
+    // foreseen).
+    let awake = light_min
+        + seen.home_tiles.map_or(0, |way| {
+            dark_minutes(
+                mind,
+                (worth::walk_minutes(world, rules, body, way), light_min),
+            )
+        });
+    let lie_fear = fear_pm(fear_at(here, (0, awake), true));
     let lie_parts = {
         let base = Parts {
             walk: -tw.out.cost,
@@ -381,6 +515,14 @@ pub(super) fn plans(
             cold: -lie_cold,
             sleep: 0,
             thirst: thirst_of(light_min + night_min),
+            hunger: hunger_of(
+                &[
+                    (carried_eat, 0),
+                    (seen.hearth_kj, horizon.saturating_add(tomorrow)),
+                ],
+                horizon,
+            ),
+            fear: -lie_fear,
         };
         // To the water near and back to lie here: the walk now, the part
         // past the light walked in the dark, its sleep and its fears.
@@ -406,13 +548,49 @@ pub(super) fn plans(
         drink.filter(|d| d.value() > base.value()).unwrap_or(base)
     };
     let lie = lie_parts.value();
+    // Where it would rest at its camp tonight, and whether it believes a
+    // fire burns there (lot P3).
+    let (bed_at, warmth) = {
+        let (at, w) = super::bed::tonight(mind);
+        (at, i64::from(w))
+    };
+    // A minute of gathering near its camp against resting at its bed, in
+    // ten-billionths of a per mille: what it gathers (`net` kilojoules an
+    // hour) less the fear and the cold it feels there more than by its
+    // bed's fire, at minute `m` from now.
+    let gather_pays = |net: i64, m: u64| -> bool {
+        let gain = i128::from(net) * 1000 * 10_000_000_000 / 60 / i128::from(need);
+        let fear = i128::from(fear_at(camp, (m, m + 1), false))
+            - i128::from(fear_at(bed_at, (m, m + 1), true));
+        let night = world.night_ticks_ahead(rules, (m * per_minute, (m + 1) * per_minute));
+        let cold = cold_ticks_tenths(world, rules, night) * i128::from(warmth) / 1000;
+        gain >= fear * dread + cold
+    };
     // Home by a walk of `walk_tiles`, its thirst stilled after `drink_min`.
     let home_by = |walk_tiles: u64, drink_min: u64| -> Parts {
         let tw = worth::trip_worth(world, rules, (id, body, here), mind, (walk_tiles, None));
         let walk_min = worth::walk_minutes(world, rules, body, walk_tiles);
         let walk_dark = walk_min > light_min;
         let dark_min = dark_minutes(mind, (walk_min, light_min));
-        let food = meal + gathered(rate_here, light_min.saturating_sub(walk_min));
+        let arrive = walk_min.min(light_min) + dark_min;
+        // Once home, it gathers near its camp while the next minute pays
+        // (Charnov 1976: a forager leaves a patch when what the next
+        // minute gives falls under what that minute costs): what it
+        // gathers against the fear and the cold it feels there more than
+        // by its bed's fire. Without a fire at its bed, the same there as
+        // by its bed: it gathers what the light leaves, as before.
+        let window = light_min.saturating_sub(walk_min);
+        let net = (rate_here - burn).max(0);
+        let gather_min = if warmth > 0 && net > 0 {
+            (0..window)
+                .take_while(|&m| gathered_kj(rate_here, m) < bound && gather_pays(net, arrive + m))
+                .count()
+        } else {
+            usize::try_from(window).unwrap_or(usize::MAX)
+        };
+        let gather_min = u64::try_from(gather_min).unwrap_or(window);
+        let near_kj = u64::try_from(gathered_kj(rate_here, gather_min)).unwrap_or(0);
+        let food = meal + pm(i64::try_from(near_kj).unwrap_or(0));
         let base = tw.home.value() + food;
         // Its fears of its walk home ([`walk_fear`]): being lost costs it
         // the night out it would then lie, as this weighing prices lying
@@ -432,11 +610,24 @@ pub(super) fn plans(
         // At its camp, by the fire it believes alive nearest its home,
         // whoever's (lot P3, « tout feu réchauffe »); its minutes walking
         // there in the dark, at its learnt pace, out of every warmth and
-        // lost to its sleep (15 December 2026).
+        // lost to its sleep (15 December 2026); its minutes walking and
+        // gathering before its dark that the world's night cools, out of
+        // every warmth too, the rest by its fire.
         let (walked, sleep_lost) = dark_walk_cost(world, rules, body, mind, dark_min);
-        let warmth = i64::from(super::bed::tonight(mind).1);
-        let home_cold =
-            cold * walked / 1000 + cold * (1000 - walked) / 1000 * (1000 - warmth) / 1000;
+        let gather_end = (arrive + gather_min).min(light_min);
+        let out_light = world.night_ticks_ahead(rules, (0, walk_min.min(light_min) * per_minute))
+            + world.night_ticks_ahead(rules, (arrive * per_minute, gather_end * per_minute));
+        let home_cold = cold * walked / 1000
+            + cold * (1000 - walked) / 1000 * (1000 - warmth) / 1000
+            + cold_of(out_light)
+            + cold_of(twilight.saturating_sub(out_light)) * (1000 - warmth) / 1000;
+        // Its fear: walking, half where it is and half by its camp; then
+        // gathering near its camp; then resting by its bed, by its fire's
+        // light, until its dark.
+        let half = arrive / 2;
+        let fear = fear_at(here, (0, half), false)
+            + fear_at(camp, (half, arrive + gather_min), false)
+            + fear_at(bed_at, (arrive + gather_min, awake), warmth > 0);
         Parts {
             walk: -tw.home.cost,
             ties: tw.home.gain,
@@ -445,6 +636,15 @@ pub(super) fn plans(
             cold: -home_cold,
             sleep: -sleep_lost,
             thirst: thirst_of(drink_min),
+            hunger: hunger_of(
+                &[
+                    (carried_eat, 0),
+                    (seen.hearth_kj, arrive),
+                    (near_kj, arrive + gather_min),
+                ],
+                horizon,
+            ),
+            fear: -fear_pm(fear),
         }
     };
     let home_parts = seen.home_tiles.map(|way| {
@@ -470,14 +670,24 @@ pub(super) fn plans(
         }
         best
     });
-    let stay_parts = (seen.sighted && seen.wanted_kj > 0 && light_min > 0).then(|| Parts {
-        food: lie_parts.food + gathered(rate_here, light_min),
-        ..lie_parts
-    });
-    let on_parts = hope.map(|_| Parts {
-        food: lie_parts.food + gathered(rate_here, light_min),
-        ..lie_parts
-    });
+    // Staying, it eats what it gathers here as it gathers it.
+    let stay_by = || {
+        let kj = u64::try_from(gathered_kj(rate_here, light_min)).unwrap_or(0);
+        Parts {
+            food: lie_parts.food + gathered(rate_here, light_min),
+            hunger: hunger_of(
+                &[
+                    (carried_eat, 0),
+                    (kj, 0),
+                    (seen.hearth_kj, horizon.saturating_add(tomorrow)),
+                ],
+                horizon,
+            ),
+            ..lie_parts
+        }
+    };
+    let stay_parts = (seen.sighted && seen.wanted_kj > 0 && light_min > 0).then(stay_by);
+    let on_parts = hope.map(|_| stay_by());
     Plans {
         home: home_parts.map(|p| p.value()),
         stay: stay_parts.map(|p| p.value()),
@@ -845,7 +1055,7 @@ pub(super) fn out_kj(
             world,
             rules,
             (body, mind),
-            false,
+            0,
             u64::from(rules.needs.pooling.fed_until_years) * 1000,
         );
     let searching_home = mind.detour.is_some_and(|d| d.goal == mind.ways.home);
@@ -853,7 +1063,13 @@ pub(super) fn out_kj(
         return u64::MAX;
     }
     let attached = if child && figure_away(world, rules, (mind, here)) {
-        super::attachment_force_in(world, rules, (body, mind), too_dark(world, rules, here)).max(0)
+        super::attachment_force_in(
+            world,
+            rules,
+            (body, mind),
+            world.dark_fear_permille(here, rules),
+        )
+        .max(0)
     } else {
         0
     };
