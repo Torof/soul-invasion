@@ -2205,6 +2205,10 @@ fn hands_think(
         return HandsTurn::Decide(None);
     }
     let (trying, in_arms) = hands_look(world, rules, (id, here), mind, news);
+    // Its trial's look under way (lot 2 of « apprendre »).
+    if trying && let Some(d) = super::look::trial_arrived(world, rules, (id, here), mind, news) {
+        return HandsTurn::Decide(d);
+    }
     let near = i32::try_from(hands.near_tiles).unwrap_or(4);
     if !trying && let Some(decision) = let_go(rules, id, mind, &in_arms) {
         return HandsTurn::Decide(Some(decision));
@@ -2281,6 +2285,18 @@ fn hands_think(
         Some((todo, _)) => Some(todo),
         None if trying => {
             let drawn = draw(world, rules, (id, here), mind, (seed, &have, near), news);
+            if drawn.is_none()
+                && let Some(at) = mind.far_looks.drawn.take()
+            {
+                return HandsTurn::Decide(Some(super::look::drawn(
+                    world,
+                    rules,
+                    (id, here),
+                    at,
+                    mind,
+                    news,
+                )));
+            }
             if drawn.is_some() && !mind.handwork.drew {
                 mind.handwork.drew = true;
                 news.push(News::Drew {
@@ -2809,6 +2825,7 @@ fn draw(
     (seed, have, near): (u64, &[(ItemId, u16)], i32),
     news: &mut Vec<News>,
 ) -> Option<(HandTarget, Deed)> {
+    mind.far_looks.drawn = None;
     let day = today(world);
     if mind.handwork.tries.0 != day {
         mind.handwork.tries = (day, 0);
@@ -2855,8 +2872,20 @@ fn draw(
             at: world.tick().0,
         });
     }
-    let n = u64::try_from(open.len()).ok().filter(|&n| n > 0)?;
-    let gesture = open[usize::try_from(r % n).unwrap_or(0)];
+    // The body's acts its eye makes plausible where it stands are drawn
+    // beside the gestures, the same draw (lot 2 of « apprendre », 17
+    // December 2026): a look, where it stands or at a point in view,
+    // drawn as a thing.
+    let look = rules.needs.causes.is_some();
+    let n = u64::try_from(open.len() + usize::from(look))
+        .ok()
+        .filter(|&n| n > 0)?;
+    let k = usize::try_from(r % n).unwrap_or(0);
+    if look && k == open.len() {
+        mind.far_looks.drawn = Some(super::look::drawn_point(world, rules, here, pick));
+        return None;
+    }
+    let gesture = open[k];
     let among = match gesture {
         Gesture::PickUp => &plausible.picks,
         Gesture::Cut => &plausible.cuts,
@@ -7519,6 +7548,8 @@ mod tests {
             // world not run here: forgotten for the next draw.
             mind.handwork.clearing = None;
             mind.handwork.laid.clear();
+            // A look drawn at a point in view walks there: forgotten too.
+            mind.far_looks.going = None;
             mind.doing = Doing::Nothing;
             if let HandsTurn::Decide(Some(d)) =
                 hands_turn(&world, &rules, (id, here), mind, (seed, &mut Vec::new()))

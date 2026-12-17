@@ -81,6 +81,9 @@ pub(super) enum Step {
     SearchKin,
     /// Its problems and its hands.
     Hands,
+    /// A look, where it stands or at a point in view (lot 2 of
+    /// « apprendre »): a rival of the weighing only, never in the rank.
+    Look,
     /// The day's plan said at the fire: the move, a group's turn, a look
     /// out.
     FirePlan,
@@ -115,6 +118,7 @@ impl Step {
             Step::Hunger => "hunger",
             Step::SearchKin => "search_kin",
             Step::Hands => "hands",
+            Step::Look => "look",
             Step::FirePlan => "fire_plan",
             Step::GatherStore => "gather_store",
             Step::NothingWorth => "nothing_worth",
@@ -535,6 +539,7 @@ fn propose(step: Step, t: &mut Thought<'_>, mind: &mut Mind) -> Option<Offer> {
         Step::Hunger => hunger(t, mind),
         Step::SearchKin => search_kin(t, mind),
         Step::Hands => hands(t, mind),
+        Step::Look => None,
         Step::FirePlan => fire_plan(t, mind),
         Step::GatherStore => gather_store(t, mind),
         Step::NothingWorth => nothing_worth(t, mind),
@@ -710,6 +715,8 @@ fn weighed(t: &mut Thought<'_>, mind: &mut Mind) -> Option<Offer> {
             Step::EatAtHearth => eat_at_hearth(t, mind),
             Step::Hunger => hunger(t, mind),
             Step::Hands => kept_way(t, mind),
+            Step::Look => super::look::chosen(t.world, t.rules, (t.id, t.here), mind, t.news)
+                .map(|d| Offer::of(Some(d))),
             _ => None,
         },
     }
@@ -1053,6 +1060,7 @@ fn rivals(t: &mut Thought<'_>, mind: &mut Mind) -> (Vec<(i64, Rival)>, Option<i6
             .counts
             .held
             .iter()
+            .filter(|c| c.deed().is_some())
             .any(|c| causes::worth_of(world, rules, mind, (c, &now)) > 0)
         && let Some((deed, at)) = handwork::way_now(world, rules, (id, here), mind)
     {
@@ -1063,6 +1071,7 @@ fn rivals(t: &mut Thought<'_>, mind: &mut Mind) -> (Vec<(i64, Rival)>, Option<i6
                 mind.counts
                     .held
                     .iter()
+                    .filter(|c| c.deed().is_some())
                     .map(|c| causes::worth_of(world, rules, mind, (c, &now)))
                     .max()
                     .unwrap_or(0)
@@ -1073,6 +1082,25 @@ fn rivals(t: &mut Thought<'_>, mind: &mut Mind) -> (Vec<(i64, Rival)>, Option<i6
         if gain > 0 {
             let minutes = u64::from(rules.needs.hands.gesture_minutes);
             offer(&mut out, mind, Step::Hands, Piece::way(at, minutes, gain));
+        }
+    }
+    // A look, where it stands or at the point in view its count reads
+    // best (lot 2 of « apprendre », 17 December 2026): weighed as any
+    // act, the walk there paid by the weighing.
+    if now.is_some() {
+        mind.far_looks.offered = None;
+        let minutes = super::look::LOOK_MINUTES;
+        let mut best: Option<(i64, Pos, i64)> = None;
+        for (at, worth) in super::look::offers(world, rules, (id, here), mind) {
+            let piece = Piece::way(at, minutes, worth);
+            let b = shadow::bound((world, rules), body, mind, &piece, carried);
+            if b > 0 && best.is_none_or(|(bb, _, _)| b > bb) {
+                best = Some((b, at, worth));
+            }
+        }
+        if let Some((_, at, worth)) = best {
+            mind.far_looks.offered = Some((at, worth));
+            offer(&mut out, mind, Step::Look, Piece::way(at, minutes, worth));
         }
     }
     out.sort_by_key(|(b, _)| std::cmp::Reverse(*b));

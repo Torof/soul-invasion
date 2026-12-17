@@ -128,6 +128,9 @@ mod inventory;
 #[cfg(test)]
 mod kit_tests;
 mod learning;
+mod look;
+#[cfg(test)]
+mod look_tests;
 mod objective;
 #[cfg(test)]
 mod objective_tests;
@@ -170,6 +173,7 @@ pub use handwork::{
 };
 use learning::SetOff;
 pub use learning::{BeliefHeld, Forgot, LearnStep, Learner, TrialEnd};
+pub use look::{How as LookHow, LookStep};
 pub use objective::{
     Means, Objective, ObjectiveEnd, ObjectiveStep, Origin, Quenched, Root, Spot, Thing, Want,
 };
@@ -3189,6 +3193,16 @@ pub enum News {
         /// The tick.
         at: u64,
     },
+    /// `body` looked far (lot 2 of « apprendre », 17 December 2026): what
+    /// the look found and what it is worth, or its count fallen.
+    Look {
+        /// Who.
+        body: BodyId,
+        /// What happened.
+        step: LookStep,
+        /// The tick.
+        at: u64,
+    },
     /// `body`'s weighing chose the next act of a way of doing it keeps,
     /// `deed`, and its hands do it (lot 1 of « apprendre », 16 December
     /// 2026): the measure of the ways chosen.
@@ -3855,6 +3869,10 @@ pub struct Mind {
     reach: (u64, u64),
     /// Where it lives and how long it usually stays (lot D1).
     stay: place::Stay,
+    /// Its looks (lot 2 of « apprendre », 17 December 2026): where it
+    /// looked from, the waters it saw only from afar, a look offered or
+    /// under way.
+    far_looks: look::Looks,
     /// The deaths of its own it saw, where and how heavy (lot D1, law 3).
     deaths_seen: Vec<place::DeathSeen>,
     /// The circle of its own (lot D2 of the moves, law 4): the people it
@@ -4412,6 +4430,7 @@ impl Mind {
             calling: None,
             reach: (0, 0),
             stay: place::Stay::new(home),
+            far_looks: look::Looks::default(),
             deaths_seen: Vec::new(),
             own: Vec::new(),
             vouched: Vec::new(),
@@ -14080,6 +14099,9 @@ fn look_timed(
                     }
                 }
                 if let Some((key, place)) = best {
+                    // A water it saw only from afar, seen near: its own
+                    // now (D67, lot 2 of « apprendre »).
+                    look::seen_near(mind, chunk);
                     let mut found = false;
                     mind.water
                         .entry(chunk)
@@ -19624,6 +19646,7 @@ fn decide_with_arms(
         return None;
     }
     let decision = decide(world, rules, land, id, mind, seed);
+    land.news.append(&mut mind.far_looks.news);
     if let Some((tiles, kj_per_hour)) = mind.set_off.take()
         && decision.is_some()
     {
@@ -20632,6 +20655,22 @@ fn go_looking(
     need: Why,
 ) -> Option<Decision> {
     let (map, day, season) = (world.map(), today_u32(world), season_days(world));
+    // At a leg's end it looks (lot 2 of « apprendre », 17 December 2026:
+    // the spiral's look is a look, far as the land lets it see, counted).
+    let reach = i32::try_from(
+        map.get(here)
+            .map_or(1, |terrain| rules.movement.sight_tiles(terrain)),
+    )
+    .unwrap_or(1);
+    if let Some(leg) = mind.leg
+        && matches!(mind.doing, Doing::Exploring(_))
+        && within(here, leg.to, reach)
+        && !mind.far_looks.looked_from(here, reach)
+    {
+        let news = look::look(world, rules, (id, here), mind, look::How::Leg);
+        mind.far_looks.news.extend(news);
+        return Some(look::stand(world, id, here, mind));
+    }
     let barred = mind.carte.obstacles();
     let open = |to: Pos| !barred.bars(map, (here, to), (day, season));
     let leg = explore(
@@ -31491,7 +31530,10 @@ mod tests {
                     body.condition.hunger = Gauge::at(0);
                 }
             }
-            nights.push(nightfall(&world, &rules, &mut brains));
+            // A look at a leg's end is no trial: left out.
+            let mut night = nightfall(&world, &rules, &mut brains);
+            night.retain(|n| !matches!(n, News::Look { .. }));
+            nights.push(night);
         }
         (nights, brains)
     }

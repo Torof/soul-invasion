@@ -68,6 +68,19 @@ pub const TREE_CACHE_CHUNKS: usize = {
     4 * with_rim * with_rim
 };
 
+/// The chunks whose tiles' heights a world holds ([`Ground::height_dm`]):
+/// 2,048, each 2 KB, 4 MB at most (« réglé »).
+const HEIGHTS_HELD: usize = 1 << 11;
+
+/// A tile's height not read yet.
+const UNREAD: i16 = i16::MIN;
+
+/// A tile off the map ([`Map::elevation`] gave none).
+const NO_HEIGHT: i16 = i16::MIN + 1;
+
+/// The tiles of a chunk, side by side.
+const CHUNK_TILES: usize = (crate::map::CHUNK_SIZE * crate::map::CHUNK_SIZE) as usize;
+
 /// The placed trees of the chunks asked for lately, and each chunk's
 /// version. See the module's doc.
 #[derive(Debug)]
@@ -76,6 +89,16 @@ pub struct Ground {
     /// The searches' answers lately, by tiles ([`Ways`]): a lock of their
     /// own, the brains' looks asking them as the walks do.
     ways: Mutex<Ways>,
+    /// The chunks as the far sight reads them ([`crate::far::Summary`],
+    /// lot 2 of « apprendre »): made once from the map, which does not
+    /// change under them; a few bytes a chunk, the whole map at most.
+    far: Mutex<BTreeMap<ChunkPos, Option<crate::far::Summary>>>,
+    /// The ground's heights read lately, tile by tile (M2 of
+    /// « apprendre », lot 2): a map made by a recipe works each out of its
+    /// relief, and the same tiles are read again and again (where bodies
+    /// stand, the plants and waters they weigh): by chunk, each tile
+    /// worked out when first read.
+    heights: Mutex<Lru<ChunkPos, Box<[i16; CHUNK_TILES]>>>,
 }
 
 /// What the one lock guards: both are looked up together, so that a
@@ -790,7 +813,55 @@ impl Ground {
                 naturals: Lru::new(capacity),
             }),
             ways: Mutex::new(Ways::default()),
+            far: Mutex::new(BTreeMap::new()),
+            heights: Mutex::new(Lru::new(HEIGHTS_HELD)),
         }
+    }
+
+    /// The ground's height at `pos`, in decimetres ([`Map::elevation`]),
+    /// held a while.
+    pub fn height_dm(&self, map: &Map, pos: Pos) -> Option<i16> {
+        let mut held = self
+            .heights
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let chunk = pos.chunk();
+        let origin = chunk.origin();
+        let side = i32::try_from(crate::map::CHUNK_SIZE).unwrap_or(32);
+        let at = usize::try_from((pos.y - origin.y) * side + (pos.x - origin.x)).unwrap_or(0);
+        let kept = |h: Option<i16>| h.map_or(NO_HEIGHT, |h| h.max(NO_HEIGHT + 1));
+        if let Some(tiles) = held.get_mut(&chunk) {
+            return match tiles[at] {
+                UNREAD => {
+                    let h = map.elevation(pos);
+                    tiles[at] = kept(h);
+                    h
+                }
+                NO_HEIGHT => None,
+                h => Some(h),
+            };
+        }
+        let mut tiles = Box::new([UNREAD; CHUNK_TILES]);
+        let h = map.elevation(pos);
+        tiles[at] = kept(h);
+        held.insert(chunk, tiles);
+        h
+    }
+
+    /// `chunk` as the far sight reads it ([`crate::far::summary`]), made
+    /// once and held.
+    pub fn far_summary(
+        &self,
+        map: &Map,
+        chunk: ChunkPos,
+        canopy_dm: i32,
+    ) -> Option<crate::far::Summary> {
+        let mut far = self
+            .far
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        *far.entry(chunk)
+            .or_insert_with(|| crate::far::summary(map, chunk, canopy_dm))
     }
 
     /// A chunk's version: 0 while it is as the seed made it.
