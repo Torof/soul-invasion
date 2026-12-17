@@ -848,3 +848,40 @@ fn a_thing_caught_lying_in_a_fire_has_no_cold_end_and_burns_the_hand_that_takes_
     );
     assert!(!w.body(body).unwrap().has(lying), "and let go");
 }
+
+#[test]
+fn a_walk_that_heeds_what_burns_goes_round_embers_it_comes_to_see_on_its_way() {
+    // Block 4, 17 December 2026: walking is steered by what the walker
+    // sees as it goes (Fajen & Warren 2003). Embers seen only within
+    // their glow, beyond it when the walk is ordered, lie on its straight
+    // way: seen on the way, they bend it.
+    let rules = rules();
+    let mut w = world_of(Terrain::Grass, 60);
+    let embers = Pos::new(40, 30);
+    let branch = w.spawn_item("branch", 1500, embers);
+    w.set_burning(branch, &rules);
+    run(&mut w, &rules, minutes(40));
+    assert_eq!(w.burning(branch), Some(false), "embers");
+    assert_eq!(burning_tiles(&w), vec![embers], "the grass did not catch");
+    let (from, target) = (Pos::new(10, 30), Pos::new(50, 30));
+    let body = w.spawn_body(from);
+    assert!(
+        w.burning_tiles_seen(from, &rules).is_empty(),
+        "beyond their glow"
+    );
+    let stood_on_embers = |heed: u32| {
+        let mut w = w.clone();
+        w.queue(Intention::MoveTo { body, target, heed });
+        let mut stood = false;
+        for _ in 0..minutes(30) {
+            run(&mut w, &rules, 1);
+            stood |= w.body(body).unwrap().pos() == embers;
+        }
+        (stood, w.body(body).unwrap().pos())
+    };
+    assert_eq!(stood_on_embers(10_000), (false, target));
+    assert!(
+        stood_on_embers(0).0,
+        "a walk that heeds nothing goes through"
+    );
+}
