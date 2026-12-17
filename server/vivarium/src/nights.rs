@@ -88,6 +88,8 @@ struct Night {
     camp_ticks: u32,
     /// Where it stood last tick, and whether that is in its campement.
     stood: Option<(Pos, bool)>,
+    /// Of its ticks since the light ended, those it walked.
+    walked: u32,
 }
 
 /// One class's count.
@@ -171,6 +173,7 @@ impl NightsProbe {
                 }
                 n.asleep = asleep;
                 n.ticks += 1;
+                n.walked += u32::from(b.is_walking());
                 n.camp_ticks +=
                     u32::from(asleep && n.lays.last().is_some_and(|l| l.spot == Spot::Camp));
             }
@@ -192,6 +195,19 @@ impl NightsProbe {
         let n = self.open.get(&id).filter(|n| n.ticks > 0)?;
         let lain = n.lays.iter().any(|l| l.spot == Spot::Camp);
         Some(!lain || 2 * n.camp_ticks <= n.ticks)
+    }
+
+    /// The minutes `id` walked in its night since the light ended (17
+    /// December 2026, the evening one weighing: read beside
+    /// [`NightsProbe::out`], whose half-night line a late return crosses
+    /// by a few minutes; the minutes walked move by as much). `None` as
+    /// [`NightsProbe::out`]. Read at the dawn's tick before
+    /// [`NightsProbe::tick`] closes the nights.
+    #[must_use]
+    pub fn walked_minutes(&self, id: BodyId, ticks_per_day: u64) -> Option<u32> {
+        let n = self.open.get(&id).filter(|n| n.ticks > 0)?;
+        let per_minute = (ticks_per_day / 1440).max(1);
+        Some(u32::try_from(u64::from(n.walked) / per_minute).unwrap_or(u32::MAX))
     }
 
     /// The light ended: each living grown body's night opens.
@@ -220,6 +236,7 @@ impl NightsProbe {
                 ticks: 0,
                 camp_ticks: 0,
                 stood: None,
+                walked: 0,
             };
             if asleep {
                 n.lays.push(lay_of(world, brains, (b, fire), chain));
@@ -441,6 +458,7 @@ mod tests {
             ticks: 0,
             camp_ticks: 0,
             stood: None,
+            walked: 0,
         }
     }
 

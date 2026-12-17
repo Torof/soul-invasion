@@ -312,6 +312,7 @@ impl Report {
                         "off_tile": n.off_tile,
                         "asleep": n.asleep,
                         "in_company": n.in_company,
+                        "dark_walk_min": n.dark_walk_min,
                     })
                 })
                 .collect(),

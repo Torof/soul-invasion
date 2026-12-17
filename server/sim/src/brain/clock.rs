@@ -11,8 +11,9 @@
 //! a search for food, a meal). Going elsewhere before it rings (« en
 //! fait je vais aller ailleurs ») reckons it again from there. Watching
 //! it is a glance at the sky, never a thought ([`ring`]); when it rings,
-//! a short thought weighs going home, lying here and going on, the one
-//! weighing ([`super::weigh::plans`], [`super::trip_turn`]).
+//! a thought comes: its walk home is due if tonight's idea is home (the
+//! evening one weighing, 17 December 2026: the idea weighed at each
+//! thought, [`super::trip_turn`]; before, the hour's thought weighed it).
 //!
 //! **The margin is learnt** from its real returns: by how much its walks
 //! home overran what it expected as it set off home, the dark catching it
@@ -53,13 +54,9 @@ pub(super) struct Clock {
     pub day: u64,
     /// It rang: the glance at the sky saw the hour come.
     pub rung: bool,
-    /// Its thought weighed its plans at the hour: it holds what it chose.
+    /// A thought saw its hour come: tonight's idea home, its walk home is
+    /// due ([`super::Mind::turned_home`]).
     pub answered: bool,
-    /// What its last weighing rested on: food in its sight, hungry,
-    /// thirsty.
-    pub rested: Option<(bool, bool, bool)>,
-    /// It weighed again once, a gap from what it expected.
-    pub again: bool,
 }
 
 /// The game ticks `body` takes to walk `tiles` at its pace on the
@@ -118,8 +115,6 @@ pub(super) fn reckon(
         day: today(world),
         rung: false,
         answered: false,
-        rested: None,
-        again: false,
     })
 }
 
@@ -132,9 +127,7 @@ pub(super) fn going_to(world: &World, rules: &Content, body: &Body, mind: &mut M
     // As its turn reads it ([`super::trip_turn`]): no hour of the outing
     // while a goal leads it or it walks its search for its kin, nor
     // walking home.
-    if mind
-        .out
-        .is_some_and(|(d, c)| d == day && c == super::TripChoice::Home)
+    if mind.turned_home(day)
         || mind.goal.is_some()
         || super::search::walking(mind)
         || super::fire::at_home(mind, to)

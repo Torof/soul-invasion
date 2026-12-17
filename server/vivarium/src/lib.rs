@@ -1437,6 +1437,10 @@ pub struct NightsOut {
     /// Of them, with two or more other grown bodies away from their own
     /// homes lying within the fire's reach: a group's night out.
     pub in_company: u32,
+    /// The minutes the grown bodies walked in their nights, from the
+    /// light's end to the dawn ([`nights::NightsProbe::walked_minutes`],
+    /// 17 December 2026), all of them: over `dawns`, a person-night's.
+    pub dark_walk_min: u32,
 }
 
 impl NightsApart {
@@ -1604,6 +1608,9 @@ impl WhyProbe {
             .filter(|b| b.condition().vitality.points() > 0 && world.age_milli(b) >= 16_000)
             .filter_map(|b| {
                 night.dawns += 1;
+                night.dark_walk_min += nights
+                    .walked_minutes(b.id(), world.calendar().ticks_per_day())
+                    .unwrap_or(0);
                 let home = home_of(world, brains, b.id())?;
                 let at = chain.night_place(b);
                 night.off_tile += u32::from(tiles_apart(at, home) > reach);
@@ -1630,6 +1637,7 @@ impl WhyProbe {
         n.off_tile += night.off_tile;
         n.asleep += night.asleep;
         n.in_company += night.in_company;
+        n.dark_walk_min += night.dark_walk_min;
     }
 
     /// At a dawn: each couple's dawn, then the grown bodies whose home
