@@ -627,7 +627,11 @@ struct Reached {
 /// ([`Carte::lived_permille`]). A cache, as [`Ways`]: let go by every change of
 /// the map.
 #[derive(Debug, Clone, Default)]
-struct FromMark(RefCell<(Option<FromLandmark>, Option<u64>, Option<Option<u64>>)>);
+struct FromMark(RefCell<FromMarkKept>);
+
+/// The ways from a landmark, the learnt detour, the time a tile of
+/// straight line took ([`FromMark`]).
+type FromMarkKept = (Option<FromLandmark>, Option<u64>, Option<Option<u64>>);
 
 /// The tiles from one landmark (its index) to every other.
 type FromLandmark = (usize, Arc<Vec<u64>>);

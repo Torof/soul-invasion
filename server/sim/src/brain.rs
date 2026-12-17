@@ -5171,10 +5171,15 @@ impl Mind {
         // Back along its thread, from where it ends.
         if let Some((walked, start, start_at)) = self.carte.thread_back() {
             let end = self.carte.thread().last().copied().unwrap_or(start_at);
-            if within(from, end, i32::try_from(carte::TRAIL_STEP_TILES).unwrap_or(i32::MAX))
-                && let Some((on, _)) = lived_home(start)
+            if within(
+                from,
+                end,
+                i32::try_from(carte::TRAIL_STEP_TILES).unwrap_or(i32::MAX),
+            ) && let Some((on, _)) = lived_home(start)
             {
-                let walk = (walked / 1000).saturating_add(on).saturating_add(guess(from, end));
+                let walk = (walked / 1000)
+                    .saturating_add(on)
+                    .saturating_add(guess(from, end));
                 best = Some(best.map_or(walk, |b| b.min(walk)));
             }
         }
@@ -9351,8 +9356,7 @@ impl Brains {
             {
                 mind.wake(Wake::Turn);
             }
-            clock::homeward(world, rules, body, mind, now);
-            walking_tick(world, rules, body, mind);
+            walking_tick(world, rules, body, mind, now);
             if mind.glance.is_some() {
                 glance(world, rules, groups, (id, body), mind, now);
             }
@@ -23134,7 +23138,9 @@ fn paced_cm(rules: &Content, body: &Body, speed_cm: u32) -> u64 {
 /// body walks on the reference ground in a tick, at its pace now (its
 /// fatigue and its pain, [`paced_cm`]); its stops not counted. The
 /// ground, its slope, its wood and its load are in the time it took.
-fn walking_tick(world: &World, rules: &Content, body: &Body, mind: &mut Mind) {
+/// Its walk home as it lives it first ([`clock::homeward`]).
+fn walking_tick(world: &World, rules: &Content, body: &Body, mind: &mut Mind, now: u64) {
+    clock::homeward(world, rules, body, mind, now);
     let walker = match body.carried_by() {
         Some(carrier) => world.body(carrier),
         None => Some(body),
@@ -26992,7 +26998,11 @@ mod tests {
         // coarse length.
         let route = &mind.carte.routes()[0];
         assert!(route.tiles > 300, "{}", route.tiles);
-        assert!(route.lived >= u64::from(route.tiles) * 1000, "{}", route.lived);
+        assert!(
+            route.lived >= u64::from(route.tiles) * 1000,
+            "{}",
+            route.lived
+        );
         assert_eq!(mind.way_home(&rules, there), (route.lived / 1000, false));
         assert_eq!(mind.walk_home(&rules, there), route.lived / 1000);
         // Where it lived nothing: the straight line at the time it lived
@@ -27039,7 +27049,10 @@ mod tests {
         assert!(lived >= 320, "{lived}");
         let (walk, _) = mind.way_home(&rules, water);
         assert!(walk.abs_diff(lived) <= 1, "{walk} {lived}");
-        assert!(walk > 2 * straight, "not the {straight} tiles straight: {walk}");
+        assert!(
+            walk > 2 * straight,
+            "not the {straight} tiles straight: {walk}"
+        );
         // Home from the water, a drink on the way, then home.
         let expect = |world: &World, mind: &Mind, p: Pos| {
             let body = world.body(id).unwrap();
@@ -27068,7 +27081,10 @@ mod tests {
         let over = set_off + at_drink - expected;
         let returns = [mind.overruns.as_slice(), mind.guessed.as_slice()].concat();
         assert_eq!(returns, vec![over * 1000 / expected]);
-        assert!(!mind.guessed.is_empty(), "home from ground it never walked: a guess");
+        assert!(
+            !mind.guessed.is_empty(),
+            "home from ground it never walked: a guess"
+        );
     }
 
     #[test]

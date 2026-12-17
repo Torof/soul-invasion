@@ -220,7 +220,11 @@ pub(super) fn homeward(world: &World, rules: &Content, body: &Body, mind: &mut M
     if super::fire::at_home(mind, here) {
         if let Some(mut h) = mind.homeward.take() {
             h.stop(now, 0);
-            kept(mind, (h.walked.saturating_sub(h.expected), h.expected), h.guess);
+            kept(
+                mind,
+                (h.walked.saturating_sub(h.expected), h.expected),
+                h.guess,
+            );
         }
         return;
     }

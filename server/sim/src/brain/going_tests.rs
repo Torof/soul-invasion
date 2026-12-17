@@ -336,7 +336,11 @@ fn away_from_its_camp_it_sets_its_hour_once_and_it_rings_then() {
     mind.will = 100;
     assert_eq!(clock::margin_ticks(mind, 1000, true), 6);
     let bold = clock::reckon(&world, &rules, body, mind, here).unwrap().at;
-    assert!(cautious < bold && bold <= clock.at, "{cautious} {bold} {}", clock.at);
+    assert!(
+        cautious < bold && bold <= clock.at,
+        "{cautious} {bold} {}",
+        clock.at
+    );
     let walk = clock::walk_ticks(&world, &rules, body, mind.walk_home(&rules, here));
     let dusk = world.tick().0
         + world
