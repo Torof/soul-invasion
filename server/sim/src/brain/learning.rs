@@ -685,6 +685,7 @@ fn count_at_mark(
         world,
         rules,
         body.condition().pain,
+        mind.loss_percent(rules),
     ))
     .unwrap_or(u32::MAX);
     super::fears::occasion(
@@ -1557,7 +1558,11 @@ impl Brains {
                     .map(|c| {
                         let mut count = super::fears::tradition(rules, c);
                         if super::fears::burn_kind(rules, kind) {
-                            count.felt = super::fears::burn_told_price(world, rules);
+                            count.felt = super::fears::burn_told_price(
+                                world,
+                                rules,
+                                mind.loss_percent(rules),
+                            );
                         }
                         count
                     })
@@ -3766,7 +3771,12 @@ pub(super) mod tests {
             "the season is a stratum, never a cause"
         );
         assert_eq!(held.count.lived[super::super::causes::DONE_BAD], 1);
-        let price = super::super::fears::pain_price(&world, &rules, 70);
+        let price = super::super::fears::pain_price(
+            &world,
+            &rules,
+            70,
+            brains.minds[&ids[0]].loss_percent(&rules),
+        );
         assert_eq!(i64::from(held.count.felt), price);
         assert!(
             steps(&mut brains)
@@ -3837,7 +3847,14 @@ pub(super) mod tests {
             0 < light && light < blister && blister < worst,
             "{light} {blister} {worst}"
         );
-        assert_eq!(worst, super::super::fears::death_permille(&world, &rules));
+        assert_eq!(
+            worst,
+            super::super::fears::death_permille(
+                &world,
+                &rules,
+                brains.minds[&ids[2]].loss_percent(&rules)
+            )
+        );
         // Heard from the one whose pain was 70, at full credit: 30 %.
         let count = brains.minds[&ids[1]]
             .learner

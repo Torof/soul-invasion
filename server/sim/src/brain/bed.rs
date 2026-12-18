@@ -224,9 +224,9 @@ pub(super) fn tonight(mind: &Mind) -> (Pos, u32) {
 /// family it would lack lying there (D61's weights,
 /// [`super::worth::night_ties`] of [`super::worth::night_here`]). The
 /// place it holds is left only for one better by more than what it
-/// expects of it over its home, at its aversion to a loss
-/// (`moving.loss_percent`, Tversky and Kahneman 1992), as the weighing
-/// by sequences holds a goal. Its spot is then sought there ([`place`]).
+/// expects of it over its home, a loss as a gain (decision lot 2, 19
+/// December 2026: a bed chosen is an idea held, not a thing; before, at
+/// `moving.loss_percent`). Its spot is then sought there ([`place`]).
 pub(super) fn choose_tonight(
     world: &World,
     rules: &Content,
@@ -291,8 +291,7 @@ pub(super) fn choose_tonight(
         Some(held) => {
             let kept = worth(held);
             let expected = (kept - worth(home)).max(0);
-            let loss = i64::from(rules.needs.moving.loss_percent);
-            if best_worth - kept > expected * loss / 100 {
+            if best_worth - kept > expected {
                 best
             } else {
                 held

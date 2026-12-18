@@ -17,16 +17,17 @@
 //!   felt by flames, priced as the night weighed prices the cold (a point
 //!   of the gauge is `1,000 / cold_relief_per_day`); and, the fire in
 //!   embers, the chance it dies before the next night without the branch
-//!   times what the fire is worth that night, a loss, counted
-//!   `moving.loss_percent`. All of it times what its count says a branch
+//!   times what the fire is worth that night, a loss, weighed by its own
+//!   fear of losing when the fire is its own (it lit it or fed it; decision
+//!   lot 2). All of it times what its count says a branch
 //!   laid changes (D66): while the count shows nothing yet, the effect it
 //!   knows (flames come of a branch laid on embers) at its face; shown, the
 //!   count's; fallen, nothing.
 //! - **Laying a branch** (`tend`): at home, lying down at night or woken
 //!   there, or idle by day, against bearing it (worth nothing): a branch in
 //!   its arms, or lying within its hands' sight of it or of the fire; the
-//!   walk to it and to the fire and the gesture are its cost, the warmth of
-//!   its bed left a while a loss.
+//!   walk to it and to the fire and the gesture are its cost, and the
+//!   warmth of its bed left a while.
 //! - **Taking that wood** (`gather`): setting off home, a branch within
 //!   its hands' sight, or a place it remembers wood at whose detour costs
 //!   less than the branch is worth: on the way, the walk is nearly
@@ -298,6 +299,8 @@ struct Fire {
     pieces: u16,
     /// The branches it sees lying by it and carries, not burning.
     wood: u16,
+    /// It is its own: it lit it or fed it ([`super::whose::fire_owned`]).
+    own: bool,
 }
 
 /// The worth of one branch more at its fire, in per mille of its day of
@@ -327,29 +330,61 @@ fn branch_worth(
     };
     // In embers, the fire may die before the next night: its glow, a
     // bed's where two pieces burn together, else a stick's, read as it
-    // could end at any minute of it.
-    // Its fire is worth its nights to come, each the flames of a branch
-    // at the least, over the stay it expects here, each journée discounted
-    // as a move weighs what lasts (lot D1: `moving.half_value_seasons`):
-    // nobody here lights a fire (block 7).
+    // could end at any minute of it; its death a loss, weighed by its fear
+    // of losing when the fire is its own (decision lot 2).
     let keep = if fire.flames {
         0
     } else {
         let glow = if fire.pieces >= 2 { bed } else { embers }.max(1);
         let chance = (to_dusk * 1000 / glow).min(1000);
-        let a_night = priced(rules, cold * flames * felt / 1000);
-        let moving = &rules.needs.moving;
-        let season = (world.calendar().days_per_cycle() / 4).max(1);
-        let stay = mind.stay.expected(super::today_u32(world), season);
-        let nights = super::place::discounted(
-            stay,
-            u64::from(moving.half_value_seasons) * u64::from(season),
-        );
-        let worth = a_night * nights / 1000;
-        let loss = i64::from(moving.loss_percent);
-        worth * i64::try_from(chance).unwrap_or(0) / 1000 * loss / 100
+        let worth = nights_worth(world, rules, mind, flames);
+        let lost = super::whose::owner_loss(rules, mind, worth, fire.own);
+        lost * i64::try_from(chance).unwrap_or(0) / 1000
     };
     (now + keep) * effect / 1000
+}
+
+/// What a fire is worth to `mind` (lot L3): its nights to come, each the
+/// flames of a branch (`flames` minutes as it knows them) at the least,
+/// by the warmth it felt by flames, over the stay it expects here, each
+/// journée discounted by its own patience (decision lot 2; before, the
+/// same-for-all `moving.half_value_seasons`): nobody here lights a fire
+/// (block 7). In per mille of a day of need.
+fn nights_worth(world: &World, rules: &Content, mind: &Mind, flames: u64) -> i64 {
+    let felt = u64::from(mind.fire.felt.unwrap_or(1000));
+    let a_night = priced(rules, cold_per_minute(world, rules) * flames * felt / 1000);
+    let season = (world.calendar().days_per_cycle() / 4).max(1);
+    let stay = mind.stay.expected(super::today_u32(world), season);
+    let nights = super::place::discounted(stay, mind.half_days(rules, season));
+    a_night * nights / 1000
+}
+
+/// What `id` leaves of its own fire going to live at `to` (decision lot
+/// 2; the possession card, step 2): its fire at home, alive, its own (it
+/// lit it or fed it, [`super::whose::fire_owned`]) and away from `to`, is
+/// worth its nights ([`nights_worth`]); nothing else. Unweighed: the
+/// owner's loss is the caller's.
+pub(super) fn left_at(
+    world: &World,
+    rules: &Content,
+    (id, seed): (BodyId, u64),
+    mind: &Mind,
+    to: Pos,
+) -> i64 {
+    let Some(at) = mind.fire.held else {
+        return 0;
+    };
+    let chain = i32::try_from(rules.needs.camps.chain_tiles).unwrap_or(i32::MAX);
+    let away = (at.x - to.x).abs() > chain || (at.y - to.y).abs() > chain;
+    if !away
+        || !by_home(at, mind.ways.home)
+        || fire_on(world, at).is_none()
+        || !super::whose::fire_owned(world, id, at)
+    {
+        return 0;
+    }
+    let (flames, _, _) = branch_minutes(rules, seed, id);
+    nights_worth(world, rules, mind, flames)
 }
 
 /// The cost of `minutes` of walk and work, in per mille of its day.
@@ -449,6 +484,7 @@ pub(super) fn tend(
         flames,
         pieces,
         wood: stack.saturating_add(u16::try_from(carried.len()).unwrap_or(0)),
+        own: super::whose::fire_owned(world, id, at),
     };
     // The branch it lays: one it carries, else the nearest lying by the
     // fire or by itself.
@@ -480,13 +516,13 @@ pub(super) fn tend(
     let gesture = u64::from(rules.needs.hands.gesture_minutes);
     let mut price = cost(world, rules, body, walk_min + gesture);
     if night && body.is_lying() {
-        // Its bed's warmth left while it is up, a loss.
+        // Its bed's warmth left while it is up: a small stake, not a thing
+        // held, counted as it is (decision lot 2; before, a loss).
         let felt = u64::from(world.warmth_permille(id));
-        let lost = priced(
+        price += priced(
             rules,
             cold_per_minute(world, rules) * (walk_min + gesture) * felt / 1000,
         );
-        price += lost * i64::from(rules.needs.moving.loss_percent) / 100;
     }
     if worth <= price {
         return None;
@@ -604,6 +640,8 @@ pub(super) fn gather(
         wood: known
             .map_or(0, |k| k.stack)
             .saturating_add(u16::try_from(carried.len()).unwrap_or(0)),
+        // Read in flames: its death is not weighed tonight.
+        own: false,
     };
     // Tonight's worth of one more branch, as it will lie down.
     let worth = night_worth(world, rules, (id, seed), mind, fire);

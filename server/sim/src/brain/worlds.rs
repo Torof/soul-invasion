@@ -90,8 +90,8 @@ pub(super) struct Fills {
 /// day of need, a journée.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(super) struct Ties {
-    /// All of them, account by account, a loss weighing
-    /// `moving.loss_percent` of a gain: the four lacks (the food of its
+    /// All of them, account by account, a loss weighing its fear of
+    /// losing times a gain (decision lot 2: its own dial): the four lacks (the food of its
     /// children apart: [`Ties::care_going`]).
     pub(super) per_day: i64,
     /// The night's safety (the collective need), going rather than
@@ -168,7 +168,9 @@ impl Union {
 /// need weighs `moving.*_permille` at its emptiest times the sociability
 /// (réglé, B), the intimate raised by its alarm as a child's attachment
 /// is (D69: `dependence.alarm_percent`; B: fear seeks the refuge). Each
-/// account a gain once, a loss `moving.loss_percent`, against the world
+/// account a gain once, a loss its own fear of losing times a gain
+/// (decision lot 2, 19 December 2026: a tie is held; before, one
+/// `moving.loss_percent` for all), against the world
 /// it stays in. One with it in both worlds weighs nothing either way;
 /// one whose place it never knew, nothing. Nothing is read from the
 /// world: who lives where, alive or not, is its notebook, what it saw at
@@ -189,7 +191,7 @@ pub(super) fn ties(
     let m = &rules.needs.moving;
     let chain = i32::try_from(rules.needs.camps.chain_tiles).unwrap_or(i32::MAX);
     let reach = mind.reach_tiles(rules);
-    let loss = i64::from(m.loss_percent.max(100));
+    let loss = mind.loss_percent(rules);
     let v = |x: i64| if x >= 0 { x } else { x * loss / 100 };
     let lives =
         |b: BodyId| (w.lives)(b).or_else(|| mind.close(b).and_then(|c| c.at).map(Lives::At));

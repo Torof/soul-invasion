@@ -777,9 +777,13 @@
     //                  such that average luck gains what its failures
     //                  cost (all failures: it loses faith; luck: it
     //                  asserts itself);
-    // relax_permille: 500 — each season the will and the confidences close
-    //                  half of their gap to the innate will: half of it
-    //                  in two age-years (a season is two at calendar v1);
+    // (Rule 3, each season the will and the confidences closing half of
+    //                  their gap to the innate will, removed by decision
+    //                  lot 2, 19 December 2026; the project lead: « la
+    //                  volonté c'est une barre qui monte et qui descend en
+    //                  fonction des actions, des succès, des échecs. Elle
+    //                  est plus ou moins mise à la naissance et elle évolue
+    //                  en fonction. Donc absolument pas ».)
     // listened_milli: 500 — half a point when another joins its call at
     //                  the fire (its will and its confidence in
     //                  gathering) or copies a way it told (its will);
@@ -817,12 +821,49 @@
         bears_by_innate: [(0, 2), (100, 6)],
         failure_milli: 1000,
         kept_percent: 25,
-        relax_permille: 500,
         listened_milli: 500,
         activities: [("explore", 75), ("gather", 50), ("stay", 90)],
         bold_will: 40,
         streak_percent: [(0, 100), (4, 200)],
         kin_seen: true,
+    ),
+    // The temperament's dials (decision v3 § 7, lot 2, 19 December 2026):
+    // each body's own patience and fear of losing, a birth point drawn
+    // from the run's seed and its id, and a learnt part that life moves
+    // and that comes back toward it (Roberts and DelVecchio 2000). Nothing
+    // moves a learnt part yet. The spreads are of modern adults, students
+    // and rich countries, none measured among foragers (Gurven et al.
+    // 2013): a simplification, said as such.
+    // return_permille: 500 — RÉGLÉ: a learnt part closes half of itself a
+    //                  season (the number the will's return had);
+    // patience_season_permille: 1000 — the median patience: a better
+    //                  journée a season ahead is worth half of one now
+    //                  (the same-for-all number before, Ainslie and Mazur);
+    // patience_spread_milli: 700 — RÉGLÉ: the logarithm's standard
+    //                  deviation: 95 % of the people between a quarter of
+    //                  a season and four seasons (individual discount
+    //                  rates are a stable trait spread over orders of
+    //                  magnitude, Odum 2011; the narrower span is a
+    //                  game's simplification);
+    // patience_will_milli: 250 — the patience at birth goes with the
+    //                  Willpower at birth at r = 0.25 (Shamosh and Gray
+    //                  2008, 24 studies; Dohmen et al. 2010): those who
+    //                  think more are a little more patient, many very
+    //                  patient people think little;
+    // loss_median_percent: 169 — the median fear of losing (Brown et al.
+    //                  2024, meta-analysis: median 1.69, mean 1.96);
+    // loss_spread_milli: 604 — the logarithm's standard deviation such
+    //                  that the middle half spans what Gächter et al. 2022
+    //                  measured (1.33 to 3, a ratio of 2.26); with the
+    //                  median above, the mean is 2.03 (Brown: 1.96). Some
+    //                  fear losing less than they love gaining, as measured.
+    temperament: (
+        return_permille: 500,
+        patience_season_permille: 1000,
+        patience_spread_milli: 700,
+        patience_will_milli: 250,
+        loss_median_percent: 169,
+        loss_spread_milli: 604,
     ),
     // Who is believed to know (D56, PR 1 ter): "32 knows where berries
     // are" is a record in the common memory (D55); each body holds, for
@@ -987,9 +1028,12 @@
     // alone is worth it; it goes when its whole balance is.
     // loss_percent:      200 — a loss weighs twice a gain (Tversky and
     //                    Kahneman 1992: 2.25; recent meta-analyses 1.3 to
-    //                    2);
-    // half_value_seasons:  1 — a better journée a season ahead is worth
-    //                    half of one now;
+    //                    2), the same for all: read only by the day's
+    //                    weighing of what it holds, until decision lot 4
+    //                    (decision lot 2, 19 December 2026: elsewhere each
+    //                    body's own fear of losing, on what it holds alone,
+    //                    `temperament` below; the patience, a same-for-all
+    //                    `half_value_seasons` before, too);
     // place_attach_permille: 50 — a place slept at holds one to it up to
     //                    a twentieth of a day of need a journée, times
     //                    one's innate attachment, as its nights there
@@ -1082,7 +1126,6 @@
         usual_keep_permille: 950,
         water_trips: true,
         loss_percent: 200,
-        half_value_seasons: 1,
         place_attach_permille: 50,
         known_days: 4,
         stay_keep_permille: 667,

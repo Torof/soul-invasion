@@ -39,8 +39,8 @@ use crate::{BodyId, ItemId, Pos, World};
 enum Shown {
     /// A problem `kind` eased through things its gestures made or filled.
     Eased(u8),
-    /// The gesture `deed` hurt it, at `price` per mille of a day of need.
-    Hurt(Deed, u32),
+    /// The gesture `deed` hurt it, its pain `pain` shown.
+    Hurt(Deed, u8),
 }
 
 impl Brains {
@@ -115,9 +115,7 @@ impl Brains {
         (doer, deed): (BodyId, Deed),
         pain: u8,
     ) {
-        let price = super::fears::pain_price(world, rules, pain);
-        let price = u32::try_from(price.max(0)).unwrap_or(u32::MAX);
-        self.see_shown(world, rules, doer, (Shown::Hurt(deed, price), &[]));
+        self.see_shown(world, rules, doer, (Shown::Hurt(deed, pain), &[]));
     }
 
     fn see_shown(
@@ -163,7 +161,18 @@ impl Brains {
                     handwork::back_from(&thread, things, |_| true, &mut deeds);
                     (deeds, Some(kind), true, 0)
                 }
-                Shown::Hurt(deed, price) => (vec![deed], None, false, price),
+                // Priced as the seer prices its own pain (decision lot 2:
+                // its death by its own fear of losing).
+                Shown::Hurt(deed, pain) => {
+                    let price =
+                        super::fears::pain_price(world, rules, pain, mind.loss_percent(rules));
+                    (
+                        vec![deed],
+                        None,
+                        false,
+                        u32::try_from(price.max(0)).unwrap_or(u32::MAX),
+                    )
+                }
             };
             for deed in deeds {
                 let Some((new, fell)) =

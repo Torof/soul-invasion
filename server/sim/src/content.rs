@@ -889,6 +889,11 @@ pub struct Needs {
     /// trials' fixed steps, and no activity has a confidence.
     #[serde(default)]
     pub temperance: Temperance,
+    /// The temperament's dials (decision v3 § 7, lot 2, 19 December
+    /// 2026): each body's own patience and fear of losing. Absent: no
+    /// discount of what lasts, and a loss weighs as a gain, for all.
+    #[serde(default)]
+    pub temperament: Temperament,
     /// Who is believed to know (D56, PR 1 ter): a reputation by activity
     /// held by each body in the common memory, and the questions asked of
     /// it at the fire. Absent: nobody is reputed, nobody asks.
@@ -4042,17 +4047,14 @@ pub struct Moving {
     /// opened a bank drunk at as a home; any place lived now may be.)
     #[serde(default)]
     pub water_trips: bool,
-    /// The place weighed (lot D1 of the moves, 11 December 2026): a loss
-    /// against one's usual life weighs this share of a gain of the same
-    /// size, in percent (Kahneman and Tversky: about twice). 100: losses
-    /// and gains alike.
+    /// A loss weighs this share of a gain of the same size, in percent
+    /// (Kahneman and Tversky: about twice), the same for all: read only by
+    /// the day's weighing of what it holds (`shadow`), until decision lot 4
+    /// rewrites it (decision lot 2, 19 December 2026: everywhere else each
+    /// body's own fear of losing, on what it holds, [`Temperament`]). 100:
+    /// losses and gains alike.
     #[serde(default = "Moving::default_loss_percent")]
     pub loss_percent: u32,
-    /// A better journée `d` journées ahead is worth `1 / (1 + d / H)` of
-    /// one now, `H` these seasons in journées (the preference for now,
-    /// Ainslie and Mazur: half at a season). 0: no discount.
-    #[serde(default = "one")]
-    pub half_value_seasons: u32,
     /// What a place one slept at holds one to a journée, at most, in per
     /// mille of a day of need, times one's innate attachment (D69): full
     /// once its nights reach what its notes keep at most (the place
@@ -4156,7 +4158,6 @@ impl Default for Moving {
             usual_keep_permille: 950,
             water_trips: false,
             loss_percent: 100,
-            half_value_seasons: 0,
             place_attach_permille: 0,
             known_days: 0,
             stay_keep_permille: 0,
@@ -4190,7 +4191,6 @@ impl Moving {
             usual_keep_permille: 950,
             water_trips: true,
             loss_percent: Self::default_loss_percent(),
-            half_value_seasons: 1,
             place_attach_permille: Self::default_place_attach_permille(),
             known_days: Self::default_known_days(),
             stay_keep_permille: Self::default_stay_keep_permille(),
@@ -4681,9 +4681,6 @@ pub struct Temperance {
     /// How often, in per cent, a trial is kept: the rarity a success is
     /// weighed by, so that average luck keeps the will where it is.
     pub kept_percent: u32,
-    /// The share of the gap to the innate will a will or a confidence
-    /// closes each season, in thousandths.
-    pub relax_permille: u32,
     /// What one gains, in thousandths of a point, when another joins its
     /// call at the fire or copies a way it told.
     pub listened_milli: u32,
@@ -4718,13 +4715,101 @@ impl Default for Temperance {
             bears_by_innate: Vec::new(),
             failure_milli: 0,
             kept_percent: 25,
-            relax_permille: 0,
             listened_milli: 0,
             activities: Vec::new(),
             bold_will: 40,
             streak_percent: Vec::new(),
             kin_seen: false,
         }
+    }
+}
+
+/// The temperament's dials (decision v3 § 7, lot 2, 19 December 2026):
+/// each body's own patience and fear of losing. A dial has a birth point,
+/// drawn from the run's seed and the body's id, and a learnt part that
+/// life moves and that comes back toward the birth point (Roberts and Del
+/// Vecchio 2000: traits hold, and hold more with age). Nothing moves a
+/// learnt part yet: the hardships of a childhood (patience) and what the
+/// kit and the tales teach of owning (the fear of losing) come later. The
+/// spreads are of modern adults, students and rich countries, none
+/// measured among foragers: a simplification, said as such. Every value
+/// is a D30 placeholder, named and explained in `content/needs.ron`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Temperament {
+    /// The share of its learnt part a dial closes each season, in
+    /// thousandths.
+    pub return_permille: u32,
+    /// The median patience: a better journée this many thousandths of a
+    /// season ahead is worth half of one now (the hyperbola of Ainslie and
+    /// Mazur). 0: nothing is discounted.
+    pub patience_season_permille: u32,
+    /// The spread of the patience at birth: the standard deviation of its
+    /// logarithm, in thousandths.
+    pub patience_spread_milli: u32,
+    /// How much the patience at birth goes with the Willpower at birth: a
+    /// correlation, in thousandths (Shamosh and Gray 2008).
+    pub patience_will_milli: u32,
+    /// The median fear of losing: a loss of what one holds weighs this
+    /// share of a gain of the same size, in percent.
+    pub loss_median_percent: u32,
+    /// The spread of the fear of losing at birth: the standard deviation of
+    /// its logarithm, in thousandths.
+    pub loss_spread_milli: u32,
+}
+
+impl Default for Temperament {
+    /// Off: no discount, a loss as a gain, the same for all.
+    fn default() -> Self {
+        Self {
+            return_permille: 0,
+            patience_season_permille: 0,
+            patience_spread_milli: 0,
+            patience_will_milli: 0,
+            loss_median_percent: 100,
+            loss_spread_milli: 0,
+        }
+    }
+}
+
+impl Temperament {
+    /// The same `patience` (thousandths of a season) and fear of losing
+    /// (`loss`, percent) for all, no spread, no return: a test's.
+    #[cfg(test)]
+    #[must_use]
+    pub fn even(patience: u32, loss: u32) -> Self {
+        Self {
+            patience_season_permille: patience,
+            loss_median_percent: loss,
+            ..Self::default()
+        }
+    }
+
+    /// The placeholders of `content/needs.ron` (D30).
+    #[must_use]
+    pub fn placeholders() -> Self {
+        Self {
+            return_permille: 500,
+            patience_season_permille: 1000,
+            patience_spread_milli: 700,
+            patience_will_milli: 250,
+            loss_median_percent: 169,
+            loss_spread_milli: 604,
+        }
+    }
+
+    fn validate(&self) -> Result<(), ContentError> {
+        if self.return_permille > 1000
+            || self.patience_will_milli > 1000
+            || self.loss_median_percent == 0
+            || self.patience_spread_milli > 2000
+            || self.loss_spread_milli > 2000
+        {
+            return Err(ContentError::Needs(
+                "temperament: return_permille and patience_will_milli at most 1000, \
+                 loss_median_percent above 0, spreads at most 2000",
+            ));
+        }
+        Ok(())
     }
 }
 
@@ -4740,7 +4825,6 @@ impl Temperance {
             bears_by_innate: vec![(0, 2), (100, 6)],
             failure_milli: 1000,
             kept_percent: 25,
-            relax_permille: 500,
             listened_milli: 500,
             activities: vec![
                 ("explore".to_owned(), 75),
@@ -4777,7 +4861,9 @@ impl Temperance {
     /// amended): one failure's cost times the odds against the success,
     /// (100 − `percent`) / `percent`, so that a success is worth what it
     /// was against. The failures borne free cost nothing, so average luck
-    /// gains a little; the seasons' return to the innate holds it.
+    /// gains a little (since decision lot 2, 19 December 2026, nothing
+    /// brings it back toward the innate will: the will and the confidences
+    /// are bars moved by what one lives alone).
     #[must_use]
     pub fn day_success_milli(&self, percent: u32) -> u64 {
         let percent = u64::from(percent.clamp(1, 100));
@@ -4828,13 +4914,9 @@ impl Temperance {
 
     fn validate(&self) -> Result<(), ContentError> {
         let rising = self.bears_by_innate.windows(2).all(|p| p[0].0 < p[1].0);
-        if !rising
-            || self.kept_percent == 0
-            || self.kept_percent > 100
-            || self.relax_permille > 1000
-        {
+        if !rising || self.kept_percent == 0 || self.kept_percent > 100 {
             return Err(ContentError::Needs(
-                "temperance: bears_by_innate's wills rising, kept_percent 1 to 100, relax_permille 1,000 at most",
+                "temperance: bears_by_innate's wills rising, kept_percent 1 to 100",
             ));
         }
         if self
@@ -6282,6 +6364,7 @@ impl Needs {
         self.fire.validate()?;
         self.decisions.validate()?;
         self.temperance.validate()?;
+        self.temperament.validate()?;
         self.reputation.validate()?;
         self.company.validate()?;
         self.moving.validate()?;

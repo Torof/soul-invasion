@@ -215,6 +215,12 @@ pub(crate) mod purpose {
     /// skewed from the content's table, from the run's seed and its id,
     /// never inherited, fixed for life.
     pub(crate) const BOND: u64 = 0x0d70_b04d;
+    /// A body's patience at birth (decision lot 2, 19 December 2026): its
+    /// own part, beside the Willpower's lean, from the seed and its id.
+    pub(crate) const PATIENCE: u64 = 0x1219_9a71;
+    /// A body's fear of losing at birth (decision lot 2): from the seed and
+    /// its id, never inherited.
+    pub(crate) const LOSS_FEAR: u64 = 0x1219_1055;
     /// Whether a night apart from its spouse is felt as missing it (D70,
     /// amended 4 December 2026): from the run's seed, its id and the
     /// journée, at the chance of its innate bond.
@@ -265,7 +271,9 @@ pub(crate) mod purpose {
 
     /// Every purpose, to check that they differ.
     #[cfg(test)]
-    pub(crate) const ALL: [u64; 92] = [
+    pub(crate) const ALL: [u64; 94] = [
+        PATIENCE,
+        LOSS_FEAR,
         BEAST_NIGHT,
         LIFE_SEED,
         TREE_CELL,
