@@ -648,6 +648,12 @@ pub struct Counts {
     pub held: Vec<Counted>,
     /// The things fallen since its last fire: told as "it does not work".
     pub fallen: Vec<Counted>,
+    /// What each teller's word added to a count it holds (the start kit,
+    /// 20 December 2026: a count heard joins what it holds, never
+    /// replaces it): the deed, the teller, the day of the teller's count
+    /// and the hundredths it added, by cell. A teller's newer count takes
+    /// the place of its older; the others' word and the tradition stay.
+    pub heard_by: Vec<(Deed, BodyId, u32, [u16; 4])>,
     /// What each problem cost it when it went badly.
     pub felt: Vec<Felt>,
 }
@@ -763,6 +769,7 @@ pub(super) fn born(
     let counts = &mut mind.counts;
     if let Some(i) = counts.at(deed) {
         counts.held.remove(i);
+        counts.heard_by.retain(|h| h.0 != deed);
     }
     let mut tally = Tally::default();
     if problem.is_some() {
@@ -798,6 +805,44 @@ pub(super) fn known(rules: &Content, mind: &mut Mind, (deed, problem): (Deed, u8
         cause: Cause::Act(Act::Hands(deed)),
         problem: Some(problem),
         tally: Tally::default(),
+        heard_from: None,
+        credit: 0,
+        last_done: None,
+        spent_since: 0,
+        done_since: false,
+        spent: 0,
+        renewed: day,
+        counted: day,
+        fresh: false,
+    });
+}
+
+/// `deed` is held by `mind` for the problem `problem` as its people's
+/// tradition tells it (the start kit, 20 December 2026: the founders hold
+/// what generations taught them, as memories with their counts): the
+/// count a way kept is born with ([`born`]: one occasion done and gone
+/// well, one without it gone badly), heard at `share` per mille of a
+/// lived one (the word's law, lot 3b), as the tradition's fears are
+/// held. What the bad costs is not told: its own felt price of the
+/// problem prices it, as a count no pain marked. Nothing without the
+/// content's `causes`, or when it holds a count of it.
+pub(super) fn told(
+    rules: &Content,
+    mind: &mut Mind,
+    (deed, problem): (Deed, u8),
+    (share, day): (u32, u32),
+) {
+    if rules.needs.causes.is_none() || mind.counts.at(deed).is_some() {
+        return;
+    }
+    let mut tally = Tally::default();
+    let heard = u16::try_from(u64::from(share) * u64::from(WHOLE) / 1000).unwrap_or(u16::MAX);
+    tally.heard[DONE_GOOD] = heard;
+    tally.heard[NOT_BAD] = heard;
+    mind.counts.held.push(Counted {
+        cause: Cause::Act(Act::Hands(deed)),
+        problem: Some(problem),
+        tally,
         heard_from: None,
         credit: 0,
         last_done: None,
@@ -1164,6 +1209,9 @@ fn fall(
     now: u64,
 ) -> News {
     let c = mind.counts.held.remove(i);
+    if let Some(deed) = c.deed() {
+        mind.counts.heard_by.retain(|h| h.0 != deed);
+    }
     let Some(deed) = c.deed() else {
         // A look fell: its count is gone, told by nobody yet (lot 3).
         return News::Look {
@@ -1212,6 +1260,9 @@ pub(super) fn fade(world: &World, rules: &Content, (id, mind): (BodyId, &mut Min
             continue;
         }
         mind.counts.held.remove(i);
+        if let Some(deed) = c.deed() {
+            mind.counts.heard_by.retain(|h| h.0 != deed);
+        }
         let Some(deed) = c.deed() else {
             // A look not done for so long: forgotten.
             out.push(News::Look {
@@ -1354,12 +1405,15 @@ impl Brains {
     }
 
     /// `id` hears `told` at dawn (D66): when it keeps the same deed and
-    /// the count is newer than the one it heard, it holds it as its heard
-    /// count, the word's share of a lived one (its credit in the teller,
-    /// halved for a count not renewed for its whole seasons, as a belief,
-    /// weighed by its reserve); a fallen deed told is heard as its done occasions "done
-    /// and nothing". Its own lived count stays apart. The deed may fall
-    /// of it.
+    /// the count is newer than the one it heard from that teller, it
+    /// joins what it holds, the word's share of a lived one (its credit
+    /// in the teller, halved for a count not renewed for its whole
+    /// seasons, as a belief, weighed by its reserve): the teller's newer
+    /// count in place of its older, the others' word and its people's
+    /// tradition kept (the start kit, 20 December 2026; before, the last
+    /// count heard replaced all it had heard). A fallen deed told is
+    /// heard as its done occasions "done and nothing". Its own lived
+    /// count stays apart. The deed may fall of it.
     fn hear_count(
         &mut self,
         world: &World,
@@ -1374,8 +1428,12 @@ impl Brains {
         let Some(i) = mind.counts.at(told.deed) else {
             return;
         };
-        let c = mind.counts.held[i];
-        if c.heard_from.is_some_and(|(_, day)| told.counted <= day) {
+        let before = mind
+            .counts
+            .heard_by
+            .iter()
+            .position(|h| h.0 == told.deed && h.1 == told.teller);
+        if before.is_some_and(|b| told.counted <= mind.counts.heard_by[b].2) {
             return;
         }
         let dawn = super::today_u32(world);
@@ -1399,8 +1457,23 @@ impl Brains {
             u16::try_from(u64::from(lived[k]) * share / 10).unwrap_or(u16::MAX)
         });
         let now = world.tick().0;
-        let held = &mut mind.counts.held[i];
-        held.tally.heard = heard;
+        let counts = &mut mind.counts;
+        let was = if let Some(b) = before {
+            let was = counts.heard_by[b].3;
+            counts.heard_by[b] = (told.deed, told.teller, told.counted, heard);
+            was
+        } else {
+            counts
+                .heard_by
+                .push((told.deed, told.teller, told.counted, heard));
+            [0; 4]
+        };
+        let held = &mut counts.held[i];
+        for k in 0..4 {
+            held.tally.heard[k] = held.tally.heard[k]
+                .saturating_sub(was[k])
+                .saturating_add(heard[k]);
+        }
         held.heard_from = Some((told.teller, told.counted));
         held.credit = credit;
         held.renewed = held.renewed.max(told.counted);
@@ -1619,6 +1692,32 @@ mod tests {
         }
         assert_eq!(heard.tally.lived, [1, 0, 0, 1], "its own count apart");
         assert_eq!(heard.heard_from.map(|h| h.0), Some(a));
+        // A newer count of the same teller takes the place of its older;
+        // what it held besides stays (the start kit, 20 December 2026: a
+        // count heard joins, never replaces).
+        let before = heard.tally.heard;
+        let i = brains.minds[&b].counts.at(deed).unwrap();
+        brains.minds.get_mut(&b).unwrap().counts.held[i].tally.heard[DONE_GOOD] += 50;
+        let day = world.calendar().ticks_per_day();
+        world.advance(day, &rules, &mut Vec::new());
+        dawn(&mut world, &rules, &mut brains, a, (false, 0, false));
+        brains.sit_among(&circle);
+        brains.tell_counts(&world, &rules, &circle);
+        let now = brains.minds[&b].counts.of(deed).unwrap();
+        let joined = now.tally.heard;
+        let share = u64::from(brains.minds[&b].word_share(&rules, now.credit, age));
+        let told = brains.minds[&a].counts.of(deed).unwrap().tally.lived;
+        assert_eq!(told, [1, 0, 3, 1]);
+        assert_eq!(
+            u64::from(joined[DONE_GOOD]),
+            u64::from(before[DONE_GOOD]) + 50,
+            "its own besides kept"
+        );
+        assert_eq!(
+            u64::from(joined[NOT_GOOD]),
+            3 * share / 10,
+            "the newer in place"
+        );
         // Told again with nothing newer: no news (no echo).
         brains.minds.get_mut(&a).unwrap().counts.held[0].fresh = true;
         let _ = brains.news();

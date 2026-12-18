@@ -3326,6 +3326,12 @@ pub struct Hands {
     /// worth learnt by its count. Absent: false.
     #[serde(default)]
     pub founders_feed_fire: bool,
+    /// The age, in years, from which a founder holds what its people
+    /// taught it of the hollow (the start kit, 20 December 2026): how to
+    /// make one and that food holds in it, as memories with their counts
+    /// (`Brains::teach_container`). Absent: no founder does.
+    #[serde(default)]
+    pub founders_hollow_years: Option<u32>,
     /// How far around itself a body sees what it may try a gesture on, in
     /// tiles on each axis.
     pub near_tiles: u32,
@@ -3685,6 +3691,7 @@ impl Hands {
         Self {
             gesture_minutes: 10,
             founders_feed_fire: true,
+            founders_hollow_years: None,
             near_tiles: 4,
             tries: true,
             fold_suppleness: Self::default_fold_suppleness(),

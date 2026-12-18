@@ -678,6 +678,15 @@ pub struct Handwork {
     /// [`THREAD`], each forgotten once older than the longest window a
     /// problem reads. What an occasion it sees walks back.
     pub(super) watched: Vec<(BodyId, Made, u64)>,
+    /// Where it saw the things its hands' ways need, one of each, the
+    /// nearest its home, with the journée (`see_needs`).
+    pub where_seen: Vec<(Sought, Pos, u32)>,
+    /// The place and journée it last looked for them: once a place a
+    /// journée.
+    pub(super) needs_looked: Option<(super::PlaceKey, u32)>,
+    /// The journée it last set off to where it remembers one (`seek`):
+    /// one detour a journée, the way home's.
+    pub(super) detoured: Option<u32>,
 }
 
 impl Handwork {
@@ -1017,7 +1026,7 @@ impl Handwork {
     }
 
     /// A thing of `material` served it.
-    fn serve(&mut self, material: u16) {
+    pub(super) fn serve(&mut self, material: u16) {
         if !self.served.contains(&material) {
             self.served.push(material);
         }
@@ -1318,8 +1327,12 @@ pub(super) fn will_chance(rules: &Content, mind: &Mind) -> u64 {
 /// material, cut with it a tree whose bark it works loose and which takes
 /// a hollow when folded, fold that bark, put the content's first food
 /// in that hollow (amended 27 November 2026: a hollow nothing is put in
-/// holds nothing); the first such chain in the content's order. Not the experiment's: its diagnostic (the vivarium's
-/// `--hands-known`), founders who know them from birth. Empty when the
+/// holds nothing); the first such chain in the content's order. The edge
+/// is made too when a stone breaks into it (the start kit, 20 December
+/// 2026: the ground gives flint as nodules): take up that stone and the
+/// first in the content's order that breaks it so, strike it with that.
+/// What the start kit's founders know ([`super::Brains::teach_container`]),
+/// and the vivarium's diagnostic (`--hands-known`). Empty when the
 /// content holds no such chain.
 #[must_use]
 pub fn container_deeds(rules: &Content) -> Deeds {
@@ -1340,6 +1353,9 @@ pub fn container_deeds(rules: &Content) -> Deeds {
             };
             if folds_into(rules, bark).is_none() {
                 continue;
+            }
+            for deed in edge_deeds(rules, tool) {
+                deeds.add(deed);
             }
             for deed in [
                 Deed {
@@ -1378,6 +1394,47 @@ pub fn container_deeds(rules: &Content) -> Deeds {
     deeds
 }
 
+/// The deeds that make the edge `tool` from a stone that breaks into it
+/// ([`container_deeds`]): take up that stone and the first in the
+/// content's order whose blow breaks it into `tool`, strike the one with
+/// the other. None when no stone breaks into it.
+fn edge_deeds(rules: &Content, tool: &crate::content::Material) -> Vec<Deed> {
+    for (n, stone) in rules.materials.iter().enumerate() {
+        if stone.breaks_into.as_deref() != Some(tool.id.as_str()) {
+            continue;
+        }
+        let Ok(n) = u16::try_from(n) else {
+            continue;
+        };
+        let by = rules.materials.iter().enumerate().find(|(_, by)| {
+            rules
+                .strike_gives(stone, by)
+                .is_some_and(|piece| piece.id == tool.id)
+        });
+        let Some(h) = by.and_then(|(h, _)| u16::try_from(h).ok()) else {
+            continue;
+        };
+        return vec![
+            Deed {
+                gesture: Gesture::PickUp,
+                on: n,
+                with: NOTHING,
+            },
+            Deed {
+                gesture: Gesture::PickUp,
+                on: h,
+                with: NOTHING,
+            },
+            Deed {
+                gesture: Gesture::Strike,
+                on: n,
+                with: h,
+            },
+        ];
+    }
+    Vec::new()
+}
+
 /// A material's index in the content.
 /// The kind of the material `id`, as the hands name things (block 2, lot
 /// L3: the fire's wood).
@@ -1400,6 +1457,198 @@ pub(super) fn to_wood(id: BodyId, target: Pos, mind: &mut Mind) -> Decision {
         intention: Intention::move_to(id, target),
         why: Why::Hands,
     }
+}
+
+/// A thing its hands' ways need, as it remembers where one is (the start
+/// kit, 20 December 2026): a material lying (its kind), or a standing
+/// tree a cut is made on (the cut's kind: its species).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Sought {
+    /// A thing of this material lying.
+    Thing(u16),
+    /// A standing tree of the species this cut is made on.
+    Tree(u16),
+}
+
+/// What `mind`'s hands' ways need (the deeds it keeps and those it
+/// remembers that feed them, [`wanted`]): the things they are done on and
+/// with, and the trees they cut. Forms (a hollow, flames, embers) are no
+/// thing lying to remember.
+fn sought(rules: &Content, mind: &Mind) -> Vec<Sought> {
+    let mut out: Vec<Sought> = Vec::new();
+    let mut add = |s: Sought| {
+        if !out.contains(&s) {
+            out.push(s);
+        }
+    };
+    for d in wanted(rules, mind, false) {
+        if matches!(d.gesture, Gesture::Cut) {
+            if d.on & (FORM | TREE | BRANCH) == 0 {
+                add(Sought::Tree(d.on));
+            }
+        } else if d.on != NOTHING && d.on & (FORM | TREE | BRANCH) == 0 {
+            add(Sought::Thing(d.on));
+        }
+        if d.with != NOTHING && d.with & (FORM | TREE | BRANCH) == 0 {
+            add(Sought::Thing(d.with));
+        }
+    }
+    out
+}
+
+/// Where `mind` sees, from `here` on `day`, the things its hands' ways
+/// need (the start kit, 20 December 2026; the law that keeps the wood it
+/// sees, block 2, B3, extended to any material a known gesture needs):
+/// at its first look on each place a journée, at the sight it has for
+/// plants, the one of each kind nearest its home is kept with the
+/// journée, in place of one farther; one it remembers that it now sees
+/// gone is forgotten. One spot a kind: a light memory, as wood's.
+pub(super) fn see_needs(world: &World, rules: &Content, (here, day): (Pos, u32), mind: &mut Mind) {
+    if mind.ways.hands.is_empty() {
+        return;
+    }
+    let key = super::place_of(here, super::place_side(rules));
+    if mind.handwork.needs_looked == Some((key, day)) {
+        return;
+    }
+    mind.handwork.needs_looked = Some((key, day));
+    let kinds = sought(rules, mind);
+    if kinds.is_empty() {
+        return;
+    }
+    let sight = super::plant_sight_at(world, rules, here);
+    let within = |p: Pos| (p.x - here.x).abs() <= sight && (p.y - here.y).abs() <= sight;
+    let items = world.items_near(here, sight);
+    let trees = trees_near(world, here, sight, mind);
+    let home = mind.ways.home;
+    for kind in kinds {
+        let mut seen: Vec<Pos> = match kind {
+            Sought::Thing(m) => items
+                .iter()
+                .filter(|i| i.within().is_none() && material_index(rules, i.material()) == Some(m))
+                .filter_map(crate::Item::pos)
+                .collect(),
+            Sought::Tree(on) => trees
+                .iter()
+                .filter(|t| t.3 == cut_species(on))
+                .map(|t| t.2.tile())
+                .collect(),
+        };
+        seen.sort_by_key(|&p| (super::far(p, home), p.y, p.x));
+        let held = &mut mind.handwork.where_seen;
+        let at = held.iter().position(|(k, _, _)| *k == kind);
+        if let Some(i) = at
+            && within(held[i].1)
+            && !seen.contains(&held[i].1)
+        {
+            held.remove(i);
+        }
+        let Some(&best) = seen.first() else {
+            continue;
+        };
+        match held.iter_mut().find(|(k, _, _)| *k == kind) {
+            Some(h) if super::far(h.1, home) < super::far(best, home) => {}
+            Some(h) => *h = (kind, best, day),
+            None => held.push((kind, best, day)),
+        }
+    }
+}
+
+/// Setting off home, what its hands' ways lack, weighed (the start kit,
+/// 20 December 2026; the law that takes wood for its fire, block 2, B3,
+/// extended to any material a known gesture needs): the next gesture of
+/// its ways within its hands' sight, or a detour by where it remembers a
+/// thing its walk back lacks ([`walk_back`], [`see_needs`]), one a
+/// journée, the way home's; each worth what its ways it keeps are worth
+/// now (the same count the weighing reads, [`super::causes::worth_of`]),
+/// against the walk of the detour. The decision, or `None`.
+pub(super) fn seek(
+    world: &World,
+    rules: &Content,
+    (id, here, camp): (BodyId, Pos, Pos),
+    mind: &mut Mind,
+    news: &mut Vec<News>,
+) -> Option<Decision> {
+    if !rules.needs.hands.on() || mind.ways.hands.is_empty() {
+        return None;
+    }
+    let body = world.body(id)?;
+    if body.making().is_some() {
+        return None;
+    }
+    // In a trial of its hands, its walk back is the trial's.
+    let trying = mind.trial.is_some_and(|t| t.way == Way::Hands);
+    let now = super::causes::perceived(world, rules, id);
+    let worth = mind
+        .counts
+        .held
+        .iter()
+        .filter(|c| c.deed().is_some_and(|d| mind.ways.hands.contains(d)))
+        .map(|c| super::causes::worth_of(world, rules, mind, (c, &now)))
+        .max()?;
+    if worth <= 0 {
+        return None;
+    }
+    let near = i32::try_from(rules.needs.hands.near_tiles).unwrap_or(4);
+    let have = at_hand(world, rules, here, mind, carried(world, rules, id));
+    let deeds = wanted(rules, mind, trying);
+    let ends = ends(rules, mind, After::of(rules, mind, trying));
+    let (found, lacked) = walk_back(
+        world,
+        rules,
+        (id, here),
+        (&deeds, &ends),
+        (&have, near),
+        mind,
+    );
+    let home = super::far(here, camp).isqrt();
+    let detour = |p: Pos| super::far(here, p).isqrt() + super::far(p, camp).isqrt() - home;
+    let paid = |tiles: i64| {
+        let c = body.condition();
+        super::worth::walk_cost(
+            rules,
+            (c.fatigue.points(), c.weariness.points()),
+            super::worth::walk_minutes(
+                world,
+                rules,
+                body,
+                u64::try_from(tiles.max(0)).unwrap_or(0),
+            ),
+            super::worth::m_per_hour(world, rules),
+        )
+    };
+    if let Some(((target, deed), _)) = found {
+        let at = match target {
+            HandTarget::Item(_, pos) => pos,
+            HandTarget::Lay { at, .. } => at,
+            HandTarget::Tree { at, .. }
+            | HandTarget::LayTree { at, .. }
+            | HandTarget::Break { at, .. } => at.tile(),
+            _ => here,
+        };
+        if worth <= paid(detour(at)) {
+            return None;
+        }
+        let decision = go_do(world, rules, (id, here), (target, deed), mind, news);
+        go_on_after(mind, &decision);
+        return Some(decision);
+    }
+    let day = super::today_u32(world);
+    if mind.handwork.detoured == Some(day) {
+        return None;
+    }
+    let (tiles, to) = mind
+        .handwork
+        .where_seen
+        .iter()
+        .filter(|(k, _, _)| lacked.contains(k))
+        .map(|&(_, p, _)| (detour(p), p))
+        .min_by_key(|&(tiles, p)| (tiles, p.y, p.x))?;
+    if worth <= paid(tiles) {
+        return None;
+    }
+    mind.handwork.detoured = Some(day);
+    Some(to_wood(id, to, mind))
 }
 
 fn material_index(rules: &Content, id: &str) -> Option<u16> {
@@ -1731,8 +1980,14 @@ fn nearest_kinds(
         .filter(|name| Some(*name) != wet)
         .collect();
     let mut best: Vec<(u16, (i64, ItemId), Pos)> = Vec::new();
-    for (id, p, _) in world.things_near(here, near, |m| names.contains(&m)) {
-        let Some(kind) = world.item(id).and_then(|t| kind_of(world, rules, t)) else {
+    for (id, p, material) in world.things_near(here, near, |m| names.contains(&m)) {
+        // A thing the ground drops is no stored item: its kind is its
+        // material (the start kit, 20 December 2026: before, a nodule
+        // lying was never found by a chain, only stored things were).
+        let Some(kind) = world.item(id).map_or_else(
+            || material_index(rules, material),
+            |t| kind_of(world, rules, t),
+        ) else {
             continue;
         };
         // Not what it believes another's (N1), nor its heaps laid to
@@ -4035,11 +4290,33 @@ fn needed(
     (have, near): (&[(ItemId, u16)], i32),
     mind: &Mind,
 ) -> Option<((HandTarget, Deed), bool)> {
+    walk_back(world, rules, (id, here), (deeds, ends), (have, near), mind).0
+}
+
+/// The gesture to make now, marked when it is the taking up of a cut's
+/// tool ([`needed`]).
+type Needed = Option<((HandTarget, Deed), bool)>;
+
+/// [`needed`], and the things its walk back came to that it neither holds
+/// nor sees within its hands' sight nor can make here (the start kit, 20
+/// December 2026): what it lacks, sought where it remembers one
+/// ([`seek`]).
+fn walk_back(
+    world: &World,
+    rules: &Content,
+    (id, here): (BodyId, Pos),
+    (deeds, ends): (&[Deed], &[Deed]),
+    (have, near): (&[(ItemId, u16)], i32),
+    mind: &Mind,
+) -> (Needed, Vec<Sought>) {
     if let Some(again) = take_again(world, rules, id, (deeds, have), mind)
         .or_else(|| put_again(world, rules, id, (deeds, have), mind))
     {
-        return Some((again, false));
+        return (Some((again, false)), Vec::new());
     }
+    let Some(held) = world.body(id).map(crate::Body::held) else {
+        return (None, Vec::new());
+    };
     let mut chain = Chain {
         world,
         rules,
@@ -4049,9 +4326,10 @@ fn needed(
         near,
         deeds,
         have,
-        held: world.body(id)?.held(),
+        held,
         lying: None,
         visited: Vec::new(),
+        lacked: Vec::new(),
     };
     for &end in ends {
         chain.visited.clear();
@@ -4101,10 +4379,10 @@ fn needed(
             }
         };
         if let Step::Do(todo, tool) = step {
-            return Some((todo, tool));
+            return (Some((todo, tool)), Vec::new());
         }
     }
-    None
+    (None, chain.lacked)
 }
 
 /// Where the walk back from a thing lacked stands ([`Chain`]).
@@ -4136,6 +4414,8 @@ struct Chain<'a> {
     /// The kinds of thing the walk came to: never twice (a flint is not
     /// sought through a branch that takes a flint to cut).
     visited: Vec<u16>,
+    /// What the walk came to and found nowhere here ([`walk_back`]).
+    lacked: Vec<Sought>,
 }
 
 impl Chain<'_> {
@@ -4196,6 +4476,9 @@ impl Chain<'_> {
                 return Step::Do(todo, tool);
             }
         }
+        if kind & (FORM | TREE | BRANCH) == 0 && !self.lacked.contains(&Sought::Thing(kind)) {
+            self.lacked.push(Sought::Thing(kind));
+        }
         Step::Cannot
     }
 
@@ -4243,6 +4526,34 @@ impl Chain<'_> {
             .map_or(Step::Cannot, |&(item, _)| {
                 Step::Do((HandTarget::Lay { item, on, at }, deed), false)
             })
+    }
+
+    /// A cut (D57): its tool in hand first, then the tree within its
+    /// hands' sight; none there, the tree is what it lacks.
+    fn cut(&mut self, deed: Deed) -> Step {
+        let (world, mind, have) = (self.world, self.mind, self.have);
+        match self.thing(deed.with, true) {
+            Step::Have => {
+                // The tool in hand first.
+                let mut tools: Vec<ItemId> = have
+                    .iter()
+                    .filter(|(_, m)| *m == deed.with)
+                    .map(|(i, _)| *i)
+                    .collect();
+                tools.sort_by_key(|i| Some(*i) != self.held);
+                let target = tools.first().and_then(|&with| {
+                    tree_to_cut(world, self.rules, (self.id, self.here), (deed, with), mind)
+                });
+                if target.is_none() && deed.on & (FORM | TREE) == 0 {
+                    let tree = Sought::Tree(deed.on);
+                    if !self.lacked.contains(&tree) {
+                        self.lacked.push(tree);
+                    }
+                }
+                target.map_or(Step::Cannot, |target| Step::Do((target, deed), false))
+            }
+            step => step,
+        }
     }
 
     /// The deed `deed`: done here when it holds what it is done on and
@@ -4321,24 +4632,7 @@ impl Chain<'_> {
                     }),
                 step => step,
             },
-            Gesture::Cut => match self.thing(deed.with, true) {
-                Step::Have => {
-                    // The tool in hand first.
-                    let mut tools: Vec<ItemId> = have
-                        .iter()
-                        .filter(|(_, m)| *m == deed.with)
-                        .map(|(i, _)| *i)
-                        .collect();
-                    tools.sort_by_key(|i| Some(*i) != self.held);
-                    tools
-                        .first()
-                        .and_then(|&with| {
-                            tree_to_cut(world, self.rules, (self.id, self.here), (deed, with), mind)
-                        })
-                        .map_or(Step::Cannot, |target| Step::Do((target, deed), false))
-                }
-                step => step,
-            },
+            Gesture::Cut => self.cut(deed),
             Gesture::Strike => {
                 for kind in [deed.on, deed.with] {
                     match self.thing(kind, false) {
@@ -6012,6 +6306,27 @@ mod tests {
             on: material(&rules, "berries"),
             with: material(&rules, "birch_bark") | HOLLOW,
         });
+        // The edge made from the stone the ground gives (the start kit).
+        let (nodule, pebble) = (material(&rules, "flint_nodule"), material(&rules, "pebble"));
+        for deed in [
+            Deed {
+                gesture: Gesture::PickUp,
+                on: nodule,
+                with: NOTHING,
+            },
+            Deed {
+                gesture: Gesture::PickUp,
+                on: pebble,
+                with: NOTHING,
+            },
+            Deed {
+                gesture: Gesture::Strike,
+                on: nodule,
+                with: pebble,
+            },
+        ] {
+            deeds.add(deed);
+        }
         assert_eq!(container_deeds(&rules), deeds);
         assert!(container_deeds(&Content::sample()).is_empty());
     }
@@ -7506,6 +7821,88 @@ mod tests {
             matches!(decision.intention, Intention::PutIn { item, into, .. } if item == nuts && into == hollow),
             "{decision:?}"
         );
+    }
+
+    #[test]
+    fn the_kit_holds_the_hollow_and_what_its_ways_lack_is_sought_where_seen() {
+        // D57, amended 20 December 2026 (the start kit; the project lead:
+        // « tu sais comment la faire, tu ramènes avec la boîte »): a
+        // founder holds the hollow's deeds with their people's count; a
+        // stone its chain lacks, seen afar, is remembered; setting off
+        // home, the detour by it is weighed and walked; there, the hands
+        // take it up.
+        let (mut rules, mut world, mut brains, id, _) = by_a_birch();
+        rules.needs.hands.founders_hollow_years = Some(0);
+        // No stone the ground drops: the only ones are those laid here.
+        rules
+            .spawns
+            .retain(|s| s.material != "flint_nodule" && s.material != "pebble");
+        world.take_content(&rules);
+        let full = rules.needs.problems.kind_of("full").unwrap();
+        let (hollow, nodule) = (
+            material(&rules, "birch_bark") | HOLLOW,
+            material(&rules, "flint_nodule"),
+        );
+        let pebble = material(&rules, "pebble");
+        brains.teach_container(&world, &rules, id);
+        let mind = brains.minds.get_mut(&id).unwrap();
+        assert!(
+            remembers_food_in(&rules, mind, hollow),
+            "food held in it, as told"
+        );
+        assert!(mind.ways.hands.iter().any(|d| d.gesture == Gesture::Strike));
+        // Its arms lived full once: its ways are worth something.
+        super::super::causes::occasion(&world, &rules, (id, mind), (full, false, 60));
+        // A nodule and a pebble lying some 30 tiles off, seen from there.
+        let here = world.body(id).unwrap().pos();
+        let spot = (20..200)
+            .flat_map(|d| [Pos::new(here.x + d, here.y), Pos::new(here.x - d, here.y)])
+            .find(|&p| world.map().is_passable(p))
+            .unwrap();
+        for stone in ["flint_nodule", "pebble"] {
+            let grams = rules.material(stone).unwrap().mass_g();
+            world.spawn_item(stone, grams, spot);
+        }
+        let day = super::super::today_u32(&world);
+        let mind = brains.minds.get_mut(&id).unwrap();
+        see_needs(&world, &rules, (spot, day), mind);
+        assert!(
+            mind.handwork
+                .where_seen
+                .iter()
+                .any(|&(k, _, d)| k == Sought::Thing(nodule) && d == day),
+            "{:?}",
+            mind.handwork.where_seen
+        );
+        // Setting off home: the detour by the stone it lacks.
+        let camp = mind.ways.home;
+        let mut news = Vec::new();
+        let decision = seek(&world, &rules, (id, here, camp), mind, &mut news).expect("a detour");
+        let Intention::MoveTo { target, .. } = decision.intention else {
+            panic!("{decision:?}");
+        };
+        assert_eq!(mind.handwork.detoured, Some(day), "one a journée");
+        assert!(seek(&world, &rules, (id, here, camp), mind, &mut news).is_none());
+        world.queue(decision.intention);
+        for _ in 0..2000 {
+            if world.body(id).unwrap().pos() == target {
+                break;
+            }
+            world.advance(1, &rules, &mut Vec::new());
+        }
+        assert_eq!(world.body(id).unwrap().pos(), target);
+        // There, its hands take up a stone of its chain.
+        let mind = brains.minds.get_mut(&id).unwrap();
+        let decision = seek(&world, &rules, (id, target, camp), mind, &mut news).expect("a stone");
+        let Intention::PickUp { item, .. } = decision.intention else {
+            panic!("{decision:?}");
+        };
+        let taken = world.things_near(target, 4, |_| true);
+        let kind = taken
+            .iter()
+            .find(|t| t.0 == item)
+            .and_then(|t| material_index(&rules, t.2));
+        assert!(kind == Some(nodule) || kind == Some(pebble), "{kind:?}");
     }
 
     #[test]
