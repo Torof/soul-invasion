@@ -907,6 +907,13 @@ impl Handwork {
     /// It lays `item` at `at`, to free its hands or to stay (`stays`),
     /// at tick `now`: remembered.
     pub(super) fn lay(&mut self, item: ItemId, at: Pos, (stays, now): (bool, u64)) {
+        // Laid again, its taking up is over: never read as one that could
+        // not be made (amended 21 December 2026; before, a hollow taken
+        // along and laid again before its hands looked was let be).
+        self.taking.retain(|&i| i != item);
+        if self.handful == Some(item) {
+            self.handful = None;
+        }
         self.laid.retain(|l| l.item != item);
         self.laid.push(Laid {
             item,
@@ -2904,10 +2911,21 @@ fn room_in(world: &World, rules: &Content, hollow: ItemId) -> u32 {
 /// (`load`, the corner's room): a trip worth more with the hollow is seen
 /// so, and nothing names a step.
 pub(super) fn trip_room_g(world: &World, rules: &Content, body: &crate::Body, mind: &Mind) -> u32 {
+    trip_way(world, rules, body, mind).0
+}
+
+/// The way of carrying [`trip_room_g`] weighs the larger: the room left
+/// in it, and the hollow it is (none for its arms alone).
+fn trip_way(
+    world: &World,
+    rules: &Content,
+    body: &crate::Body,
+    mind: &Mind,
+) -> (u32, Option<ItemId>) {
     let movement = &rules.movement;
     let arms = body.arms_room_g(movement);
     if mind.counts.held.is_empty() && mind.handwork.laid.is_empty() && body.stowed_g() == 0 {
-        return arms;
+        return (arms, None);
     }
     let here = body.pos();
     let free = body.capacity_g(movement).saturating_sub(body.load_g());
@@ -2955,7 +2973,7 @@ pub(super) fn trip_room_g(world: &World, rules: &Content, body: &crate::Body, mi
         })
         .collect();
     if ways.is_empty() {
-        return arms;
+        return (arms, None);
     }
     // What a way leaves behind of the food already gathered is lost, as
     // any food it laid (decision lot 2's owner's loss).
@@ -2966,6 +2984,7 @@ pub(super) fn trip_room_g(world: &World, rules: &Content, body: &crate::Body, mi
     let mut best = (
         i64::from(armful.saturating_add(arms)) - lost(in_hollows),
         arms,
+        None,
     );
     for &(hollow, lift, food) in &ways {
         let left = room_in(world, rules, hollow);
@@ -2974,10 +2993,10 @@ pub(super) fn trip_room_g(world: &World, rules: &Content, body: &crate::Body, mi
         let worth = i64::from(food.saturating_add(kept).saturating_add(room))
             - lost((armful - kept).saturating_add(in_hollows - food));
         if worth > best.0 {
-            best = (worth, room);
+            best = (worth, room, Some(hollow));
         }
     }
-    best.1
+    (best.1, best.2)
 }
 
 /// The loose food lying in the hollow `item` on the ground at `at`, as an
@@ -3070,6 +3089,11 @@ struct LaidChoice {
     /// The heap of loose food of `take` it takes a handful of, its arms
     /// holding less than the heap.
     handful: Option<ItemId>,
+    /// Loose food in its arms and a hollow it laid that its trip's weighing
+    /// prefers to them ([`trip_way`]): the world refuses the hollow beside
+    /// an armful, so that food goes into the hollow, or, the hollow full,
+    /// is laid down (none: put in nowhere), before the hollow is taken up.
+    free: Option<(ItemId, Option<ItemId>)>,
 }
 
 /// What `id` would take along of the things it laid down (D57, amended
@@ -3162,6 +3186,12 @@ fn laid_choice(
         }
         let hollow = world.item(laid.item).is_some_and(|t| t.hollow_ml() > 0);
         if hollow && armful {
+            // Its arms' loose food first, when its trip is worth more with
+            // the hollow (D57, amended 21 December 2026; before, the
+            // hollow was left behind beside any armful).
+            if out.free.is_none() && body.arms_food_g() > 0 {
+                out.free = arms_first(world, rules, (body, mind), laid.item);
+            }
             continue;
         }
         let room = if food { food_room } else { load_room };
@@ -3194,6 +3224,43 @@ fn laid_choice(
         out.take.push(laid.item);
     }
     out
+}
+
+/// When its trip is worth more with the hollow `hollow` it laid than with
+/// the loose food in its arms ([`trip_way`]): that food, put into it, or
+/// laid down, the hollow full. A put-in needs its hands free of all else:
+/// what is in the way is laid first, as for any gesture ([`clear`]).
+fn arms_first(
+    world: &World,
+    rules: &Content,
+    (body, mind): (&crate::Body, &Mind),
+    hollow: ItemId,
+) -> Option<(ItemId, Option<ItemId>)> {
+    if trip_way(world, rules, body, mind).1 != Some(hollow) {
+        return None;
+    }
+    let food = arms_loose(world, rules, body)?;
+    if room_in(world, rules, hollow) == 0 {
+        return Some((food, None));
+    }
+    Some(
+        world
+            .in_the_way(body.id(), &[food, hollow])
+            .map_or((food, Some(hollow)), |rest| (rest, None)),
+    )
+}
+
+/// A thing of loose food its arms hold, out of any hollow.
+fn arms_loose(world: &World, rules: &Content, body: &crate::Body) -> Option<ItemId> {
+    body.inventory().find(|&i| {
+        world.item(i).is_some_and(|t| {
+            t.within().is_none()
+                && t.hollow_ml() == 0
+                && rules
+                    .material(t.material())
+                    .is_some_and(|m| m.food.is_some() && m.loose())
+        })
+    })
 }
 
 /// Whether nothing lies in the thing `laid` where it lies: a heap of loose
@@ -3267,26 +3334,65 @@ pub(super) fn leaves(intention: &Intention, here: Pos) -> bool {
 /// laid within its reach, those it takes along, by what it prefers and
 /// as far as it can carry ([`laid_choice`]); the rest is let be. Each is
 /// a true taking up, said with the step it decided ([`along`]). Called
-/// only when its hands had their turn at this thought and nothing to do:
-/// a thirst, a flight, the night or a move followed take it away without
-/// its things, as before, and they are left behind.
+/// at every decision that takes it away (D57, amended 21 December 2026:
+/// its hands idle, or the step beyond their sight, whatever decided it —
+/// hunger, thirst, the way home, a look; before, only with its hands
+/// idle, and a need deciding first left its things behind). When its
+/// trip is worth more with a hollow it laid than with the loose food in
+/// its arms ([`trip_way`]), that food goes into the hollow first, or is
+/// laid down, the hollow full: the gesture it gives, in place of the
+/// step, which it thinks again after.
 pub(super) fn leave_with(
     world: &World,
     rules: &Content,
     (id, here): (BodyId, Pos),
     mind: &mut Mind,
     news: &mut Vec<News>,
-) {
+) -> Option<Decision> {
     if mind.handwork.laid.is_empty() {
-        return;
+        return None;
     }
     let near = i32::try_from(rules.needs.hands.near_tiles).unwrap_or(4);
     let trying = mind.trial.is_some_and(|t| t.way == Way::Hands);
     let choice = laid_choice(world, rules, (id, here), mind, (trying, near));
-    let_be(id, mind, &choice.let_be, world.tick().0, news);
+    let now = world.tick().0;
+    let_be(id, mind, &choice.let_be, now, news);
+    if let Some((item, into)) = choice.free {
+        mind.handwork.taking.clear();
+        mind.handwork.handful = None;
+        mind.handwork.along.clear();
+        mind.doing = Doing::ToHands;
+        let intention = if let Some(into) = into {
+            Intention::PutIn {
+                body: id,
+                item,
+                into,
+            }
+        } else {
+            mind.handwork.lay(item, here, (false, now));
+            mind.wake_later(now, now + 1, super::Wake::Hands);
+            Intention::Drop { body: id, item }
+        };
+        return Some(Decision {
+            intention,
+            why: Why::Hands,
+        });
+    }
     mind.handwork.taking.clone_from(&choice.take);
     mind.handwork.handful = choice.handful;
     mind.handwork.along = choice.take;
+    None
+}
+
+/// Whether `intention` takes its body beyond its hands' sight of where it
+/// stands, at `here` (a walk behind another always may).
+pub(super) fn leaves_sight(rules: &Content, intention: &Intention, here: Pos) -> bool {
+    let near = i32::try_from(rules.needs.hands.near_tiles).unwrap_or(4);
+    match intention {
+        Intention::MoveTo { target, .. } => !in_sight(*target, here, near),
+        Intention::Follow { .. } => true,
+        _ => false,
+    }
 }
 
 /// The takings up `id` makes as it leaves, before the step it decided
@@ -7997,6 +8103,75 @@ mod tests {
             .held;
         assert_eq!(held, Some((material(&rules, "hazelnuts"), holds)));
         assert_eq!(room(&world, &brains), 0);
+    }
+
+    #[test]
+    fn the_harvest_laid_comes_along_whatever_decided_the_leaving() {
+        // D57, amended 21 December 2026: a step beyond its hands' sight
+        // takes along what it laid, its hands idle or not; the loose food
+        // in its arms goes into the hollow its trip prefers before the
+        // hollow is taken up; a hollow laid again is no taking up failed.
+        let (rules, mut world, mut brains, id, _) = by_a_birch();
+        let full = rules.needs.problems.kind_of("full").unwrap();
+        let hollow = with_a_hollow(&mut world, &rules, id);
+        let put = Deed {
+            gesture: Gesture::PutIn,
+            on: material(&rules, "berries"),
+            with: material(&rules, "birch_bark") | HOLLOW,
+        };
+        let (day, season) = super::super::day_and_season(&world);
+        let now = world.tick().0;
+        let mind = brains.minds.get_mut(&id).unwrap();
+        super::super::causes::born(&world, &rules, mind, (put, Some(full)), (day, season, now));
+        // Its harvest in the hollow set down, an armful beside it.
+        set_down(&mut world, &rules, &mut brains, id, hollow);
+        let first = loaded(&mut world, &rules, id, "hazelnuts", 500);
+        world.queue(Intention::PutIn {
+            body: id,
+            item: first,
+            into: hollow,
+        });
+        world.advance(600, &rules, &mut Vec::new());
+        let nuts = loaded(&mut world, &rules, id, "hazelnuts", 300);
+        let here = world.body(id).unwrap().pos();
+        // A need decides a walk beyond its hands' sight, its hands busy:
+        // it leaves; a step at its feet is no leaving of its things.
+        let far = Intention::move_to(id, Pos::new(here.x + 30, here.y));
+        assert!(super::leaves_sight(&rules, &far, here));
+        let near = Intention::move_to(id, Pos::new(here.x + 2, here.y));
+        assert!(!super::leaves_sight(&rules, &near, here));
+        let mind = brains.minds.get_mut(&id).unwrap();
+        mind.handwork.idle = false;
+        // Its armful first into the hollow, in place of the step.
+        let decision = super::leave_with(&world, &rules, (id, here), mind, &mut Vec::new());
+        assert!(
+            matches!(decision, Some(Decision { intention: Intention::PutIn { item, into, .. }, .. }) if item == nuts && into == hollow),
+            "{decision:?}"
+        );
+        world.queue(decision.unwrap().intention);
+        world.advance(600, &rules, &mut Vec::new());
+        assert_eq!(world.body(id).unwrap().arms_food_g(), 0);
+        // Then the hollow, its harvest in it, is taken along.
+        let mind = brains.minds.get_mut(&id).unwrap();
+        let decision = super::leave_with(&world, &rules, (id, here), mind, &mut Vec::new());
+        assert!(decision.is_none(), "{decision:?}");
+        let along: Vec<Decision> = super::along(id, mind).collect();
+        assert_eq!(along.len(), 1);
+        world.queue(along[0].intention.clone());
+        world.advance(1, &rules, &mut Vec::new());
+        assert!(world.body(id).unwrap().has(hollow));
+        assert_eq!(world.body(id).unwrap().stowed_g(), 800);
+        // Laid again before its hands look: still its own, not let be.
+        set_down(&mut world, &rules, &mut brains, id, hollow);
+        let reach = i32::try_from(rules.needs.hands.near_tiles).unwrap();
+        let mind = brains.minds.get_mut(&id).unwrap();
+        let mut news = Vec::new();
+        look_at_laid((&world, &rules), (id, here), reach, mind, &mut news);
+        assert!(
+            !news.iter().any(|n| matches!(n, News::LaidLetBe { .. })),
+            "{news:?}"
+        );
+        assert!(mind.handwork.laid.iter().any(|l| l.item == hollow));
     }
 
     #[test]
