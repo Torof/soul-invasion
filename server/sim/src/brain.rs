@@ -22867,7 +22867,10 @@ fn own_food_now(rules: &Content, mind: &Mind, to: Pos) -> Option<i64> {
 }
 
 /// [`own_food`], its notes of any season when `any` and this season's
-/// hold none of `to`.
+/// hold none of `to`. A note of a place where it gathered nothing, only
+/// drank, says of its food what it saw there ([`seen_there`]): seen
+/// bearing, or nothing kept, `None` (the tale or home stands); all seen
+/// bare, what the groves it knows around it give, the walk taken off.
 fn own_food_in(rules: &Content, mind: &Mind, to: Pos, any: bool) -> Option<i64> {
     let sides = (place_side(rules), grove_side(rules));
     let notes = mind.known(rules);
@@ -22894,14 +22897,19 @@ fn own_food_in(rules: &Content, mind: &Mind, to: Pos, any: bool) -> Option<i64> 
         // endroit. Il y avait peut-être des arbres pleins de fruits. Mais
         // comme elles ne l'ont pas cherché, elles ne l'ont pas vu. »): a
         // visit that gathered nothing there, only drank, says of its food
-        // what it saw there ([`seen_there`]).
-        if food == 0 && l.gains[Sense::Food as usize] == 0 {
+        // what it saw there ([`seen_there`]), whatever its far groves would
+        // read (amended 19 December 2026: before, only when that reading was
+        // nil; on 611, journée 26, Kotsa and Duna read the water they had
+        // only drunk at from groves ~940 tiles away, 382 and 320, and stayed
+        // when Lanune went on the tale).
+        let food = i64::try_from(food).unwrap_or(i64::MAX);
+        if l.gains[Sense::Food as usize] == 0 {
             return match seen_there(mind, (key, grove), sides) {
-                Some(false) => Some(0),
+                Some(false) => Some(food),
                 Some(true) | None => None,
             };
         }
-        Some(i64::try_from(food).unwrap_or(i64::MAX))
+        Some(food)
     })
 }
 
@@ -23081,17 +23089,18 @@ fn lived_best(world: &World, rules: &Content, memory: &Store, mind: &Mind) -> Op
     };
     // What it tells the place holds: its notes of this season first
     // ([`own_food_now`]), else what its weighing read; of a place it only
-    // drank at, what it saw there ([`seen_there`]): seen bare, nothing;
-    // seen bearing or not seen, it tells nothing of its food (block 2,
-    // lot L3, round 3: before, 0).
+    // drank at, what it saw there ([`seen_there`]): seen bare, what the
+    // groves it knows give; seen bearing or not seen, it tells nothing of
+    // its food (block 2, lot L3, round 3: before, 0; amended 19 December
+    // 2026: before, only when that reading was nil).
     let holds = own_food_now(rules, mind, at).or_else(|| {
-        let food = fare_detail(best, &merged, sides, home_note, all).2;
-        if food == 0 && best.gains[Sense::Food as usize] == 0 {
+        let food = i64::try_from(fare_detail(best, &merged, sides, home_note, all).2).unwrap_or(0);
+        if best.gains[Sense::Food as usize] == 0 {
             seen_there(mind, (best.place, best.grove), sides)
                 .filter(|bearing| !bearing)
-                .map(|_| 0)
+                .map(|_| food)
         } else {
-            Some(i64::try_from(food).unwrap_or(0))
+            Some(food)
         }
     });
     Some(Candidate {
@@ -39423,6 +39432,93 @@ mod tests {
         // Gathered there: what it gathered.
         mind.lived[0].gains[Sense::Food as usize] = 2_000_000;
         assert!(own_food_now(&rules, &mind, to).is_some_and(|f| f > 0));
+    }
+
+    #[test]
+    fn a_place_only_drunk_at_says_nothing_of_its_food_whatever_its_far_groves_give() {
+        // Amended 19 December 2026: a place only drunk at, groves known
+        // around it whose food its notes read there less the walk, a tale
+        // of food there: the tale stands, unless all it saw there was bare
+        // (on 611, journée 26, Kotsa and Duna read such a place 382 and
+        // 320 by groves ~940 tiles away, and stayed when Lanune went).
+        let rules = rules();
+        let (side, grove) = (place_side(&rules), grove_side(&rules));
+        let mut world = field(64, 60, Pos::new(5, 5));
+        let year = u64::from(world.calendar().days_per_age_year());
+        let (me, caller) = (BodyId(1), world.spawn_body(Pos::new(6, 5)));
+        world.set_birth(me, 30 * year, crate::content::Sex::Female);
+        world.set_birth(caller, 30 * year, crate::content::Sex::Male);
+        let memory = Store::new();
+        let to = Pos::new(side * 10 + 1, side * 10 + 1);
+        let key = place_of(to, side);
+        let mut mind = Mind::new(Pos::new(5, 5));
+        let mut drunk = Lived {
+            place: key,
+            grove: false,
+            season: mind.season,
+            days: 2000,
+            last: 20,
+            ..Lived::default()
+        };
+        drunk.gains[Sense::Water as usize] = 1_500_000;
+        mind.lived.push(drunk);
+        let g = place_of(to, grove);
+        let mut far = Lived {
+            place: (g.0 + 1, g.1),
+            grove: true,
+            season: mind.season,
+            days: 2000,
+            last: 20,
+            ..Lived::default()
+        };
+        far.gains[Sense::Food as usize] = 1_000_000;
+        mind.lived.push(far);
+        let tale = Told {
+            rest: 0,
+            holds: Some(1000),
+        };
+        let there = |mind: &Mind| {
+            let present = [me, caller];
+            weigh_move(
+                &world,
+                &rules,
+                (&memory, 7, 3),
+                (me, mind),
+                (caller, tale, to, None),
+                (
+                    &present,
+                    &going_to(
+                        &world,
+                        me,
+                        (mind.ways.home, to),
+                        &present,
+                        (&|b| b == caller, &|_| None),
+                    ),
+                ),
+                false,
+            )
+            .unwrap()
+            .food_share
+        };
+        let told = there(&Mind::new(Pos::new(5, 5)));
+        // Its far groves give food at the water, by its notes.
+        let mut bare = Place::default();
+        bare.kinds.push(Seen {
+            kind: 1,
+            plants: 3,
+            holding: 0,
+            best_kj: 0,
+            looked: None,
+        });
+        let mut seen = mind.clone();
+        seen.places.insert(key, bare);
+        let own = own_food_now(&rules, &seen, to);
+        assert!(own.is_some_and(|f| f > 0), "{own:?}");
+        // Nothing kept of what it saw there: the tale stands.
+        assert_eq!(own_food_now(&rules, &mind, to), None);
+        assert_eq!(there(&mind), told, "the tale stands");
+        // All seen bare: its own reading, the groves it knows.
+        assert!(there(&seen) < told, "seen bare: its notes, {own:?}");
     }
 
     #[test]
