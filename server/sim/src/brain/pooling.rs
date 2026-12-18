@@ -290,7 +290,10 @@ pub(super) fn laid_kj(world: &World, rules: &Content, here: Pos, mind: &Mind) ->
 }
 
 /// [`laid_kj`] of the heaps lying where `at` holds (decision lot 2: what
-/// it would leave going to live elsewhere).
+/// it would leave going to live elsewhere), with the food lying in the
+/// hollows it laid there as it last saw it (D57, amended 20 December
+/// 2026, the project lead: « à partir du moment où on le met dans la
+/// boîte, c'est ce qu'on ramène au camp »): left behind, it is lost alike.
 pub(super) fn laid_kj_where(
     world: &World,
     rules: &Content,
@@ -301,11 +304,20 @@ pub(super) fn laid_kj_where(
     if !on(rules) {
         return 0;
     }
+    let hollows: u64 = mind
+        .handwork
+        .laid
+        .iter()
+        .filter(|l| at(l.at))
+        .filter_map(|l| l.held)
+        .map(|(material, grams)| mind.stores.kj_of(material, u64::from(grams)))
+        .sum();
     own_heaps(world, rules, here, mind)
         .iter()
         .filter(|h| h.at.is_some_and(&at))
         .filter_map(|h| Some(mind.stores.kj_of(h.material?, h.grams)))
-        .sum()
+        .sum::<u64>()
+        .saturating_add(hollows)
 }
 
 /// Whether `here` is the heap `mind` was walking to (amended 3 December

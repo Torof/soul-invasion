@@ -438,6 +438,11 @@ pub struct Laid {
     /// material (the content's index) and its grams as it last saw them;
     /// none for any other thing.
     pub food: Option<(u16, u32)>,
+    /// A hollow, the loose food lying in it as it last saw it (D57,
+    /// amended 20 December 2026: what one put in the box is what one
+    /// brings back): the material of the most of it and its grams in all;
+    /// none when it saw it empty, or for any other thing.
+    pub held: Option<(u16, u32)>,
 }
 
 /// A gesture of the trial under way that gave a thing (D57, amended 28
@@ -901,6 +906,7 @@ impl Handwork {
             stays,
             seen: now,
             food: None,
+            held: None,
         });
     }
 
@@ -2257,7 +2263,7 @@ fn hands_look(
     mind.handwork.look_again(world, holding);
     note_served(world, rules, id, mind);
     let near = i32::try_from(rules.needs.hands.near_tiles).unwrap_or(4);
-    look_at_laid(world, (id, here), near, mind, news);
+    look_at_laid((world, rules), (id, here), near, mind, news);
     (trying, in_arms)
 }
 
@@ -2491,7 +2497,7 @@ fn in_sight(a: Pos, b: Pos, near: i32) -> bool {
 /// remembered: nothing makes it walk back, but its hands take it up again
 /// if a later thought finds it within their sight, still lying there.
 fn look_at_laid(
-    world: &World,
+    (world, rules): (&World, &Content),
     (id, here): (BodyId, Pos),
     near: i32,
     mind: &mut Mind,
@@ -2524,6 +2530,8 @@ fn look_at_laid(
                 if let Some((_, g)) = laid.food.as_mut() {
                     *g = grams;
                 }
+                // A hollow it laid: the food it sees lying in it.
+                laid.held = held_in(world, rules, item, pos);
                 if taking.contains(&item) && handful == Some(item) {
                     // A handful of it taken: back in its arms in part,
                     // the rest laid still, remembered.
@@ -2620,6 +2628,165 @@ fn at_hand(
 /// still at hand).
 fn room_in(world: &World, rules: &Content, hollow: ItemId) -> u32 {
     world.room_left_g(hollow, rules)
+}
+
+/// The grams of loose food a trip of `body` may still bring back, as its
+/// mind counts them (D57, amended 20 December 2026, the project lead:
+/// « on prend la boîte parce qu'on va mettre des choses dedans »): the
+/// larger of two ways of carrying, by the food each would bring back
+/// (what is in it and the room left) less what it would leave behind of
+/// the food already gathered, lost as any food it laid (the owner's
+/// loss, decision lot 2): its arms alone or a hollow it carries or laid
+/// within its reach; the room left in the larger. A hollow counts when
+/// food lies in it (the project lead, 20 December 2026: « à partir du
+/// moment où on le met dans la boîte, c'est ce qu'on ramène au camp »);
+/// empty, only when its mind remembers food having held in a hollow of
+/// that kind, with a count ([`remembers_food_in`]): what it lived, saw or
+/// was told; one that never did counts its arms alone.
+/// Its arms' loose food goes into the hollow before it is taken up (the
+/// world refuses a hollow beside an armful), and a hollow lying weighs
+/// on its load once taken up. The same weighing reads it, unchanged
+/// (`load`, the corner's room): a trip worth more with the hollow is seen
+/// so, and nothing names a step.
+pub(super) fn trip_room_g(world: &World, rules: &Content, body: &crate::Body, mind: &Mind) -> u32 {
+    let movement = &rules.movement;
+    let arms = body.arms_room_g(movement);
+    if mind.counts.held.is_empty() && mind.handwork.laid.is_empty() && body.stowed_g() == 0 {
+        return arms;
+    }
+    let here = body.pos();
+    let free = body.capacity_g(movement).saturating_sub(body.load_g());
+    let carried = body.inventory().map(|i| (i, 0));
+    let laid = mind
+        .handwork
+        .laid
+        .iter()
+        .filter(|l| !l.stays && in_reach(l.at, here))
+        .filter(|l| {
+            world
+                .item(l.item)
+                .is_some_and(|t| t.place() == (crate::Place::Ground { pos: l.at }))
+        })
+        .map(|l| {
+            let inside: Vec<&crate::Item> = world
+                .inside_on_ground(l.item, l.at)
+                .into_iter()
+                .filter_map(|i| world.item(i))
+                .collect();
+            let lift = inside.iter().fold(
+                world.item(l.item).map_or(0, crate::Item::mass_g),
+                |sum, t| sum.saturating_add(t.mass_g()),
+            );
+            (l.item, lift, food_of(rules, inside.into_iter()))
+        });
+    let carried = carried.map(|(hollow, lift)| {
+        let inside = body
+            .inventory()
+            .filter_map(|i| world.item(i))
+            .filter(|i| i.within() == Some(hollow));
+        (hollow, lift, food_of(rules, inside))
+    });
+    let armful = body.arms_food_g();
+    // The ways that count: a hollow with food lying in it, or one it
+    // remembers food having held in.
+    let ways: Vec<(ItemId, u32, u32)> = carried
+        .chain(laid)
+        .filter(|&(hollow, _, food)| {
+            world
+                .item(hollow)
+                .filter(|t| t.hollow_ml() > 0)
+                .and_then(|t| kind_of(world, rules, t))
+                .is_some_and(|kind| food > 0 || remembers_food_in(rules, mind, kind))
+        })
+        .collect();
+    if ways.is_empty() {
+        return arms;
+    }
+    // What a way leaves behind of the food already gathered is lost, as
+    // any food it laid (decision lot 2's owner's loss).
+    let lost = |grams: u32| super::whose::owner_loss(rules, mind, i64::from(grams), true);
+    let in_hollows = ways
+        .iter()
+        .fold(0_u32, |sum, &(_, _, food)| sum.saturating_add(food));
+    let mut best = (
+        i64::from(armful.saturating_add(arms)) - lost(in_hollows),
+        arms,
+    );
+    for &(hollow, lift, food) in &ways {
+        let left = room_in(world, rules, hollow);
+        let kept = armful.min(left);
+        let room = (left - kept).min(free.saturating_sub(lift));
+        let worth = i64::from(food.saturating_add(kept).saturating_add(room))
+            - lost((armful - kept).saturating_add(in_hollows - food));
+        if worth > best.0 {
+            best = (worth, room);
+        }
+    }
+    best.1
+}
+
+/// The loose food lying in the hollow `item` on the ground at `at`, as an
+/// eye sees it: the material of the most of it and its grams in all;
+/// none when it is no hollow or holds no food.
+pub(super) fn held_in(world: &World, rules: &Content, item: ItemId, at: Pos) -> Option<(u16, u32)> {
+    if world.item(item).is_none_or(|t| t.hollow_ml() == 0) {
+        return None;
+    }
+    let mut by: Vec<(u16, u32)> = Vec::new();
+    for t in world
+        .inside_on_ground(item, at)
+        .into_iter()
+        .filter_map(|i| world.item(i))
+    {
+        let Some(m) = rules
+            .materials
+            .iter()
+            .position(|m| m.id == t.material() && m.food.is_some())
+            .and_then(|i| u16::try_from(i).ok())
+        else {
+            continue;
+        };
+        match by.iter_mut().find(|(k, _)| *k == m) {
+            Some((_, g)) => *g = g.saturating_add(t.mass_g()),
+            None => by.push((m, t.mass_g())),
+        }
+    }
+    let all = by.iter().fold(0_u32, |sum, &(_, g)| sum.saturating_add(g));
+    let most = by
+        .iter()
+        .max_by_key(|&&(m, g)| (g, std::cmp::Reverse(m)))?
+        .0;
+    Some((most, all))
+}
+
+/// The grams of loose food among `things`.
+fn food_of<'a>(rules: &Content, things: impl Iterator<Item = &'a crate::Item>) -> u32 {
+    things
+        .filter(|t| {
+            rules
+                .material(t.material())
+                .is_some_and(|m| m.food.is_some())
+        })
+        .fold(0, |sum, t| sum.saturating_add(t.mass_g()))
+}
+
+/// Whether `mind` remembers loose food having held in a hollow of `kind`
+/// (D57, amended 20 December 2026): a count it holds of a put-in of food
+/// into such a hollow with an occasion done and gone well, lived, seen
+/// or heard (D66). A memory, never the world's law read.
+fn remembers_food_in(rules: &Content, mind: &Mind, kind: u16) -> bool {
+    use super::causes::{Act, Cause, DONE_GOOD};
+    mind.counts.held.iter().any(|c| {
+        let Cause::Act(Act::Hands(deed)) = c.cause else {
+            return false;
+        };
+        deed.gesture == Gesture::PutIn
+            && deed.with == kind
+            && loose_food(rules, deed.on)
+            && (c.tally.lived[DONE_GOOD] > 0
+                || c.tally.seen[DONE_GOOD] > 0
+                || c.tally.heard[DONE_GOOD] > 0)
+    })
 }
 
 /// Whether `body`'s arms are full of loose food, what it laid at its
@@ -7148,7 +7315,7 @@ mod tests {
         world.advance(1, rules, &mut Vec::new());
         let near = i32::try_from(rules.needs.hands.near_tiles).unwrap();
         let mind = brains.minds.get_mut(&id).unwrap();
-        look_at_laid(world, (id, here), near, mind, news);
+        look_at_laid((&*world, rules), (id, here), near, mind, news);
         taken
     }
 
@@ -7339,6 +7506,100 @@ mod tests {
             matches!(decision.intention, Intention::PutIn { item, into, .. } if item == nuts && into == hollow),
             "{decision:?}"
         );
+    }
+
+    #[test]
+    fn a_trip_counts_what_a_hollow_it_remembers_food_in_brings_back() {
+        // D57, amended 20 December 2026 (the project lead: « on prend la
+        // boîte parce qu'on va mettre des choses dedans »): the trip's room
+        // is the larger of the arms alone or a hollow carried or lying
+        // within reach, the hollow only when food held in one of its kind
+        // is remembered with a count.
+        let (rules, mut world, mut brains, id, _) = by_a_birch();
+        let full = rules.needs.problems.kind_of("full").unwrap();
+        let hollow = with_a_hollow(&mut world, &rules, id);
+        let put = Deed {
+            gesture: Gesture::PutIn,
+            on: material(&rules, "berries"),
+            with: material(&rules, "birch_bark") | HOLLOW,
+        };
+        let room = |world: &World, brains: &Brains| {
+            super::trip_room_g(world, &rules, world.body(id).unwrap(), &brains.minds[&id])
+        };
+        let arms = world.body(id).unwrap().arms_g(&rules.movement);
+        let holds = world.hollow_room_g(hollow, &rules);
+        assert!(holds > arms, "the hollow holds more than the arms");
+        // No memory of it: its arms alone.
+        assert_eq!(room(&world, &brains), arms);
+        // The put-in known with a count no occasion filled: its arms alone.
+        let (day, season) = super::super::day_and_season(&world);
+        let now = world.tick().0;
+        let mind = brains.minds.get_mut(&id).unwrap();
+        super::super::causes::known(&rules, mind, (put, full), day);
+        assert_eq!(room(&world, &brains), arms);
+        // Food held in it once, lived and counted: the hollow it carries.
+        let mind = brains.minds.get_mut(&id).unwrap();
+        super::super::causes::born(&world, &rules, mind, (put, Some(full)), (day, season, now));
+        assert_eq!(room(&world, &brains), holds);
+        // Set down within its reach, an armful beside it: the armful goes
+        // in before the hollow is taken up.
+        set_down(&mut world, &rules, &mut brains, id, hollow);
+        let nuts = loaded(&mut world, &rules, id, "hazelnuts", 300);
+        assert_eq!(room(&world, &brains), holds - 300);
+        world.queue(Intention::PutIn {
+            body: id,
+            item: nuts,
+            into: hollow,
+        });
+        world.advance(600, &rules, &mut Vec::new());
+        assert_eq!(world.room_left_g(hollow, &rules), holds - 300);
+        assert_eq!(room(&world, &brains), holds - 300);
+        // Full, the hollow brings back more than the arms: no room left,
+        // the arms are not counted beside it.
+        let mut left = holds - 300;
+        while left > 0 {
+            let grams = left.min(arms);
+            let more = loaded(&mut world, &rules, id, "hazelnuts", grams);
+            world.queue(Intention::PutIn {
+                body: id,
+                item: more,
+                into: hollow,
+            });
+            world.advance(600, &rules, &mut Vec::new());
+            left -= grams;
+        }
+        assert_eq!(world.room_left_g(hollow, &rules), 0);
+        assert_eq!(room(&world, &brains), 0);
+        // Taken up full, the same.
+        world.queue(Intention::PickUp {
+            body: id,
+            item: hollow,
+        });
+        world.advance(1, &rules, &mut Vec::new());
+        assert!(world.body(id).unwrap().has(hollow));
+        assert_eq!(room(&world, &brains), 0);
+        // What lies in it is what it brings back (the project lead, 20
+        // December 2026: « à partir du moment où on le met dans la boîte,
+        // c'est ce qu'on ramène au camp »): its count forgotten, the
+        // food in it keeps it the trip's load.
+        brains.minds.get_mut(&id).unwrap().counts.held.clear();
+        assert_eq!(room(&world, &brains), 0);
+        // Laid again, the food it sees in it is its own laid food: left
+        // behind, lost as any heap it laid (decision lot 2).
+        set_down(&mut world, &rules, &mut brains, id, hollow);
+        let here = world.body(id).unwrap().pos();
+        let near = i32::try_from(rules.needs.hands.near_tiles).unwrap();
+        let mind = brains.minds.get_mut(&id).unwrap();
+        look_at_laid((&world, &rules), (id, here), near, mind, &mut Vec::new());
+        let held = mind
+            .handwork
+            .laid
+            .iter()
+            .find(|l| l.item == hollow)
+            .unwrap()
+            .held;
+        assert_eq!(held, Some((material(&rules, "hazelnuts"), holds)));
+        assert_eq!(room(&world, &brains), 0);
     }
 
     #[test]
@@ -9253,7 +9514,7 @@ mod tests {
         assert!(!body.has(berries));
         let mind = brains.minds.get_mut(&id).unwrap();
         let near = i32::try_from(rules.needs.hands.near_tiles).unwrap();
-        look_at_laid(&world, (id, body.pos()), near, mind, &mut news);
+        look_at_laid((&world, &rules), (id, body.pos()), near, mind, &mut news);
         assert_eq!(mind.handwork.laid, []);
         assert_eq!(count(&news, |n| matches!(n, News::LaidLetBe { .. })), 1);
     }

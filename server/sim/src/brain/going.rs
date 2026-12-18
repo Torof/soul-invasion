@@ -493,7 +493,7 @@ fn corner(
             why: Why::Hunger,
         });
     }
-    mind.room_g = body.arms_room_g(&rules.movement);
+    mind.room_g = super::handwork::trip_room_g(world, rules, body, mind);
     if mind.room_g == 0 {
         return ended(mind, CornerEnd::NoRoom);
     }
