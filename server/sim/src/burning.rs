@@ -575,6 +575,111 @@ struct Source {
     fire: u32,
 }
 
+/// The light of what burns, as the step last found it: its sources, and
+/// what every reading of them would work out again for each source, once
+/// a minute rather than for each reading (the fire's laws, read the same
+/// for fewer instructions, 19 December 2026).
+#[derive(Debug, Clone, Default)]
+struct Light {
+    /// Light sources, one a chunk for the ground's fire and one a thing
+    /// or tree.
+    sources: Vec<Source>,
+    /// How far each source gives the least light counted, in metres
+    /// ([`World::fire_lux`]), by `least_micro_lux`.
+    reach: Vec<f64>,
+    /// The least light counted `reach` was worked out by, in millionths
+    /// of a lux.
+    least_micro_lux: u32,
+    /// Each spot of light once: the sources on one point, flaming or not,
+    /// under trees or not, are seen alike from anywhere; in the order of
+    /// the first source of each.
+    spots: Vec<Spot>,
+    /// The spot of each source, by its place in `spots`.
+    spot_of: Vec<usize>,
+    /// The farthest reach of each block of [`LIGHT_BLOCK`] sources: a
+    /// block whose farthest reach falls short of a place gives it
+    /// nothing.
+    blocks: Vec<f64>,
+    /// The shortest reach of all.
+    least_reach: f64,
+    /// The candelas of all the sources, added in their order: the light
+    /// a metre or less from a lone spot that every source reaches.
+    cd_sum: f64,
+}
+
+/// How many sources of light a block of [`Light::blocks`] holds.
+const LIGHT_BLOCK: usize = 16;
+
+impl Light {
+    /// The light of `sources`, with the least light counted
+    /// `least_micro_lux`.
+    fn of(sources: Vec<Source>, least_micro_lux: u32) -> Self {
+        let least = f64::from(least_micro_lux.max(1)) / 1_000_000.0;
+        let reach: Vec<f64> = sources.iter().map(|s| (s.cd / least).sqrt()).collect();
+        let mut keys = BTreeMap::new();
+        let mut spots = Vec::new();
+        let mut spot_of = Vec::with_capacity(sources.len());
+        // The last source's spot, the next one's most often (the pieces
+        // of one hearth).
+        let mut previous = None;
+        for s in &sources {
+            let key = (s.x.to_bits(), s.y.to_bits(), s.flames, s.forest);
+            let k = match previous {
+                Some((at, k)) if at == key => k,
+                _ => *keys.entry(key).or_insert_with(|| {
+                    spots.push(Spot {
+                        x: s.x,
+                        y: s.y,
+                        at: Pos::new(s.x.floor() as i32, s.y.floor() as i32),
+                        flames: s.flames,
+                        forest: s.forest,
+                        fire: s.fire,
+                    });
+                    spots.len() - 1
+                }),
+            };
+            previous = Some((key, k));
+            spot_of.push(k);
+        }
+        let blocks = reach
+            .chunks(LIGHT_BLOCK)
+            .map(|b| b.iter().copied().fold(f64::NEG_INFINITY, f64::max))
+            .collect();
+        let least_reach = reach.iter().copied().fold(f64::INFINITY, f64::min);
+        let cd_sum = sources.iter().map(|s| s.cd).sum();
+        Self {
+            sources,
+            reach,
+            least_micro_lux,
+            spots,
+            spot_of,
+            blocks,
+            least_reach,
+            cd_sum,
+        }
+    }
+
+    fn is_empty(&self) -> bool {
+        self.sources.is_empty()
+    }
+
+    fn clear(&mut self) {
+        *self = Self::default();
+    }
+}
+
+/// A spot of light ([`Light::spots`]): where, the tile, flames or embers,
+/// under trees or not, and the fire of its first source.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Spot {
+    x: f64,
+    y: f64,
+    at: Pos,
+    flames: bool,
+    forest: bool,
+    fire: u32,
+}
+
 /// A fire a body sees ([`World::burning_seen_from`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Glow {
@@ -601,9 +706,8 @@ pub struct Fires {
     burnt: BTreeMap<ChunkPos, (u64, [u64; 16])>,
     /// The strikes still to fall today: the tick and the point.
     strikes: Vec<(u64, Pos)>,
-    /// Light sources, one a chunk for the ground's fire and one a thing
-    /// or tree, as the last step found them.
-    light: Vec<Source>,
+    /// The light of what burns, as the last step found it.
+    light: Light,
     /// Every source exactly, for the warmth.
     heat: Vec<Source>,
     /// The tiles burning, the ground or a thing lying there, and whether
@@ -769,6 +873,20 @@ impl World {
             .map(|b| self.tick.0 < b.flames_end)
     }
 
+    /// The things burning lying on `tile` now, in the order of
+    /// [`World::items_near`], and whether each flames: read by the tile
+    /// each was laid on first, the item only on `tile` (lesson 3), where
+    /// every item near was copied to be asked whether it burns. The
+    /// ground's own things never burn unless taken into the world.
+    pub(crate) fn burning_lying_on(&self, tile: Pos) -> Vec<(ItemId, bool)> {
+        self.laid_tiles_in(tile.chunk())
+            .filter(|&(_, laid)| laid.is_none_or(|p| p == tile))
+            .filter_map(|(id, _)| self.items.get(&id))
+            .filter(|i| i.pos() == Some(tile))
+            .filter_map(|i| self.burning(i.id).map(|f| (i.id, f)))
+            .collect()
+    }
+
     /// Whether something flames within `tiles` of `pos` on each axis: a
     /// thing lying or carried, the ground, a tree (the evident sight of a
     /// flame near, 2 December 2026).
@@ -876,23 +994,25 @@ impl World {
         }
         let night = self.is_night(rules);
         let here_forest = self.map.get(pos) == Some(Terrain::Forest);
-        let day_sight = f64::from(self.sight_tiles_at(pos, rules));
+        // The day's sight, worked out only where a flame by day asks it.
+        let mut day_sight = None;
         let forest_sight = f64::from(rules.movement.sight_tiles(Terrain::Forest));
         let (bx, by) = (f64::from(pos.x) + 0.5, f64::from(pos.y) + 0.5);
         let mut seen = Vec::new();
-        for s in &self.fires.light {
+        // Each spot read once: its sources would all be read alike.
+        for s in &self.fires.light.spots {
             let d = dist(s.x - bx, s.y - by);
             let reach = if !s.flames {
                 f64::from(law.light.ember_seen_tiles)
             } else if !night {
-                day_sight
+                *day_sight.get_or_insert_with(|| f64::from(self.sight_tiles_at(pos, rules)))
             } else if here_forest || s.forest {
                 forest_sight
             } else {
                 f64::INFINITY
             };
             if d <= reach {
-                let at = Pos::new(s.x.floor() as i32, s.y.floor() as i32);
+                let at = s.at;
                 if !seen
                     .iter()
                     .any(|g: &Glow| g.at == at && g.flames == s.flames)
@@ -923,8 +1043,8 @@ impl World {
         let night = self.is_night(rules);
         let here_forest = self.map.get(pos) == Some(Terrain::Forest);
         let (bx, by) = (f64::from(pos.x) + 0.5, f64::from(pos.y) + 0.5);
-        self.fires.light.iter().any(|s| {
-            if Pos::new(s.x.floor() as i32, s.y.floor() as i32) != at {
+        self.fires.light.spots.iter().any(|s| {
+            if s.at != at {
                 return false;
             }
             let reach = if !s.flames {
@@ -1001,19 +1121,54 @@ impl World {
         if self.fires.light.is_empty() {
             return 0.0;
         }
-        let least = f64::from(law.light.least_micro_lux.max(1)) / 1_000_000.0;
+        let light = &self.fires.light;
         let forest_sight = f64::from(rules.movement.sight_tiles(Terrain::Forest));
         let here_forest = self.map.get(pos) == Some(Terrain::Forest);
         let (bx, by) = (f64::from(pos.x) + 0.5, f64::from(pos.y) + 0.5);
-        self.fires
-            .light
+        // Each spot's distance, whether trunks hide it, and the square,
+        // the same for each of its sources: read once.
+        let near: Vec<(f64, bool, f64)> = light
+            .spots
             .iter()
-            .filter_map(|s| {
-                let d = dist(s.x - bx, s.y - by);
-                let reach = (s.cd / least).sqrt();
-                let hidden = (here_forest || s.forest) && d > forest_sight;
-                (d <= reach && !hidden).then(|| s.cd / (d.max(1.0) * d.max(1.0)))
+            .map(|p| {
+                let d = dist(p.x - bx, p.y - by);
+                let hidden = (here_forest || p.forest) && d > forest_sight;
+                (d, hidden, d.max(1.0) * d.max(1.0))
             })
+            .collect();
+        let term = |i: usize, reach: f64| {
+            let (d, hidden, square) = near[light.spot_of[i]];
+            (d <= reach && !hidden).then(|| light.sources[i].cd / square)
+        };
+        if law.light.least_micro_lux != light.least_micro_lux {
+            let least = f64::from(law.light.least_micro_lux.max(1)) / 1_000_000.0;
+            return (0..light.sources.len())
+                .filter_map(|i| term(i, (light.sources[i].cd / least).sqrt()))
+                .sum();
+        }
+        // A metre or less from a lone spot every source reaches: each
+        // gives its candelas whole, added in the same order.
+        if let [(d, false, _)] = near[..]
+            && d <= 1.0
+            && d <= light.least_reach
+        {
+            return light.cd_sum;
+        }
+        // The nearest spot not hidden: a block reaching short of it gives
+        // nothing.
+        let nearest = near
+            .iter()
+            .filter(|n| !n.1)
+            .map(|n| n.0)
+            .fold(f64::INFINITY, f64::min);
+        let n = light.sources.len();
+        light
+            .blocks
+            .iter()
+            .enumerate()
+            .filter(|&(_, &top)| nearest <= top)
+            .flat_map(|(b, _)| b * LIGHT_BLOCK..((b + 1) * LIGHT_BLOCK).min(n))
+            .filter_map(|i| term(i, light.reach[i]))
             .sum()
     }
 
@@ -1795,20 +1950,27 @@ impl World {
             self.calendar.ticks_per_day(),
         );
         let mut tiles: BTreeMap<Pos, (u32, u64)> = BTreeMap::new();
+        // Each piece's tile read once, for both passes.
+        let mut lying = Vec::with_capacity(self.fires.things.len());
         for (id, b) in &self.fires.things {
-            if let Some(Place::Ground { pos }) = self.items.get(id).map(|i| i.place) {
+            let at = match self.items.get(id).map(|i| i.place) {
+                Some(Place::Ground { pos }) => Some(pos),
+                _ => None,
+            };
+            if let Some(pos) = at {
                 let t = tiles.entry(pos).or_default();
                 t.0 += 1;
                 t.1 = t.1.max(b.flames_end);
             }
+            lying.push(at);
         }
         tiles.retain(|_, (n, _)| *n >= 2);
         if tiles.is_empty() {
             return;
         }
         let now = self.tick.0;
-        for (id, b) in &mut self.fires.things {
-            if let Some(Place::Ground { pos }) = self.items.get(id).map(|i| i.place)
+        for (b, at) in self.fires.things.values_mut().zip(lying) {
+            if let Some(pos) = at
                 && let Some(&(_, last_flames)) = tiles.get(&pos)
                 && last_flames + bed > b.embers_end
             {
@@ -2106,12 +2268,16 @@ impl World {
             // The flammable things lying there: the stored ones by the
             // chunk's index, the ground's own as last drawn for the
             // count taken there (drawing them is the costly part).
+            // By the tile each was laid on first, the item read only on
+            // a tile that burns and not burning already (what is skipped
+            // below anyway, lesson 3).
             let mut lying: Vec<Lying> = self
-                .ground
-                .get(chunk)
-                .into_iter()
-                .flat_map(BTreeMap::keys)
-                .filter_map(|id| self.items.get(id))
+                .laid_tiles_in(*chunk)
+                .filter(|&(id, laid)| {
+                    laid.is_none_or(|p| here.iter().any(|(q, _)| *q == p))
+                        && !self.fires.things.contains_key(&id)
+                })
+                .filter_map(|(id, _)| self.items.get(&id))
                 .filter(|i| rules.material(&i.material).is_some_and(|m| m.flammable))
                 .filter_map(|i| Some((i.id, i.pos()?, i.mass_g)))
                 .collect();
@@ -2231,7 +2397,7 @@ impl World {
                 t.fire,
             ));
         }
-        let mut light: Vec<Source> = heat.clone();
+        let mut light = heat.clone();
         let mut chunks: BTreeMap<(ChunkPos, bool), Source> = BTreeMap::new();
         for (pos, g) in &self.fires.ground {
             let flames = now < g.flames_end;
@@ -2261,7 +2427,7 @@ impl World {
         }
         light.extend(chunks.into_values());
         self.fires.heat = heat;
-        self.fires.light = light;
+        self.fires.light = Light::of(light, law.light.least_micro_lux);
         on_ground.sort_unstable_by_key(|&(p, _)| (p.x, p.y));
         self.fires.on_ground = on_ground;
     }
@@ -2329,11 +2495,14 @@ impl World {
         for (body, glows) in seen {
             self.fires.log.seen.insert((body, day));
             for glow in glows {
+                // The first source on the tile is the first of the
+                // first spot there.
                 let fire = self
                     .fires
                     .light
+                    .spots
                     .iter()
-                    .find(|s| Pos::new(s.x.floor() as i32, s.y.floor() as i32) == glow.at)
+                    .find(|s| s.at == glow.at)
                     .map(|s| s.fire);
                 if let Some(fire) = fire {
                     self.record(fire).seen_by.insert(body);
@@ -2366,7 +2535,7 @@ impl World {
     /// Counts the bodies within the hands' sight (`near_tiles`) of a
     /// burning thing lying on the ground, a measure only.
     fn watch_at_hand(&mut self, rules: &Content) {
-        let lying: Vec<Pos> = self
+        let mut lying: Vec<Pos> = self
             .fires
             .things
             .keys()
@@ -2378,6 +2547,9 @@ impl World {
         if lying.is_empty() {
             return;
         }
+        // Each tile once: the pieces of a hearth lie on one.
+        lying.sort_unstable_by_key(|p| (p.x, p.y));
+        lying.dedup();
         let sight = i32::try_from(rules.needs.hands.near_tiles).unwrap_or(4);
         let day = self.time().day;
         let at_hand: Vec<BodyId> = self
