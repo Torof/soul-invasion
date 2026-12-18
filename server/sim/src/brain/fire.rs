@@ -177,11 +177,7 @@ fn branch_minutes(rules: &Content, seed: u64, id: BodyId) -> (u64, u64, u64) {
 /// What burns on `tile` now: a burning thing lying there (one in flames
 /// first), whether something flames, and the pieces burning.
 fn fire_on(world: &World, tile: Pos) -> Option<(ItemId, bool, u16)> {
-    let burning: Vec<(ItemId, bool)> = world
-        .items_near(tile, 0)
-        .iter()
-        .filter_map(|i| world.burning(i.id()).map(|f| (i.id(), f)))
-        .collect();
+    let burning = world.burning_lying_on(tile);
     let &(item, _) = burning.iter().max_by_key(|(_, f)| *f)?;
     let flames = burning.iter().any(|(_, f)| *f);
     let pieces = u16::try_from(burning.len()).unwrap_or(u16::MAX);
