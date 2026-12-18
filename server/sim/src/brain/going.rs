@@ -493,7 +493,7 @@ fn corner(
             why: Why::Hunger,
         });
     }
-    mind.room_g = body.food_room_g(&rules.movement);
+    mind.room_g = body.arms_room_g(&rules.movement);
     if mind.room_g == 0 {
         return ended(mind, CornerEnd::NoRoom);
     }

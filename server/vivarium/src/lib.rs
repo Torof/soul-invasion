@@ -8272,6 +8272,7 @@ mod tests {
             chunk,
             source: bearer.source,
             gives: gives.clone(),
+            into: None,
         });
         let mut events = Vec::new();
         world.advance(1, &content, &mut events);

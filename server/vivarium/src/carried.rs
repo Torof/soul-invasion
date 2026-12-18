@@ -208,6 +208,39 @@ impl Arms {
     }
 }
 
+/// The hollows in gathering (D57, amended 20 December 2026: a hollow
+/// held takes the arms; one gathers into a hollow set down).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Hollows {
+    /// Hollows a body set down.
+    pub laid: u64,
+    /// Gathers begun into a hollow lying.
+    pub gathers: u64,
+    /// Of them, ended with the hollow full.
+    pub full: u64,
+    /// Grams gathered into hollows lying.
+    pub gathered_g: u64,
+    /// Hollows taken up with food in them.
+    pub taken_with_food: u64,
+    /// The food in them then, in grams.
+    pub taken_food_g: u64,
+}
+
+/// The trips home of the grown: each coming back within
+/// [`sim::brain::HOME_TILES`] of its camp after it went beyond (the
+/// outings of `gathering_measure`), with the loose food it carried.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Trips {
+    /// Trips home.
+    pub trips: u64,
+    /// The loose food carried home, in grams.
+    pub food_g: u64,
+    /// Trips home with food in a hollow carried.
+    pub with_hollow: u64,
+    /// The food in hollows carried home, in grams.
+    pub hollow_g: u64,
+}
+
 /// A grown body's season.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 struct Intake {
@@ -302,6 +335,8 @@ struct Working {
     at: FinePos,
     kind: Arc<str>,
     gives: Arc<str>,
+    /// Into a hollow lying.
+    hollow: bool,
 }
 
 /// The run's measure of the food carried home.
@@ -329,6 +364,12 @@ pub struct CarryProbe {
     dying: BTreeMap<BodyId, Dying>,
     /// The plants being gathered.
     works: BTreeMap<BodyId, Working>,
+    /// The hollows in gathering.
+    pub hollows: Hollows,
+    /// The grown's trips home.
+    pub trips: Trips,
+    /// The grown away from their camp.
+    away: BTreeSet<BodyId>,
     /// The parents of a child under eight, and the day they were read.
     parents: BTreeSet<BodyId>,
     parents_day: u64,
@@ -368,6 +409,7 @@ impl CarryProbe {
         }
         let now = world.tick().0;
         let lay = crate::lay_of(events);
+        self.trips_home(world, brains);
         for event in events {
             match event {
                 Event::BodyAte {
@@ -385,6 +427,11 @@ impl CarryProbe {
                 }
                 Event::WorkStarted { body, .. } => {
                     if let Some(w) = world.body(*body).and_then(sim::Body::work) {
+                        let hollow = w
+                            .into
+                            .and_then(|h| world.item(h))
+                            .is_some_and(|h| h.hollow_ml() > 0);
+                        self.hollows.gathers += u64::from(hollow);
                         self.works.insert(
                             *body,
                             Working {
@@ -393,8 +440,34 @@ impl CarryProbe {
                                 at: w.bearer.at,
                                 kind: Arc::clone(&w.bearer.kind),
                                 gives: Arc::clone(&w.gives),
+                                hollow,
                             },
                         );
+                    }
+                }
+                Event::ItemAdded {
+                    item, by: Some(_), ..
+                } if world.item(*item).is_some_and(|i| i.hollow_ml() > 0) => {
+                    self.hollows.laid += 1;
+                }
+                Event::ItemRemoved {
+                    item, by: Some(by), ..
+                } if world.item(*item).is_some_and(|i| i.hollow_ml() > 0) => {
+                    let food: u32 = world.body(*by).map_or(0, |b| {
+                        b.inventory()
+                            .filter_map(|i| world.item(i))
+                            .filter(|i| {
+                                i.within() == Some(*item)
+                                    && content
+                                        .material(i.material())
+                                        .is_some_and(|m| m.food.is_some())
+                            })
+                            .map(sim::Item::mass_g)
+                            .sum()
+                    });
+                    if food > 0 {
+                        self.hollows.taken_with_food += 1;
+                        self.hollows.taken_food_g += u64::from(food);
                     }
                 }
                 Event::WorkStopped {
@@ -435,6 +508,10 @@ impl CarryProbe {
         (body, gives, grams, why): (BodyId, &str, u32, WorkEnd),
     ) {
         let working = self.works.remove(&body);
+        if working.as_ref().is_some_and(|w| w.hollow) {
+            self.hollows.gathered_g += u64::from(grams);
+            self.hollows.full += u64::from(why == WorkEnd::Full);
+        }
         let class = Class::of(world, &self.parents, body);
         let arms = self.arms.entry(class).or_default();
         arms.gathers += 1;
@@ -464,6 +541,35 @@ impl CarryProbe {
                 arms.left_kj += kj(content, &w.gives, left);
             }
             None => arms.left_unknown += 1,
+        }
+    }
+
+    /// Each grown body away from its camp, or back from away: a trip
+    /// home ends, with the food it carries ([`Trips`]).
+    fn trips_home(&mut self, world: &World, brains: &Brains) {
+        for b in world.bodies() {
+            let id = b.id();
+            if b.condition().vitality.points() == 0 || world.age_milli(b) < GROWN_MILLI {
+                self.away.remove(&id);
+                continue;
+            }
+            let Some(mind) = brains.mind(id) else {
+                continue;
+            };
+            let camp = brains.hearth_camp(mind.home());
+            let at = b.pos();
+            let away = (at.x - camp.x).abs().max((at.y - camp.y).abs()) > sim::brain::HOME_TILES;
+            if away {
+                self.away.insert(id);
+            } else if self.away.remove(&id) {
+                let t = &mut self.trips;
+                t.trips += 1;
+                t.food_g += u64::from(b.food_g());
+                if b.stowed_g() > 0 {
+                    t.with_hollow += 1;
+                    t.hollow_g += u64::from(b.stowed_g());
+                }
+            }
         }
     }
 
@@ -643,6 +749,22 @@ impl CarryProbe {
         let c = &self.carrying;
         pooling["hunger_deaths"] = self.deaths_json(ticks_per_day);
         pooling["arms"] = Value::Object(arms);
+        let (h, t) = (&self.hollows, &self.trips);
+        pooling["hollows"] = json!({
+            "laid": h.laid,
+            "gathers": h.gathers,
+            "full": h.full,
+            "gathered_g": h.gathered_g,
+            "taken_with_food": h.taken_with_food,
+            "taken_food_g": h.taken_food_g,
+        });
+        pooling["trips_home"] = json!({
+            "trips": t.trips,
+            "food_g": t.food_g,
+            "food_g_per_trip": t.food_g.checked_div(t.trips),
+            "with_hollow": t.with_hollow,
+            "hollow_g": t.hollow_g,
+        });
         pooling["intake"] = self.intake_json();
         pooling["carrying"] = json!({
             "ate_own": c.ate_own.json(),

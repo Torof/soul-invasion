@@ -1029,6 +1029,11 @@ pub struct Body {
     /// never stored.
     #[serde(skip)]
     stowed_g: u32,
+    /// Whether it holds a hollow (D57, amended 20 December 2026): a
+    /// hollow with no strap is held in the arms, and takes them. Derived
+    /// with `load_g`, never stored.
+    #[serde(skip)]
+    hollow_held: bool,
     /// How many times what it carries changed (an item taken or let go, a
     /// carried item lighter or heavier), counted since the world was made
     /// or read back: a mind counts what it carries once a change (lesson
@@ -1463,15 +1468,33 @@ impl Body {
             .saturating_sub(self.carrying_g)
     }
 
-    /// The grams of loose food it can still take (D57): what its arms
-    /// hold less the food in them, and no more than its load leaves.
-    /// Nothing holds by itself (amended 27 November 2026): the food put
-    /// in a hollow it carries is off its arms, a hollow merely carried
-    /// adds nothing.
+    /// The grams of loose food its arms can still take (D57): what its
+    /// arms hold less the food in them, and no more than its load leaves;
+    /// nothing while it holds a hollow (amended 20 December 2026, the
+    /// project lead: « c'est juste de l'écorce pliée, il faut la mettre au
+    /// sol »): the hollow takes its arms, and what the hollow holds
+    /// replaces the arms' room, it does not add to it.
     pub fn food_room_g(&self, movement: &Movement) -> u32 {
+        if self.hollow_held {
+            return 0;
+        }
+        self.arms_room_g(movement)
+    }
+
+    /// The grams of loose food its arms would still take were they free
+    /// of any hollow ([`Self::food_room_g`] but for the hollow held): the
+    /// room a mind counts on for a trip, its arms alone (D57, amended 20
+    /// December 2026; a hollow counted in the trip is a later step).
+    pub fn arms_room_g(&self, movement: &Movement) -> u32 {
         self.arms_g(movement)
             .saturating_sub(self.arms_food_g())
             .min(self.capacity_g(movement).saturating_sub(self.load_g))
+    }
+
+    /// Whether it holds a hollow, its arms taken by it (D57, amended 20
+    /// December 2026).
+    pub fn holds_hollow(&self) -> bool {
+        self.hollow_held
     }
 
     /// Grams of loose food it carries, as last weighed (D57): in its
@@ -1876,6 +1899,11 @@ pub enum Intention {
         source: crops::Source,
         /// The material gathered.
         gives: String,
+        /// Where what is picked goes (D57, amended 20 December 2026): a
+        /// hollow lying on the ground within its reach, or its arms
+        /// (`None`).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        into: Option<ItemId>,
     },
     /// Cut the tree `tree` of `chunk` within reach with the item `with`
     /// it carries, taken in hand (D57): a gesture of the content's
@@ -4398,8 +4426,15 @@ impl World {
     fn refresh_load(&mut self, index: usize, rules: &Content) {
         let body = &self.bodies[index];
         let (mut load, mut food, mut stowed) = (0_u32, 0_u32, 0_u32);
+        let mut hollow = false;
         for item in body.inventory().filter_map(|id| self.item(id)) {
             load = load.saturating_add(item.mass_g);
+            // A hollow it carries takes its arms, unless it lies in
+            // another (amended 20 December 2026).
+            hollow |= item.hollow_ml > 0
+                && !item
+                    .within
+                    .is_some_and(|h| body.has(h) && self.item(h).is_some_and(|h| h.hollow_ml > 0));
             if rules
                 .material(&item.material)
                 .is_some_and(|m| m.food.is_some())
@@ -4414,6 +4449,7 @@ impl World {
         }
         let body = &mut self.bodies[index];
         (body.load_g, body.food_g, body.stowed_g) = (load, food, stowed);
+        body.hollow_held = hollow;
         body.arms = body.arms.wrapping_add(1);
     }
 
@@ -4489,6 +4525,7 @@ impl World {
             load_g: 0,
             food_g: 0,
             stowed_g: 0,
+            hollow_held: false,
             arms: 0,
             work: None,
             making: None,
@@ -5579,7 +5616,8 @@ impl World {
                 chunk,
                 source,
                 ref gives,
-            } => self.gather(id, chunk, source, gives, rules, events),
+                into,
+            } => self.gather(id, (chunk, source, into), gives, rules, events),
             Intention::MoveTo {
                 body: id,
                 target,
@@ -5881,13 +5919,19 @@ impl World {
     /// came after each).
     /// Begins to gather ([`Intention::Gather`]): refused unless the tree
     /// or plant is there, within reach ([`GATHER_REACH_MM`]), bears that
-    /// crop now, and the body can carry more. The body stops where it
-    /// stands, awake.
+    /// crop now, the body's hands are free for it and where it gathers
+    /// into has room. The hands are free when nothing it carries is in
+    /// their way but the loose food in its arms (D57, amended 20 December
+    /// 2026, the project lead: « la boîte elle doit être au sol, on met
+    /// des choses dedans, ensuite on récupère la boîte, et on part »): a
+    /// hollow held, as any thing held, is in the way, as for every other
+    /// gesture ([`World::in_the_way`]). What is picked goes into its arms,
+    /// or into the hollow `into` lying on the ground within its reach.
+    /// The body stops where it stands, awake.
     fn gather(
         &mut self,
         id: BodyId,
-        chunk: ChunkPos,
-        source: crops::Source,
+        (chunk, source, into): (ChunkPos, crops::Source, Option<ItemId>),
         gives: &str,
         rules: &Content,
         events: &mut Vec<Event>,
@@ -5914,7 +5958,15 @@ impl World {
         if crop.is_none_or(|c| self.ripe_of_crop(chunk, source, bearer.at, c).is_none()) {
             return refuse(events, Refusal::NothingRipe);
         }
-        if self.bodies[index].food_room_g(&rules.movement) == 0 {
+        if self.in_the_way_of_gathering(id, rules).is_some() {
+            return refuse(events, Refusal::HandsFull);
+        }
+        if into.is_some_and(|h| {
+            self.item(h).is_none_or(|h| h.hollow_ml == 0) || !self.lies_in_reach(index, h)
+        }) {
+            return refuse(events, Refusal::OutOfReach);
+        }
+        if self.gather_room_g(index, into, rules) == 0 {
             return refuse(events, Refusal::TooHeavy);
         }
         self.stop_work(index, WorkEnd::Interrupted, events);
@@ -5936,7 +5988,7 @@ impl World {
             since,
             done_g: 0,
             earned: 0,
-            into: None,
+            into,
             crop,
         });
         events.push(Event::WorkStarted {
@@ -6020,7 +6072,8 @@ impl World {
                 self.stop_work(index, WorkEnd::Bare, events);
                 continue;
             };
-            let room = self.bodies[index].food_room_g(&rules.movement);
+            let into = self.bodies[index].work.as_ref().and_then(|w| w.into);
+            let room = self.gather_room_g(index, into, rules);
             let grams = due.min(left).min(room);
             if grams > 0 {
                 self.record_pick(chunk, source, crop, year, grams);
@@ -6040,8 +6093,105 @@ impl World {
         }
     }
 
+    /// The first thing `id` carries that is in the way of its gathering
+    /// (D57, amended 20 December 2026): anything but the loose food in
+    /// its arms, a hollow held first of all ([`World::in_the_way`]).
+    /// `None` when its hands are free to gather.
+    #[must_use]
+    pub fn in_the_way_of_gathering(&self, id: BodyId, rules: &Content) -> Option<ItemId> {
+        let body = self.body(id)?;
+        let own: Vec<ItemId> = body
+            .inventory()
+            .filter(|&i| {
+                self.item(i).is_some_and(|i| {
+                    i.within.is_none()
+                        && i.hollow_ml == 0
+                        && rules
+                            .material(&i.material)
+                            .is_some_and(|m| m.food.is_some())
+                })
+            })
+            .collect();
+        self.in_the_way(id, &own)
+    }
+
+    /// The grams the body at `index` can still gather into `into`: the
+    /// room of a hollow lying within its reach ([`World::room_left_g`]),
+    /// or its arms' ([`Body::food_room_g`]); 0 when the hollow no longer
+    /// lies within its reach.
+    fn gather_room_g(&self, index: usize, into: Option<ItemId>, rules: &Content) -> u32 {
+        match into.filter(|&h| self.item(h).is_some_and(|h| h.hollow_ml > 0)) {
+            Some(hollow) if self.lies_in_reach(index, hollow) => self.room_left_g(hollow, rules),
+            Some(_) => 0,
+            None => self.bodies[index].food_room_g(&rules.movement),
+        }
+    }
+
+    /// Puts `grams` just gathered into the hollow lying the work gathers
+    /// into (D57, amended 20 December 2026): with the pile of the same
+    /// food lying in it, or a pile of its own, laid by the gatherer.
+    fn add_gathered_lying(
+        &mut self,
+        index: usize,
+        (hollow, gives): (ItemId, &str),
+        grams: u32,
+        events: &mut Vec<Event>,
+    ) {
+        let Some(pos) = self.item(hollow).and_then(Item::pos) else {
+            return;
+        };
+        let id = self.bodies[index].id;
+        let pile = self
+            .inside_on_ground(hollow, pos)
+            .into_iter()
+            .find(|i| self.item(*i).is_some_and(|i| i.material == gives));
+        if let Some(pile) = pile {
+            let Some(heap) = self.items.get_mut(&pile) else {
+                return;
+            };
+            heap.mass_g += grams;
+            let (material, mass_g) = (heap.material.clone(), heap.mass_g);
+            self.change(pos.chunk(), |_| {});
+            events.push(Event::ItemChanged {
+                item: pile,
+                material,
+                mass_g,
+                lost_g: 0,
+                at: pos,
+                version: self.chunk_version(pos.chunk()),
+                by: Some(id),
+            });
+            return;
+        }
+        let item = ItemId(self.next_item);
+        self.next_item += 1;
+        self.items.insert(
+            item,
+            Item {
+                id: item,
+                material: gives.to_owned(),
+                mass_g: grams,
+                made: self.tick,
+                place: Place::Ground { pos },
+                hollow_ml: 0,
+                within: Some(hollow),
+                laid_by: Some(id),
+            },
+        );
+        self.lay(item, pos.chunk());
+        events.push(Event::ItemAdded {
+            item,
+            material: gives.to_owned(),
+            mass_g: grams,
+            at: pos,
+            version: self.chunk_version(pos.chunk()),
+            by: Some(id),
+        });
+    }
+
     /// Puts `grams` just gathered in the item the work carries them in,
-    /// or in a new one, made now, in hand if the hand is free.
+    /// or in a new one, made now, in hand if the hand is free; into the
+    /// hollow lying it gathers into, if it does.
     fn add_gathered(
         &mut self,
         index: usize,
@@ -6050,6 +6200,18 @@ impl World {
         rules: &Content,
         events: &mut Vec<Event>,
     ) {
+        if let Some(hollow) = self.bodies[index]
+            .work
+            .as_ref()
+            .and_then(|w| w.into)
+            .filter(|&h| self.item(h).is_some_and(|h| h.hollow_ml > 0))
+        {
+            self.add_gathered_lying(index, (hollow, gives), grams, events);
+            if let Some(work) = self.bodies[index].work.as_mut() {
+                work.done_g += grams;
+            }
+            return;
+        }
         let id = self.bodies[index].id;
         let into = self.bodies[index]
             .work
@@ -6616,6 +6778,14 @@ impl World {
         // with its hollow, or not at all.
         if self.is_liquid(item, rules) {
             return Self::refuse(events, id, ItemAct::PickUp, item, Refusal::Unknown);
+        }
+        // A hollow takes the arms (D57, amended 20 December 2026): it is
+        // not taken up while they hold loose food, as the food is not
+        // taken up while they hold a hollow ([`Body::food_room_g`]).
+        if self.items.get(&item).is_some_and(|i| i.hollow_ml > 0)
+            && self.bodies[index].arms_food_g() > 0
+        {
+            return Self::refuse(events, id, ItemAct::PickUp, item, Refusal::HandsFull);
         }
         // A hollow lying with things in it is taken up with them (D57,
         // amended 28 November 2026): one thing to take, as heavy as all

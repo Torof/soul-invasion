@@ -1556,6 +1556,7 @@ pub(crate) mod tests {
             chunk,
             source: bearer.source,
             gives: gives.to_owned(),
+            into: None,
         }
     }
 
@@ -1648,6 +1649,87 @@ pub(crate) mod tests {
             (640..=660).contains(&(dug * 1000 / picked)),
             "{dug} of {picked}"
         );
+    }
+
+    #[test]
+    fn a_held_hollow_takes_the_arms_and_one_gathers_into_it_set_down() {
+        // D57, amended 20 December 2026 (the project lead: « la boîte elle
+        // doit être au sol, on met des choses dedans, ensuite on récupère
+        // la boîte, et on part »).
+        let (mut world, content, chunk, hazel) = valley_with("hazel");
+        run_to(&mut world, &content, 30);
+        let body = body_by(&mut world, &hazel);
+        let at = world.body(body).unwrap().pos();
+        let hollow = world.spawn_hollow("birch_bark", 200, at, &content);
+        let mut events = Vec::new();
+        let refused = |events: &[crate::Event]| {
+            events.iter().find_map(|e| match e {
+                crate::Event::GatherRefused { reason, .. } => Some(*reason),
+                _ => None,
+            })
+        };
+        // Held, the hollow takes the arms: no loose food goes in them, and
+        // it is in the way of the hands.
+        world.queue(crate::Intention::PickUp { body, item: hollow });
+        world.advance(1, &content, &mut events);
+        let b = world.body(body).unwrap();
+        assert!(b.holds_hollow());
+        assert_eq!(b.food_room_g(&content.movement), 0);
+        assert_eq!(
+            b.arms_room_g(&content.movement),
+            b.arms_g(&content.movement)
+        );
+        events.clear();
+        world.queue(gather(body, chunk, &hazel, "hazelnuts"));
+        world.advance(1, &content, &mut events);
+        assert_eq!(refused(&events), Some(crate::Refusal::HandsFull));
+        // Set down at its feet, it is gathered into, the arms left empty.
+        world.queue(crate::Intention::Drop { body, item: hollow });
+        world.advance(1, &content, &mut events);
+        events.clear();
+        let into = |item| crate::Intention::Gather {
+            body,
+            chunk,
+            source: hazel.source,
+            gives: "hazelnuts".to_owned(),
+            into: Some(item),
+        };
+        world.queue(into(hollow));
+        world.advance(30, &content, &mut events);
+        assert_eq!(refused(&events), None, "{events:?}");
+        let inside: u32 = world
+            .inside_on_ground(hollow, at)
+            .iter()
+            .map(|&i| mass_of(&world, i))
+            .sum();
+        assert!(inside > 0);
+        assert_eq!(world.body(body).unwrap().food_g(), 0);
+        assert_eq!(
+            world.inside_on_ground(hollow, at).len(),
+            1,
+            "one pile, heavier at each pinch"
+        );
+        // Taken up full, carried in the arms with what it holds; the arms
+        // take no loose food beside it.
+        world.queue(crate::Intention::PickUp { body, item: hollow });
+        world.advance(1, &content, &mut events);
+        let b = world.body(body).unwrap();
+        assert!(b.has(hollow));
+        assert_eq!((b.stowed_g(), b.food_g()), (inside, inside));
+        assert_eq!(b.food_room_g(&content.movement), 0);
+        let heap = world.spawn_item("hazelnuts", 100, at);
+        events.clear();
+        world.queue(crate::Intention::PickUp { body, item: heap });
+        world.advance(1, &content, &mut events);
+        assert!(!world.body(body).unwrap().has(heap));
+        // A hollow beyond reach is no place to gather into.
+        let far = world.spawn_hollow("birch_bark", 200, crate::Pos::new(at.x + 5, at.y), &content);
+        world.queue(crate::Intention::Drop { body, item: hollow });
+        world.advance(1, &content, &mut events);
+        events.clear();
+        world.queue(into(far));
+        world.advance(1, &content, &mut events);
+        assert_eq!(refused(&events), Some(crate::Refusal::OutOfReach));
     }
 
     #[test]
