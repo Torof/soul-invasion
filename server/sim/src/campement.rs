@@ -4,14 +4,14 @@
 //! A campement is the world's, and ours: nobody is told its number. A body
 //! knows its campement as the circle it sleeps in and the faces it sees
 //! there (D55's `at_fire`); the number serves the world (the hearth, the
-//! reserve, the weddings, the contagion) and the vivarium's measures.
+//! weddings, the contagion) and the vivarium's measures.
 //!
 //! **Provisional: the fake fire, until the real fire, one hearth per
 //! family and sharing by giving** (D64, D58; the project lead, 12 December
 //! 2026: « le feu actuel est juste un faux feu »). Since the « nothing read
 //! from a register » lot the talk is heard within earshot (`brain::ears`),
-//! not by campement; the number keys only the reserve and the camp nights
-//! of the trials. Nothing new is to be built on it nor to read it.
+//! not by campement; the number keys only the camp nights of the trials
+//! (the reserve it keyed is gone, D58, amended 18 December 2026). Nothing new is to be built on it nor to read it.
 //!
 //! - **The chain**: two homes within `chain_tiles` of each other (a straight
 //!   line, in tiles) are of one campement, from one to the next. Recomputed
@@ -24,8 +24,8 @@
 //!   other gets a new one (a fission); it dies when its last home leaves.
 //!   A number is carried by the homes that stayed: a campement whose every
 //!   home moved away died, and the homes set elsewhere make a new one.
-//! - **The fire**: the evening circle and the common reserve are at the
-//!   home of the oldest resident, the one who slept most nights in the
+//! - **The fire**: the evening circle is at the home of the oldest
+//!   resident, the one who slept most nights in the
 //!   campement; it keeps it while it lives there, then it passes to the
 //!   next. No computed point.
 //! - **A home set**: where its mind holds it, nothing placed (D70: a home
@@ -118,8 +118,8 @@ pub enum CampEvent {
     },
 }
 
-/// A fire that moved, for the hearth and the reserve keyed by it: the
-/// nights and the food of `from` are now `to`'s (moved), or the nights of
+/// A fire that moved (a measure since the reserve keyed by it is gone, D58,
+/// amended 18 December 2026): `from`'s are now `to`'s (moved), or the nights of
 /// `from` are also `to`'s (copied: the part that split away keeps the
 /// memory of the nights it lived).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

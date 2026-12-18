@@ -794,7 +794,8 @@ cause not yet found.
 
 **Since 25 November 2026** the simulation phase goes on decision by
 decision in `04`, each with its runs: the hands, three gestures and two
-materials (D57); food pooled at the hearth, the young first (D58);
+materials (D57); food pooled at the hearth, the young first (D58; the pile
+removed 18 December 2026: food lies where its layer sleeps);
 learning causes, believing before acting (D59); the objective slot
 (D60); gain, cost and risk, fatigue first (D61). On 2 December 2026,
 **fire in the world** (D62, #418): lightning, wood and ground that burn,

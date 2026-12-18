@@ -244,19 +244,12 @@ pub(super) fn piece(
         }
         Going::Lay => {
             // At camp, as the rank's laying reads it ([`pooling::at_camp`]).
-            if !pooling::at_camp(rules, land.reserves, here, mind) {
+            if !pooling::at_camp(rules, land.ties, here, mind) {
                 return None;
             }
             let night =
                 too_dark(world, rules, here) || world.sleep_holds(body, rules) == Some(true);
-            let d = pooling::put_down(
-                world,
-                rules,
-                land.reserves,
-                (id, body, night),
-                mind,
-                land.news,
-            )?;
+            let d = pooling::put_down(world, rules, land.ties, (id, body, night), mind, land.news)?;
             return Some(super::off_flames(
                 world,
                 rules,
@@ -266,15 +259,15 @@ pub(super) fn piece(
             ));
         }
         Going::Feed => {
-            return pooling::feed_young(world, rules, land.reserves, (id, body, here), mind);
+            return pooling::feed_young(world, rules, land.ties, (id, body, here), mind);
         }
         Going::Leg(why) => leg(world, rules, (id, here), mind, why)?,
         Going::Follow => {
             if too_dark(world, rules, here) {
                 return None;
             }
-            let fed = pooling::fed_by_hearth(world, rules, land.reserves, body);
-            let in_camp = pooling::camp_reach(rules, land.reserves, mind);
+            let fed = pooling::fed_by_hearth(world, rules, land.ties, body);
+            let in_camp = pooling::camp_reach(rules, land.ties, mind);
             return carer::behind_again(world, rules, (id, body, here), &in_camp, mind, fed);
         }
         Going::Hands => hands(world, rules, land, (id, body), mind)?,
@@ -321,31 +314,19 @@ fn meal(
         intention: Intention::Eat { body: id, item },
         why: Why::Hunger,
     };
-    match pooling::eat_at_hearth(
-        world,
-        rules,
-        (land.reserves, land.news),
-        (id, body, here),
-        mind,
-    ) {
+    match pooling::eat_at_hearth(world, rules, land.ties, (id, body, here), mind) {
         Some(d) if matches!(d.intention, Intention::Eat { .. }) => return Some(d),
         Some(_) => return None,
         None => {}
     }
     if let Some(item) = carried_food(world, rules, id) {
-        if mind.hearth_carried_kj > 0 {
-            mind.hearth_meal = Some(world.tick().0);
-        }
         mind.doing = Doing::Nothing;
         return Some(eat(item));
     }
     let item = mind.eating.filter(|&item| {
         lying_at_feet(world, here, item).is_some()
             && !world.is_spoiled(item, rules)
-            && world
-                .item(item)
-                .and_then(crate::Item::pos)
-                .is_some_and(|at| !mind.whose.another_s(item, at, true))
+            && !mind.whose.another_s(item)
     })?;
     mind.doing = Doing::Nothing;
     Some(eat(item))
@@ -373,7 +354,7 @@ fn hands(
     if !super::hands_hold(
         world,
         rules,
-        land.reserves,
+        land.ties,
         (id, body, here),
         mind,
         (false, false),
@@ -502,13 +483,10 @@ fn corner(
     if mind.turned_home(day) {
         return ended(mind, CornerEnd::GoingHome);
     }
-    if pooling::fed_by_hearth(world, rules, land.reserves, body) {
+    if pooling::fed_by_hearth(world, rules, land.ties, body) {
         return ended(mind, CornerEnd::FedByHearth);
     }
     if to_eat && let Some(item) = carried_food(world, rules, id) {
-        if mind.hearth_carried_kj > 0 {
-            mind.hearth_meal = Some(world.tick().0);
-        }
         mind.doing = Doing::Nothing;
         return Some(Decision {
             intention: Intention::Eat { body: id, item },
@@ -525,11 +503,11 @@ fn corner(
         let wanted = if mind.stores.need_how().is_none() {
             u64::MAX
         } else {
-            mind.stores.wanted() + mind.hearth_owed()
+            mind.stores.wanted()
         };
         let carried = carried_believed(world, rules, id, mind);
-        let full = carried >= wanted
-            || carried + pooling::known_share_kj(world, rules, land.reserves, mind) >= wanted;
+        let full =
+            carried >= wanted || carried + pooling::laid_kj(world, rules, here, mind) >= wanted;
         if full && !on_the_way(world, land.groups, id, mind) {
             return ended(mind, CornerEnd::StoreMet);
         }

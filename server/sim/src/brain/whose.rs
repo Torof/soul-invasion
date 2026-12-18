@@ -4,19 +4,23 @@
 //!
 //! The world records who laid a thing ([`crate::Item::laid_by`]), as it
 //! records where it lies; a mind learns it only by seeing: it **saw**
-//! another lay it, or it sees it **lie at a hearth's fire** (D64: the
-//! campement's fire, until families' fires). Nothing is hidden by a written
-//! rule: other camps' food is seen where it lies. What a body does with a
-//! thing it believes another's is the interim piece of N1 (D58, amended 10
-//! December 2026): it neither takes it nor eats it, as the hands never took
-//! from a hearth's store; N2 replaces it by the holder's weighing (asking,
-//! taking under hunger). Its own laid things it remembers in its hands'
-//! memory ([`super::handwork::Laid`]).
+//! another lay it. Nothing is hidden by a written rule: others' food is
+//! seen where it lies. (Before 18 December 2026, food lying within a tile
+//! of a hearth's fire was believed the hearth's too, wherever one saw it:
+//! gone with the pile per campement, D58.)
+//!
+//! **Provisional, named (the interim rule (b), the project lead on 18
+//! December 2026: « Ok, on avance. Oui, effectivement. »):** a body
+//! neither takes nor eats a thing it saw another lay, until reciprocity
+//! (the memory of who made it lose or helped it, step 3 of the design card
+//! `conception-possession-2026-12-18.md`) and the owner's loss (its step 2)
+//! replace it by a weighing. Its own laid things it remembers in its
+//! hands' memory ([`super::handwork::Laid`]).
 
 use std::collections::BTreeMap;
 
 use super::Brains;
-use crate::{BodyId, Content, Event, ItemId, Place, Pos, World};
+use crate::{BodyId, Content, Event, ItemId, Place, World};
 
 /// What a mind believes of whose the things lying around it are.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -25,27 +29,14 @@ pub(super) struct Whose {
     /// it saw it laid: kept while the thing lies there, and at most the
     /// content's `hands.laid_days` journées.
     seen: BTreeMap<ItemId, (BodyId, u64)>,
-    /// The fires where a hearth's food lies, as it knows them (A6, 12
-    /// December 2026): each one it saw, awake within its sight; food within
-    /// a tile of one being that hearth's.
-    hearths: Vec<Pos>,
 }
 
 impl Whose {
-    /// Whether it believes `item`, lying at `at`, another's or a hearth's
-    /// (N1): it saw another lay it; or it is food lying at a fire. Such a
-    /// thing it neither takes nor eats as food lying about (the interim
-    /// piece of N1, until N2's weighing); its own hearth's food it eats
-    /// through its reserve (D58).
-    pub(super) fn another_s(&self, item: ItemId, at: Pos, food: bool) -> bool {
-        self.seen.contains_key(&item) || (food && self.at_hearth(at))
-    }
-
-    /// Whether `at` lies within a tile of a hearth's fire it knows.
-    pub(super) fn at_hearth(&self, at: Pos) -> bool {
-        self.hearths
-            .iter()
-            .any(|f| (f.x - at.x).abs() <= 1 && (f.y - at.y).abs() <= 1)
+    /// Whether it believes `item` another's (N1): it saw another lay it.
+    /// Such a thing it neither takes nor eats (the interim rule (b),
+    /// provisional, named above).
+    pub(super) fn another_s(&self, item: ItemId) -> bool {
+        self.seen.contains_key(&item)
     }
 
     /// Who it saw lay `item`, if it saw another lay it.
@@ -124,7 +115,6 @@ impl Brains {
                 }
             }
         }
-        self.know_hearths(world, rules);
         if dawn {
             let span = u64::from(rules.needs.hands.laid_days)
                 .saturating_mul(world.calendar().ticks_per_day());
@@ -136,45 +126,6 @@ impl Brains {
                             .item(item)
                             .is_some_and(|i| matches!(i.place(), Place::Ground { .. }))
                 });
-            }
-        }
-    }
-
-    /// The fires where a hearth's food lies, as each mind saw them (A6,
-    /// 12 December 2026: a hearth enters its list when it sees it, awake
-    /// within its sight; before, every hearth of the world for everyone).
-    /// A fire gone (the fake fire moved or its food eaten) leaves every
-    /// list: what is there no more is no hearth to respect.
-    pub(super) fn know_hearths(&mut self, world: &World, rules: &Content) {
-        let fires = self.reserves.fires();
-        let most = rules
-            .movement
-            .sight_tiles
-            .values()
-            .copied()
-            .max()
-            .map_or(0, |t| i32::try_from(t).unwrap_or(i32::MAX));
-        // `fires` is sorted (`Reserves::fires`): a halving search, not a
-        // scan, at every tick for every mind (the night weighed's cost
-        // study, 13 December 2026: these two scans were 8 G cycles of a
-        // run, growing with the hearths' tiles).
-        for (&id, mind) in &mut self.minds {
-            mind.whose
-                .hearths
-                .retain(|f| fires.binary_search(f).is_ok());
-            let Some(body) = world.body(id).filter(|b| !b.condition().asleep) else {
-                continue;
-            };
-            let here = body.pos();
-            let mut sight = None;
-            for &f in &fires {
-                if !super::within(f, here, most) || mind.whose.hearths.contains(&f) {
-                    continue;
-                }
-                let s = *sight.get_or_insert_with(|| super::sight_at(world, rules, here));
-                if super::within(f, here, s) {
-                    mind.whose.hearths.push(f);
-                }
             }
         }
     }
@@ -241,7 +192,7 @@ mod tests {
         // One who stood in sight believes it the layer's; the far one,
         // and the layer itself, believe nothing of it.
         assert_eq!(brains.minds[&ids[1]].whose.laid_by(flint), Some(ids[0]));
-        assert!(brains.minds[&ids[1]].whose.another_s(flint, layer, false));
+        assert!(brains.minds[&ids[1]].whose.another_s(flint));
         assert_eq!(brains.minds[&ids[2]].whose.laid_by(flint), None);
         assert_eq!(brains.minds[&ids[0]].whose.laid_by(flint), None);
         // The world knows: the truth, not a whisper.

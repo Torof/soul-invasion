@@ -384,7 +384,7 @@ enum Doing {
     Gathering(Aim),
     /// On its way to its hearth's reserve (D58): to eat there, or to put
     /// food down.
-    ToReserve(Pos),
+    ToHeap(Pos),
     /// Stepping to a thing or a tree to do a deed of its hands (D57).
     ToHands,
     /// On its way to a young one seen hungry, or to its hearth's reserve
@@ -2603,72 +2603,17 @@ pub enum News {
         /// The tick.
         at: u64,
     },
-    /// `body` put down `kj` of food at its hearth's reserve at `camp`
-    /// (D58).
+    /// `body` laid `kj` of food where it sleeps (D58, amended 18 December
+    /// 2026: before, at its hearth's reserve).
     PutDown {
         /// Who.
         body: BodyId,
         /// The heap.
         item: ItemId,
-        /// The hearth: its camp.
+        /// Its campement's fire (a measure's key).
         camp: Pos,
-        /// Kilojoules put down.
+        /// Kilojoules laid.
         kj: u64,
-        /// The tick.
-        at: u64,
-    },
-    /// `body` ate `kj` from the reserve of its hearth at `camp` (D58).
-    AteAtHearth {
-        /// Who.
-        body: BodyId,
-        /// The hearth: its camp.
-        camp: Pos,
-        /// Kilojoules eaten.
-        kj: u64,
-        /// The tick.
-        at: u64,
-    },
-    /// The hunger bar (D58, amended 25 November 2026): `body`, hungry
-    /// with little of its fat reserve left, ate its hearth's food: what
-    /// it carried for its hearth, on the way (`reserve` false), or from
-    /// the reserve despite the young (`reserve` true). `starving`: under
-    /// `starving_fat_percent`; otherwise very hungry, its will not keeping
-    /// it.
-    HungerBar {
-        /// Who.
-        body: BodyId,
-        /// Starving, or only very hungry.
-        starving: bool,
-        /// From the reserve despite the young, or what it carried for its
-        /// hearth.
-        reserve: bool,
-        /// The tick.
-        at: u64,
-    },
-    /// `kj` of the reserve of the hearth at `camp` spoiled (D58).
-    SpoiledAtHearth {
-        /// The hearth: its camp.
-        camp: Pos,
-        /// Kilojoules lost.
-        kj: u64,
-        /// The tick.
-        at: u64,
-    },
-    /// At dawn `body` saw its hearth's reserve hold `reserve_kj` and will
-    /// gather beyond its own store for its hearth (D58): `seen_kj` for its
-    /// own it saw hungry, `cared_kj` by its care for the young's coming
-    /// days; it gathers the greater.
-    SawHearth {
-        /// Who.
-        body: BodyId,
-        /// The hearth: its camp.
-        camp: Pos,
-        /// What the reserve held.
-        reserve_kj: u64,
-        /// For its own seen hungry, less the reserve.
-        seen_kj: u64,
-        /// By its care for the young's uncovered coming days.
-        cared_kj: u64,
         /// The tick.
         at: u64,
     },
@@ -3793,10 +3738,10 @@ pub struct Mind {
     /// lived there (lot 1 of the moves, 11 December 2026): what its push
     /// weighs its recent days against ([`push_of`]).
     arrival: Usual,
-    /// Its share of its hearth's reserve at its last nightfall, as it
-    /// saw it (D58), in kilojoules: what tells it the reserve falls.
+    /// What it believed its heaps laid where it sleeps held at its last
+    /// nightfall (D58), in kilojoules: what tells it its laid food falls.
     reserve_last: Option<u64>,
-    /// What it ate at its hearth's reserve today (D58), in kilojoules.
+    /// What it ate of its own heaps today (D58), in kilojoules.
     hearth_ate_kj: u64,
     /// Its last day as its push felt it: the food it gathered, per mille
     /// of a day of need, and the tiles it walked less its walks to drink.
@@ -4142,34 +4087,16 @@ pub struct Mind {
     /// the partner's presence; drawn skewed from the seed and its id at
     /// adoption, never inherited, fixed for life.
     bond: u8,
-    /// What it gathers today beyond its own store for its hearth (D58),
-    /// in kilojoules: set at dawn by what it saw there, lowered by what it
-    /// puts down.
-    hearth_extra_kj: u64,
-    /// What it put down at its hearth's reserve today (D58).
-    hearth_put_kj: u64,
-    /// Of it, what it put down in the sight of the caller of its group of
-    /// the day (D56, amended 1 December 2026): what the caller saw it
-    /// bring back, besides what it still carries at nightfall.
+    /// What it laid today in the sight of the caller of its group of the
+    /// day (D56, amended 1 December 2026): what the caller saw it bring
+    /// back, besides what it still carries at nightfall.
     put_seen_kj: u64,
-    /// What it carries for its hearth (D58): its own's share of what it
-    /// gathered while it owed its hearth, not its own to eat; put down at
-    /// the camp.
-    hearth_carried_kj: u64,
-    /// What it last saw of its hearth's reserve (D58, the audit of wakes,
-    /// step 4): with `pooling.hearth_look`, its share is read from this.
-    hearth_seen: Option<pooling::HearthSeen>,
-    /// The tick it chose, hungry, to eat of what it carried while some of
-    /// it was its hearth's (D58, amended 29 November 2026: it eats before
-    /// it lays): eaten, its `hearth_carried_kj` is lowered to what it
-    /// holds, and what it ate it owes its hearth again.
-    hearth_meal: Option<u64>,
     /// What it believes food keeps and it eats in a day, and the reserve
     /// it wants from them (O11).
     stores: store::Stores,
-    /// Where it last saw its campement's reserve, by its fire (N2a, 3
-    /// December 2026): seen from where it stood, or sitting at the fire.
-    /// Where it walks to lay food; nothing seen yet, its own home.
+    /// Where it last saw its campement's fire, sitting at it (N2a, 3
+    /// December 2026): the fire its bed and its home are read by. Food is
+    /// no longer laid there (D58, amended 18 December 2026).
     fire_seen: Option<Pos>,
     /// How many times it went looking today: the next direction and the
     /// ring. The spiral starts again by the camp each day (fixed on 25
@@ -4577,12 +4504,7 @@ impl Mind {
             figure: None,
             figure_seen: None,
             bond: 0,
-            hearth_extra_kj: 0,
-            hearth_put_kj: 0,
             put_seen_kj: 0,
-            hearth_carried_kj: 0,
-            hearth_seen: None,
-            hearth_meal: None,
             stores: store::Stores::default(),
             fire_seen: None,
             walks: 0,
@@ -4819,18 +4741,6 @@ impl Mind {
     /// 2026).
     pub fn problems(&self) -> &[Problem] {
         &self.problems
-    }
-
-    /// What it carries for its hearth now, in kilojoules (D58): not its
-    /// own to eat. Read by the vivarium's measures alone.
-    pub fn hearth_carried_kj(&self) -> u64 {
-        self.hearth_carried_kj
-    }
-
-    /// What it set out at dawn to gather for its hearth and has not yet
-    /// put down there, in kilojoules (D58).
-    fn hearth_owed(&self) -> u64 {
-        self.hearth_extra_kj.saturating_sub(self.hearth_put_kj)
     }
 
     /// Its innate will, 0 to 100 (D50, amended).
@@ -7739,7 +7649,7 @@ pub struct Brains {
     /// the rank, deciding nothing ([`shadow`]).
     count_thoughts: Option<bool>,
     /// Each hearth's reserve of food (D58).
-    reserves: pooling::Reserves,
+    ties: pooling::Ties,
     /// The infants each carrier carries, with a mind, as of the last
     /// nightfall: they keep the way it walks (D53, amended 25 November
     /// 2026).
@@ -8878,7 +8788,7 @@ impl Brains {
             accounts: Vec::new(),
             measure_stops: false,
             count_thoughts: None,
-            reserves: pooling::Reserves::default(),
+            ties: pooling::Ties::default(),
             carried: BTreeMap::new(),
             learning_nanos: 0,
             corpses: BTreeMap::new(),
@@ -9061,7 +8971,7 @@ impl Brains {
             && let Some(b) = world.body(body)
             && let Some(bond) = mind.dependence.tie(need_kj_per_day(rules, b))
         {
-            self.reserves.dependent.insert(body, bond);
+            self.ties.dependent.insert(body, bond);
         }
     }
 
@@ -9175,7 +9085,7 @@ impl Brains {
     /// The fires that passed and what the minds made of it (N2a).
     #[must_use]
     pub fn fire_moves(&self) -> &pooling::FireMoves {
-        &self.reserves.fire_moves
+        &self.ties.fire_moves
     }
 
     /// The heaps taken from a reserve to eat or to feed, and of them those
@@ -9183,7 +9093,7 @@ impl Brains {
     /// December 2026).
     #[must_use]
     pub fn meal_order(&self) -> (u64, u64) {
-        self.reserves.meal_order
+        self.ties.meal_order
     }
 
     /// The mind of `body`, if the brain pilots it.
@@ -9521,7 +9431,7 @@ impl Brains {
             food: &mut self.food,
             memory: &mut self.memory,
             news: &mut self.news,
-            reserves: &mut self.reserves,
+            ties: &mut self.ties,
         };
         let mut used = 0;
         self.waiting = 0;
@@ -9778,7 +9688,7 @@ impl Brains {
             food: &mut self.food,
             memory: &mut self.memory,
             news: &mut self.news,
-            reserves: &mut self.reserves,
+            ties: &mut self.ties,
         };
         let (bodies, mut at) = (world.bodies(), 0);
         let mut refreshed = false;
@@ -9864,7 +9774,7 @@ impl Brains {
             food: &mut self.food,
             memory: &mut self.memory,
             news: &mut self.news,
-            reserves: &mut self.reserves,
+            ties: &mut self.ties,
         };
         for &id in &goers {
             let (Some(mind), Some(body)) = (self.minds.get_mut(&id), world.body(id)) else {
@@ -10243,7 +10153,7 @@ impl Brains {
         let day = today(world);
         let now = world.tick().0;
         self.food.refresh(world, rules);
-        let (kin, season) = temper_today(world, rules, day, (&self.minds, &self.reserves));
+        let (kin, season) = temper_today(world, rules, day, (&self.minds, &self.ties));
         let ids: Vec<BodyId> = self.minds.keys().copied().collect();
         self.refresh_ties(world, rules);
         let follows = self.follows_today(world, rules, day);
@@ -10393,7 +10303,7 @@ impl Brains {
         for mind in self.minds.values_mut() {
             mind.dependence.fade(dep);
         }
-        self.reserves.feeding.clear();
+        self.ties.feeding.clear();
         for b in world.bodies() {
             let Some(carrier) = b.carried_by() else {
                 continue;
@@ -10517,11 +10427,11 @@ impl Brains {
 
     /// Who depends on others, and on whom, by the dependence count (D69,
     /// step 3): read at nightfall and when the world begins, kept for the
-    /// day ([`pooling::Reserves::dependent`]). A carried infant depends on
+    /// day ([`pooling::Ties::dependent`]). A carried infant depends on
     /// its carrier.
     fn see_dependent(&mut self, world: &World, rules: &Content) {
         let dep = &rules.needs.dependence;
-        self.reserves.dependent.clear();
+        self.ties.dependent.clear();
         if !dep.decides() {
             return;
         }
@@ -10533,7 +10443,7 @@ impl Brains {
                 continue;
             };
             if let Some(carrier) = b.carried_by() {
-                self.reserves
+                self.ties
                     .dependent
                     .insert(b.id(), dependence::Bond::Person(carrier));
                 continue;
@@ -10542,7 +10452,7 @@ impl Brains {
                 continue;
             }
             if let Some(bond) = mind.dependence.tie(need_kj_per_day(rules, b)) {
-                self.reserves.dependent.insert(b.id(), bond);
+                self.ties.dependent.insert(b.id(), bond);
             }
         }
     }
@@ -10650,12 +10560,10 @@ impl Brains {
             // distance, it froze the homes at the end of a long camp and
             // kept spouses' homes apart (trials 4 and 5). PROVISIONAL: the
             // family fire (the next plan's block 2) will be the anchor.
-            let camps = &self.reserves.camps;
-            let known = mind.fire_seen.or_else(|| {
-                camps
-                    .fire_by_chain(mind.ways.home, chain)
-                    .map(|f| self.reserves.tile_of(f))
-            });
+            let camps = &self.ties.camps;
+            let known = mind
+                .fire_seen
+                .or_else(|| camps.fire_by_chain(mind.ways.home, chain));
             // Within its home's reach or its camp bed's, the one reach of
             // the night (amended 15 December 2026): its home follows a bed
             // by the fire it believes nearest. Home is the camp where its
@@ -10669,8 +10577,7 @@ impl Brains {
             // where it was while the body slept with them.
             let there = camps.fire_by_chain(b.pos(), chain);
             let lay = (b.is_lying()
-                && ((fire::at_home(mind, b.pos())
-                    && there.is_some_and(|f| Some(self.reserves.tile_of(f)) == known))
+                && ((fire::at_home(mind, b.pos()) && there.is_some_and(|f| Some(f) == known))
                     || (with_own && there.is_some())))
             .then(|| b.pos());
             // Its spouse's presence, felt or missed (D70, amended 4
@@ -11382,15 +11289,12 @@ impl Brains {
         if !within(home) && !within(fire) {
             return;
         }
-        // Sitting at the circle, it sees where the fire and the reserve
-        // are (N2a).
-        let tile = self.reserves.tile_of(fire);
+        // Sitting at the circle, it sees where the fire is (N2a).
         if let Some(mind) = self.minds.get_mut(&id) {
-            if mind.fire_seen.is_some_and(|f| f != tile) {
-                self.reserves.fire_moves.learnt_by_sight += 1;
-                self.reserves.fire_moves.learnt_at_circle += 1;
+            if mind.fire_seen.is_some_and(|f| f != fire) {
+                self.ties.fire_moves.learnt_at_circle += 1;
             }
-            mind.fire_seen = Some(tile);
+            mind.fire_seen = Some(fire);
         }
         let circle = self.at_fire.entry(fire).or_default();
         circle.insert(id);
@@ -11402,7 +11306,7 @@ impl Brains {
     /// The fire of the campement a home at `home` is of (D64): the home of
     /// its oldest resident; a home no sync has seen yet is its own.
     fn fire_of(&self, home: Pos) -> Pos {
-        self.reserves.camps.fire_of_home(home).unwrap_or(home)
+        self.ties.camps.fire_of_home(home).unwrap_or(home)
     }
 
     /// At dawn, each body that slept at its campement (within
@@ -11424,7 +11328,7 @@ impl Brains {
             .map(|(id, _)| *id)
             .collect();
         for id in slept {
-            self.reserves.camps.slept(id);
+            self.ties.camps.slept(id);
         }
     }
 
@@ -11432,8 +11336,7 @@ impl Brains {
     /// one moved (D64): a home set within the chain's reach of others is
     /// placed on a free tile near the nearest (a child under sixteen keeps
     /// its parent's hut; one who followed a call is placed after those
-    /// who lead), and the hearths and reserves of fires that moved follow
-    /// them.
+    /// who lead).
     fn sync_camps(&mut self, world: &World, rules: &Content) {
         let homes: Vec<crate::campement::Home> = self
             .minds
@@ -11444,47 +11347,36 @@ impl Brains {
             })
             .collect();
         let day = u32::try_from(today(world)).unwrap_or(u32::MAX);
-        let fires: Vec<(crate::campement::CampId, Pos)> = self
-            .reserves
+        let fires: Vec<(crate::campement::CampId, Pos)> =
+            self.ties.camps.camps().map(|c| (c.id, c.fire)).collect();
+        if self
+            .ties
             .camps
-            .camps()
-            .map(|c| (c.id, c.fire))
-            .collect();
-        let Some(synced) = self.reserves.camps.sync(&rules.needs.camps, &homes, day) else {
+            .sync(&rules.needs.camps, &homes, day)
+            .is_none()
+        {
             return;
-        };
+        }
         // The fires that passed to another home of their campement (N2a,
         // a measure).
         for (id, was) in fires {
-            if let Some(c) = self.reserves.camps.camp(id).filter(|c| c.fire != was) {
+            if let Some(c) = self.ties.camps.camp(id).filter(|c| c.fire != was) {
                 let residents = u32::try_from(c.members.len()).unwrap_or(u32::MAX);
-                self.reserves.fire_moves.passed.push((day, residents));
+                self.ties.fire_moves.passed.push((day, residents));
             }
         }
-        if synced.rekeys.is_empty() {
-            return;
-        }
-        let moves: Vec<(Pos, Pos)> = synced
-            .rekeys
-            .iter()
-            .filter_map(|r| match *r {
-                crate::campement::Rekey::Moved { from, to } => Some((from, to)),
-                crate::campement::Rekey::Copied { .. } => None,
-            })
-            .collect();
-        self.reserves.rekey(&moves);
     }
 
     /// The campements (D64): the world's and the vivarium's, nobody's
     /// knowledge.
     #[must_use]
     pub fn campements(&self) -> &crate::campement::Campements {
-        &self.reserves.camps
+        &self.ties.camps
     }
 
     /// What happened to the campements since the last call (a measure).
     pub fn take_camp_events(&mut self) -> Vec<crate::campement::CampEvent> {
-        self.reserves.camps.take_events()
+        self.ties.camps.take_events()
     }
 
     /// The night's fires, at dawn (D55): at each camp where two or more
@@ -11525,7 +11417,8 @@ impl Brains {
         }
         // The fake fire's circles (D64, provisional: the fake fire, until
         // the real fire, one hearth per family and sharing by giving):
-        // only its reserve reads them.
+        // read by the dawn's learning alone since its reserve is gone
+        // (D58, amended 18 December 2026).
         let hearths: Vec<(Pos, Vec<BodyId>)> = by_fire
             .into_iter()
             .map(|(camp, mut present)| {
@@ -11553,7 +11446,7 @@ impl Brains {
         self.dependence_nights(world, rules);
         self.bed_at_dawn(world, rules);
         self.note_nights(world, rules);
-        self.see_hearths(world, rules, &hearths);
+        self.dawn_laid();
         self.learn_at_dawn(world, rules, (&circles, &hearths));
         let accounts = std::mem::take(&mut self.accounts);
         if !fire.on() {
@@ -12529,13 +12422,15 @@ impl Brains {
                 said.insert(id, (Act::Alone, Some(spot), None, 0));
                 continue;
             }
+            let here = world.body(id).map_or(mind.ways.home, Body::pos);
             if carried_read(world, rules, id, &mind.stores)
-                + pooling::known_share_kj(world, rules, &self.reserves, mind)
+                + pooling::laid_kj(world, rules, here, mind)
                 >= mind.stores.wanted() + mind.stores.need_kj()
             {
                 // It holds what it wants for tomorrow and tomorrow's
-                // meals on top, carried or its share of its hearth's
-                // reserve (D58, amended 25 November 2026): it stays.
+                // meals on top, carried or laid where it sleeps (D58,
+                // amended 25 November 2026, then 18 December 2026): it
+                // stays.
                 unreserve(&mut reserved, &mut rooms, id);
                 review.stocked += 1;
                 said.insert(id, (Act::Nothing, None, None, 0));
@@ -13798,7 +13693,7 @@ impl Brains {
         if mind.copied_night == Some(day) || mind.trial.is_some() {
             return;
         }
-        if !pooling::at_camp(rules, &self.reserves, here, mind) {
+        if !pooling::at_camp(rules, &self.ties, here, mind) {
             return;
         }
         let own = mind.lately(trials.trial_days).fared();
@@ -13982,7 +13877,7 @@ impl Brains {
         let thought = &rules.needs.thought;
         // The young fed last turn: their meal is no thought of theirs
         // (step 5 of the audit of wakes).
-        let handed = self.reserves.take_handed();
+        let handed = self.ties.take_handed();
         for event in events {
             let body = match event {
                 Event::DayStarted { .. } | Event::NightFell { .. } => {
@@ -14410,12 +14305,10 @@ fn look_timed(
     }
     let food_from = Instant::now();
     nanos.look_water += cost::since_until(started, food_from);
-    // Food: what lies in the chunks in sight, within sight; a hearth's
-    // reserve is no food lying about (D58). Rotten food is seen and smelt
-    // for what it is (D45, amended 3 December 2026): no food to want.
-    // A heap of a hearth's reserve is set aside first: it is no food
-    // lying about, and its reserve is most of what lies at a camp (lot
-    // 3b: the reading of each heap's material and spoiling came first).
+    // Food: what lies in the chunks in sight, within sight; a thing it
+    // saw another lay, or a heap it laid where it sleeps, is no food lying
+    // about (N1, D58). Rotten food is seen and smelt for what it is (D45,
+    // amended 3 December 2026): no food to want.
     let now = world.tick().0;
     let mut seen: Vec<(ItemId, (Pos, u64))> = Vec::new();
     // What a thing lying is worth to want, in kilojoules: none if it is
@@ -14423,14 +14316,15 @@ fn look_timed(
     // (the light brain, 5 December 2026: before, a reserve's was asked
     // first and its material found three times, for each pebble and
     // branch in sight; the same answers).
-    let whose = &mind.whose;
+    let (whose, heaps) = (&mind.whose, &mind.handwork.laid);
+    // Its own heaps laid where it sleeps are its heaps, eaten as such
+    // (D58, amended 18 December 2026), not food lying about: counted once.
+    let not_lying = |item: ItemId| {
+        whose.another_s(item) || heaps.iter().any(|l| l.item == item && l.food.is_some())
+    };
     let food_of = |item: &crate::Item| -> Option<u64> {
         let food = rules.material(item.material())?.food.as_ref()?;
-        if item
-            .pos()
-            .is_some_and(|at| whose.another_s(item.id(), at, true))
-            || world.spoils_at(item, rules).is_some_and(|at| now >= at)
-        {
+        if not_lying(item.id()) || world.spoils_at(item, rules).is_some_and(|at| now >= at) {
             return None;
         }
         Some(u64::from(item.mass_g()) * u64::from(food.energy_kj_per_kg) / 1000)
@@ -14481,7 +14375,7 @@ fn look_timed(
                 }
                 for lying in &land.laid_food.get(&chunk).expect("just read").food {
                     if in_sight(lying.pos)
-                        && !whose.another_s(lying.item, lying.pos, true)
+                        && !not_lying(lying.item)
                         && lying.spoils.is_none_or(|at| now < at)
                     {
                         seen.push((lying.item, (lying.pos, lying.kj)));
@@ -14671,7 +14565,7 @@ fn doing_index(doing: Doing) -> usize {
         Doing::ToPlace(_) => 5,
         Doing::ToGather(_) => 6,
         Doing::Gathering(_) => 7,
-        Doing::ToReserve(_) => 8,
+        Doing::ToHeap(_) => 8,
         Doing::ToHands => 9,
         Doing::ToFeed(_) => 10,
         Doing::Search => 11,
@@ -15024,7 +14918,7 @@ struct Land<'a> {
     /// What the looks tell (a rumour dispelled).
     news: &'a mut Vec<News>,
     /// Each hearth's reserve (D58).
-    reserves: &'a mut pooling::Reserves,
+    ties: &'a mut pooling::Ties,
 }
 
 /// What the body decides, now that it looked.
@@ -15051,7 +14945,7 @@ fn decide(
 /// way: what tips it is what home holds for it. The food it carries,
 /// whose place is its hearth (the central place, Orians and Pearson
 /// 1979: a trip ends when nothing left is worth gathering, and the load
-/// goes home); its hearth's reserve it knows of, while its stomach has
+/// goes home); the heaps it laid that it knows of, while its stomach has
 /// room for it (lot S2, 16 December 2026: as the evening's plans price a
 /// meal, by its room to eat; before, hungry, the line `HUNGRY` read yes
 /// or no). Carrying nothing, its stomach full or its hearth bare, it
@@ -15060,18 +14954,11 @@ fn decide(
 /// lever of a belief of the dark) takes it home. What it may do at home
 /// by day (its hands, its company) is not weighed: home brings no more
 /// than it brings anywhere.
-fn nothing_home(
-    world: &World,
-    rules: &Content,
-    reserves: &pooling::Reserves,
-    id: BodyId,
-    mind: &Mind,
-) -> bool {
+fn nothing_home(world: &World, rules: &Content, id: BodyId, mind: &Mind) -> bool {
     carried_kj(world, rules, id) > 0
-        || (world
-            .body(id)
-            .is_some_and(|b| b.condition().hunger.points() > 0)
-            && pooling::known_share_kj(world, rules, reserves, mind) > 0)
+        || world.body(id).is_some_and(|b| {
+            b.condition().hunger.points() > 0 && pooling::laid_kj(world, rules, b.pos(), mind) > 0
+        })
 }
 
 /// A tree or plant to gather from, and the material its crop gives.
@@ -16708,7 +16595,7 @@ fn by_known_way(
     };
     if matches!(
         mind.doing,
-        Doing::Home | Doing::ToPlace(_) | Doing::Carer(_) | Doing::Search | Doing::ToReserve(_)
+        Doing::Home | Doing::ToPlace(_) | Doing::Carer(_) | Doing::Search | Doing::ToHeap(_)
     ) {
         return decision;
     }
@@ -17279,11 +17166,12 @@ fn night_of(
             nights: losses[Sense::Food as usize] + losses[Sense::Water as usize],
             weight: 0,
         };
-        // What it felt of its nights (lot 1 of the moves): one who ate at
-        // its hearth's reserve today sees the reserve fall at the fire
-        // instead of the hunger the reserve spares it (D58).
+        // What it felt of its nights (lot 1 of the moves): one who ate of
+        // the heaps it laid today sees them fall instead of the hunger
+        // they spare it (D58, amended 18 December 2026: before, its
+        // hearth's reserve).
         let need = need_kj_per_day(rules, body).max(1);
-        let share = pooling::seen_share_kj(mind);
+        let share = Some(pooling::laid_kj(world, rules, body.pos(), mind));
         let reserve_fall = match (mind.reserve_last, share) {
             (Some(last), Some(now)) => last.saturating_sub(now) * 1000 / need,
             _ => 0,
@@ -17556,14 +17444,14 @@ fn temper_today(
     world: &World,
     rules: &Content,
     day: u64,
-    (minds, reserves): (&crate::table::InOrder<BodyId, Mind>, &pooling::Reserves),
+    (minds, ties): (&crate::table::InOrder<BodyId, Mind>, &pooling::Ties),
 ) -> (BTreeMap<BodyId, bool>, bool) {
     if !rules.needs.temperance.on() {
         return (BTreeMap::new(), false);
     }
     let season = u64::from(world.calendar().days_per_cycle() / 4).max(1);
     (
-        kin_fed(world, rules, minds, reserves),
+        kin_fed(world, rules, minds, ties),
         day > 0 && day.is_multiple_of(season),
     )
 }
@@ -17577,7 +17465,7 @@ fn kin_fed(
     world: &World,
     rules: &Content,
     minds: &crate::table::InOrder<BodyId, Mind>,
-    reserves: &pooling::Reserves,
+    ties: &pooling::Ties,
 ) -> BTreeMap<BodyId, bool> {
     let young = u64::from(rules.needs.decisions.follows_mother_years) * 1000;
     let seen_only = rules.needs.temperance.kin_seen;
@@ -17585,8 +17473,8 @@ fn kin_fed(
         minds.get(&parent).is_some_and(|mind| {
             world
                 .body(parent)
-                .is_some_and(|p| pooling::at_camp(rules, reserves, p.pos(), mind))
-                && pooling::in_camp(rules, reserves, mind, child.pos())
+                .is_some_and(|p| pooling::at_camp(rules, ties, p.pos(), mind))
+                && pooling::in_camp(rules, ties, mind, child.pos())
         })
     };
     let mut fed: BTreeMap<BodyId, bool> = BTreeMap::new();
@@ -17594,7 +17482,7 @@ fn kin_fed(
         // Its young: those that depend on others by their count (D69,
         // step 3), else under `follows_mother_years`.
         if child.condition().vitality.points() == 0
-            || !pooling::depends(world, rules, reserves, child, young)
+            || !pooling::depends(world, rules, ties, child, young)
         {
             continue;
         }
@@ -20570,7 +20458,7 @@ fn sees_food(
 fn hands_hold(
     world: &World,
     rules: &Content,
-    reserves: &mut pooling::Reserves,
+    ties: &mut pooling::Ties,
     (id, body, here): (BodyId, &Body, Pos),
     mind: &mut Mind,
     (thirsty, hungry): (bool, bool),
@@ -20594,16 +20482,15 @@ fn hands_hold(
         || mind.turned_home(day)
         || goal_ends(world, rules, (id, body, here), mind, (thirsty, hungry)).is_some()
         || carer::carer_of(world, rules, (body, mind), 0).is_some()
-        || pooling::may_feed(world, rules, reserves, (id, body, here), mind)
+        || pooling::may_feed(world, rules, ties, (id, body, here), mind)
         || problems::moment_due(world, rules, (id, here, day), mind)
     {
         return false;
     }
-    let at_home = pooling::at_camp(rules, reserves, here, mind);
+    let at_home = pooling::at_camp(rules, ties, here, mind);
     if at_home
-        && (pooling::at_reserve_walked_to(here, mind)
-            || mind.hearth_carried_kj > 0
-            || pooling::store_short(world, rules, reserves, (id, body), mind))
+        && (pooling::at_heap_walked_to(here, mind)
+            || pooling::store_short(world, rules, ties, (id, body), mind))
     {
         return false;
     }
@@ -20677,7 +20564,7 @@ fn look_on(
         || mind.turned_home(day)
         || !ripe_known(mind)
         || plan_today(world, mind).is_some_and(|p| p.leader.is_some())
-        || pooling::at_camp(rules, land.reserves, here, mind)
+        || pooling::at_camp(rules, land.ties, here, mind)
         || carried_food(world, rules, id).is_some()
     {
         return false;
@@ -20688,8 +20575,8 @@ fn look_on(
     mind.room_g = body.food_room_g(&rules.movement);
     if goal_ends(world, rules, (id, body, here), mind, (thirsty, hungry)).is_some()
         || carer::carer_of(world, rules, (body, mind), 0).is_some()
-        || pooling::may_feed(world, rules, land.reserves, (id, body, here), mind)
-        || pooling::fed_by_hearth(world, rules, land.reserves, body)
+        || pooling::may_feed(world, rules, land.ties, (id, body, here), mind)
+        || pooling::fed_by_hearth(world, rules, land.ties, body)
     {
         return false;
     }
@@ -24495,7 +24382,7 @@ mod tests {
             food: &mut food,
             memory: &mut memory,
             news: &mut news,
-            reserves: &mut pooling::Reserves::default(),
+            ties: &mut pooling::Ties::default(),
         };
         let decision = decide(&world, &rules, &mut land, id, mind, 7);
         assert!(
@@ -24547,7 +24434,7 @@ mod tests {
             food: &mut food,
             memory: &mut memory,
             news: &mut news,
-            reserves: &mut pooling::Reserves::default(),
+            ties: &mut pooling::Ties::default(),
         };
         let decision = decide(&world, &rules, &mut land, id, mind, 7);
         assert!(
@@ -24598,7 +24485,7 @@ mod tests {
             food: &mut food,
             memory: &mut memory,
             news: &mut news,
-            reserves: &mut pooling::Reserves::default(),
+            ties: &mut pooling::Ties::default(),
         };
         let decision = decide(&world, &rules, &mut land, id, mind, 7);
         assert!(
@@ -24676,7 +24563,7 @@ mod tests {
             food: &mut food,
             memory: &mut memory,
             news: &mut news,
-            reserves: &mut pooling::Reserves::default(),
+            ties: &mut pooling::Ties::default(),
         };
         look(world, rules, BodyId(1), at, mind, &mut land);
     }
@@ -24699,7 +24586,7 @@ mod tests {
             food: &mut food,
             memory: &mut memory,
             news: &mut news,
-            reserves: &mut pooling::Reserves::default(),
+            ties: &mut pooling::Ties::default(),
         };
         decide(world, rules, &mut land, id, mind, 7)
     }
@@ -25911,7 +25798,7 @@ mod tests {
             food: &mut food,
             memory: &mut memory,
             news: &mut news,
-            reserves: &mut pooling::Reserves::default(),
+            ties: &mut pooling::Ties::default(),
         };
         look(&world, &rules, id, at, &mut whole, &mut land);
         assert!(!whole.places.is_empty());
@@ -29184,7 +29071,7 @@ mod tests {
             food: &mut food,
             memory: &mut memory,
             news: &mut news,
-            reserves: &mut pooling::Reserves::default(),
+            ties: &mut pooling::Ties::default(),
         };
         let walks_to = |d: Option<Decision>| matches!(d, Some(Decision { intention: Intention::MoveTo { target, .. }, .. }) if target == pos);
         let mut mind = Mind::new(Pos::new(5, 5));
@@ -29255,7 +29142,7 @@ mod tests {
             food: &mut food,
             memory: &mut memory,
             news: &mut news,
-            reserves: &mut pooling::Reserves::default(),
+            ties: &mut pooling::Ties::default(),
         };
         let mut mind = Mind::new(Pos::new(5, 5));
         look(&world, &rules, id, here, &mut mind, &mut land);
@@ -29290,7 +29177,7 @@ mod tests {
             food: &mut food,
             memory: &mut memory,
             news: &mut news,
-            reserves: &mut pooling::Reserves::default(),
+            ties: &mut pooling::Ties::default(),
         };
         look(&world, &rules, id, at, &mut mind, &mut land);
         assert!(mind.food.contains_key(&fresh), "the fresh berries are food");
@@ -29316,7 +29203,7 @@ mod tests {
             food: &mut food,
             memory: &mut memory,
             news: &mut news,
-            reserves: &mut pooling::Reserves::default(),
+            ties: &mut pooling::Ties::default(),
         };
         let (here, there) = (Pos::new(20, 20), Pos::new(40, 20));
         assert!(
@@ -29896,7 +29783,7 @@ mod tests {
             food: &mut food,
             memory: &mut memory,
             news: &mut news,
-            reserves: &mut pooling::Reserves::default(),
+            ties: &mut pooling::Ties::default(),
         };
         let first = decide(&world, &rules, &mut land, id, mind, 7).expect("it sets off");
         let mut targets = vec![match first.intention {
@@ -30660,7 +30547,7 @@ mod tests {
             food: &mut food,
             memory,
             news: &mut news,
-            reserves: &mut pooling::Reserves::default(),
+            ties: &mut pooling::Ties::default(),
         };
         let decision = decide(world, rules, &mut land, id, mind, seed);
         (decision, news)
@@ -31462,7 +31349,7 @@ mod tests {
                 food: &mut food,
                 memory: &mut memory,
                 news: &mut news,
-                reserves: &mut pooling::Reserves::default(),
+                ties: &mut pooling::Ties::default(),
             };
             look(&world, &rules, BodyId(1), at, &mut mind, &mut land);
             scan(at, &mut before);
@@ -39242,7 +39129,7 @@ mod tests {
             food: &mut brains.food,
             memory: &mut brains.memory,
             news: &mut Vec::new(),
-            reserves: &mut pooling::Reserves::default(),
+            ties: &mut pooling::Ties::default(),
         };
         look(
             &world,
@@ -40679,46 +40566,6 @@ mod tests {
             &mut mind,
         );
         assert_eq!(mind.push, 0);
-    }
-
-    #[test]
-    fn one_who_eats_at_its_hearth_feels_the_reserve_fall_not_the_hunger_it_spares() {
-        // Lot 1 of the moves (lot 0: the reserve hid the land eaten): fed
-        // at the hearth, never hungry at nightfall, it sees its share of
-        // the reserve fall a day of need each journée: pushed.
-        let rules = {
-            let mut r = rules();
-            r.needs.moving = crate::content::Moving::placeholders();
-            r
-        };
-        let world = field(64, 60, Pos::new(5, 5));
-        let body = world.body(BodyId(1)).unwrap();
-        let need = need_kj_per_day(&rules, body);
-        let mut mind = Mind::new(Pos::new(5, 5));
-        let mut kj = need * 30;
-        for day in 0..12 {
-            pooling::saw_reserve(&mut mind, kj);
-            mind.hearth_ate_kj = need;
-            mind.walked_today = 100;
-            night_of(&world, &rules, (body, need, 0), &mut mind);
-            if day >= 4 {
-                kj -= need;
-            }
-        }
-        assert!(mind.push >= 500, "{}", mind.push);
-        // The same days not eaten at the hearth: its hunger, none, is
-        // what it feels.
-        let mut fed = Mind::new(Pos::new(5, 5));
-        let mut kj = need * 30;
-        for day in 0..12 {
-            pooling::saw_reserve(&mut fed, kj);
-            fed.walked_today = 100;
-            night_of(&world, &rules, (body, need, 0), &mut fed);
-            if day >= 4 {
-                kj -= need;
-            }
-        }
-        assert_eq!(fed.push, 0);
     }
 
     #[test]

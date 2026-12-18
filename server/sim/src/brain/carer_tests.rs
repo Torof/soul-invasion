@@ -77,7 +77,7 @@ fn turn(
     let body = world.body(child).unwrap();
     let mind = brains.minds.get_mut(&child).unwrap();
     let mut news = Vec::new();
-    let in_camp = super::pooling::camp_reach(rules, &brains.reserves, mind);
+    let in_camp = super::pooling::camp_reach(rules, &brains.ties, mind);
     let turn = carer::turn(
         world,
         rules,

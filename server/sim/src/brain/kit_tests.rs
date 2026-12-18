@@ -179,23 +179,6 @@ fn a_sister_or_a_figure_dead_away_is_believed_alive_where_last_seen_until_seen_o
 }
 
 #[test]
-fn a_hearth_is_unknown_until_seen() {
-    // A6 (12 December 2026): no mind is given every hearth of the world.
-    let (mut world, rules, ids) = camp(2);
-    let (near, far_one) = (ids[0], ids[1]);
-    let mut brains = Brains::new(7);
-    for &id in &ids {
-        brains.adopt_at(&world, &rules, id, CAMP);
-    }
-    world.teleport(far_one, Pos::new(40, 190), &rules, &mut Vec::new());
-    // The fake fire's campement at its home (D64, provisional).
-    brains.sync_camps(&world, &rules);
-    brains.know_hearths(&world, &rules);
-    assert!(brains.mind(near).unwrap().whose.at_hearth(CAMP));
-    assert!(!brains.mind(far_one).unwrap().whose.at_hearth(CAMP));
-}
-
-#[test]
 fn kin_are_known_by_a_birth_lived_and_by_being_told_within_earshot() {
     // D6 (12 December 2026): the mother knows her newborn borne; its
     // elder sister, told by her mother at the talk, knows it her sister;

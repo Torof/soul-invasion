@@ -379,10 +379,7 @@ impl CarryProbe {
                     self.last_meal.insert(*body, now);
                     let e = self.eaten_today.entry(*body).or_default();
                     e.0 += u64::from(*energy_kj);
-                    if lay
-                        .get(item)
-                        .is_some_and(|&at| brains.hearth_at(at).is_some())
-                    {
+                    if lay.contains_key(item) && brains.heap_layer(*item).is_some() {
                         e.1 += u64::from(*energy_kj);
                     }
                 }
@@ -426,27 +423,6 @@ impl CarryProbe {
                 }
                 Event::NightFell { .. } => self.nightfall(world, content),
                 _ => {}
-            }
-        }
-        if self.on && now.is_multiple_of(self.ticks_per_hour) {
-            for b in world.bodies() {
-                let Some(mind) = brains.mind(b.id()) else {
-                    continue;
-                };
-                if mind.hearth_carried_kj() == 0 {
-                    continue;
-                }
-                let carried = carried_kj(world, content, b.id());
-                let held = mind.hearth_carried_kj().min(carried);
-                if held == 0 {
-                    continue;
-                }
-                let h = if carried <= held {
-                    &mut self.carrying.hours_blocked
-                } else {
-                    &mut self.carrying.hours_own_left
-                };
-                h.note(b.condition(), &content.needs);
             }
         }
     }
@@ -521,18 +497,15 @@ impl CarryProbe {
         };
         let carried = carried_kj(world, content, body);
         let camp = brains.hearth_camp(mind.home());
-        let reserve_kj = self.on.then(|| {
-            brains
-                .reserves_kj(world, content)
-                .into_iter()
-                .find_map(|(c, kj)| (c == camp).then_some(kj))
-                .unwrap_or(0)
-        });
+        // What it laid where it slept that lies still (D58, amended 18
+        // December 2026: before, its hearth's reserve).
+        let reserve_kj = self.on.then(|| brains.laid_kj_of(world, content, body));
         self.dying.insert(
             body,
             Dying {
                 carried_kj: carried,
-                hearth_kj: mind.hearth_carried_kj().min(carried),
+                // Nothing is carried for a hearth since 18 December 2026.
+                hearth_kj: 0,
                 camp,
                 who: Who::of(world, brains, b),
                 reserve_kj,
@@ -565,7 +538,7 @@ impl CarryProbe {
                     _ => None,
                 })
                 .sum();
-            let raw = mind.hearth_carried_kj() + put;
+            let raw = put;
             if raw == 0 {
                 continue;
             }
@@ -589,11 +562,7 @@ impl CarryProbe {
                     let place = world.item(item).map(sim::Item::place);
                     if place == Some(Place::Carried { body: *body }) {
                         &mut c.ate_own
-                    } else if world
-                        .item(item)
-                        .and_then(sim::Item::pos)
-                        .is_some_and(|at| brains.hearth_at(at).is_some())
-                    {
+                    } else if brains.heap_layer(item).is_some() {
                         &mut c.ate_hearth
                     } else {
                         &mut c.ate_lying
