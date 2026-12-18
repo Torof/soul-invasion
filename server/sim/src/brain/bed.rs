@@ -59,7 +59,7 @@
 //! (a walk of a few metres) is counted as nothing, said. The dirty ground
 //! at one's feet waits for a finer fouling than the 16 m square (D49): no
 //! lever reads it. A newborn takes its mother's ways of lying and her
-//! counts at `heard_percent` (tradition), then counts its own.
+//! counts as her word (tradition, the word's law), then counts its own.
 
 use std::collections::BTreeSet;
 
@@ -319,14 +319,15 @@ impl Bed {
     }
 
     /// A newborn's ways of lying, from its mother's (tradition): her
-    /// levers, and her lived counts as heard at `percent`.
-    pub(super) fn tradition(&self, percent: u32) -> Self {
+    /// levers, and her lived counts as heard at `share`, per mille of a
+    /// lived one (the word's law, [`crate::memory::word_share`]).
+    pub(super) fn tradition(&self, share: u32) -> Self {
         let heard = |t: &Tally| Tally {
             lived: [0; 4],
             seen: [0; 4],
             seasons: [[0; 4]; 4],
             heard: std::array::from_fn(|i| {
-                u16::try_from(u32::from(t.lived[i]) * percent).unwrap_or(u16::MAX)
+                u16::try_from(u32::from(t.lived[i]) * share / 10).unwrap_or(u16::MAX)
             }),
             felt: 0,
             gained: 0,
@@ -1248,7 +1249,7 @@ mod tests {
         assert_eq!(mind.bed.room, 0, "{:?}", mind.bed.apart);
         // A newborn takes its mother's ways, her counts heard.
         mind.bed.shun = 3;
-        let child = mind.bed.tradition(30);
+        let child = mind.bed.tradition(300);
         assert_eq!(child.shun, 3);
         assert_eq!(child.apart.lived, [0; 4]);
         assert_eq!(child.apart.heard[DONE_BAD], 90);

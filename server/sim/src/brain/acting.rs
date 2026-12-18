@@ -7,7 +7,8 @@
 //! comes from what was lived, its gravest episode: a kin's death of it
 //! (`strength_kin_death`) above one's own illness (`strength_own`) above a
 //! sick body seen at the fire (`strength_seen`). A belief heard carries
-//! `heard_percent` of its teller's. It stays whole for the belief's whole
+//! the word's share of its teller's (its credit in the teller weighed by
+//! its reserve, lot 3b). It stays whole for the belief's whole
 //! seasons from its last renewal, then counts half.
 //!
 //! **The lever** is given by the kind of its suspects (`levers`): a place
@@ -110,12 +111,11 @@ pub(super) fn strength_of(learning: &Learning, grave: u8) -> u8 {
     u8::try_from(points.min(100)).unwrap_or(100)
 }
 
-/// The strength a belief told with `strength` carries to its listener.
-pub(super) fn heard_strength(learning: &Learning, strength: u8) -> u8 {
-    let Some(a) = &learning.acting else {
-        return 0;
-    };
-    u8::try_from(u32::from(strength) * a.heard_percent.min(100) / 100).unwrap_or(100)
+/// The strength a belief told with `strength` carries to its listener
+/// at the word's `share`, per mille of its own (the word's law, lot 3b,
+/// [`crate::memory::word_share`]; before, half for all, whoever told it).
+pub(super) fn heard_strength(strength: u8, share: u32) -> u8 {
+    u8::try_from(u32::from(strength) * share.min(1000) / 1000).unwrap_or(100)
 }
 
 /// `mind` perceived the ill episode `record` of `kind` on `day`: kept
@@ -803,7 +803,7 @@ mod tests {
     }
 
     #[test]
-    fn strength_comes_from_what_was_lived_and_a_belief_heard_carries_half() {
+    fn strength_comes_from_what_was_lived_and_a_belief_heard_carries_the_words_share() {
         let (mut rules, mut world, mut brains, ids) = valley(2);
         let (teller, carrier) = (ids[0], ids[1]);
         let l = learning_mut(&mut rules);
@@ -827,7 +827,16 @@ mod tests {
             .find(|h| h.access.record == own.access.record)
             .copied()
             .unwrap();
-        assert_eq!(heard.strength, 30, "half of the teller's");
+        // The word's law (lot 3b): its credit in the teller weighed by its
+        // reserve.
+        let body = world.body(carrier).unwrap();
+        let share = brains.minds[&carrier].word_share(&rules, heard.credit, world.age_milli(body));
+        assert!(share > 0 && share < 1000);
+        assert_eq!(
+            u32::from(heard.strength),
+            60 * share / 1000,
+            "the word's share of the teller's"
+        );
         // Whole for its whole seasons, half after.
         let (whole, _) = learning.belief_days(world.calendar().days_per_cycle());
         assert_eq!(own.strength_on(&learning, own.renewed + whole, 1), 30);

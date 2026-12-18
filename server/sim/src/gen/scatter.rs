@@ -192,9 +192,10 @@ pub(crate) mod purpose {
     /// the way copied (the fire copies the way heard).
     pub(crate) const TRIAL_COPY_WAY: u64 = 0x0d50_c0b2;
 
-    /// The evening fire (D55): the jitter of a listener's credit in what a
-    /// teller told it, judged once the night it heard it.
-    pub(crate) const FIRE_CREDIT: u64 = 0x0d55_c4ed;
+    /// A body's reserve toward the word at birth (decision lot 3b, 20
+    /// December 2026): from the seed and its id, never inherited. (Before,
+    /// `FIRE_CREDIT`, the die of a credit, gone with lot 3b.)
+    pub(crate) const WORD_RESERVE: u64 = 0x1220_3b0d;
 
     /// The evening's decisions (D56): whether a present goes looking
     /// tomorrow, and which way when two are as little known.
@@ -348,7 +349,7 @@ pub(crate) mod purpose {
         TRIAL_CALM,
         TRIAL_COPY,
         TRIAL_COPY_WAY,
-        FIRE_CREDIT,
+        WORD_RESERVE,
         FIRE_LOOK,
         SOCIABILITY,
         ATTACHMENT,

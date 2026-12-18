@@ -20,6 +20,16 @@
 //!   2024: median 1.69; Gächter et al. 2022: half of the people between
 //!   1.33 and 3). Read only on what it holds: its food laid, its fire, its
 //!   ties, its own life ([`super::whose`]).
+//! - **The reserve toward the word** (lot 3b, 20 December 2026): the
+//!   share of its own opinion it keeps against what it is told, read as
+//!   the weight a stranger's word takes against an equally sure opinion
+//!   of its own (Bailey et al. 2023, 346 measures: mean 0.39), spread on
+//!   its logit. Low in the child (Harris et al. 2018): a newborn leans
+//!   toward the word, the lean fading to nothing as it grows up. A word
+//!   lived as told lowers it, one found false raises it (Fetchenhauer and
+//!   Dunning 2010): its learnt part, by what its trust book learns. Read
+//!   once, in the word's law ([`crate::memory::word_share`]), never as a
+//!   multiplier of the book.
 
 use crate::BodyId;
 use crate::content::Content;
@@ -46,7 +56,7 @@ impl Dial {
     }
 
     /// Where it stands now, in thousandths of a deviation.
-    fn z(self) -> i64 {
+    pub(super) fn z(self) -> i64 {
         i64::from(self.birth) + i64::from(self.learnt)
     }
 
@@ -71,6 +81,9 @@ pub(super) struct Dials {
     pub(super) patience: Dial,
     /// Its fear of losing: read in percent of a gain.
     pub(super) loss: Dial,
+    /// Its reserve toward the word: read as the weight a stranger's word
+    /// takes, in per mille (lot 3b).
+    pub(super) word: Dial,
 }
 
 impl Dials {
@@ -86,6 +99,7 @@ impl Dials {
         Self {
             patience: Dial::born((r * lean + (1_000_000 - r * r).isqrt() * own) / 1000),
             loss: Dial::born(normal_milli(seed, purpose::LOSS_FEAR, key)),
+            word: Dial::born(normal_milli(seed, purpose::WORD_RESERVE, key)),
         }
     }
 
@@ -95,7 +109,29 @@ impl Dials {
         let share = rules.needs.temperament.return_permille;
         self.patience.settle(share);
         self.loss.settle(share);
+        self.word.settle(share);
     }
+
+    /// A word lived (lot 3b): `right` and `wrong` in hundredths of a unit,
+    /// as the trust book learnt them; the reserve's learnt part moves by
+    /// the content's step a unit, down for a word as told (the word
+    /// weighs more), up for one found false.
+    pub(super) fn word_lived(&mut self, rules: &Content, (right, wrong): (u64, u64)) {
+        let step = i64::from(rules.needs.temperament.word_step_milli);
+        let units = i64::try_from(right).unwrap_or(0) - i64::try_from(wrong).unwrap_or(0);
+        let moved = i64::from(self.word.learnt) + step * units / 100;
+        self.word.learnt = i32::try_from(moved.clamp(-STRAY, STRAY)).unwrap_or(0);
+    }
+}
+
+/// The weight `median` (percent) moved by `z` thousandths of a deviation
+/// of `sigma` thousandths on its logit, in per mille: the odds times `e`
+/// to the `sigma` × `z`.
+pub(super) fn weight_permille(median: u32, sigma: u32, z: i64) -> u32 {
+    let median = u64::from(median.clamp(1, 99));
+    let odds = median * 1_000_000 / (100 - median);
+    let odds = odds * exp_milli(i64::from(sigma) * z / 1000) / 1000;
+    u32::try_from(odds * 1000 / (1_000_000 + odds)).unwrap_or(1000)
 }
 
 /// `median` times `e` to the `sigma` × `z` (both in thousandths): a point
@@ -190,5 +226,12 @@ mod tests {
         d.settle(500);
         assert_eq!(d.z(), 750);
         assert_eq!(d.at(169, 0), 169, "no spread, the median");
+    }
+
+    #[test]
+    fn the_word_weighs_its_median_at_the_middle_and_more_leaning_toward_it() {
+        assert!((385..=391).contains(&weight_permille(39, 800, 0)));
+        assert!(weight_permille(39, 800, 1000) > 500);
+        assert!(weight_permille(39, 800, -1000) < 250);
     }
 }

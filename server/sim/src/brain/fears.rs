@@ -16,8 +16,10 @@
 //!   good occasion; a body a beast killed, seen, a bad one, read on the
 //!   scene ([`super::learning::beast_mark`]).
 //! - **Told**: a belief told at the fire carries its count, heard at the
-//!   count's `heard_percent` × the credit in the teller (D66, Yaniv 2004),
-//!   one source; the founders hold the tradition's count as heard.
+//!   word's share (its credit in the teller weighed by its reserve, the
+//!   word's law of lot 3b, [`crate::memory::word_share`]), one source; the
+//!   founders hold the tradition's count as their people's word, by the
+//!   same law.
 //!
 //! Its weight on a plan is the share of its occasions in those
 //! circumstances that went badly × what the bad costs: the dark, the night
@@ -75,27 +77,18 @@ pub(super) fn counted(rules: &Content, _kind: u8) -> bool {
     on(rules)
 }
 
-/// A count heard weighs this share of a lived one, in per cent (D66's
-/// `causes.heard_percent`; without the count's rules, 30, its value).
-fn heard_percent(rules: &Content) -> u64 {
-    rules
-        .needs
-        .causes
-        .as_ref()
-        .map_or(30, |c| u64::from(c.heard_percent))
-}
-
 fn cell(value: u64) -> u16 {
     u16::try_from(value).unwrap_or(u16::MAX)
 }
 
 /// The tradition's count of a starting belief, `bad` and `good`
-/// occasions in its circumstances, held as heard.
-pub(super) fn tradition(rules: &Content, (bad, good): (u32, u32)) -> Tally {
-    let share = heard_percent(rules);
+/// occasions in its circumstances, held as heard at `share` per mille of
+/// a lived one (its people's word, the word's law).
+pub(super) fn tradition((bad, good): (u32, u32), share: u32) -> Tally {
+    let share = u64::from(share);
     let mut count = Tally::default();
-    count.heard[DONE_BAD] = cell(u64::from(bad) * share);
-    count.heard[DONE_GOOD] = cell(u64::from(good) * share);
+    count.heard[DONE_BAD] = cell(u64::from(bad) * share / 10);
+    count.heard[DONE_GOOD] = cell(u64::from(good) * share / 10);
     count
 }
 
@@ -116,10 +109,10 @@ pub(super) fn burn_kind(rules: &Content, kind: u8) -> bool {
 /// C'est de l'apprentissage… quelque chose qu'ils ont déjà appris »): the
 /// pain a minute in flames gives by the world's law (`burning.hurt`'s
 /// flames points, the depth they burn to, `pain.burns`), at its price as
-/// felt ([`pain_price`]), heard as told (`causes.heard_percent`, lot D2:
-/// only the lived gives the whole price). 0 without the burn's or the
-/// pain's laws.
-pub(super) fn burn_told_price(world: &World, rules: &Content, loss: i64) -> u32 {
+/// felt ([`pain_price`]), heard as told at `share` per mille (the word's
+/// law; lot D2: only the lived gives the whole price). 0 without the
+/// burn's or the pain's laws.
+pub(super) fn burn_told_price(world: &World, rules: &Content, loss: i64, share: u32) -> u32 {
     let (Some(hurt), Some(pain)) = (
         rules.burning.as_ref().and_then(|b| b.hurt),
         rules.needs.pain.as_ref(),
@@ -131,7 +124,7 @@ pub(super) fn burn_told_price(world: &World, rules: &Content, loss: i64) -> u32 
     };
     let peak = u8::try_from(depth.peak.min(100)).unwrap_or(100);
     let price = u64::try_from(pain_price(world, rules, peak, loss)).unwrap_or(0);
-    u32::try_from(price * heard_percent(rules) / 100).unwrap_or(u32::MAX)
+    u32::try_from(price * u64::from(share) / 1000).unwrap_or(u32::MAX)
 }
 
 /// What a step onto a tile it sees burning costs `body`'s walk, in the
@@ -162,28 +155,29 @@ pub(super) fn heed(world: &World, rules: &Content, body: &crate::Body, learnt: i
     u32::try_from(heed).unwrap_or(u32::MAX)
 }
 
-/// The count `told` as a listener of `credit` holds it: the teller's whole
-/// count (what it lived and what it heard) × `heard_percent` × the credit,
-/// its own heard count replaced (one source); and what the bad cost the
-/// teller as it felt it, at the same share (lot D2: « j'ai eu mal sept
-/// journées » is heard, not felt; only the lived gives the whole price).
-pub(super) fn heard(rules: &Content, told: &Tally, credit: u8) -> Tally {
-    let share = heard_percent(rules) * u64::from(credit);
+/// The count `told` as a listener holds it at the word's `share` (per
+/// mille of a lived one, [`crate::memory::word_share`]): the teller's
+/// whole count (what it lived and what it heard) × the share, its own
+/// heard count replaced (one source); and what the bad cost the teller as
+/// it felt it, at the same share (lot D2: « j'ai eu mal sept journées »
+/// is heard, not felt; only the lived gives the whole price).
+pub(super) fn heard(told: &Tally, share: u32) -> Tally {
+    let share = u64::from(share);
     let mut count = Tally::default();
     for i in 0..4 {
         let whole = u64::from(told.lived[i]) * WHOLE + u64::from(told.heard[i]);
-        count.heard[i] = cell(whole * share / 10_000);
+        count.heard[i] = cell(whole * share / 1000);
     }
-    count.felt = u32::try_from(u64::from(told.felt) * share / 10_000).unwrap_or(u32::MAX);
-    count.gained = u32::try_from(u64::from(told.gained) * share / 10_000).unwrap_or(u32::MAX);
+    count.felt = u32::try_from(u64::from(told.felt) * share / 1000).unwrap_or(u32::MAX);
+    count.gained = u32::try_from(u64::from(told.gained) * share / 1000).unwrap_or(u32::MAX);
     count
 }
 
-/// A belief of `kind` told with `told` as a listener of `credit` holds
-/// it: its count heard if a fear of the night or the burn ([`heard`],
-/// [`counted`]), else `None`.
-pub(super) fn told_count(rules: &Content, kind: u8, told: &Tally, credit: u8) -> Option<Tally> {
-    counted(rules, kind).then(|| heard(rules, told, credit))
+/// A belief of `kind` told with `told` as a listener holds it at the
+/// word's `share`: its count heard if a fear of the night or the burn
+/// ([`heard`], [`counted`]), else `None`.
+pub(super) fn told_count(rules: &Content, kind: u8, told: &Tally, share: u32) -> Option<Tally> {
+    counted(rules, kind).then(|| heard(told, share))
 }
 
 /// The news of `what` `body` lived in its night.
@@ -644,7 +638,7 @@ mod tests {
             Map::filled(8, 8, Terrain::Grass),
         );
         // The founders' tradition: one walk in four lost.
-        let tradition = tradition(&rules, (1, 3));
+        let tradition = tradition((1, 3), 300);
         assert_eq!(chance_permille(&tradition), Some(250));
         let (mut mind, memory, kind) = holding(&rules, "lost_dark", dark_walk(), tradition);
         let mut news = Vec::new();
@@ -697,17 +691,17 @@ mod tests {
 
     #[test]
     fn a_fear_told_carries_its_count_at_the_heard_share_and_the_credit() {
-        // Told at the fire, the count is heard at `causes.heard_percent`
-        // (30) × the credit in the teller (D66, Yaniv 2004): the chance it
-        // tells is kept, its weight against what the listener lives is
-        // less.
+        // Told at the fire, the count is heard at the word's share (lot
+        // 3b: the credit in the teller weighed by the listener's reserve):
+        // the chance it tells is kept, its weight against what the
+        // listener lives is less.
         let rules = rules();
         let mut told = Tally::default();
         told.lived[DONE_BAD] = 2;
         told.lived[DONE_GOOD] = 6;
         told.heard[DONE_GOOD] = 100;
-        let heard = heard(&rules, &told, 50);
-        // 2 lived × 100 × 30 % × 50 %, and 7 × 100 likewise.
+        let heard = heard(&told, 150);
+        // 2 lived × 100 × 15 %, and 7 × 100 likewise.
         assert_eq!(heard.heard[DONE_BAD], 30);
         assert_eq!(heard.heard[DONE_GOOD], 105);
         assert_eq!(heard.lived, [0; 4], "heard, not lived");
@@ -720,7 +714,7 @@ mod tests {
         let days = i64::from(world.calendar().days_per_cycle());
         assert_eq!(death_permille(&world, &rules, 169), days * 1000 * 169 / 100);
         // The tradition of the beasts: the world's own rate, 1 in 290.
-        assert_eq!(chance_permille(&tradition(&rules, (1, 289))), Some(3));
+        assert_eq!(chance_permille(&tradition((1, 289), 300)), Some(3));
     }
 
     #[test]

@@ -8724,9 +8724,16 @@ impl Brains {
         }
         // Its mother's ways of lying, by tradition (D70): it counts them
         // living.
+        // Her word, by the word's law (lot 3b): its credit in her, as a
+        // newborn weighs a word.
         if rules.needs.place.is_some() {
-            let percent = rules.needs.causes.as_ref().map_or(30, |c| c.heard_percent);
-            if let Some(bed) = self.minds.get(&mother).map(|m| m.bed.tradition(percent))
+            let today = u32::try_from(world.today()).unwrap_or(u32::MAX);
+            let share = self
+                .minds
+                .get(&body)
+                .map(|m| m.word_share(rules, m.credit(rules, (body, mother), today), 0));
+            if let Some(share) = share
+                && let Some(bed) = self.minds.get(&mother).map(|m| m.bed.tradition(share))
                 && let Some(mind) = self.minds.get_mut(&body)
             {
                 mind.bed = bed;
@@ -11633,7 +11640,6 @@ impl Brains {
         present: &[BodyId],
         (gain, teller, spot): (u64, BodyId, PlaceKey),
     ) {
-        let seed = self.seed;
         let today = day + 1;
         // Grown: one that lives by its own voice (D69, step 3).
         let grown_ones: BTreeSet<BodyId> = present
@@ -11674,8 +11680,7 @@ impl Brains {
             if own || mind.to_see.is_some_and(|t| t.0 == today) {
                 continue;
             }
-            let standing = mind.trust(rules, teller, day);
-            let credit = memory::credit(seed, (id, mind.will), (teller, standing), day, day);
+            let credit = mind.credit(rules, (id, teller), day);
             // Worth going to see (O27, 4 December 2026): what it believes
             // a day there gives beyond home (the gain told × its credit)
             // against the walk there and back; a day too short for it
@@ -11719,9 +11724,11 @@ impl Brains {
     }
 
     /// Each dawn, after the fire (D55, amended by lot 5a): a place heard
-    /// and not yet looked at is believed as its record's credit is today
-    /// ([`memory::credit_lasting`]): what it bears goes, picked or out of
-    /// season, and the news of it ages as fast. A perception of the
+    /// and not yet looked at is believed as its credit in its teller is
+    /// today (the word's law, [`memory::credit`]: its book of the teller,
+    /// which moves with what it lives; amended 20 December 2026, lot 3b:
+    /// no longer by the news's age, which comes back with the width of a
+    /// belief, lot 3c). A perception of the
     /// listener's own, nothing of the world read. A way or a deed heard
     /// is forgotten past its days ([`heard_days`], amended 1 December
     /// 2026: before, it was held until 24 newer ones pushed it out, and
@@ -11742,32 +11749,22 @@ impl Brains {
                 false
             });
         }
-        let seed = self.seed;
         let today = u32::try_from(today(world)).unwrap_or(u32::MAX);
         self.food.refresh(world, rules);
         let (memory, food) = (&self.memory, &self.food);
         for (&id, mind) in &mut self.minds {
-            let will = mind.will;
-            // What it lived of each teller, not the teller's will.
-            let (book, figure) = (&mind.book, mind.figure);
-            let trust =
-                |who: BodyId| book.trust(&rules.needs.trust, (who, figure == Some(who)), today);
+            // What it lived of each teller, not the teller's will (the
+            // word's law, lot 3b).
+            let held = (&mind.book, mind.figure, mind.will);
+            let credit_of = |who: BodyId| doubt::credit_in(rules, held, (id, who), today).0;
             for place in mind.places.values_mut() {
                 let Some(access) = place.access.filter(|a| !a.is_own(id)) else {
                     continue;
                 };
-                let Some(record @ Record::Place { day, states, .. }) = memory.get(access.record)
-                else {
+                let Some(Record::Place { states, .. }) = memory.get(access.record) else {
                     continue;
                 };
-                let days = record_days(rules, Some(record), &mind.seasons);
-                let credit = memory::credit_lasting(
-                    seed,
-                    (id, will),
-                    (access.by, trust(access.by)),
-                    (*day, access.day, today),
-                    days,
-                );
+                let credit = credit_of(access.by);
                 for seen in &mut place.kinds {
                     if let Some(&(_, bucket)) = states.iter().find(|s| s.0 == seen.kind) {
                         seen.best_kj = heard_kj(food, &mind.stores, seen.kind, bucket, credit);
@@ -11862,15 +11859,9 @@ impl Brains {
         denied: &[(RecordId, BodyId)],
     ) {
         let fire = &rules.needs.fire;
-        let seed = self.seed;
         let dawn = u32::try_from(today(world)).unwrap_or(u32::MAX);
         for &(record, teller) in denied {
-            let Some(&Record::Place {
-                place: key,
-                day: rec_day,
-                ..
-            }) = self.memory.get(record)
-            else {
+            let Some(&Record::Place { place: key, .. }) = self.memory.get(record) else {
                 continue;
             };
             for &id in present {
@@ -11882,14 +11873,7 @@ impl Brains {
                 {
                     continue;
                 }
-                let standing = mind.trust(rules, teller, dawn);
-                let credit = memory::credit_lasting(
-                    seed,
-                    (id, mind.will),
-                    (teller, standing),
-                    (rec_day, day, dawn),
-                    memory::TRUST_DAYS,
-                );
+                let credit = mind.credit(rules, (id, teller), dawn);
                 if mind.hear(
                     fire,
                     &self.food,
@@ -11911,8 +11895,8 @@ impl Brains {
     }
     /// Each present hears the others, by its id ([`Mind::hear`]): it
     /// keeps the first `heard_by_age` things told by its credit in them
-    /// (judged now and never again, [`memory::credit`], on what it has
-    /// seen of the teller, never its will), the younger record next; in trial,
+    /// (the word's law, [`memory::credit`], on what it has lived of the
+    /// teller, never its will), the younger record next; in trial,
     /// it adds the days told by the mates who changed nothing.
     #[allow(
         clippy::too_many_lines,
@@ -11928,7 +11912,6 @@ impl Brains {
         fared: &[(BodyId, Fared)],
     ) {
         let fire = &rules.needs.fire;
-        let seed = self.seed;
         // Its age counted to this dawn, the day the listener acts on it.
         let dawn = u32::try_from(today(world)).unwrap_or(u32::MAX);
         // How long each thing told is worth believing, in days: by what
@@ -11942,20 +11925,13 @@ impl Brains {
             };
             let keep = usize::try_from(fire.heard_at(world.age_milli(body))).unwrap_or(usize::MAX);
             let listener = self.minds.get(&id).expect("present");
-            let own_will = listener.will;
             let ears = &self.ears;
             let mut heard: Vec<Heard> = told
                 .iter()
                 .filter(|(_, teller)| ears.hears(id, *teller))
                 .filter_map(|&(record, teller)| {
                     let rec_day = self.memory.get(record)?.day();
-                    let credit = memory::credit_lasting(
-                        seed,
-                        (id, own_will),
-                        (teller, listener.trust(rules, teller, dawn)),
-                        (rec_day, day, dawn),
-                        record_days(rules, self.memory.get(record), &listener.seasons),
-                    );
+                    let credit = listener.credit(rules, (id, teller), dawn);
                     // At a tie, by its teller, then by what it says: never
                     // by its number, which a store freeing sooner or later
                     // gives otherwise (7 December 2026).
@@ -12301,9 +12277,7 @@ impl Brains {
                     if caller == id || set_aside(caller, id) {
                         continue;
                     }
-                    let standing = mind.trust(rules, caller, day);
-                    let credit =
-                        memory::credit(seed, (id, mind.will), (caller, standing), day, day);
+                    let credit = mind.credit(rules, (id, caller), day);
                     *worth = (*worth).max(told.saturating_mul(i64::from(credit)) / 100);
                 }
                 list.sort_by_key(|l| std::cmp::Reverse(l.3));
@@ -13300,14 +13274,7 @@ impl Brains {
             return Some((whom, activity, None, 0));
         };
         // Believed as any place told at the fire (`fire_hear`).
-        let told = self.memory.get(record);
-        let credit = memory::credit_lasting(
-            self.seed,
-            (id, mind.will),
-            (whom, mind.trust(rules, whom, dawn)),
-            (told.map_or(day, Record::day), day, dawn),
-            record_days(rules, told, &mind.seasons),
-        );
+        let credit = mind.credit(rules, (id, whom), dawn);
         let mind = self.minds.get_mut(&id)?;
         mind.hear(
             &rules.needs.fire,
@@ -13328,7 +13295,8 @@ impl Brains {
     /// credit next. It copies it when the count it makes of it says the
     /// told way does better than its own (O38, 4 December 2026, D66 and
     /// D67): the teller's days of its trial, good or in distress, heard
-    /// at `causes.heard_percent` × its credit in the teller, against its
+    /// at the word's share (its credit in the teller weighed by its
+    /// reserve, lot 3b), against its
     /// own last `trial_days`, lived; a difference that count cannot show
     /// is nothing ([`causes::Tally::mixed`]). Before, a die of
     /// `imitate_percent` × the credit, whatever its own way gave. It
@@ -13344,7 +13312,6 @@ impl Brains {
         let trials = &rules.needs.trials;
         let day = today(world);
         let today32 = u32::try_from(day).unwrap_or(u32::MAX);
-        let seed = self.seed;
         let Some(mind) = self.minds.get(&id) else {
             return;
         };
@@ -13362,7 +13329,6 @@ impl Brains {
                     after,
                     kept: true,
                     during,
-                    day: rec_day,
                     ..
                 } = self.memory.get(access.record)?
                 else {
@@ -13375,15 +13341,8 @@ impl Brains {
                 if way.same(&mind.ways, after) || matches!(*way, Way::Home | Way::Hands) {
                     return None;
                 }
-                let standing = mind.trust(rules, *teller, today32);
                 let credit = aged_credit(
-                    memory::credit(
-                        seed,
-                        (id, mind.will),
-                        (*teller, standing),
-                        *rec_day,
-                        access.day,
-                    ),
+                    mind.credit(rules, (id, *teller), today32),
                     (access.day, day, whole),
                 );
                 Some((
@@ -13401,7 +13360,9 @@ impl Brains {
         let mind = self.minds.get_mut(&id).expect("its mind");
         let before = mind.ways;
         let own_bad = mind.lately(trials.trial_days).distress_days;
-        if !told_better(rules, (told_bad, credit), own_bad) {
+        let age = world.body(id).map_or(0, |b| world.age_milli(b));
+        let share = mind.word_share(rules, credit, age);
+        if !told_better(rules, (told_bad, share), own_bad) {
             return;
         }
         way.copy(&mut mind.ways, &theirs);
@@ -17023,18 +16984,15 @@ fn yesterday_of(night: &Night, day: u32, near: impl Fn(Pos) -> bool, grove: i32)
 /// The season of `day` (days from the world's birth), 0 (spring) to 3
 /// (winter).
 /// Whether a way told, its teller `told_bad` days in distress over its
-/// trial and believed at `credit`, does better than its own way, `own_bad`
-/// days in distress over its last `trial_days` (O38, 4 December 2026):
-/// the count of the two (D66), the told days heard at
-/// `causes.heard_percent` × the credit, its own lived; better when doing
-/// as told shows more good days, by a difference the count can show.
-fn told_better(rules: &Content, (told_bad, credit): (u32, u8), own_bad: u32) -> bool {
+/// trial and heard at the word's `share` (per mille of a lived one),
+/// does better than its own way, `own_bad` days in distress over its
+/// last `trial_days` (O38, 4 December 2026): the count of the two (D66),
+/// the told days heard at the share (the word's law, lot 3b; before, 30 %
+/// × the credit), its own lived; better when doing as told shows more
+/// good days, by a difference the count can show.
+fn told_better(rules: &Content, (told_bad, share): (u32, u32), own_bad: u32) -> bool {
     let days = rules.needs.trials.trial_days.max(1);
-    let heard_percent = rules.needs.causes.as_ref().map_or(30, |c| c.heard_percent);
-    let weigh = |n: u32| {
-        u16::try_from(u64::from(n) * u64::from(heard_percent) * u64::from(credit.min(100)) / 100)
-            .unwrap_or(u16::MAX)
-    };
+    let weigh = |n: u32| u16::try_from(u64::from(n) * u64::from(share) / 10).unwrap_or(u16::MAX);
     let (told_bad, own_bad) = (told_bad.min(days), own_bad.min(days));
     let tally = causes::Tally {
         heard: [weigh(days - told_bad), weigh(told_bad), 0, 0],
@@ -21080,28 +21038,27 @@ fn start_trial(
     // will draws a way as if it had heard nothing.
     let today = u32::try_from(day).unwrap_or(u32::MAX);
     let (whole, _) = heard_days(world, rules);
-    let heard =
-        heard_candidate(memory, (seed, rules, today, whole), id, mind).filter(|(way, theirs)| {
-            if *way != Way::Hands {
-                return true;
-            }
-            let told: Vec<(Deed, u32)> = theirs
-                .hands
-                .iter()
-                .filter(|d| !mind.ways.hands.contains(*d))
-                .map(|d| (d, 1))
-                .collect();
-            let sifted = handwork::sift(mind, handwork::Again::of(world, rules, day), &told);
-            if !told.is_empty() && sifted.new.is_empty() {
-                news.push(News::TaleKnown {
-                    body: id,
-                    deeds: sifted.known,
-                    at: world.tick().0,
-                });
-                return false;
-            }
-            true
-        });
+    let heard = heard_candidate(memory, (rules, today, whole), id, mind).filter(|(way, theirs)| {
+        if *way != Way::Hands {
+            return true;
+        }
+        let told: Vec<(Deed, u32)> = theirs
+            .hands
+            .iter()
+            .filter(|d| !mind.ways.hands.contains(*d))
+            .map(|d| (d, 1))
+            .collect();
+        let sifted = handwork::sift(mind, handwork::Again::of(world, rules, day), &told);
+        if !told.is_empty() && sifted.new.is_empty() {
+            news.push(News::TaleKnown {
+                body: id,
+                deeds: sifted.known,
+                at: world.tick().0,
+            });
+            return false;
+        }
+        true
+    });
     if let Some((way, theirs)) = heard {
         // A short trial waits for a season that can hold its days (D50,
         // amended 25 November 2026).
@@ -21284,7 +21241,7 @@ fn lessons(
 /// teller's will (amended 29 November 2026: no telepathy).
 fn heard_candidate(
     memory: &Store,
-    (seed, rules, today, whole): (u64, &Content, u32, u64),
+    (rules, today, whole): (&Content, u32, u64),
     id: BodyId,
     mind: &Mind,
 ) -> Option<(Way, Ways)> {
@@ -21297,7 +21254,6 @@ fn heard_candidate(
                 after,
                 kept: true,
                 during,
-                day: rec_day,
                 problem,
                 ..
             } = memory.get(access.record)?
@@ -21313,15 +21269,8 @@ fn heard_candidate(
             {
                 return None;
             }
-            let standing = mind.trust(rules, *teller, today);
             let credit = aged_credit(
-                memory::credit(
-                    seed,
-                    (id, mind.will),
-                    (*teller, standing),
-                    *rec_day,
-                    access.day,
-                ),
+                mind.credit(rules, (id, *teller), today),
                 (access.day, u64::from(today), whole),
             );
             Some((
@@ -22306,7 +22255,7 @@ fn told_world(
     let frame = place::frame(world, rules, (memory, seed), (id, mind), to);
     let (told, trust) = match own_told(rules, mind, to) {
         Some(own) => (own, 100),
-        None => (told, mind.call_credit(rules, (seed, id, teller), today)),
+        None => (told, mind.credit(rules, (id, teller), today)),
     };
     Some(
         projected(
@@ -22337,9 +22286,9 @@ fn own_told(rules: &Content, mind: &Mind, to: Pos) -> Option<Told> {
 /// everyone, the one who proposed too). **The place alone**
 /// ([`place::Frame::worth`]): the gain a journée it believes there, its
 /// own notes at the low end of what they tell when it lived there, else
-/// the gain told times its trust in the teller ([`Mind::call_credit`]: a
-/// teller's credit of its trust, what it saw of it and was told of it and
-/// what its own checks found; no telepathy), shared among the heads it
+/// the gain told times its credit in the teller ([`Mind::credit`]: the
+/// word's law, what its book holds of the teller when it pays the thought
+/// of checking; no telepathy), shared among the heads it
 /// knows there (O14), against its own push, over the stay it expects,
 /// discounted; less the departure's cost once (the walk by its map,
 /// settling); its place lived here and there, its fears and its dead; a
@@ -22373,7 +22322,7 @@ fn weigh_move(
         // The one who proposed, weighing its own going, trusts itself.
         100
     } else {
-        mind.call_credit(rules, (seed, id, caller), today)
+        mind.credit(rules, (id, caller), today)
     };
     let frame = place::frame(world, rules, (memory, seed), (id, mind), to);
     // A listener who lived there itself trusts its own notes, not the
@@ -34844,7 +34793,7 @@ mod tests {
             mind.will = if id == BodyId(1) { 90 } else { 10 };
         }
         // A little told: its spouse away holds it; a great deal: it goes.
-        for (gain, goes) in [(100, false), (3000, true)] {
+        for (gain, goes) in [(100, false), (4000, true)] {
             let mut brains = brains.clone();
             calling_at(&world, &mut brains, BodyId(1), to, gain);
             let news = decide_evening(
@@ -35167,7 +35116,8 @@ mod tests {
     /// per cent of a unit.
     fn believes(rules: &Content, brains: &mut Brains, listener: BodyId, tellers: &[(BodyId, u64)]) {
         let mind = brains.minds.get_mut(&listener).unwrap();
-        mind.will = 0;
+        // It pays the thought of checking them (lot 3b).
+        mind.will = 100;
         for &(teller, percent) in tellers {
             mind.learn_of(rules, teller, (true, percent), 0);
         }
@@ -35288,18 +35238,11 @@ mod tests {
             })
             .collect();
         assert_eq!(heard.len(), 1);
-        // A stranger's standing is 0: its will is never read.
-        let again = memory::credit_lasting(
-            brains.seed,
-            (listener, brains.mind(listener).unwrap().will()),
-            (from, 0),
-            (1, 1, 2),
-            record_days(
-                &rules,
-                brains.memory.get(record),
-                &brains.mind(listener).unwrap().seasons,
-            ),
-        );
+        // The word's law: its credit in the teller, never its will.
+        let again = brains
+            .mind(listener)
+            .unwrap()
+            .credit(&rules, (listener, from), 2);
         assert_eq!(heard[0], again);
         // The tellers hold their own record, the listener its access, and
         // the night its two tellings until the next turn (7 December 2026:
@@ -35311,9 +35254,12 @@ mod tests {
     }
 
     #[test]
-    fn a_place_heard_is_believed_less_as_it_ages_as_long_as_the_listener_lived_its_kind_bear() {
+    fn a_place_heard_keeps_its_credit_as_it_ages_and_the_listener_knows_how_long_its_kind_bears() {
         // K12 (2 December 2026): the listener remembers the leaves' last
-        // crop over in a journée, the roots' after fifteen.
+        // crop over in a journée, the roots' after fifteen. Since lot 3b
+        // (20 December 2026) the news's age no longer lowers the credit:
+        // a place heard is believed at its credit in its teller, which
+        // moves only with its book (the width by age comes with lot 3c).
         let rules = fire_rules();
         let (mut world, mut brains) = camp_of(2, &rules);
         let (teller, listener) = (BodyId(1), BodyId(2));
@@ -35346,25 +35292,14 @@ mod tests {
             believed(&brains, (2, 2), leaves),
             believed(&brains, (3, 3), roots),
         );
-        assert!(
-            leaves_1 < roots_1,
-            "told the same evening, at dawn the leaves are believed less: {leaves_1} {roots_1}"
+        assert_eq!(
+            leaves_1, roots_1,
+            "told the same evening by the same teller: the same credit"
         );
-        // A day more, nobody at the fire: what it holds ages.
+        // A day more, nobody at the fire: its credit holds.
         night(&mut world, &rules, &mut brains, &[]);
-        let roots_2 = believed(&brains, (3, 3), roots);
-        assert!(
-            roots_2 < roots_1,
-            "a day older, believed less: {roots_2} {roots_1}"
-        );
-        // The leaves lost all their age's credit already: what still moves
-        // is the teller's standing, a point at most, less than the roots
-        // lose (the exact equality held before by rounding only, N3).
-        let leaves_2 = believed(&brains, (2, 2), leaves);
-        assert!(
-            leaves_1 - leaves_2 <= 1 && leaves_1 - leaves_2 < roots_1 - roots_2,
-            "the leaves lost all their age's credit already: {leaves_2} {leaves_1}"
-        );
+        assert_eq!(believed(&brains, (3, 3), roots), roots_1);
+        assert_eq!(believed(&brains, (2, 2), leaves), leaves_1);
     }
 
     #[test]
@@ -39045,8 +38980,8 @@ mod tests {
         mind.learn_of(&rules, teller, (true, 100), 3);
         let standing = mind.trust(&rules, teller, 3);
         assert!(standing > 0, "seen back fed");
-        let credit = |s| memory::credit(7, (me, 20), (teller, s), 3, 3);
-        assert!(credit(standing) > credit(0));
+        mind.will = 20;
+        assert!(mind.credit(&rules, (me, teller), 3) > mind.credit(&rules, (me, BodyId(3)), 3));
     }
 
     #[test]
@@ -39065,6 +39000,8 @@ mod tests {
         world.set_birth(caller, 30 * year, crate::content::Sex::Male);
         let memory = Store::new();
         let mut mind = Mind::new(Pos::new(5, 5));
+        // It pays the thought of checking its caller (lot 3b).
+        mind.will = 20;
         let present = [me, caller];
         let trust = |memory: &Store, mind: &Mind| {
             weigh_move(
@@ -39099,10 +39036,14 @@ mod tests {
         // D67 (the project lead, 2 December 2026): "quand on a trop de
         // doutes ... on est dans le rejet". The same call, the same
         // listener: told by one it found true, it goes; by a stranger, it
-        // goes to see first; by one it found false, it refuses.
+        // goes to see first; by one it found false, it refuses. (Since lot
+        // 3b a stranger reads at the kit's credit: a kit that teaches
+        // the people less trust in strangers, 40 %, the old credit of a
+        // strong will.)
         let rules = {
             let mut r = rules();
             r.needs.trust = crate::content::Trust::placeholders();
+            r.needs.trust.stranger_percent = 40;
             r.needs.doubt = Some(crate::content::Doubt::placeholders());
             r
         };
@@ -39119,8 +39060,7 @@ mod tests {
         mind.learn_of(&rules, liar, (false, 800), 3);
         assert_eq!(mind.trust(&rules, liar, 3), -89);
         assert!(
-            memory::credit(7, (me, 80), (liar, -89), 3, 3)
-                < memory::credit(7, (me, 80), (stranger, 0), 3, 3),
+            mind.credit(&rules, (me, liar), 3) < mind.credit(&rules, (me, stranger), 3),
             "one found false is believed less than a stranger"
         );
         let heard = |mind: &Mind, caller: BodyId| {

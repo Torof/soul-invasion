@@ -20,8 +20,29 @@
 //! little more patient (r ≈ 0.25, Shamosh and Gray 2008, 24 studies;
 //! Dohmen et al. 2010); many very patient people think little. The
 //! patience is a dial of its own; the Willpower at birth only leans it.
+//!
+//! **Lot 3b's reading: checking a teller** (decision v3 § 3, « vérifier
+//! ce qu'on nous dit »). To check a teller is to recall what one lived of
+//! its word and set it against what one saw: a thought, at its price.
+//! One thinks the step while what it could change is worth its price
+//! (Lieder and Griffiths 2020): what a check can change is the share of
+//! the book's reading that its evidence makes beside the « not sure »
+//! prior; its price falls as the will rises. The credulous think less,
+//! they are not more partial (Pennycook and Rand 2019). Who does not
+//! check reads the teller as the kit teaches the people
+//! ([`crate::memory::credit`]).
 
-use crate::content::Content;
+use crate::content::{Content, Trust};
+
+/// Whether a mind of will `will` checks a teller of whom it holds
+/// `evidence` (hundredths of a unit, right and wrong, its attachment
+/// figure's start in) against the book's `prior` (decision lot 3b): when
+/// the share its evidence makes of the book's reading, in percent, times
+/// its will reaches the content's `trust.check_price` (réglé).
+pub(super) fn checks(trust: &Trust, will: u8, (evidence, prior): (u64, u64)) -> bool {
+    let all = (evidence + prior).max(1);
+    evidence * 100 * u64::from(will) >= u64::from(trust.check_price) * all
+}
 
 /// Where the innate will `innate` stands among everyone's, as a standard
 /// normal score, in thousandths: its middle rank on the content's
