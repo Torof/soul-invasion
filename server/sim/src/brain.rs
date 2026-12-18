@@ -22385,24 +22385,32 @@ fn mouth_share(returns: i64, (heads, young): (u64, u64), missing: u64) -> i64 {
 
 /// What a mouth gets at `mind`'s home in the world « I stay », as it will
 /// be (food per mouth, 12 December 2026: the push folded into this
-/// world), per mille of its need: what a mouth got there lately, as it
-/// heard the light returns at its fire each journée
-/// ([`Mind::home_share`]). Nothing heard there yet: its own notes of its
-/// home shared among the `mouths` there, less what it saw missing
-/// around it ([`mouth_share`], the destination's one law). What was
-/// heard is not lowered again: the returns heard are the land feeding
-/// those mouths, and a plant it never saw is not a plant missing (trial 1 of
-/// 12 December 2026, seed 611: Anken, at a fire of 22 where a mouth got a
-/// full day, knew a handful of plants around it and believed home fed
-/// her a fifth of a day; she left her husband for it).
+/// world), per mille of its need, read by the one measure of any place
+/// (one measure here and there, 19 December 2026; the decision model v2,
+/// piece 2): what it saw itself first, then what it heard, as the place a
+/// move proposes is read ([`weigh_move`]: its own notes, else the tale).
+/// Its own notes of its home this season ([`own_food_now`]) shared among
+/// the `mouths` there, less what it saw missing around it ([`mouth_share`],
+/// the destination's one law); none of this season, what a mouth got
+/// there lately as it heard the light returns at its fire each journée
+/// ([`Mind::home_share`]), as a tale of this evening beats a note of
+/// another season; nothing heard, its notes of any season ([`own_food`]);
+/// nothing at all, a full day, as a place whose food is unknown is
+/// weighed as home's. What was heard is not lowered again: the returns
+/// heard are the land feeding those mouths. Before, what was heard came
+/// first, whatever its own notes said: home was read on yesterday's
+/// returns and the place on a day spent gathering there, two measures
+/// (the move wave of 19 December 2026: on 611 home read « under a day »
+/// in 36 % → 59 % of the weighings once the written pile left).
 fn stay_share(rules: &Content, mind: &Mind, mouths: (u64, u64)) -> i64 {
     let home = mind.ways.home;
+    let notes = |food: i64| mouth_share(food, mouths, missing_near(rules, mind, home));
+    if let Some(food) = own_food_now(rules, mind, home) {
+        return notes(food);
+    }
     match mind.home_share {
         (sum, weight, at) if weight > 0 && at == home => i64::try_from(sum / weight).unwrap_or(0),
-        _ => {
-            let missing = missing_near(rules, mind, home);
-            own_food(rules, mind, home).map_or(1000, |f| mouth_share(f, mouths, missing))
-        }
+        _ => own_food(rules, mind, home).map_or(1000, notes),
     }
 }
 
@@ -38546,6 +38554,64 @@ mod tests {
         }
         brains.hear_shares(&world, &rules, &circles);
         assert_eq!(home(&brains, 1), 800, "nobody went: home not read again");
+    }
+
+    /// One measure here and there (19 December 2026): home is read as the
+    /// place a move proposes is, what it saw itself first, then what it
+    /// heard. With nothing of its own, home reads what it heard at its
+    /// fire; with the same notes of home and of the place, this season,
+    /// home and the place read the same, whatever was heard; a note of
+    /// another season gives way to what was heard, as to a tale told this
+    /// evening, and stands when nothing was heard.
+    #[test]
+    fn home_and_the_place_proposed_are_read_by_one_measure() {
+        let rules = moving_rules();
+        let w = field(256, 250, Pos::new(5, 5));
+        let body = w.bodies()[0].id();
+        let side = place_side(&rules);
+        let mut mind = Mind::new(Pos::new(5, 5));
+        let home = mind.ways.home;
+        let to = Pos::new(side * 4 + 1, side * 4 + 1);
+        let ties = worlds::Ties {
+            heads: 1,
+            heads_home: 1,
+            ..worlds::Ties::default()
+        };
+        let read = |mind: &Mind| {
+            let told = own_told(&rules, mind, to).unwrap_or(Told {
+                rest: 0,
+                holds: Some(1000),
+            });
+            let (_, there, stay) =
+                place_delta(&w, &rules, (w.body(body).unwrap(), mind), (to, told), &ties);
+            (there, stay)
+        };
+        mind.home_share = (400 * 1000, 1000, home);
+        assert_eq!(read(&mind).1, 400, "nothing of its own: what it heard");
+        for at in [home, to] {
+            let mut lived = Lived {
+                place: place_of(at, side),
+                grove: false,
+                season: mind.season,
+                days: 2000,
+                last: 20,
+                ..Lived::default()
+            };
+            lived.gains[Sense::Food as usize] = 1_600_000;
+            mind.lived.push(lived);
+        }
+        let (there, stay) = read(&mind);
+        assert!(stay > 400, "its own notes before what it heard: {stay}");
+        assert_eq!(stay, there, "the same notes, the same reading");
+        // Notes of another season: what was heard, as a tale of this
+        // evening; nothing heard, the notes stand.
+        let other = (mind.season + 1) % 4;
+        for lived in &mut mind.lived {
+            lived.season = other;
+        }
+        assert_eq!(read(&mind).1, 400);
+        mind.home_share = (0, 0, home);
+        assert_eq!(read(&mind).1, stay);
     }
 
     #[test]
