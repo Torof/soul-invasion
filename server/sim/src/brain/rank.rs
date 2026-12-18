@@ -669,13 +669,7 @@ fn goal_held(t: &mut Thought<'_>, mind: &mut Mind) -> Option<Offer> {
     ) {
         let day = u32::try_from(today(world)).unwrap_or(u32::MAX);
         let home = mind.ways.home;
-        end_goal(
-            rules,
-            (id, now, day),
-            mind,
-            end,
-            (&mut *t.memory, &mut *t.news),
-        );
+        end_goal(rules, (id, now, day), mind, end, &mut *t.news);
         // Its move given up beyond a day: the way back is a journey too
         // (amended 30 November 2026).
         if mind.ways.home != home

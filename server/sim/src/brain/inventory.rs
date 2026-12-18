@@ -2,7 +2,7 @@
 //! [`crate::inventory`], 7 December 2026). A measure: read by no rule.
 //!
 //! Not counted, bounded by construction (`docs/10-vivarium-data.md`,
-//! `inventory`, says why for each): a mind's confidence, reputed and
+//! `inventory`, says why for each): a mind's confidence and
 //! problems (one an activity or a kind), its day's places, lived places,
 //! days, heard ways, habit, overruns, given-up goals, companions' facts,
 //! told deeds, laid things, filled hollows and days eaten (each capped),
@@ -71,7 +71,6 @@ impl Brains {
                 .sum(),
         );
         inv.add("brains/groups", self.groups.len());
-        inv.add("brains/accounts", self.accounts.len());
         inv.add("brains/carried", self.carried.values().map(Vec::len).sum());
         inv.add("brains/corpses", self.corpses.len());
         inv.add("brains/unmourned", self.unmourned.len());
@@ -100,7 +99,7 @@ impl Mind {
         inv.add("mind/looks", self.looks.len());
         inv.add("mind/left_alone", self.left_alone.len());
         inv.add("mind/unseen", self.unseen.len());
-        inv.add("mind/vouched", self.vouched.len());
+        inv.add("mind/book", self.book.len());
         inv.add("mind/corner_plants", self.corner_plants.len());
         inv.add("mind/joined_left", self.joined_left.len());
         inv.add("mind/tried", self.tried.len());

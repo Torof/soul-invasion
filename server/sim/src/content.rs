@@ -894,11 +894,12 @@ pub struct Needs {
     /// discount of what lasts, and a loss weighs as a gain, for all.
     #[serde(default)]
     pub temperament: Temperament,
-    /// Who is believed to know (D56, PR 1 ter): a reputation by activity
-    /// held by each body in the common memory, and the questions asked of
-    /// it at the fire. Absent: nobody is reputed, nobody asks.
+    /// The trust book (decision v3 piece 9, lot 3a): one trust per person
+    /// known, learnt from what one lived with them, and the two uses of it
+    /// at the fire (joins weighed by it, questions asked). Absent: every
+    /// person read as a stranger, nobody asks.
     #[serde(default)]
-    pub reputation: Reputation,
+    pub trust: Trust,
     /// Company, a need of the body felt at night at the fire (D53, D55,
     /// amended 24 November 2026): how much a night with too few at one's
     /// fire weighs in the notebook. Absent: nobody feels it.
@@ -1001,10 +1002,10 @@ pub struct Needs {
     /// is counted, bit for bit as before.
     #[serde(default, deserialize_with = "present")]
     pub causes: Option<Causes>,
-    /// Doubt and verification (D67): a body keeps what its own
-    /// verifications found of each teller, and a tale weighed at a
-    /// decision is accepted, gone to see, or refused by its doubt. Absent:
-    /// no doubt, bit for bit as before.
+    /// Doubt and verification (D67): a tale weighed at a decision is
+    /// accepted, gone to see, or refused by its doubt, a hundred less its
+    /// credit (what one's verifications find of a teller goes into the
+    /// trust book, [`Trust`]). Absent: no doubt, nobody goes to see.
     #[serde(default, deserialize_with = "present")]
     pub doubt: Option<Doubt>,
     /// Where one lies (D70, step b of the campement): a body does not lie
@@ -1179,43 +1180,19 @@ impl Beasts {
 /// its §6 and its second step, approved by the project lead on 2 December
 /// 2026). Every value is a D30 placeholder, named and explained in
 /// `content/needs.ron`.
+///
+/// Its presence is the switch of the three outcomes and of going to see;
+/// what one's verifications find of a teller is the trust book's
+/// ([`Trust`], lot 3a, 20 December 2026: before, four numbers here kept
+/// a record by teller and activity apart from the reputation).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Doubt {
-    /// Points a teller gains in a listener's own record when what it told
-    /// is found as told.
-    pub confirmed_points: u32,
-    /// Points a teller loses there when what it told is found false, a
-    /// fresh tale; an old one in proportion of what is left of its news.
-    pub refuted_points: u32,
-    /// A record fades this many points a journée toward nothing.
-    pub fade_per_day: u32,
-    /// The tellers a body keeps a record of, at most; past it the record
-    /// nearest nothing is forgotten.
-    pub tellers: u32,
-}
+pub struct Doubt {}
 
 impl Doubt {
     /// The placeholders of `content/needs.ron` (D30).
     #[must_use]
     pub fn placeholders() -> Self {
-        Self {
-            confirmed_points: 10,
-            refuted_points: 20,
-            fade_per_day: 1,
-            tellers: 16,
-        }
-    }
-
-    fn validate(&self) -> Result<(), ContentError> {
-        if self.confirmed_points > 100
-            || self.refuted_points > 100
-            || !(1..=64).contains(&self.tellers)
-        {
-            return Err(ContentError::Needs(
-                "doubt: points at most 100, tellers 1 to 64",
-            ));
-        }
-        Ok(())
+        Self {}
     }
 }
 
@@ -4937,96 +4914,113 @@ impl Temperance {
     }
 }
 
-/// Who is believed to know (D56, PR 1 ter, decided by the project lead
-/// on 23 November 2026): "32 knows where berries are" is a record in the
-/// common memory (D55), and each body holds, for each activity, only the
-/// one it believes best there with its own credit in it. Experience and
-/// the fire's accounts form it; followers back empty wear it; time fades
-/// it. Never a title (D30). Every value is a D30 placeholder, named and
-/// explained in `content/needs.ron`; nothing is tuned to a result.
+/// The trust book (decision v3 piece 9, lot 3a, 20 December 2026; the
+/// trust study `lot-5/confiance`, its § 3 as corrected by its audits, the
+/// project lead on 9 December 2026: « c'est un oui pour tout… un seul
+/// cœur »): one trust per person known, learnt from what one lived with
+/// them, read by every credit ([`crate::memory::credit`]). It replaces
+/// the reputation by activity (D56, PR 1 ter) and the records by activity
+/// of one's verifications (D67). Every value is a D30 placeholder, named
+/// and explained in `content/needs.ron`; nothing is tuned to a result.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Reputation {
-    /// The activities a reputation is held for, among the temperance's
-    /// [`ACTIVITIES`]. Empty: nobody is reputed, nobody asks.
-    pub activities: Vec<String>,
-    /// What a day one followed another and came back with a day of its
-    /// need adds to its credit in that one, in points (0 to 100).
-    pub seen_gain: u32,
-    /// What an account at the fire adds: a place new told by the one who
-    /// found it, a group come home with most of it fed.
-    pub heard_gain: u32,
-    /// What a day one followed another and came back empty takes from it;
-    /// half of it, heard at the fire that a whole group came back empty.
-    pub wear: u32,
-    /// What a credit loses each day since its record's day.
-    pub fade_per_day: u32,
+pub struct Trust {
+    /// The people a book keeps, at most (the lead's yes of 9 December
+    /// 2026: 48, the same capacity for all). 0: no book, every person
+    /// read as a stranger, nobody asks.
+    pub known: u32,
+    /// The weight of a stranger's « not sure », in units of evidence (a
+    /// beta count started at one and one, Jøsang and Ismail 2002).
+    pub prior_units: u32,
+    /// What a place heard of, glanced at in passing, weighs against a
+    /// day lived on someone's word, in per cent of a unit.
+    pub glance_percent: u32,
+    /// What a word found false weighs against one found as told, fresh,
+    /// in per cent (Slovic 1993); an old one by what was left of its news.
+    pub wrong_percent: u32,
+    /// The units of evidence a person's word is judged on at most: past
+    /// them, both counts shrink together.
+    pub window_units: u32,
+    /// The journées apart in which what was lived with someone loses half
+    /// of its weight (a power-like fade, Wixted and Ebbesen 1991); its
+    /// wrongs in twice as many (Buchner et al. 2009). Seen at one's fire,
+    /// one is not apart.
+    pub apart_days: u32,
+    /// The units of « right » a child's trust in its attachment figure
+    /// starts with (Corriveau and Harris 2009; D69's figure).
+    pub figure_units: u32,
     /// Whether a call weighs by the trust in its caller (O26, 4 December
     /// 2026): above 0, a place called is worth what its caller said,
     /// believed at the credit in it at gathering, when more than one's own
-    /// notes say. Before, the chance in per cent of the credit that one
-    /// joined first the call of whom it believed best at gathering.
+    /// notes say.
     pub join_percent: u32,
     /// How many questions ("where is food?") are answered at one fire,
     /// apart from the accounts' slots. 0: nobody asks.
     pub questions_per_night: u32,
 }
 
-impl Default for Reputation {
+impl Default for Trust {
     /// Off.
     fn default() -> Self {
         Self {
-            activities: Vec::new(),
-            seen_gain: 0,
-            heard_gain: 0,
-            wear: 0,
-            fade_per_day: 0,
+            known: 0,
+            prior_units: 2,
+            glance_percent: 0,
+            wrong_percent: 0,
+            window_units: 1,
+            apart_days: 1,
+            figure_units: 0,
             join_percent: 0,
             questions_per_night: 0,
         }
     }
 }
 
-impl Reputation {
+impl Trust {
     /// The placeholders of `content/needs.ron` (D30).
     #[must_use]
     pub fn placeholders() -> Self {
         Self {
-            activities: vec!["explore".to_owned(), "gather".to_owned(), "live".to_owned()],
-            seen_gain: 20,
-            heard_gain: 10,
-            wear: 15,
-            fade_per_day: 1,
+            known: 48,
+            prior_units: 2,
+            glance_percent: 25,
+            wrong_percent: 200,
+            window_units: 16,
+            apart_days: 64,
+            figure_units: 2,
             join_percent: 100,
             questions_per_night: 4,
         }
     }
 
-    /// Whether anybody is reputed.
+    /// Whether a book is kept.
     #[must_use]
     pub fn on(&self) -> bool {
-        !self.activities.is_empty()
+        self.known > 0
     }
 
-    /// Whether a reputation is held for the activity `known`, an index in
-    /// [`ACTIVITIES`].
+    /// What one lived event adds to a book, in hundredths of a unit
+    /// (right, wrong): a word found as told (`right`) or false, weighing
+    /// `percent` of a unit.
     #[must_use]
-    pub fn holds(&self, known: usize) -> bool {
-        ACTIVITIES
-            .get(known)
-            .is_some_and(|name| self.activities.iter().any(|a| a == name))
+    pub fn event(&self, right: bool, percent: u64) -> (u64, u64) {
+        if right {
+            (percent, 0)
+        } else {
+            (0, percent * u64::from(self.wrong_percent) / 100)
+        }
     }
 
     fn validate(&self) -> Result<(), ContentError> {
-        if self
-            .activities
-            .iter()
-            .any(|a| !ACTIVITIES.contains(&a.as_str()))
-            || [self.seen_gain, self.heard_gain, self.wear]
-                .iter()
-                .any(|&g| g > 100)
+        if self.known > 256
+            || !(1..=64).contains(&self.prior_units)
+            || self.glance_percent > 100
+            || self.wrong_percent > 400
+            || !(1..=64).contains(&self.window_units)
+            || self.apart_days == 0
+            || self.figure_units > 64
         {
             return Err(ContentError::Needs(
-                "reputation: activities among explore, gather, stay, live; gains and wear 100 at most",
+                "trust: known 256 at most, prior and window 1 to 64 units, glance 100 %, wrong 400 %, apart 1 journée or more, figure 64 units",
             ));
         }
         Ok(())
@@ -6365,7 +6359,7 @@ impl Needs {
         self.decisions.validate()?;
         self.temperance.validate()?;
         self.temperament.validate()?;
-        self.reputation.validate()?;
+        self.trust.validate()?;
         self.company.validate()?;
         self.moving.validate()?;
         self.pooling.validate()?;
@@ -6395,9 +6389,6 @@ impl Needs {
         }
         if let Some(objective) = &self.objective {
             objective.validate()?;
-        }
-        if let Some(doubt) = &self.doubt {
-            doubt.validate()?;
         }
         if let Some(beasts) = &self.beasts {
             beasts.validate()?;

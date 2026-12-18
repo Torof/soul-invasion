@@ -90,7 +90,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::time::Instant;
 
-use crate::content::{Content, Decisions, Fire, Reputation, Temperance, Trials};
+use crate::content::{Content, Decisions, Fire, Temperance, Trials};
 use crate::crops::{self, Bearers, Source};
 use crate::r#gen::scatter::{self, purpose};
 use crate::lru::{ChunkLru, Lru};
@@ -104,6 +104,7 @@ use worlds::{Lives, Worlds};
 mod absences;
 mod acting;
 mod bed;
+mod book;
 mod carer;
 #[cfg(test)]
 mod carer_tests;
@@ -1497,13 +1498,7 @@ fn judge_due(
 ) {
     let (kept, judged) = handwork::judge_trial(rules, per_year, mind, trial);
     mind.learn_will(rules, kept);
-    news.extend(believe_caller(
-        rules,
-        (id, day, now),
-        mind,
-        (trial, kept),
-        memory,
-    ));
+    news.extend(believe_caller(rules, (id, day, now), mind, (trial, kept)));
     if trial.way == Way::Home {
         // What it lived there, kept for its choices (amended 2 December
         // 2026): only of a home it slept at.
@@ -3900,9 +3895,11 @@ pub struct Mind {
     /// The circle of its own (lot D2 of the moves, law 4): the people it
     /// lived with the most lately, kin unfaded ([`Mind::circle_dawn`]).
     own: Vec<circle::Close>,
-    /// What its own verifications found of each teller (D67): its record
-    /// of them, the trust it adds to their reputation.
-    vouched: Vec<doubt::Vouch>,
+    /// Its trust book (decision v3 piece 9, lot 3a, 20 December 2026):
+    /// one trust per person known, learnt from what it lived with each
+    /// ([`book`]; before, a reputation by activity and its verifications'
+    /// records by activity, D56 and D67).
+    book: book::Book,
     /// A move called that it went to see before deciding (D67), held
     /// until the fire after its day there.
     checking: Option<doubt::Checking>,
@@ -4019,9 +4016,6 @@ pub struct Mind {
     /// Its searches of a way round as it lived them (the light brain, lot
     /// 3): found (the line to its goal came open), given up.
     searches: (u32, u32),
-    /// Whom it believes best at each activity of the content's
-    /// `reputation` (D56, PR 1 ter): one at most an activity.
-    reputed: Vec<Belief>,
     /// Why it first went home from gathering today, and what it carried
     /// then (a measure, told at nightfall).
     stop: Option<(u8, u64)>,
@@ -4309,21 +4303,6 @@ impl Confidence {
     }
 }
 
-/// Whom a body believes best at an activity (D56, PR 1 ter): an access
-/// to the record "who knows" in the common memory and its own credit in
-/// it as of the record's day, fading a point a day by the content's
-/// `reputation.fade_per_day`. Sixteen bytes: the access's twelve, the
-/// activity's one, the credit's one, two of padding.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Belief {
-    /// The activity, an index in `content::ACTIVITIES`.
-    activity: u8,
-    /// The record "who knows": who, at what, renewed when.
-    access: Access,
-    /// Its credit in it on the record's day, 1 to 100.
-    credit: u8,
-}
-
 /// A fact a caller keeps on a companion (D56, PR 1 ter): an outing with
 /// it on a day, and what it saw; never a level. Twelve bytes: the
 /// companion's four, the day's four, the flags' one, three of padding.
@@ -4444,7 +4423,7 @@ impl Mind {
             far_looks: look::Looks::default(),
             deaths_seen: Vec::new(),
             own: Vec::new(),
-            vouched: Vec::new(),
+            book: book::Book::default(),
             checking: None,
             walk_kilotile: 0,
             day_tiles: 0,
@@ -4477,7 +4456,6 @@ impl Mind {
             guessed: Vec::new(),
             straight_kit: None,
             searches: (0, 0),
-            reputed: Vec::new(),
             companions: Vec::new(),
             stop: None,
             carte: carte::Carte::default(),
@@ -6467,115 +6445,6 @@ impl Mind {
         u64::from(patience) * u64::from(season) / 1000
     }
 
-    /// What it has seen of `who`'s worth (amended 29 November 2026: no
-    /// telepathy, a teller's credit no longer reads the teller's hidden
-    /// will): its highest credit today in `who` among the activities it
-    /// believes `who` best at, from what it saw `who` bring back and what
-    /// it was told of it and found true; 0 for one it holds nothing of.
-    fn standing_of(&self, memory: &Store, rep: &Reputation, who: BodyId, today: u32) -> u8 {
-        self.reputed
-            .iter()
-            .filter(|b| {
-                matches!(memory.get(b.access.record), Some(Record::Reputed { who: w, .. }) if *w == who)
-            })
-            .map(|b| Self::credit_today(b, memory, rep, today))
-            .max()
-            .unwrap_or(0)
-    }
-
-    /// Its credit today in `belief` (D56, PR 1 ter): its credit on the
-    /// record's day, less the content's `fade_per_day` a day since.
-    fn credit_today(belief: &Belief, memory: &Store, rep: &Reputation, today: u32) -> u8 {
-        let day = memory.get(belief.access.record).map_or(0, Record::day);
-        let faded = today.saturating_sub(day).saturating_mul(rep.fade_per_day);
-        u8::try_from(u32::from(belief.credit).saturating_sub(faded)).unwrap_or(0)
-    }
-
-    /// Whom it believes best at `activity` (an index in
-    /// `content::ACTIVITIES`) today, and its credit in it; a credit faded
-    /// to nothing believes nobody (D56, PR 1 ter).
-    fn believed(
-        &self,
-        memory: &Store,
-        rep: &Reputation,
-        activity: u8,
-        today: u32,
-    ) -> Option<(BodyId, u8)> {
-        let belief = self.reputed.iter().find(|b| b.activity == activity)?;
-        let Some(Record::Reputed { who, .. }) = memory.get(belief.access.record) else {
-            return None;
-        };
-        let credit = Self::credit_today(belief, memory, rep, today);
-        (credit > 0).then_some((*who, credit))
-    }
-
-    /// Whom it believes best at each activity today, with its credit
-    /// (D56, PR 1 ter): (activity, who, credit).
-    #[must_use]
-    pub fn reputed(&self, memory: &Store, rep: &Reputation, today: u32) -> Vec<(u8, BodyId, u8)> {
-        self.reputed
-            .iter()
-            .filter_map(|b| {
-                self.believed(memory, rep, b.activity, today)
-                    .map(|(who, credit)| (b.activity, who, credit))
-            })
-            .collect()
-    }
-
-    /// One it followed, or an account of one (D56, PR 1 ter): `delta`
-    /// points to its credit in `who` at `activity`, got from `by` (itself
-    /// when it lived it). It keeps only whom it believes best: another
-    /// replaces the one it holds only when the gain alone passes its
-    /// credit today, and a wear to nothing drops it. The record "who
-    /// knows" is renewed today in the common memory. `true` when its
-    /// belief changed.
-    fn believe(
-        &mut self,
-        (me, by): (BodyId, BodyId),
-        (activity, who): (u8, BodyId),
-        delta: i32,
-        (memory, rep, today): (&mut Store, &Reputation, u32),
-    ) -> bool {
-        if who == me || delta == 0 || !rep.holds(usize::from(activity)) {
-            return false;
-        }
-        let at = self.reputed.iter().position(|b| b.activity == activity);
-        let held = at.and_then(|i| match memory.get(self.reputed[i].access.record) {
-            Some(Record::Reputed { who, .. }) => Some((
-                *who,
-                Self::credit_today(&self.reputed[i], memory, rep, today),
-            )),
-            _ => None,
-        });
-        let credit = match held {
-            Some((held, c)) if held == who => (i32::from(c) + delta).clamp(0, 100),
-            Some((_, c)) if delta > i32::from(c) => delta.min(100),
-            None if delta > 0 => delta.min(100),
-            _ => return false,
-        };
-        if let Some(i) = at {
-            let old = self.reputed.remove(i);
-            memory.release(old.access.record);
-        }
-        if credit > 0 {
-            let (record, _) = memory.intern(Record::Reputed {
-                who,
-                activity,
-                day: today,
-            });
-            self.reputed.push(Belief {
-                activity,
-                access: Access {
-                    record,
-                    by,
-                    day: today,
-                },
-                credit: u8::try_from(credit).unwrap_or(100),
-            });
-        }
-        true
-    }
-
     /// A day closed in distress or not: what its body felt, hungry,
     /// thirsty or thin at nightfall, or cold the night before (D50,
     /// amended 23 November 2026: thirst too; O35, 4 December 2026: no
@@ -6874,9 +6743,6 @@ impl Mind {
         }
         for access in self.heard_ways.drain(..) {
             memory.release(access.record);
-        }
-        for belief in self.reputed.drain(..) {
-            memory.release(belief.access.record);
         }
         self.learner.forget_all(memory);
     }
@@ -7399,10 +7265,11 @@ impl Mind {
         }
     }
 
-    /// A place heard of from `from`, looked at by `me` (D67): found as
-    /// told (`confirmed`) or bare where food was told, its record of
-    /// `from` moves by the content's points, a falsehood by `fresh`
-    /// hundredths of them. The news.
+    /// A place heard of from `from`, looked at by `me` (D67, amended 20
+    /// December 2026, lot 3a): found as told (`confirmed`) or bare where
+    /// food was told, a glance on `from`'s word goes into its book
+    /// (`trust.glance_percent` of a unit), a falsehood by `fresh`
+    /// hundredths of it. The news.
     fn vouch_seen(
         &mut self,
         rules: &Content,
@@ -7411,21 +7278,13 @@ impl Mind {
         (day, now): (u32, u64),
         news: &mut Vec<News>,
     ) {
-        let Some(doubt) = rules.needs.doubt.as_ref() else {
-            return;
-        };
-        let delta = if confirmed {
-            i64::from(doubt.confirmed_points)
+        let glance = u64::from(rules.needs.trust.glance_percent);
+        let percent = if confirmed {
+            glance
         } else {
-            -(i64::from(doubt.refuted_points) * i64::try_from(fresh).unwrap_or(0) / 100)
+            glance * fresh / 100
         };
-        let explore = activity_index("explore");
-        let Some(trust) = self.vouch(
-            rules,
-            (from, explore),
-            i16::try_from(delta).unwrap_or(0),
-            day,
-        ) else {
+        let Some(trust) = self.learn_of(rules, from, (confirmed, percent), day) else {
             return;
         };
         news.push(News::Verified {
@@ -7661,10 +7520,6 @@ pub struct Brains {
     goers: Vec<BodyId>,
     /// The groups of the day (D56), by their caller.
     groups: BTreeMap<BodyId, Group>,
-    /// The day's groups as they came home, told at the next fire (D56,
-    /// PR 1 ter): each caller, its members, how many came back fed, how
-    /// many empty.
-    accounts: Vec<Account>,
     /// Whether nightfall tells why each stopped gathering
     /// ([`News::Stopped`]): a measure the vivarium asks for (lot 5b).
     measure_stops: bool,
@@ -7720,12 +7575,6 @@ pub struct Brains {
     /// patch): a measure, no rule reads it ([`cost::LOOKS`]).
     pinches: BTreeMap<ChunkPos, u64>,
 }
-
-/// A group's return, told at the next fire (D56, PR 1 ter): its caller,
-/// its members, and of the members its caller saw back at nightfall
-/// (amended 29 November 2026: no telepathy), how many, how many fed, how
-/// many empty.
-type Account = (BodyId, Vec<BodyId>, (u32, u32, u32));
 
 /// A thing heard at the fire as the listener sorts them (`fire_hear`): its
 /// credit, the record's day, the teller, what it says, then its number for
@@ -8810,7 +8659,6 @@ impl Brains {
             cold_woken: BTreeSet::new(),
             goers: Vec::new(),
             groups: BTreeMap::new(),
-            accounts: Vec::new(),
             measure_stops: false,
             count_thoughts: None,
             ties: pooling::Ties::default(),
@@ -11125,8 +10973,7 @@ impl Brains {
     /// finder (exploring); and how each came back: with a day of its need,
     /// or with nothing.
     fn follows_today(&self, world: &World, rules: &Content, day: u64) -> Vec<Follow> {
-        let rep = &rules.needs.reputation;
-        if !rep.on() && !rules.needs.decisions.reviews() {
+        if !rules.needs.trust.on() && !rules.needs.decisions.reviews() {
             return Vec::new();
         }
         let gather = activity_index("gather");
@@ -11179,31 +11026,23 @@ impl Brains {
         follows
     }
 
-    /// The day reviewed at nightfall (D56, PR 1 ter): each follower's
-    /// credit in whom it followed moves (back fed: `seen_gain`; back
-    /// empty: `wear`), each caller notes a fact on each member of its
-    /// group (it waited for it, it came back with less than a day of its
-    /// need), and the groups' returns wait for the next fire's accounts.
+    /// The day reviewed at nightfall (D56, PR 1 ter): a gathering call
+    /// joined is a day lived on its caller's word, into the member's book
+    /// (back fed, found as told; back empty, false; amended 20 December
+    /// 2026, lot 3a: before, a reputation by activity for every follow; a
+    /// place gone to on a tale or an answer is judged by its first look,
+    /// once), each caller notes a fact on each member of its group (it
+    /// waited for it, it came back with less than a day of its need).
     fn review_day(&mut self, world: &World, rules: &Content, day: u64, follows: &[Follow]) {
-        let rep = &rules.needs.reputation;
         let dec = &rules.needs.decisions;
         let now = world.tick().0;
         let day32 = u32::try_from(day).unwrap_or(u32::MAX);
         for f in follows {
-            let delta = if f.fed {
-                i32::try_from(rep.seen_gain).unwrap_or(0)
-            } else if f.empty {
-                -i32::try_from(rep.wear).unwrap_or(0)
-            } else {
-                0
-            };
-            if let Some(mind) = self.minds.get_mut(&f.body) {
-                mind.believe(
-                    (f.body, f.body),
-                    (f.activity, f.whom),
-                    delta,
-                    (&mut self.memory, rep, day32),
-                );
+            if f.how == FOLLOW_JOINED
+                && (f.fed || f.empty)
+                && let Some(mind) = self.minds.get_mut(&f.body)
+            {
+                mind.learn_of(rules, f.whom, (f.fed, 100), day32);
             }
             self.news.push(News::Followed {
                 body: f.body,
@@ -11215,9 +11054,7 @@ impl Brains {
                 at: now,
             });
         }
-        let mut accounts = Vec::new();
         for (&leader, g) in self.groups.iter().filter(|(_, g)| g.moves.is_none()) {
-            let (mut seen, mut fed, mut empty) = (0, 0, 0);
             let mut facts = Vec::new();
             // What the caller knows of each member's day is what it sees
             // of it at nightfall, back by it with what it brought (no
@@ -11237,10 +11074,7 @@ impl Brains {
                     continue;
                 }
                 let gathered = carried_read(world, rules, m, &mind.stores) + mind.put_seen_kj;
-                seen += 1;
                 let little = gathered < need_kj_per_day(rules, body);
-                fed += u32::from(!little);
-                empty += u32::from(gathered == 0);
                 let mut flags = 0;
                 if g.waited_for.contains(&m) {
                     flags |= FACT_WAITED;
@@ -11261,11 +11095,6 @@ impl Brains {
                     mind.note(fact, dec.facts_kept);
                 }
             }
-            let members = g.members.iter().skip(1).copied().collect();
-            accounts.push((leader, members, (seen, fed, empty)));
-        }
-        if rep.on() {
-            self.accounts = accounts;
         }
     }
 
@@ -11477,7 +11306,6 @@ impl Brains {
         self.note_nights(world, rules);
         self.dawn_laid();
         self.learn_at_dawn(world, rules, (&circles, &hearths));
-        let accounts = std::mem::take(&mut self.accounts);
         if !fire.on() {
             return;
         }
@@ -11499,8 +11327,8 @@ impl Brains {
                 matches!(self.memory.get(record), Some(Record::Place { states, .. })
                     if states.iter().any(|&(_, bucket)| bucket >= 2))
             });
-            let learnt = self.fire_hear(world, rules, (camp, day, now), &present, &told, &fared);
-            self.fire_accounts(rules, dawn, &present, (&learnt, &accounts));
+            self.fire_hear(world, rules, (camp, day, now), &present, &told, &fared);
+            self.fire_together(rules, dawn, &present);
             self.fire_deny(world, rules, (camp, day, now), &present, &denied);
             // The night, for the report: the denials after the slots.
             // Its accesses to what was told are let go at the next turn
@@ -11846,12 +11674,7 @@ impl Brains {
             if own || mind.to_see.is_some_and(|t| t.0 == today) {
                 continue;
             }
-            let standing = mind.trust_in(
-                &self.memory,
-                rules,
-                (teller, Some(activity_index("explore"))),
-                day,
-            );
+            let standing = mind.trust(rules, teller, day);
             let credit = memory::credit(seed, (id, mind.will), (teller, standing), day, day);
             // Worth going to see (O27, 4 December 2026): what it believes
             // a day there gives beyond home (the gain told × its credit)
@@ -11923,14 +11746,12 @@ impl Brains {
         let today = u32::try_from(today(world)).unwrap_or(u32::MAX);
         self.food.refresh(world, rules);
         let (memory, food) = (&self.memory, &self.food);
-        let rep = &rules.needs.reputation;
         for (&id, mind) in &mut self.minds {
             let will = mind.will;
-            // What it has seen of each teller, not the teller's will.
-            let reputed = mind.reputed(memory, rep, today);
-            let records = mind.vouched.clone();
-            let explore = Some(activity_index("explore"));
-            let vouched = |who: BodyId| doubt::vouched_in(&records, rules, (who, explore), today);
+            // What it lived of each teller, not the teller's will.
+            let (book, figure) = (&mind.book, mind.figure);
+            let trust =
+                |who: BodyId| book.trust(&rules.needs.trust, (who, figure == Some(who)), today);
             for place in mind.places.values_mut() {
                 let Some(access) = place.access.filter(|a| !a.is_own(id)) else {
                     continue;
@@ -11943,10 +11764,7 @@ impl Brains {
                 let credit = memory::credit_lasting(
                     seed,
                     (id, will),
-                    (
-                        access.by,
-                        trust_with(standing_in(&reputed, access.by), vouched(access.by)),
-                    ),
+                    (access.by, trust(access.by)),
                     (*day, access.day, today),
                     days,
                 );
@@ -12064,12 +11882,7 @@ impl Brains {
                 {
                     continue;
                 }
-                let standing = mind.trust_in(
-                    &self.memory,
-                    rules,
-                    (teller, Some(activity_index("explore"))),
-                    dawn,
-                );
+                let standing = mind.trust(rules, teller, dawn);
                 let credit = memory::credit_lasting(
                     seed,
                     (id, mind.will),
@@ -12113,10 +11926,8 @@ impl Brains {
         present: &[BodyId],
         told: &[(RecordId, BodyId)],
         fared: &[(BodyId, Fared)],
-    ) -> Vec<(BodyId, BodyId)> {
+    ) {
         let fire = &rules.needs.fire;
-        // Each listener and the finder of a place new to it.
-        let mut learnt: Vec<(BodyId, BodyId)> = Vec::new();
         let seed = self.seed;
         // Its age counted to this dawn, the day the listener acts on it.
         let dawn = u32::try_from(today(world)).unwrap_or(u32::MAX);
@@ -12132,7 +11943,6 @@ impl Brains {
             let keep = usize::try_from(fire.heard_at(world.age_milli(body))).unwrap_or(usize::MAX);
             let listener = self.minds.get(&id).expect("present");
             let own_will = listener.will;
-            let reputed = listener.reputed(&self.memory, &rules.needs.reputation, dawn);
             let ears = &self.ears;
             let mut heard: Vec<Heard> = told
                 .iter()
@@ -12142,22 +11952,7 @@ impl Brains {
                     let credit = memory::credit_lasting(
                         seed,
                         (id, own_will),
-                        (
-                            teller,
-                            trust_with(
-                                standing_in(&reputed, teller),
-                                listener.vouched(
-                                    rules,
-                                    teller,
-                                    matches!(
-                                        self.memory.get(record),
-                                        Some(Record::Place { .. } | Record::Water { .. })
-                                    )
-                                    .then(|| activity_index("explore")),
-                                    dawn,
-                                ),
-                            ),
-                        ),
+                        (teller, listener.trust(rules, teller, dawn)),
                         (rec_day, day, dawn),
                         record_days(rules, self.memory.get(record), &listener.seasons),
                     );
@@ -12217,7 +12012,6 @@ impl Brains {
                     // forgot at once).
                     if let Some(finder) = finder {
                         found.insert((finder, record));
-                        learnt.push((id, finder));
                     }
                 }
             }
@@ -12253,62 +12047,26 @@ impl Brains {
                 at: now,
             });
         }
-        learnt
     }
 
-    /// The fire's accounts (D56, PR 1 ter): each listener's credit in the
-    /// finder of a place new to it rises by `heard_gain` (exploring); each
-    /// present outside a group of yesterday whose caller is here hears how
-    /// it came home: half of it fed or more, its credit in the caller rises
-    /// by `heard_gain` (gathering); all of it empty, it falls by half the
-    /// `wear` for whoever believed that caller best.
-    fn fire_accounts(
-        &mut self,
-        rules: &Content,
-        dawn: u32,
-        present: &[BodyId],
-        (learnt, accounts): (&[(BodyId, BodyId)], &[Account]),
-    ) {
-        let rep = &rules.needs.reputation;
-        if !rep.on() {
+    /// Those who talked at one fire tonight were together (lot 3a, 20
+    /// December 2026; the trust study's audit A, L9): what each holds of
+    /// the others' word does not fade while they live side by side. Its
+    /// book's day of each other present it keeps is renewed. Hearing
+    /// alone moves nobody's trust (before, the fire's accounts: a finder
+    /// credited by its own tale, a caller by its group's return heard).
+    fn fire_together(&mut self, rules: &Content, dawn: u32, present: &[BodyId]) {
+        let trust = &rules.needs.trust;
+        if !trust.on() {
             return;
         }
-        let heard = i32::try_from(rep.heard_gain).unwrap_or(0);
-        let worn = -i32::try_from(rep.wear / 2).unwrap_or(0);
-        let (explore, gather) = (activity_index("explore"), activity_index("gather"));
-        for &(listener, finder) in learnt {
-            if let Some(mind) = self.minds.get_mut(&listener) {
-                mind.believe(
-                    (listener, finder),
-                    (explore, finder),
-                    heard,
-                    (&mut self.memory, rep, dawn),
-                );
-            }
-        }
-        for (leader, members, (n, fed, empty)) in accounts {
-            if !present.contains(leader) || *n == 0 {
-                continue;
-            }
-            let n = *n;
-            let delta = if fed * 2 >= n {
-                heard
-            } else if *empty == n {
-                worn
-            } else {
+        for &id in present {
+            let Some(mind) = self.minds.get_mut(&id) else {
                 continue;
             };
-            for &id in present {
-                if !self.ears.hears(id, *leader) || members.contains(&id) {
-                    continue;
-                }
-                if let Some(mind) = self.minds.get_mut(&id) {
-                    mind.believe(
-                        (id, *leader),
-                        (gather, *leader),
-                        delta,
-                        (&mut self.memory, rep, dawn),
-                    );
+            for &other in present {
+                if other != id && self.ears.hears(id, other) {
+                    mind.book.together(trust, other, dawn);
                 }
             }
         }
@@ -12399,7 +12157,7 @@ impl Brains {
             })
             .collect();
         speakers.sort_unstable();
-        let rep = &rules.needs.reputation;
+        let trust = &rules.needs.trust;
         let side = place_side(rules);
         let near = u64::from(dec.near_camp_minutes).saturating_mul(1000);
         // The review (PR 1 ter): who is called first, who set aside.
@@ -12409,7 +12167,11 @@ impl Brains {
             ..EveningReview::default()
         };
         let set_aside = |by: BodyId, id: BodyId| aside_by.get(&by).is_some_and(|s| s.contains(&id));
-        let mut questions = if rep.on() { rep.questions_per_night } else { 0 };
+        let mut questions = if trust.on() {
+            trust.questions_per_night
+        } else {
+            0
+        };
         // Each place chosen: the plants its first chooser knew holding
         // there, how many took it, its caller.
         let mut rooms: BTreeMap<PlaceKey, (u32, u32, Option<BodyId>)> = BTreeMap::new();
@@ -12526,7 +12288,7 @@ impl Brains {
             // gathering, when that is more than its own notes say; the
             // places then taken in that order. Before, the call of whom it
             // believed best at gathering came first by a die of its credit.
-            if rep.join_percent > 0 {
+            if trust.join_percent > 0 {
                 let first = list.first().map(|l| l.0);
                 for (key, _, _, worth) in &mut list {
                     let Some((Some(caller), told)) = heard
@@ -12539,12 +12301,7 @@ impl Brains {
                     if caller == id || set_aside(caller, id) {
                         continue;
                     }
-                    let standing = mind.trust_in(
-                        &self.memory,
-                        rules,
-                        (caller, Some(activity_index("gather"))),
-                        day,
-                    );
+                    let standing = mind.trust(rules, caller, day);
                     let credit =
                         memory::credit(seed, (id, mind.will), (caller, standing), day, day);
                     *worth = (*worth).max(told.saturating_mul(i64::from(credit)) / 100);
@@ -13501,9 +13258,10 @@ impl Brains {
         (good_of, aside_by)
     }
 
-    /// One with no place to go asks whom it believes best "where is
-    /// food?" (D56, PR 1 ter): the present it holds the highest credit in,
-    /// at any activity of the reputation. That one answers its best place
+    /// One with no place to go asks "where is food?" (D56, PR 1 ter;
+    /// amended 20 December 2026, lot 3a): the present it hears that it
+    /// trusts most, above a stranger (before, whom it believed best at an
+    /// activity of a reputation). That one answers its best place
     /// from the camp it holds a record of and that tonight's calls have
     /// not taken whole (it heard them), a telling to one apart from the
     /// accounts' slots, and the asker hears it at the credit it gives any
@@ -13519,21 +13277,18 @@ impl Brains {
         (id, present): (BodyId, &[BodyId]),
         rooms: &BTreeMap<PlaceKey, (u32, u32, Option<BodyId>)>,
     ) -> Option<(BodyId, u8, Option<PlaceKey>, u32)> {
-        let rep = &rules.needs.reputation;
         let mind = self.minds.get(&id)?;
-        let live = activity_index("live");
-        let (activity, whom, _) = mind
-            .reputed
-            .iter()
-            // "Where is food?" is not asked of whom it believes knows
-            // where to live.
-            .filter(|b| b.activity != live)
-            .filter_map(|b| {
-                mind.believed(&self.memory, rep, b.activity, dawn)
-                    .map(|(w, c)| (b.activity, w, c))
-            })
-            .filter(|(_, w, _)| present.contains(w) && self.ears.hears(id, *w))
-            .max_by_key(|&(a, w, c)| (c, std::cmp::Reverse(a), std::cmp::Reverse(w)))?;
+        // A place of food told is the explorer's (the activity it is
+        // counted under).
+        let activity = activity_index("explore");
+        let (_, whom) = mind
+            .book
+            .whom()
+            .into_iter()
+            .filter(|w| *w != id && present.contains(w) && self.ears.hears(id, *w))
+            .map(|w| (mind.trust(rules, w, dawn), w))
+            .filter(|&(t, _)| t > 0)
+            .max_by_key(|&(t, w)| (t, std::cmp::Reverse(w)))?;
         let them = self.minds.get(&whom)?;
         world.body(whom)?;
         let answer = choices(rules, world, (them, whom), camp, rooms)
@@ -13549,15 +13304,7 @@ impl Brains {
         let credit = memory::credit_lasting(
             self.seed,
             (id, mind.will),
-            (
-                whom,
-                mind.trust_in(
-                    &self.memory,
-                    rules,
-                    (whom, Some(activity_index("explore"))),
-                    dawn,
-                ),
-            ),
+            (whom, mind.trust(rules, whom, dawn)),
             (told.map_or(day, Record::day), day, dawn),
             record_days(rules, told, &mind.seasons),
         );
@@ -13628,7 +13375,7 @@ impl Brains {
                 if way.same(&mind.ways, after) || matches!(*way, Way::Home | Way::Hands) {
                     return None;
                 }
-                let standing = mind.trust_in(&self.memory, rules, (*teller, None), today32);
+                let standing = mind.trust(rules, *teller, today32);
                 let credit = aged_credit(
                     memory::credit(
                         seed,
@@ -17626,24 +17373,6 @@ fn count_u32<T>(items: impl Iterator<Item = T>) -> u32 {
     u32::try_from(items.count()).unwrap_or(u32::MAX)
 }
 
-/// The standing of `who` among a mind's reputed ([`Mind::reputed`]):
-/// its best credit in `who` today, 0 for one it holds nothing of (no
-/// telepathy, amended 29 November 2026: never the teller's will).
-/// A trust (D67), -100 to 100: a reputation and its own record of the
-/// teller ([`Mind::trust_in`]).
-fn trust_with(standing: u8, vouched: i16) -> i16 {
-    (i16::from(standing) + vouched).clamp(-100, 100)
-}
-
-fn standing_in(reputed: &[(u8, BodyId, u8)], who: BodyId) -> u8 {
-    reputed
-        .iter()
-        .filter(|r| r.1 == who)
-        .map(|r| r.2)
-        .max()
-        .unwrap_or(0)
-}
-
 /// Whether something it knows is ripe now (amended 29 November 2026; 1
 /// December 2026): a kind it believes in season, by what it saw or was
 /// told ([`Seasons`]); knowing none, nothing tells it to wait.
@@ -21584,7 +21313,7 @@ fn heard_candidate(
             {
                 return None;
             }
-            let standing = mind.trust_in(memory, rules, (*teller, None), today);
+            let standing = mind.trust(rules, *teller, today);
             let credit = aged_credit(
                 memory::credit(
                     seed,
@@ -22009,38 +21738,19 @@ fn own_memory_weighed(
 }
 
 /// One who joined a move has its home trial there judged (D56, amended
-/// 24 November 2026): its credit in the caller at living moves by its own
-/// body's verdict, `seen_gain` kept, `wear` given up.
+/// 24 November 2026): its own body's verdict is a day lived on the
+/// caller's word, into its book, found as told when kept (amended 20
+/// December 2026, lot 3a: before, a reputation and a record apart, both
+/// moved by the one trial).
 fn believe_caller(
     rules: &Content,
     (id, day, now): (BodyId, u64, u64),
     mind: &mut Mind,
     (trial, kept): (&Trial, bool),
-    memory: &mut Store,
 ) -> Option<News> {
     let caller = trial.caller?;
-    let rep = &rules.needs.reputation;
-    let delta = if kept {
-        i32::try_from(rep.seen_gain).unwrap_or(0)
-    } else {
-        -i32::try_from(rep.wear).unwrap_or(0)
-    };
     let day = u32::try_from(day).unwrap_or(u32::MAX);
-    mind.believe(
-        (id, id),
-        (activity_index("live"), caller),
-        delta,
-        (memory, rep, day),
-    );
-    // Its own record of the caller (D67): the trial lived is a
-    // verification of what the caller told.
-    let doubt = rules.needs.doubt.as_ref()?;
-    let delta = if kept {
-        i16::try_from(doubt.confirmed_points).unwrap_or(0)
-    } else {
-        -i16::try_from(doubt.refuted_points).unwrap_or(0)
-    };
-    let trust = mind.vouch(rules, (caller, activity_index("live")), delta, day)?;
+    let trust = mind.learn_of(rules, caller, (kept, 100), day)?;
     Some(News::Verified {
         body: id,
         from: caller,
@@ -22596,10 +22306,7 @@ fn told_world(
     let frame = place::frame(world, rules, (memory, seed), (id, mind), to);
     let (told, trust) = match own_told(rules, mind, to) {
         Some(own) => (own, 100),
-        None => (
-            told,
-            mind.call_credit(memory, rules, (seed, id, teller), today),
-        ),
+        None => (told, mind.call_credit(rules, (seed, id, teller), today)),
     };
     Some(
         projected(
@@ -22666,7 +22373,7 @@ fn weigh_move(
         // The one who proposed, weighing its own going, trusts itself.
         100
     } else {
-        mind.call_credit(memory, rules, (seed, id, caller), today)
+        mind.call_credit(rules, (seed, id, caller), today)
     };
     let frame = place::frame(world, rules, (memory, seed), (id, mind), to);
     // A listener who lived there itself trusts its own notes, not the
@@ -23401,14 +23108,14 @@ fn short_of_food(
 
 /// The goal `mind` holds ends (D56, amended 24 November 2026). When the
 /// body said stop on its way to a new home, the move is given up as a
-/// trial is: its home goes back, its will learns it, and its credit in
-/// the caller it followed wears. It comes back.
+/// trial is: its home goes back, its will learns it, and its book counts
+/// the caller's word found false. It comes back.
 fn end_goal(
     rules: &Content,
     (id, now, day): (BodyId, u64, u32),
     mind: &mut Mind,
     end: GoalEnd,
-    (memory, news): (&mut Store, &mut Vec<News>),
+    news: &mut Vec<News>,
 ) {
     let Some(goal) = mind.goal.take() else {
         return;
@@ -23437,14 +23144,9 @@ fn end_goal(
     mind.trial = None;
     mind.learn_will(rules, false);
     if let Some(caller) = trial.caller {
-        let rep = &rules.needs.reputation;
-        let wear = -i32::try_from(rep.wear).unwrap_or(0);
-        mind.believe(
-            (id, id),
-            (activity_index("live"), caller),
-            wear,
-            (memory, rep, day),
-        );
+        // Given up for the place's want: a day lived on the caller's
+        // word, found false (lot 3a).
+        mind.learn_of(rules, caller, (false, 100), day);
     }
     news.push(News::Tried {
         body: id,
@@ -33168,47 +32870,6 @@ mod tests {
     }
 
     #[test]
-    fn each_body_believes_its_own_best_a_belief_wears_and_fades() {
-        let rep = crate::content::Reputation::placeholders();
-        let mut memory = Store::new();
-        let (a, b) = (BodyId(1), BodyId(2));
-        let (x, y) = (BodyId(7), BodyId(8));
-        let gather = activity_index("gather");
-        let (mut ma, mut mb) = (Mind::new(Pos::new(0, 0)), Mind::new(Pos::new(0, 0)));
-        assert!(ma.believe((a, a), (gather, x), 20, (&mut memory, &rep, 10)));
-        assert!(mb.believe((b, b), (gather, x), 20, (&mut memory, &rep, 10)));
-        assert_eq!(ma.believed(&memory, &rep, gather, 10), Some((x, 20)));
-        let record = ma.reputed[0].access.record;
-        assert_eq!(memory.refs(record), 2, "one record, held by each");
-        // Each its own: b followed y and came back fed; a did not.
-        assert!(!mb.believe((b, b), (gather, y), 10, (&mut memory, &rep, 10)));
-        assert!(mb.believe((b, b), (gather, y), 30, (&mut memory, &rep, 11)));
-        assert_eq!(mb.believed(&memory, &rep, gather, 11), Some((y, 30)));
-        assert_eq!(ma.believed(&memory, &rep, gather, 11), Some((x, 19)));
-        assert_eq!(memory.refs(record), 1, "b let it go");
-        // Worn by a follower back empty, faded by the days.
-        assert!(ma.believe((a, a), (gather, x), -15, (&mut memory, &rep, 12)));
-        assert_eq!(ma.believed(&memory, &rep, gather, 12), Some((x, 3)));
-        assert_eq!(ma.believed(&memory, &rep, gather, 14), Some((x, 1)));
-        assert_eq!(ma.believed(&memory, &rep, gather, 15), None, "faded");
-        assert!(
-            !ma.believe((a, a), (gather, a), 50, (&mut memory, &rep, 15)),
-            "never itself"
-        );
-        assert!(
-            !ma.believe(
-                (a, a),
-                (activity_index("stay"), x),
-                50,
-                (&mut memory, &rep, 15)
-            ),
-            "an activity not reputed"
-        );
-        ma.forget_all(&mut memory);
-        assert_eq!(memory.refs(record), 0);
-    }
-
-    #[test]
     fn a_caller_judges_a_companion_over_several_outings_never_on_one() {
         let dec = crate::content::Decisions::placeholders();
         let mut mind = Mind::new(Pos::new(0, 0));
@@ -33238,7 +32899,7 @@ mod tests {
     fn reviewing() -> (World, Content, Brains, PlaceKey, Pos) {
         let (world, mut rules, mut brains, bramble, camp) = deciding(3);
         rules.needs.temperance = Temperance::placeholders();
-        rules.needs.reputation = crate::content::Reputation::placeholders();
+        rules.needs.trust = crate::content::Trust::placeholders();
         no_looking(&mut rules, &mut brains);
         let side = place_side(&rules);
         let here = place_of(camp, side);
@@ -33395,14 +33056,8 @@ mod tests {
                 mind.places.insert(q, place);
             }
         }
-        let rep = rules.needs.reputation.clone();
         let mind = brains.minds.get_mut(&asker).unwrap();
-        mind.believe(
-            (asker, asker),
-            (activity_index("explore"), answerer),
-            40,
-            (&mut brains.memory, &rep, day),
-        );
+        mind.learn_of(&rules, answerer, (true, 100), day);
         let all = [asker, answerer, BodyId(3)];
         let before = (brains.clone(), world.tick());
         let news = decide_evening(&world, &rules, &mut brains, camp, &all);
@@ -33490,10 +33145,12 @@ mod tests {
         // It laid it at the hearth in its caller's sight.
         brains.minds.get_mut(&member).unwrap().put_seen_kj = need;
         brains.review_day(&world, &rules, day, &follows);
-        let rep = &rules.needs.reputation;
         assert_eq!(
-            brains.minds[&member].believed(&brains.memory, rep, activity_index("gather"), day32),
-            Some((lead, 20))
+            brains.minds[&member]
+                .book
+                .evidence(&rules.needs.trust, lead, day32),
+            (100, 0),
+            "a day lived on its caller's word, found as told"
         );
         assert_eq!(
             brains.minds[&lead].companions,
@@ -33504,7 +33161,6 @@ mod tests {
             }],
             "it waited for it; it came back fed"
         );
-        assert_eq!(brains.accounts, [(lead, vec![member], (1, 1, 0))]);
     }
 
     #[test]
@@ -35507,30 +35163,24 @@ mod tests {
         record
     }
 
-    /// `listener` believes each of `tellers` at the gathering by the
-    /// given standing.
-    fn believes(rules: &Content, brains: &mut Brains, listener: BodyId, tellers: &[(BodyId, i32)]) {
-        let rep = rules.needs.reputation.clone();
+    /// `listener` lived each of `tellers`' word found as told, the given
+    /// per cent of a unit.
+    fn believes(rules: &Content, brains: &mut Brains, listener: BodyId, tellers: &[(BodyId, u64)]) {
         let mind = brains.minds.get_mut(&listener).unwrap();
         mind.will = 0;
-        for &(teller, standing) in tellers {
-            mind.believe(
-                (listener, listener),
-                (activity_index("gather"), teller),
-                standing,
-                (&mut brains.memory, &rep, 0),
-            );
+        for &(teller, percent) in tellers {
+            mind.learn_of(rules, teller, (true, percent), 0);
         }
     }
 
     #[test]
-    fn a_place_heard_from_two_tellers_is_one_thing_heard_and_its_finder_is_credited() {
+    fn a_place_heard_from_two_tellers_is_one_thing_heard() {
         // B12 (amended 2 December 2026): heard from its finder and from
         // one it believes better, with a third thing between them by
-        // credit, the place took two of its slots and its finder was
-        // never credited.
+        // credit, the place took two of its slots (its finder's credit for
+        // it went with lot 3a: hearing alone moves nobody's trust).
         let mut rules = fire_rules();
-        rules.needs.reputation = crate::content::Reputation::placeholders();
+        rules.needs.trust = crate::content::Trust::placeholders();
         let (world, mut brains) = camp_of(4, &rules);
         let (finder, other, third, listener) = (BodyId(1), BodyId(2), BodyId(3), BodyId(4));
         let kind = brains.food.numbers["bramble"];
@@ -35551,7 +35201,7 @@ mod tests {
         brains.news();
         let camp = brains.minds[&listener].ways.home;
         brains.sit_among_ids(&[finder, other, third, listener]);
-        let learnt = brains.fire_hear(
+        brains.fire_hear(
             &world,
             &rules,
             (camp, day, world.tick().0),
@@ -35559,7 +35209,6 @@ mod tests {
             &[(found, finder), (between, third), (found, other)],
             &[],
         );
-        assert!(learnt.contains(&(listener, finder)), "{learnt:?}");
         let heard: Vec<(RecordId, BodyId)> = brains
             .news()
             .into_iter()
@@ -35575,50 +35224,6 @@ mod tests {
             [&(found, other)],
             "once, from whom it believes best"
         );
-    }
-
-    #[test]
-    fn a_finder_is_credited_only_for_a_place_the_listener_keeps() {
-        // B23 (amended 2 December 2026): a place told and forgotten at
-        // once raised the listener's credit in its finder all the same.
-        let mut rules = fire_rules();
-        rules.needs.reputation = crate::content::Reputation::placeholders();
-        rules.needs.thought.places_remembered = 1;
-        let (world, mut brains) = camp_of(2, &rules);
-        let (finder, listener) = (BodyId(1), BodyId(2));
-        let kind = brains.food.numbers["bramble"];
-        let camp = brains.minds[&listener].ways.home;
-        let side = place_side(&rules);
-        saw_place(
-            &world,
-            &rules,
-            &mut brains,
-            listener,
-            place_of(camp, side),
-            kind,
-            9,
-        );
-        let day = u32::try_from(today(&world)).unwrap();
-        let (told, _) = brains.memory.intern(Record::Place {
-            place: (3, 3),
-            day,
-            witness: finder,
-            states: vec![(kind, 1)],
-        });
-        brains.sit_among_ids(&[finder, listener]);
-        let learnt = brains.fire_hear(
-            &world,
-            &rules,
-            (camp, day, world.tick().0),
-            &[finder, listener],
-            &[(told, finder)],
-            &[],
-        );
-        assert!(
-            !brains.minds[&listener].places.contains_key(&(3, 3)),
-            "forgotten at once"
-        );
-        assert_eq!(learnt, []);
     }
 
     #[test]
@@ -35646,14 +35251,9 @@ mod tests {
             "the same place, the same state, the same day: one number"
         );
         let record = told[0].1;
-        // The place and the listener's credit in its finder (who told it
-        // too: B12, amended 2 December 2026); the well keeps no night (7
-        // December 2026).
-        assert_eq!(brains.memory.len(), 2);
-        assert!(brains.memory.records().any(|(_, r, _)| matches!(
-            r,
-            Record::Reputed { who, .. } if *who == teller
-        )));
+        // The place alone (lot 3a: hearing raises no finder); the well
+        // keeps no night (7 December 2026).
+        assert_eq!(brains.memory.len(), 1);
         assert_eq!(
             brains.memory.get(record).and_then(Record::witness),
             Some(teller),
@@ -35848,7 +35448,7 @@ mod tests {
     fn a_strong_credit_is_kept_before_a_weak_one_and_a_child_keeps_fewer() {
         let mut rules = fire_rules();
         rules.needs.fire.heard_max = 1;
-        rules.needs.reputation = crate::content::Reputation::placeholders();
+        rules.needs.trust = crate::content::Trust::placeholders();
         let (mut world, mut brains) = camp_of(3, &rules);
         let (strong, weak, listener) = (BodyId(1), BodyId(2), BodyId(3));
         let kind = brains.food.numbers["bramble"];
@@ -35858,14 +35458,8 @@ mod tests {
         brains.minds.get_mut(&strong).unwrap().will = 0;
         brains.minds.get_mut(&weak).unwrap().will = 100;
         let day32 = u32::try_from(today(&world)).unwrap();
-        let rep = rules.needs.reputation.clone();
         let mind = brains.minds.get_mut(&listener).unwrap();
-        mind.believe(
-            (listener, listener),
-            (activity_index("gather"), strong),
-            100,
-            (&mut brains.memory, &rep, day32),
-        );
+        mind.learn_of(&rules, strong, (true, 300), day32);
         saw_place(&world, &rules, &mut brains, strong, (2, 2), kind, 5);
         saw_place(&world, &rules, &mut brains, weak, (3, 3), kind, 5);
         night(&mut world, &rules, &mut brains, &[strong, weak, listener]);
@@ -35893,6 +35487,46 @@ mod tests {
             3,
             "three at two years"
         );
+    }
+
+    #[test]
+    fn one_book_learns_what_is_lived_never_what_is_heard_and_keeps_it_by_the_fire() {
+        // Lot 3a (decision v3 piece 9, 20 December 2026): one trust per
+        // person known, learnt from what one lived with it.
+        let rules = fire_rules();
+        let trust = &rules.needs.trust;
+        let (mut world, mut brains) = camp_of(3, &rules);
+        let (teller, looker, other) = (BodyId(1), BodyId(2), BodyId(3));
+        let kind = brains.food.numbers["bramble"];
+        let key = (2, 2);
+        let all = [teller, looker, other];
+        saw_place(&world, &rules, &mut brains, teller, key, kind, 5);
+        night(&mut world, &rules, &mut brains, &all);
+        // Heard at the fire: the place is known, nobody's trust moved.
+        let day = today_u32(&world);
+        for id in [looker, other] {
+            assert!(brains.minds[&id].places.contains_key(&key), "heard");
+            assert_eq!(brains.minds[&id].book.len(), 0, "hearing moves nobody");
+        }
+        // Lived: the looker glances at it, found as told, a quarter unit.
+        saw_place(&world, &rules, &mut brains, looker, key, kind, 5);
+        let book = |b: &Brains, at: u32| b.minds[&looker].book.evidence(trust, teller, at);
+        assert_eq!(book(&brains, day), (25, 0));
+        assert_eq!(brains.minds[&looker].trust(&rules, teller, day), 11);
+        // Night after night by the same fire: nothing fades.
+        for _ in 0..3 {
+            night(&mut world, &rules, &mut brains, &all);
+        }
+        let later = today_u32(&world);
+        assert_eq!(book(&brains, later), (25, 0));
+        // Apart a cycle and more: toward « not sure », never below.
+        let apart = later + 2 + trust.apart_days;
+        let (right, wrong) = book(&brains, apart);
+        assert!(right < 25 && wrong == 0, "{right} {wrong}");
+        assert!(brains.minds[&looker].trust(&rules, teller, apart) >= 0);
+        // The one that only heard still holds the teller a stranger.
+        assert_eq!(brains.minds[&other].book.len(), 0);
+        assert_eq!(brains.minds[&other].trust(&rules, teller, later), 0);
     }
 
     #[test]
@@ -35931,19 +35565,14 @@ mod tests {
             .collect();
         assert_eq!(
             verified,
-            // Twenty points for a lie, less the share of its news gone:
-            // told a journée before, of the ten its kind is worth.
-            vec![(found_true, true, (0, 10)), (found_bare, false, (0, -18))],
+            // A glance, a quarter of a unit; a lie twice it, less the
+            // share of its news gone: told a journée before, of the ten
+            // its kind is worth (lot 3a).
+            vec![(found_true, true, (0, 11)), (found_bare, false, (0, -19))],
             "{news:?}"
         );
-        let explore = Some(activity_index("explore"));
-        let vouched = |b: BodyId| {
-            brains
-                .mind(b)
-                .unwrap()
-                .vouched(&rules, teller, explore, day)
-        };
-        assert_eq!((vouched(found_true), vouched(found_bare)), (10, -18));
+        let trust = |b: BodyId| brains.mind(b).unwrap().trust(&rules, teller, day);
+        assert_eq!((trust(found_true), trust(found_bare)), (11, -19));
     }
 
     #[test]
@@ -35977,7 +35606,12 @@ mod tests {
         }
         // The next day, 7 goes and finds the place bare: a rumour dispelled.
         saw_place(&world, &rules, &mut brains, b7, key, kind, 0);
-        let news = brains.news();
+        // Its look is also a word of 14 found false (lot 3a).
+        let news: Vec<News> = brains
+            .news()
+            .into_iter()
+            .filter(|n| !matches!(n, News::Verified { .. }))
+            .collect();
         assert!(
             matches!(news[..], [News::Dispelled { body, place, record, from, .. }] if body == b7 && place == key && record == r226 && from == b14),
             "{news:?}"
@@ -36086,7 +35720,7 @@ mod tests {
     #[test]
     fn imitate_copies_a_way_heard_said_and_nothing_unheard() {
         let mut rules = fire_rules();
-        rules.needs.reputation = crate::content::Reputation::placeholders();
+        rules.needs.trust = crate::content::Trust::placeholders();
         // The content's five days of a trial: what a count can show (O38).
         rules.needs.trials.trial_days = 5;
         let (world, mut brains) = camp_of(2, &rules);
@@ -36094,16 +35728,10 @@ mod tests {
         // It saw the mate come back fed (amended 29 November 2026: the
         // credit, and the chance to copy, rest on that, never on the
         // mate's will).
-        let rep = rules.needs.reputation.clone();
         let day32 = u32::try_from(today(&world)).unwrap();
         let mind = brains.minds.get_mut(&me).unwrap();
         mind.will = 0;
-        mind.believe(
-            (me, me),
-            (activity_index("gather"), mate),
-            100,
-            (&mut brains.memory, &rep, day32),
-        );
+        mind.learn_of(&rules, mate, (true, 1600), day32);
         // The mate fares best and sleeps out, but said nothing: no copy.
         let m = brains.minds.get_mut(&mate).unwrap();
         m.days = vec![Day {
@@ -36168,21 +35796,15 @@ mod tests {
         // B13 (amended 2 December 2026): copied at a fire it was not at,
         // its will moves only when the two sit at a fire again.
         let mut rules = fire_rules();
-        rules.needs.reputation = crate::content::Reputation::placeholders();
+        rules.needs.trust = crate::content::Trust::placeholders();
         // The content's five days of a trial: what a count can show (O38).
         rules.needs.trials.trial_days = 5;
         assert!(rules.needs.temperance.on());
         let (world, mut brains) = camp_of(2, &rules);
         let (me, mate) = (BodyId(1), BodyId(2));
-        let rep = rules.needs.reputation.clone();
         let day32 = u32::try_from(today(&world)).unwrap();
         let mind = brains.minds.get_mut(&me).unwrap();
-        mind.believe(
-            (me, me),
-            (activity_index("gather"), mate),
-            100,
-            (&mut brains.memory, &rep, day32),
-        );
+        mind.learn_of(&rules, mate, (true, 1600), day32);
         let m = brains.minds.get_mut(&mate).unwrap();
         m.will = 40;
         m.will_rest = 0;
@@ -39366,12 +38988,10 @@ mod tests {
         let mut out = brains.clone();
         out.review_day(&world, &rules, day, &[]);
         assert!(out.minds[&lead].companions.is_empty(), "unseen, not judged");
-        assert_eq!(out.accounts, [(lead, vec![member], (0, 0, 0))]);
         // Back by its caller at nightfall: seen, it is judged.
         world.teleport(member, Pos::new(at.x + 1, at.y), &rules, &mut Vec::new());
         brains.review_day(&world, &rules, day, &[]);
         assert_eq!(brains.minds[&lead].companions.len(), 1);
-        assert_eq!(brains.accounts, [(lead, vec![member], (1, 0, 1))]);
     }
 
     #[test]
@@ -39416,21 +39036,14 @@ mod tests {
     fn a_tellers_credit_rests_on_what_the_listener_saw_of_it_never_its_will() {
         let rules = {
             let mut r = rules();
-            r.needs.reputation = crate::content::Reputation::placeholders();
+            r.needs.trust = crate::content::Trust::placeholders();
             r
         };
-        let rep = &rules.needs.reputation;
         let (me, teller) = (BodyId(1), BodyId(2));
-        let mut memory = Store::new();
         let mut mind = Mind::new(Pos::new(5, 5));
-        assert_eq!(mind.standing_of(&memory, rep, teller, 3), 0, "a stranger");
-        mind.believe(
-            (me, me),
-            (activity_index("gather"), teller),
-            40,
-            (&mut memory, rep, 3),
-        );
-        let standing = mind.trust_in(&memory, &rules, (teller, None), 3);
+        assert_eq!(mind.trust(&rules, teller, 3), 0, "a stranger");
+        mind.learn_of(&rules, teller, (true, 100), 3);
+        let standing = mind.trust(&rules, teller, 3);
         assert!(standing > 0, "seen back fed");
         let credit = |s| memory::credit(7, (me, 20), (teller, s), 3, 3);
         assert!(credit(standing) > credit(0));
@@ -39442,16 +39055,15 @@ mod tests {
         // caller by its standing with it, never by the caller's will.
         let rules = {
             let mut r = rules();
-            r.needs.reputation = crate::content::Reputation::placeholders();
+            r.needs.trust = crate::content::Trust::placeholders();
             r
         };
-        let rep = &rules.needs.reputation;
         let mut world = field(64, 60, Pos::new(5, 5));
         let year = u64::from(world.calendar().days_per_age_year());
         let (me, caller) = (BodyId(1), world.spawn_body(Pos::new(6, 5)));
         world.set_birth(me, 30 * year, crate::content::Sex::Female);
         world.set_birth(caller, 30 * year, crate::content::Sex::Male);
-        let mut memory = Store::new();
+        let memory = Store::new();
         let mut mind = Mind::new(Pos::new(5, 5));
         let present = [me, caller];
         let trust = |memory: &Store, mind: &Mind| {
@@ -39477,16 +39089,8 @@ mod tests {
             .trust
         };
         let stranger = trust(&memory, &mind);
-        mind.believe(
-            (me, me),
-            (activity_index("gather"), caller),
-            40,
-            (&mut memory, rep, 3),
-        );
-        assert!(
-            mind.standing_of(&memory, rep, caller, 3) > 0,
-            "seen back fed"
-        );
+        mind.learn_of(&rules, caller, (true, 100), 3);
+        assert!(mind.trust(&rules, caller, 3) > 0, "seen back fed");
         assert!(trust(&memory, &mind) > stranger, "trusted by what it saw");
     }
 
@@ -39498,7 +39102,7 @@ mod tests {
         // goes to see first; by one it found false, it refuses.
         let rules = {
             let mut r = rules();
-            r.needs.reputation = crate::content::Reputation::placeholders();
+            r.needs.trust = crate::content::Trust::placeholders();
             r.needs.doubt = Some(crate::content::Doubt::placeholders());
             r
         };
@@ -39511,12 +39115,11 @@ mod tests {
         let mut mind = Mind::new(Pos::new(5, 5));
         mind.will = 80;
         mind.day_tiles = 5_000;
-        let live = activity_index("live");
-        mind.vouch(&rules, (trusted, live), 100, 3);
-        mind.vouch(&rules, (liar, live), -100, 3);
-        assert_eq!(mind.trust_in(&memory, &rules, (liar, Some(live)), 3), -100);
+        mind.learn_of(&rules, trusted, (true, 1600), 3);
+        mind.learn_of(&rules, liar, (false, 800), 3);
+        assert_eq!(mind.trust(&rules, liar, 3), -89);
         assert!(
-            memory::credit(7, (me, 80), (liar, -100), 3, 3)
+            memory::credit(7, (me, 80), (liar, -89), 3, 3)
                 < memory::credit(7, (me, 80), (stranger, 0), 3, 3),
             "one found false is believed less than a stranger"
         );
