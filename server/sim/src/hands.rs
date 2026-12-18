@@ -329,8 +329,9 @@ impl World {
         id
     }
 
-    /// Puts `item` in `into`, both carried by `id`, at once, as a put-in
-    /// ended would: for the tests.
+    /// Puts `item`, carried by `id`, in `into` at once, as a put-in ended
+    /// would, `into` laid at its feet first if it carries it (amended 20
+    /// December 2026: one puts into a hollow set down): for the tests.
     #[cfg(test)]
     pub(crate) fn put_now(
         &mut self,
@@ -338,6 +339,13 @@ impl World {
         (item, into): (ItemId, ItemId),
         rules: &Content,
     ) -> Option<ItemId> {
+        if self.body(id).is_some_and(|b| b.has(into)) {
+            self.queue(crate::Intention::Drop {
+                body: id,
+                item: into,
+            });
+            self.advance(1, rules, &mut Vec::new());
+        }
         let index = self.index_of(id)?;
         self.put_gives(index, (item, into), rules, &mut Vec::new())
     }
@@ -479,8 +487,12 @@ impl World {
         );
     }
 
-    /// `id` puts `item` in `into`, both carried (D57, amended 27 November
-    /// 2026): busy the content's minutes, whatever comes of it.
+    /// `id` puts `item`, carried, in `into`, a hollow lying within its
+    /// reach (D57, amended 27 November 2026; amended 20 December 2026, the
+    /// project lead: « la boîte elle doit être au sol, on met des choses
+    /// dedans, ensuite on récupère la boîte »: a hollow held takes the
+    /// arms, so one puts into a hollow set down): busy the content's
+    /// minutes, whatever comes of it.
     pub(crate) fn put_in(
         &mut self,
         id: BodyId,
@@ -498,8 +510,11 @@ impl World {
         let Some(index) = self.index_of(id) else {
             return refuse(events, Refusal::Unknown);
         };
-        if !self.carries(index, item) || !self.carries(index, into) {
+        if !self.carries(index, item) {
             return refuse(events, Refusal::NotCarried);
+        }
+        if !self.lies_in_reach(index, into) {
+            return refuse(events, Refusal::OutOfReach);
         }
         if !self.hands_free(index, Gesture::PutIn, &[item, into], events) {
             return;
@@ -780,7 +795,7 @@ impl World {
 
     /// Whether `on` lies on the ground within reach of the body at
     /// `index`: its tile or one of the eight around.
-    fn lies_in_reach(&self, index: usize, on: ItemId) -> bool {
+    pub(crate) fn lies_in_reach(&self, index: usize, on: ItemId) -> bool {
         let here = self.bodies[index].pos();
         self.item(on)
             .and_then(super::Item::pos)
@@ -977,9 +992,8 @@ impl World {
             .material(&thing.material)
             .is_some_and(|m| m.food.is_some());
         let body = &self.bodies[index];
-        let room = body
-            .arms_g(&rules.movement)
-            .saturating_sub(body.arms_food_g());
+        // A hollow held takes the arms (amended 20 December 2026).
+        let room = body.food_room_g(&rules.movement);
         if food && thing.mass_g > room {
             return None;
         }
@@ -1005,7 +1019,7 @@ impl World {
     #[must_use]
     pub fn hollow_room_seen(&self, hollow: ItemId, rules: &Content) -> Option<u32> {
         let h = self.item(hollow).filter(|h| h.hollow_ml > 0)?;
-        let room = self.hollow_room_g(hollow, rules);
+        let room = self.room_left_g(hollow, rules);
         (room < rules.needs.hands.holds_g(h.hollow_ml)).then_some(room)
     }
 
@@ -1056,6 +1070,65 @@ impl World {
             .saturating_sub(wet)
     }
 
+    /// The grams of loose things the hollow `hollow` can still take,
+    /// carried ([`World::hollow_room_g`]) or lying on the ground with
+    /// what lies in it (D57, amended 20 December 2026: one gathers into
+    /// a hollow set down).
+    #[must_use]
+    pub fn room_left_g(&self, hollow: ItemId, rules: &Content) -> u32 {
+        let Some(thing) = self.item(hollow).filter(|h| h.hollow_ml > 0) else {
+            return 0;
+        };
+        let Place::Ground { pos } = thing.place else {
+            return self.hollow_room_g(hollow, rules);
+        };
+        let inside = self
+            .inside_on_ground(hollow, pos)
+            .into_iter()
+            .filter_map(|i| self.item(i))
+            .fold(0_u32, |sum, i| sum.saturating_add(i.mass_g));
+        rules
+            .needs
+            .hands
+            .holds_g(thing.hollow_ml)
+            .saturating_sub(inside)
+    }
+
+    /// The food lying in the hollows `by` set down within reach of `at`
+    /// (D57, amended 20 December 2026): each hollow and the food in it,
+    /// by hollow.
+    #[must_use]
+    pub fn food_in_hollows_at(
+        &self,
+        (at, by): (Pos, crate::BodyId),
+        rules: &Content,
+    ) -> Vec<(ItemId, ItemId)> {
+        let mut chunks: Vec<ChunkPos> = (-1..=1)
+            .flat_map(|dy| (-1..=1).map(move |dx| Pos::new(at.x + dx, at.y + dy).chunk()))
+            .collect();
+        chunks.sort_unstable();
+        chunks.dedup();
+        let mut out: Vec<(ItemId, ItemId)> = chunks
+            .into_iter()
+            .flat_map(|c| self.laid_in(c))
+            .filter_map(|i| {
+                let hollow = i.within?;
+                let pos = i.pos()?;
+                let h = self.item(hollow)?;
+                ((pos.x - at.x).abs() <= 1
+                    && (pos.y - at.y).abs() <= 1
+                    && h.pos() == Some(pos)
+                    && h.laid_by == Some(by)
+                    && rules
+                        .material(&i.material)
+                        .is_some_and(|m| m.food.is_some()))
+                .then_some((hollow, i.id))
+            })
+            .collect();
+        out.sort_unstable();
+        out
+    }
+
     /// What a put-in gives ([`Gesture::PutIn`]), by what the two things
     /// are: nothing when the second has no hollow, when the first is
     /// itself folded into a hollow or lies in one already, or when no
@@ -1069,10 +1142,11 @@ impl World {
         rules: &Content,
         events: &mut Vec<Event>,
     ) -> Option<ItemId> {
-        if item == into || !self.carries(index, item) || !self.carries(index, into) {
+        if item == into || !self.carries(index, item) || !self.lies_in_reach(index, into) {
             return None;
         }
-        let room = self.hollow_room_g(into, rules);
+        let at = self.item(into).and_then(Item::pos)?;
+        let room = self.room_left_g(into, rules);
         let thing = self.item(item)?;
         if thing.hollow_ml > 0 || thing.within.is_some() {
             return None;
@@ -1086,22 +1160,19 @@ impl World {
             return None;
         }
         let id = self.bodies[index].id;
+        // What goes in lies in the hollow where it lies: the part that
+        // fits as a pile of its own, or the whole thing.
         let put = if goes < mass {
-            // The part that fits goes in, a pile of its own.
             let part = ItemId(self.next_item);
-            let mut taken = self.items.get_mut(&item)?.split(part, goes)?;
+            let taken = self.items.get_mut(&item)?.split(part, goes)?;
             self.next_item += 1;
-            taken.within = Some(into);
             self.items.insert(part, taken);
-            self.bodies[index].carried.push(part);
             part
         } else {
-            self.items.get_mut(&item)?.within = Some(into);
-            // What lies in a hollow is no longer in hand.
             let body = &mut self.bodies[index];
-            if body.held == Some(item) {
-                body.held = None;
-                body.carried.push(item);
+            let was_held = body.held == Some(item);
+            body.let_go(item);
+            if was_held {
                 events.push(Event::BodyHolds {
                     body: id,
                     item: None,
@@ -1109,6 +1180,20 @@ impl World {
             }
             item
         };
+        let laid = self.items.get_mut(&put)?;
+        laid.place = Place::Ground { pos: at };
+        laid.within = Some(into);
+        laid.laid_by = Some(id);
+        let (material, mass_g) = (laid.material.clone(), laid.mass_g);
+        self.lay(put, at.chunk());
+        events.push(Event::ItemAdded {
+            item: put,
+            material,
+            mass_g,
+            at,
+            version: self.chunk_version(at.chunk()),
+            by: Some(id),
+        });
         self.inventory_changed(index, rules, events);
         Some(put)
     }
@@ -1175,12 +1260,46 @@ impl World {
             });
             self.advance(1, rules, &mut Vec::new());
         }
+        // A hollow lying at its feet is within its reach: put into where
+        // it lies (amended 20 December 2026).
         for &item in &keep {
-            if self.item(item).is_some_and(|i| i.pos().is_some()) {
-                self.queue(crate::Intention::PickUp { body: id, item });
+            if self
+                .item(item)
+                .is_some_and(|i| i.pos().is_some() && i.hollow_ml == 0)
+            {
+                self.take_up_around_hollows(id, item, rules);
+            }
+        }
+    }
+
+    /// A test's body takes up `item` lying at its feet: a hollow it holds
+    /// takes its arms (D57, amended 20 December 2026), so its hollows are
+    /// laid at its feet first, and stay there, within its reach.
+    #[cfg(test)]
+    pub(crate) fn take_up_around_hollows(&mut self, id: BodyId, item: ItemId, rules: &Content) {
+        let hollows: Vec<ItemId> = self.body(id).map_or_else(Vec::new, |b| {
+            b.inventory()
+                .filter(|&i| {
+                    self.item(i)
+                        .is_some_and(|t| t.hollow_ml > 0 && t.within.is_none())
+                })
+                .collect()
+        });
+        if self.item(item).is_some_and(|t| {
+            rules
+                .material(&t.material)
+                .is_some_and(|m| m.food.is_some())
+        }) {
+            for &hollow in &hollows {
+                self.queue(crate::Intention::Drop {
+                    body: id,
+                    item: hollow,
+                });
                 self.advance(1, rules, &mut Vec::new());
             }
         }
+        self.queue(crate::Intention::PickUp { body: id, item });
+        self.advance(1, rules, &mut Vec::new());
     }
 
     /// The things lying in the hollow `hollow` that lies on the ground at
@@ -1908,9 +2027,7 @@ mod tests {
     ) -> ItemId {
         let pos = body(world, id).pos();
         let item = world.spawn_item(material, grams, pos);
-        let mut events = Vec::new();
-        world.queue(Intention::PickUp { body: id, item });
-        world.advance(1, rules, &mut events);
+        world.take_up_around_hollows(id, item, rules);
         item
     }
 
@@ -1923,9 +2040,13 @@ mod tests {
     /// the thing broke.
     fn gesture_outcome(world: &mut World, rules: &Content, id: BodyId) -> (Option<ItemId>, bool) {
         let mut events = Vec::new();
-        for _ in 0..30 {
+        let mut first = Vec::new();
+        for tick in 0..30 {
             events.clear();
             world.advance(1, rules, &mut events);
+            if tick == 0 {
+                first.clone_from(&events);
+            }
             for event in &events {
                 if let Event::Gestured {
                     body, gave, broke, ..
@@ -1936,7 +2057,7 @@ mod tests {
                 }
             }
         }
-        panic!("no gesture ended");
+        panic!("no gesture ended: {first:?}");
     }
 
     /// The sample rules with the repository's laws of fire, no ground
@@ -2135,8 +2256,10 @@ mod tests {
         // A square of 9 dm2: 2 litres, a kilogram of loose food.
         assert_eq!(world.item(leaf).unwrap().hollow_ml(), 2000);
         assert_eq!(world.hollow_room_g(leaf, &rules), 1000);
-        // Carried, it holds nothing by itself (amended 27 November 2026).
-        assert_eq!(body(&world, id).food_room_g(&rules.movement), 1000);
+        // Carried, it holds nothing by itself (amended 27 November 2026),
+        // and held it takes the arms (amended 20 December 2026).
+        assert_eq!(body(&world, id).food_room_g(&rules.movement), 0);
+        assert_eq!(body(&world, id).arms_room_g(&rules.movement), 1000);
         let mut events = Vec::new();
         // The world looks at what tore once a day.
         world.advance(1440 * 2, &rules, &mut events);
@@ -2343,6 +2466,9 @@ mod tests {
             into: bark,
         });
         assert_eq!(gesture_ends(&mut world, &rules, id), Some(berries));
+        // Put in where it lies, then taken up with what it holds.
+        assert_eq!(body(&world, id).stowed_g(), 0);
+        take(&mut world, &rules, id, bark);
         assert_eq!(body(&world, id).stowed_g(), 600);
         let mut events = Vec::new();
         world.advance(1440 * 2, &rules, &mut events);
@@ -2364,6 +2490,9 @@ mod tests {
         let room = world.hollow_room_g(bark, &rules);
         let pebble = picked(&mut world, &rules, id, "pebble", 300);
         assert_eq!(put(&mut world, &rules, id, (pebble, bark)), Some(pebble));
+        assert_eq!(world.room_left_g(bark, &rules), room - 300);
+        // Taken up with what it holds, it is taken out of.
+        take(&mut world, &rules, id, bark);
         assert_eq!(world.hollow_room_g(bark, &rules), room - 300);
         world.lay_all_but(id, &[pebble], &rules);
         world.queue(Intention::TakeOut {
@@ -2445,6 +2574,12 @@ mod tests {
         gesture_ends(world, rules, id).expect("folded")
     }
 
+    /// `id` takes up `item` lying within its reach.
+    fn take(world: &mut World, rules: &Content, id: BodyId, item: ItemId) {
+        world.queue(Intention::PickUp { body: id, item });
+        world.advance(1, rules, &mut Vec::new());
+    }
+
     /// `id` puts `item` in `into`: what is in it now.
     fn put(
         world: &mut World,
@@ -2452,7 +2587,16 @@ mod tests {
         id: BodyId,
         (item, into): (ItemId, ItemId),
     ) -> Option<ItemId> {
-        world.lay_all_but(id, &[item, into], rules);
+        // Into a hollow set down within its reach (amended 20 December
+        // 2026).
+        if body(world, id).has(into) {
+            world.queue(Intention::Drop {
+                body: id,
+                item: into,
+            });
+            world.advance(1, rules, &mut Vec::new());
+        }
+        world.lay_all_but(id, &[item], rules);
         world.queue(Intention::PutIn {
             body: id,
             item,
@@ -2463,34 +2607,35 @@ mod tests {
 
     #[test]
     fn food_put_in_a_hollow_is_off_the_arms_as_far_as_its_room() {
+        // D57, amended 20 December 2026: a hollow held takes the arms; one
+        // puts into a hollow set down, and takes it up with what it holds.
         let rules = rules();
         let (mut world, id, ..) = by_a_birch(&rules);
         let bark = hollow(&mut world, &rules, id);
-        // Its arms full: the hollow it carries takes nothing by itself.
-        let first = picked(&mut world, &rules, id, "berries", 1000);
-        assert_eq!(body(&world, id).food_room_g(&rules.movement), 0);
+        // Held, the hollow takes the arms: no loose food goes in them.
         let refused = world.spawn_item("hazelnuts", 100, body(&world, id).pos());
-        let mut events = Vec::new();
-        world.queue(Intention::PickUp {
-            body: id,
-            item: refused,
-        });
-        world.advance(1, &rules, &mut events);
-        assert!(!body(&world, id).has(refused), "its arms are full");
-        // Put in: its arms are free again, the food still carried.
+        take(&mut world, &rules, id, refused);
+        assert!(!body(&world, id).has(refused), "the hollow takes its arms");
+        // Laid at its feet, its arms fill.
+        let first = picked(&mut world, &rules, id, "berries", 1000);
+        assert!(body(&world, id).has(first) && !body(&world, id).has(bark));
+        assert_eq!(body(&world, id).food_room_g(&rules.movement), 0);
+        // Put in where it lies: its arms are free again.
         assert_eq!(put(&mut world, &rules, id, (first, bark)), Some(first));
         assert_eq!(world.item(first).unwrap().within(), Some(bark));
+        assert_eq!(
+            world.item(first).unwrap().pos(),
+            world.item(bark).unwrap().pos()
+        );
         let b = body(&world, id);
-        assert_eq!((b.food_g(), b.stowed_g(), b.arms_food_g()), (1000, 1000, 0));
+        assert_eq!((b.food_g(), b.arms_food_g()), (0, 0));
         assert_eq!(b.food_room_g(&rules.movement), 1000);
-        assert_eq!(world.hollow_room_g(bark, &rules), 1370);
+        assert_eq!(world.room_left_g(bark, &rules), 1370);
         // Part full: loose food still shows room; a whole thing heavier
         // than the room left does not (a branch weighs 1.5 kg).
         let branch = world.spawn_item("branch", 1500, body(&world, id).pos());
         assert!(!world.hollow_shows_no_room(bark, first, &rules));
         assert!(world.hollow_shows_no_room(bark, branch, &rules));
-        // What lies in it is not put in again.
-        assert_eq!(put(&mut world, &rules, id, (first, bark)), None);
         // A second kilogram, then a third of which only 370 g fit: the
         // part that fits goes in, the rest stays in its arms.
         let second = picked(&mut world, &rules, id, "hazelnuts", 1000);
@@ -2500,16 +2645,25 @@ mod tests {
         assert_ne!(part, third);
         assert_eq!(world.item(part).unwrap().mass_g(), 370);
         assert_eq!(world.item(third).unwrap().mass_g(), 630);
-        let b = body(&world, id);
-        assert_eq!(
-            (b.food_g(), b.stowed_g(), b.arms_food_g()),
-            (3000, 2370, 630)
-        );
-        assert_eq!(world.hollow_room_g(bark, &rules), 0);
-        // Full: it shows no room, for anything.
+        assert_eq!(body(&world, id).arms_food_g(), 630);
+        assert_eq!(world.room_left_g(bark, &rules), 0);
+        // Full: it shows no room, for anything; nothing more goes in.
         assert!(world.hollow_shows_no_room(bark, third, &rules));
-        // Full: nothing more goes in.
         assert_eq!(put(&mut world, &rules, id, (third, bark)), None);
+        // Its arms hold loose food: the hollow is not taken up beside it.
+        take(&mut world, &rules, id, bark);
+        assert!(!body(&world, id).has(bark));
+        // Its arms empty, it is taken up with what it holds, off its arms.
+        world.queue(Intention::Drop {
+            body: id,
+            item: third,
+        });
+        world.advance(1, &rules, &mut Vec::new());
+        take(&mut world, &rules, id, bark);
+        let b = body(&world, id);
+        assert!(b.has(bark));
+        assert_eq!((b.food_g(), b.stowed_g(), b.arms_food_g()), (2370, 2370, 0));
+        assert_eq!(world.hollow_room_g(bark, &rules), 0);
         // Saved and read back, what lies in the hollow lies in it still.
         let saved = serde_json::to_string(&world).unwrap();
         assert!(saved.contains("\"within\""));
@@ -2534,16 +2688,16 @@ mod tests {
         // frees no arm, the arms holding loose food alone.
         let bark = hollow(&mut world, &rules, id);
         assert_eq!(put(&mut world, &rules, id, (flint, bark)), Some(flint));
-        // Its berries, laid at its feet for the gesture, taken up again.
-        world.lay_all_but(id, &[berries, flint], &rules);
-        assert_eq!(world.hollow_room_g(bark, &rules), 2070);
+        // Its berries, laid at its feet for the gesture, taken up again
+        // beside the hollow set down.
+        take(&mut world, &rules, id, berries);
+        assert_eq!(world.room_left_g(bark, &rules), 2070);
         assert_eq!(body(&world, id).stowed_g(), 0);
         assert_eq!(body(&world, id).food_room_g(&rules.movement), 500);
         // Too big for the room left, it does not go in; nor does a
-        // thing in itself, nor a hollow in a hollow.
+        // hollow in a hollow.
         let log = picked(&mut world, &rules, id, "branch", 2500);
         assert_eq!(put(&mut world, &rules, id, (log, bark)), None);
-        assert_eq!(put(&mut world, &rules, id, (bark, bark)), None);
         let leaf = picked(&mut world, &rules, id, "butterbur_leaf", 50);
         world.lay_all_but(id, &[leaf], &rules);
         world.queue(Intention::Fold {
@@ -2558,7 +2712,8 @@ mod tests {
     fn a_hollow_laid_down_keeps_what_it_holds_and_a_thing_taken_in_hand_is_out_of_it() {
         // D57, amended 28 November 2026 (free hands): a thing laid at
         // one's feet is set down, not thrown. Before, what a hollow held
-        // fell out of it when it was let go.
+        // fell out of it when it was let go. Amended 20 December 2026: one
+        // puts into a hollow set down, and takes it up with what it holds.
         let rules = rules();
         let (mut world, id, ..) = by_a_birch(&rules);
         let bark = hollow(&mut world, &rules, id);
@@ -2566,7 +2721,12 @@ mod tests {
         let nuts = picked(&mut world, &rules, id, "hazelnuts", 100);
         assert_eq!(put(&mut world, &rules, id, (berries, bark)), Some(berries));
         assert_eq!(put(&mut world, &rules, id, (nuts, bark)), Some(nuts));
-        // Taken in hand, the nuts are in its arms again.
+        // Taken up again, it comes with what it holds: one thing to take.
+        take(&mut world, &rules, id, bark);
+        let b = body(&world, id);
+        assert!(b.has(bark) && b.has(berries) && b.has(nuts));
+        assert_eq!((b.food_g(), b.stowed_g()), (900, 900));
+        // Taken in hand, the nuts are out of it.
         let mut events = Vec::new();
         world.queue(Intention::Hold {
             body: id,
@@ -2588,25 +2748,24 @@ mod tests {
         let b = body(&world, id);
         assert_eq!((b.food_g(), b.stowed_g()), (100, 0));
         assert!(b.has(nuts) && !b.has(berries));
-        // Taken up again, it comes with what it holds: one thing to take.
-        world.queue(Intention::PickUp {
+        // Not taken up while its arms hold the nuts; then, the nuts laid,
+        // with what it holds.
+        take(&mut world, &rules, id, bark);
+        assert!(!body(&world, id).has(bark));
+        world.queue(Intention::Drop {
             body: id,
-            item: bark,
+            item: nuts,
         });
         world.advance(1, &rules, &mut events);
+        take(&mut world, &rules, id, bark);
         let b = body(&world, id);
         assert!(b.has(bark) && b.has(berries));
         assert_eq!(world.item(berries).unwrap().within(), Some(bark));
-        assert_eq!((b.food_g(), b.stowed_g()), (900, 800));
+        assert_eq!((b.food_g(), b.stowed_g()), (800, 800));
         // A thing taken from a hollow lying on the ground is out of it.
         world.queue(Intention::Drop {
             body: id,
             item: bark,
-        });
-        world.advance(1, &rules, &mut events);
-        world.queue(Intention::Drop {
-            body: id,
-            item: nuts,
         });
         world.advance(1, &rules, &mut events);
         world.queue(Intention::PickUp {
@@ -2680,9 +2839,10 @@ mod tests {
         });
         gesture_ends(&mut world, &rules, id).expect("folded");
         assert_eq!(put(&mut world, &rules, id, (nuts, bark)), Some(nuts));
-        let berries = picked(&mut world, &rules, id, "berries", 100);
-        assert_eq!(world.in_the_way(id, &[berries, bark]), None);
-        assert_eq!(world.in_the_way(id, &[berries]), Some(bark));
+        take(&mut world, &rules, id, bark);
+        assert!(body(&world, id).has(nuts));
+        assert_eq!(world.in_the_way(id, &[bark]), None);
+        assert_eq!(world.in_the_way(id, &[]), Some(bark));
     }
 
     #[test]

@@ -416,11 +416,24 @@ fn stopped_full(
 ) -> Vec<News> {
     let movement = &rules.movement;
     let arms = body.arms_g(movement);
-    // The limit moved: it carries more than its arms alone hold.
-    let beyond = body.food_g() > arms;
-    // Lived: nothing it carries lies in a hollow, and its arms are full,
-    // with an armful it did not live full already.
-    let lived_now = body.stowed_g() == 0 && body.food_g() >= arms && mind.full_armful.is_none();
+    // What lies in a hollow set down within its reach is its load too
+    // (D57, amended 20 December 2026: one puts and gathers into a hollow
+    // on the ground).
+    let set_down: u32 = world
+        .food_in_hollows_at((body.pos(), body.id()), rules)
+        .iter()
+        .filter_map(|&(_, food)| world.item(food))
+        .map(crate::Item::mass_g)
+        .sum();
+    let food = body.food_g().saturating_add(set_down);
+    // The limit moved: it has more than its arms alone hold.
+    let beyond = food > arms;
+    // Lived: nothing it has lies in a hollow, and its arms are full, with
+    // an armful it did not live full already.
+    let lived_now = body.stowed_g() == 0
+        && set_down == 0
+        && body.food_g() >= arms
+        && mind.full_armful.is_none();
     let (day, now) = (today(world), world.tick().0);
     let mut news = Vec::new();
     if rules.needs.problems.judge_on_outcome {
@@ -1074,12 +1087,13 @@ mod tests {
         world.advance(1, rules, &mut Vec::new());
     }
 
-    /// Has it take a birch bark folded into a hollow: the hollow.
-    fn take_hollow(world: &mut World, rules: &Content, id: BodyId) -> crate::ItemId {
+    /// A birch bark folded into a hollow, its own, set down at its feet
+    /// (D57, amended 20 December 2026: a hollow is filled set down): the
+    /// hollow.
+    fn set_hollow(world: &mut World, rules: &Content, id: BodyId) -> crate::ItemId {
         let pos = world.body(id).unwrap().pos();
         let item = world.spawn_hollow("birch_bark", 200, pos, rules);
-        world.queue(Intention::PickUp { body: id, item });
-        world.advance(1, rules, &mut Vec::new());
+        world.items.get_mut(&item).unwrap().laid_by = Some(id);
         item
     }
 
@@ -1408,19 +1422,24 @@ mod tests {
     fn carrying_beyond_the_arms_or_without_the_section_is_no_problem() {
         let (mut rules, mut world, mut brains, id) = valley();
         willing(&mut brains, id, 100);
-        let hollow = take_hollow(&mut world, &rules, id);
+        let hollow = set_hollow(&mut world, &rules, id);
         take(&mut world, &rules, id, "berries", 1000);
         stow(&mut world, &rules, id, hollow);
         take(&mut world, &rules, id, "berries", 1000);
         let body = world.body(id).unwrap();
-        assert!(body.food_g() > body.arms_g(&rules.movement));
+        let set_down: u32 = world
+            .food_in_hollows_at((body.pos(), id), &rules)
+            .iter()
+            .map(|&(_, food)| world.item(food).unwrap().mass_g())
+            .sum();
+        assert!(body.food_g() + set_down > body.arms_g(&rules.movement));
         stopped(&mut world, &rules, &mut brains, id);
         assert_eq!(brains.minds[&id].problems.len(), 0);
-        // A hollow merely carried moves no limit (amended 27 November
-        // 2026): its arms full beside it, the problem is lived.
+        // A hollow merely set down moves no limit (amended 27 November
+        // 2026): its arms full beside it, empty, the problem is lived.
         let (_, mut world, mut brains, id) = valley();
         willing(&mut brains, id, 0);
-        take_hollow(&mut world, &rules, id);
+        set_hollow(&mut world, &rules, id);
         arms_full(&mut world, &rules, id);
         stopped(&mut world, &rules, &mut brains, id);
         assert_eq!(brains.minds[&id].problems.len(), 1);
@@ -1495,9 +1514,9 @@ mod tests {
             mind.handwork.see(seen, 32);
         }
         let _ = brains.news();
-        // The hollow merely carried, its arms full again: the limit has
+        // The hollow merely set down, its arms full again: the limit has
         // not moved (amended 27 November 2026).
-        let hollow = take_hollow(&mut world, &rules, id);
+        let hollow = set_hollow(&mut world, &rules, id);
         // The thread of its trial: that very bark folded, its berries
         // put in that very hollow (amended 28 November 2026: what is
         // kept is what really took part).
@@ -2040,8 +2059,8 @@ mod tests {
             ]
         );
         let (fold, fill) = (fold_bark(&rules), put_water(&rules));
-        let other = take_hollow(&mut world, &rules, id);
-        let hollow = take_hollow(&mut world, &rules, id);
+        let other = set_hollow(&mut world, &rules, id);
+        let hollow = set_hollow(&mut world, &rules, id);
         let mind = brains.minds.get_mut(&id).unwrap();
         mind.handwork.gestured = true;
         for seen in [fold, fill] {
@@ -2084,7 +2103,7 @@ mod tests {
         flint_here(&mut world, id);
         drank(&world, &rules, &mut brains, id, 40, None);
         let fill = put_water(&rules);
-        let hollow = take_hollow(&mut world, &rules, id);
+        let hollow = set_hollow(&mut world, &rules, id);
         let mind = brains.minds.get_mut(&id).unwrap();
         mind.handwork.gestured = true;
         mind.handwork.see(fill, 32);
@@ -2159,7 +2178,7 @@ mod tests {
         let kind = thirst_kind(&rules);
         willing(&mut brains, id, 100);
         flint_here(&mut world, id);
-        let hollow = take_hollow(&mut world, &rules, id);
+        let hollow = set_hollow(&mut world, &rules, id);
         // It knows the bank where it stands: thirst called it 40 tiles
         // off, and it walked here.
         knows_water(&world, &mut brains, id, 0);
@@ -2203,7 +2222,7 @@ mod tests {
         rules.needs.problems.judge_on_outcome = true;
         willing(&mut brains, id, 100);
         flint_here(&mut world, id);
-        let hollow = take_hollow(&mut world, &rules, id);
+        let hollow = set_hollow(&mut world, &rules, id);
         drank(&world, &rules, &mut brains, id, 40, None);
         let _ = brains.news();
         // Far from any water it knows (none), drunk where it stood: the
@@ -2223,7 +2242,7 @@ mod tests {
         stopped(&mut world, &rules, &mut brains, id);
         assert!(brains.minds[&id].trial.is_some());
         let (fold, put, stone) = (fold_bark(&rules), put_berries(&rules), pebble(&rules));
-        let hollow = take_hollow(&mut world, &rules, id);
+        let hollow = set_hollow(&mut world, &rules, id);
         let mind = brains.minds.get_mut(&id).unwrap();
         mind.handwork.gestured = true;
         mind.handwork.made(stone, [None, None], crate::ItemId(900));
@@ -2259,7 +2278,7 @@ mod tests {
         flint_here(&mut world, id);
         drank(&world, &rules, &mut brains, id, 40, None);
         let (fill, stone) = (put_water(&rules), pebble(&rules));
-        let hollow = take_hollow(&mut world, &rules, id);
+        let hollow = set_hollow(&mut world, &rules, id);
         let mind = brains.minds.get_mut(&id).unwrap();
         mind.handwork.gestured = true;
         mind.handwork.made(fill, [None, Some(hollow)], hollow);

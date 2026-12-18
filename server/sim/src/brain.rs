@@ -19187,14 +19187,34 @@ fn go_gather(
         i64::from(body.at().y - aim.at.y),
     );
     if dx * dx + dy * dy <= GATHER_REACH_MM * GATHER_REACH_MM {
-        mind.doing = Doing::Gathering(aim);
         mind.slot.chooses(Going::Corner(why));
+        // What is in the way of its hands, a hollow held first of all, is
+        // laid at its feet first, a thing a thought, remembered and taken
+        // up again as it leaves: the law of every gesture (D57, amended
+        // 28 November 2026 and 20 December 2026, [`handwork`]'s
+        // `act_on`).
+        if let Some(rest) = world.in_the_way_of_gathering(id, rules) {
+            mind.doing = Doing::ToGather(aim);
+            mind.handwork.lay(rest, body.pos(), (false, world.tick().0));
+            // Its hands go on at the next tick, as after any thing laid
+            // down ([`handwork`]'s `go_on_after`).
+            mind.go_on = Some(Wake::Hands);
+            return Some(Decision {
+                intention: Intention::Drop {
+                    body: id,
+                    item: rest,
+                },
+                why,
+            });
+        }
+        mind.doing = Doing::Gathering(aim);
         return Some(Decision {
             intention: Intention::Gather {
                 body: id,
                 chunk: aim.key.0,
                 source: aim.key.1,
                 gives: gives.to_owned(),
+                into: laid_hollow_at_hand(world, rules, body.pos(), mind),
             },
             why,
         });
@@ -19215,6 +19235,26 @@ fn go_gather(
         intention: Intention::move_to(id, target),
         why,
     })
+}
+
+/// The hollow it laid that lies within its reach at `here` with room
+/// left, the most room first (D57, amended 20 December 2026): what it
+/// picks goes into it, as into the bark carrier set at the women's feet
+/// (Basedow 1925, ch. XV); with none, into its arms.
+fn laid_hollow_at_hand(world: &World, rules: &Content, here: Pos, mind: &Mind) -> Option<ItemId> {
+    mind.handwork
+        .laid
+        .iter()
+        .filter(|l| (l.at.x - here.x).abs() <= 1 && (l.at.y - here.y).abs() <= 1)
+        .filter(|l| {
+            world
+                .item(l.item)
+                .is_some_and(|i| i.hollow_ml() > 0 && i.pos() == Some(l.at))
+        })
+        .map(|l| (world.room_left_g(l.item, rules), l.item))
+        .filter(|&(room, _)| room > 0)
+        .max_by_key(|&(room, item)| (room, std::cmp::Reverse(item)))
+        .map(|(_, item)| item)
 }
 
 /// Where a body at `here` stands to gather from the tree whose trunk is
@@ -20168,7 +20208,7 @@ fn effort_ahead(
             .unwrap_or(rules.crops.get(crop)?.per_hour_g)
             .max(1),
     );
-    let room = u64::from(body.food_room_g(&rules.movement));
+    let room = u64::from(body.arms_room_g(&rules.movement));
     Some((crate::content::Exertion::Gather, room * 60 / per_hour))
 }
 
@@ -20623,7 +20663,7 @@ fn look_on(
     // As its thought reads them first ([`decide_own`]): the light left,
     // the room in its arms.
     mind.light_umin = light_left_umin(world, rules);
-    mind.room_g = body.food_room_g(&rules.movement);
+    mind.room_g = body.arms_room_g(&rules.movement);
     if goal_ends(world, rules, (id, body, here), mind, (thirsty, hungry)).is_some()
         || carer::carer_of(world, rules, (body, mind), 0).is_some()
         || pooling::may_feed(world, rules, land.ties, (id, body, here), mind)
@@ -24960,6 +25000,7 @@ mod tests {
             chunk,
             source: bramble.source,
             gives: "blackberries".to_owned(),
+            into: None,
         });
         let mut events = Vec::new();
         world.step(&rules, &mut events);

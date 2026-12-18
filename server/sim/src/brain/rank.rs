@@ -385,9 +385,10 @@ pub(super) fn decide_own(
     if !asleep {
         fire::see_fires(world, rules, &ties.camps, here, mind);
     }
-    // The world refuses a gather to a body whose arms and containers are
-    // full (D57).
-    mind.room_g = body.food_room_g(&rules.movement);
+    // The world refuses a gather to a body whose arms are full (D57); a
+    // hollow it holds it lays down to gather (amended 20 December 2026),
+    // and its mind counts its arms alone.
+    mind.room_g = body.arms_room_g(&rules.movement);
     mind.light_umin = light_left_umin(world, rules);
     mind.dread = weigh::dread(world, rules, body, mind);
     mind.out_kj = weigh::out_kj(world, rules, (id, body, here), mind, memory);
