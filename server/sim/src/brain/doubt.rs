@@ -498,11 +498,11 @@ impl Brains {
                 // Its own memory: weighed again on its notes now, unless it
                 // has called or spoken already tonight.
                 let day = u64::from(today.saturating_sub(1));
-                let best = lived_best(world, rules, &self.memory, mind);
+                let best = lived_best(world, rules, (&self.memory, seed), (id, mind));
                 let called = if said.contains_key(&id) || mind.calling.is_some() {
                     Vec::new()
                 } else {
-                    call_move(world, rules, &self.memory, (id, day, now), mind)
+                    call_move(world, rules, (&self.memory, seed), (id, day, now), mind)
                 };
                 let to = mind.calling.map(|k| k.to);
                 news.push(News::Verified {
@@ -540,7 +540,8 @@ impl Brains {
             };
             // Found as told when the place, as it saw it, is worth the
             // move to it: what the tale was about.
-            let worth = super::place::frame(world, rules, &self.memory, mind, c.to).worth(found);
+            let worth = super::place::frame(world, rules, (&self.memory, seed), (id, mind), c.to)
+                .worth(found);
             let confirmed = worth > 0;
             let delta = if confirmed {
                 i16::try_from(doubt.confirmed_points).unwrap_or(0)

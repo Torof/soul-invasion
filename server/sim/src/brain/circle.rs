@@ -551,6 +551,7 @@ mod tests {
     fn rules() -> Content {
         let mut rules = Content::sample();
         rules.needs.moving = crate::content::Moving::placeholders();
+        rules.needs.temperament = crate::content::Temperament::even(1000, 200);
         rules
     }
 
@@ -640,6 +641,7 @@ mod tests {
         // A kin it lived nothing with stays in its memory, unfaded.
         let mut rules = Content::sample();
         rules.needs.moving = crate::content::Moving::placeholders();
+        rules.needs.temperament = crate::content::Temperament::even(1000, 200);
         mind.circle_dawn(&rules, &[], &|_| true);
         assert!(mind.close(BodyId(4)).is_some());
     }

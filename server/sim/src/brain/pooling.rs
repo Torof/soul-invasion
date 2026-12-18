@@ -289,6 +289,25 @@ pub(super) fn laid_kj(world: &World, rules: &Content, here: Pos, mind: &Mind) ->
         .sum()
 }
 
+/// [`laid_kj`] of the heaps lying where `at` holds (decision lot 2: what
+/// it would leave going to live elsewhere).
+pub(super) fn laid_kj_where(
+    world: &World,
+    rules: &Content,
+    here: Pos,
+    mind: &Mind,
+    at: impl Fn(Pos) -> bool,
+) -> u64 {
+    if !on(rules) {
+        return 0;
+    }
+    own_heaps(world, rules, here, mind)
+        .iter()
+        .filter(|h| h.at.is_some_and(&at))
+        .filter_map(|h| Some(mind.stores.kj_of(h.material?, h.grams)))
+        .sum()
+}
+
 /// Whether `here` is the heap `mind` was walking to (amended 3 December
 /// 2026): standing there it is at its camp, to lay or eat, whatever the
 /// few tiles of its own home.

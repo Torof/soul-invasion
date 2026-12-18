@@ -996,12 +996,17 @@ mod tests {
             let mind = brains.minds.get_mut(&id).unwrap();
             mind.will = 90;
             mind.walk_kilotile = 100_000;
-            mind.lived = vec![lived(old, 900), lived(clean, 800)];
+            mind.lived = vec![lived(old, 820), lived(clean, 800)];
         }
         let side = place_side(&rules);
         let best = |brains: &Brains| {
-            super::super::lived_best(&world, &rules, &brains.memory, &brains.minds[&id])
-                .map(|c| place_of(c.at, side))
+            super::super::lived_best(
+                &world,
+                &rules,
+                (&brains.memory, 7),
+                (id, &brains.minds[&id]),
+            )
+            .map(|c| place_of(c.at, side))
         };
         assert_eq!(best(&brains), Some(old));
         // It believes the gut is caught at an old camp, and fell ill
@@ -1068,7 +1073,8 @@ mod tests {
         let far = place_centre((home.0 + 40, home.1), place_side(&rules));
         let record = believe(&mut brains, id, (kind, Sign::Fear), &[Clue::Camp(home)], 60);
         let mind = &brains.minds[&id];
-        let frame = super::super::place::frame(&world, &rules, &brains.memory, mind, far);
+        let frame =
+            super::super::place::frame(&world, &rules, (&brains.memory, 7), (id, mind), far);
         assert_eq!(frame.fear, 300, "all the fear left behind, 60 × 5");
         // Nothing better there: the fear is its reason to go.
         assert_eq!(frame.feared_most(0, 0), Some((record, kind)));

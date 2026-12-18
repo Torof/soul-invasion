@@ -540,13 +540,9 @@ fn water_gain(
         return 0;
     }
     let per_day = walk.round_trip(spared) * trips / 1000;
-    let moving = &rules.needs.moving;
     let season = (world.calendar().days_per_cycle() / 4).max(1);
     let stay = mind.stay.expected(super::today_u32(world), season);
-    let stay = super::place::discounted(
-        stay,
-        u64::from(moving.half_value_seasons) * u64::from(season),
-    );
+    let stay = super::place::discounted(stay, mind.half_days(rules, season));
     i64::try_from(per_day)
         .unwrap_or(i64::MAX)
         .saturating_mul(stay)

@@ -119,7 +119,7 @@ pub(super) fn burn_kind(rules: &Content, kind: u8) -> bool {
 /// felt ([`pain_price`]), heard as told (`causes.heard_percent`, lot D2:
 /// only the lived gives the whole price). 0 without the burn's or the
 /// pain's laws.
-pub(super) fn burn_told_price(world: &World, rules: &Content) -> u32 {
+pub(super) fn burn_told_price(world: &World, rules: &Content, loss: i64) -> u32 {
     let (Some(hurt), Some(pain)) = (
         rules.burning.as_ref().and_then(|b| b.hurt),
         rules.needs.pain.as_ref(),
@@ -130,7 +130,7 @@ pub(super) fn burn_told_price(world: &World, rules: &Content) -> u32 {
         return 0;
     };
     let peak = u8::try_from(depth.peak.min(100)).unwrap_or(100);
-    let price = u64::try_from(pain_price(world, rules, peak)).unwrap_or(0);
+    let price = u64::try_from(pain_price(world, rules, peak, loss)).unwrap_or(0);
     u32::try_from(price * heard_percent(rules) / 100).unwrap_or(u32::MAX)
 }
 
@@ -230,9 +230,11 @@ pub(super) fn weight(world: &World, rules: &Content, held: &Held, price: i64) ->
 }
 
 /// What its own death weighs to a body, in per mille of a day of need:
-/// `fears.death_cycles` cycles of days of need, counted as a loss
-/// (`moving.loss_percent`).
-pub(super) fn death_permille(world: &World, rules: &Content) -> i64 {
+/// `fears.death_cycles` cycles of days of need, counted as a loss, by its
+/// own fear of losing `loss` in percent (decision lot 2, 19 December 2026:
+/// its own life is what it holds most, [`super::Mind::loss_percent`];
+/// before, one `moving.loss_percent` for all).
+pub(super) fn death_permille(world: &World, rules: &Content, loss: i64) -> i64 {
     let cycles = rules
         .needs
         .learning
@@ -240,7 +242,6 @@ pub(super) fn death_permille(world: &World, rules: &Content) -> i64 {
         .and_then(|l| l.fears.as_ref())
         .map_or(0, |f| i64::from(f.death_cycles));
     let days = i64::from(world.calendar().days_per_cycle());
-    let loss = i64::from(rules.needs.moving.loss_percent.max(100));
     cycles * days * 1000 * loss / 100
 }
 
@@ -277,8 +278,8 @@ pub(super) fn power_millionths(x: u64, hundredths: u32) -> u64 {
 /// law; Price et al. 1983: unpleasantness grows as heat pain's intensity
 /// to the power 1.81). At the top of the gauge it is its own death: no
 /// gain buys it, from the curve alone. 0 without the content's `pain` or
-/// the fears' count.
-pub(super) fn pain_price(world: &World, rules: &Content, pain: u8) -> i64 {
+/// the fears' count. `loss`: its fear of losing, as its death reads it.
+pub(super) fn pain_price(world: &World, rules: &Content, pain: u8, loss: i64) -> i64 {
     let Some(law) = rules.needs.pain.as_ref() else {
         return 0;
     };
@@ -286,7 +287,7 @@ pub(super) fn pain_price(world: &World, rules: &Content, pain: u8) -> i64 {
         u64::from(pain.min(100)) * 10_000,
         law.price_exponent_hundredths,
     );
-    death_permille(world, rules) * i64::try_from(share).unwrap_or(i64::MAX) / 1_000_000
+    death_permille(world, rules, loss) * i64::try_from(share).unwrap_or(i64::MAX) / 1_000_000
 }
 
 /// What its learnt beliefs put on standing on a tile it sees burning, or
@@ -717,8 +718,7 @@ mod tests {
             Map::filled(8, 8, Terrain::Grass),
         );
         let days = i64::from(world.calendar().days_per_cycle());
-        let loss = i64::from(rules.needs.moving.loss_percent.max(100));
-        assert_eq!(death_permille(&world, &rules), days * 1000 * loss / 100);
+        assert_eq!(death_permille(&world, &rules, 169), days * 1000 * 169 / 100);
         // The tradition of the beasts: the world's own rate, 1 in 290.
         assert_eq!(chance_permille(&tradition(&rules, (1, 289))), Some(3));
     }
@@ -739,8 +739,10 @@ mod tests {
             Calendar::new(1, 2400).unwrap(),
             Map::filled(8, 8, Terrain::Grass),
         );
-        let death = death_permille(&world, &rules);
-        let prices: Vec<i64> = (0..=100).map(|p| pain_price(&world, &rules, p)).collect();
+        let death = death_permille(&world, &rules, 200);
+        let prices: Vec<i64> = (0..=100)
+            .map(|p| pain_price(&world, &rules, p, 200))
+            .collect();
         assert_eq!(prices[0], 0);
         assert_eq!(prices[100], death, "the top of the gauge is its own death");
         assert!(

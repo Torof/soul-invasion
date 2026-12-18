@@ -1483,6 +1483,12 @@ impl World {
             self.fires.kit.remove(&s);
         }
         let item = self.spawn_item(&law.tree.drop_material, law.tree.drop_g, tile);
+        // The world knows who laid it, as of every thing laid (N1): the
+        // one who lit it (decision lot 2: its own fire, the link of the
+        // possession card's step 2).
+        if let Some(laid) = self.items.get_mut(&item) {
+            laid.laid_by = Some(id);
+        }
         let fire = self.new_fire(Cause::Kit, tile, false);
         self.ignite_thing(item, (fire, false), law, rules);
     }

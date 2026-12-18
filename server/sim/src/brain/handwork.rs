@@ -4443,7 +4443,7 @@ pub(super) fn burnt_by(
     (mind, pain): (&mut Mind, u8),
     item: ItemId,
 ) -> Option<Deed> {
-    if super::fears::pain_price(world, rules, pain) <= 0 {
+    if super::fears::pain_price(world, rules, pain, mind.loss_percent(rules)) <= 0 {
         return None;
     }
     let hands = &mut mind.handwork;

@@ -404,10 +404,10 @@ impl Glance {
     }
 }
 
-/// What a drink at a thirst of `points` relieves now (the glance's law,
-/// [`ThirstLaw::relief`]).
-pub(super) fn thirst_relief(world: &World, rules: &Content, points: u32) -> i64 {
-    ThirstLaw::of(world, rules, 0).relief(i64::from(points) * 1000)
+/// What a drink at a thirst of `points` relieves now to one whose fear of
+/// losing is `loss` (the glance's law, [`ThirstLaw::relief`]).
+pub(super) fn thirst_relief(world: &World, rules: &Content, points: u32, loss: i64) -> i64 {
+    ThirstLaw::of(world, rules, 0, loss).relief(i64::from(points) * 1000)
 }
 
 /// Where tonight's plan sleeps (lot P3 of the thought, the night weighed
@@ -776,8 +776,13 @@ impl<'a> Laws<'a> {
             day_light: light_min,
             sleep_up: u64::from(n.fatigue_per_day_awake),
             sleep_down: u64::from(n.rest_per_day_asleep),
-            thirst: ThirstLaw::of(world, rules, i64::try_from(minute).unwrap_or(i64::MAX)),
-            food: FoodLaw::of(world, rules, body),
+            thirst: ThirstLaw::of(
+                world,
+                rules,
+                i64::try_from(minute).unwrap_or(i64::MAX),
+                mind.loss_percent(rules),
+            ),
+            food: FoodLaw::of(world, rules, body, mind.loss_percent(rules)),
             need_percent: i64::from(n.worth.need_percent),
             hunger_per_day: i64::from(n.hunger_per_day.max(1)),
             fever: super::fever_of(rules, body),
@@ -1217,14 +1222,15 @@ pub(super) fn bound(
     let appetite = u64::from(c.hunger.points()) * u64::from(rules.needs.kj_per_hunger_point);
     // A meal: its kilojoules as days of need, and the share of its road's
     // death they walk back (lot S2, [`FoodLaw::relief`]).
-    let law = FoodLaw::of(world, rules, body);
+    let law = FoodLaw::of(world, rules, body, mind.loss_percent(rules));
     let lean = super::lean_of(rules, body) * 1000;
     let food = |kj: u64| {
         let days = i64::try_from(kj.min(appetite) * 1_000_000 / need).unwrap_or(i64::MAX);
         days + law.relief(lean, days)
     };
     let relief = match piece.key.kind {
-        Kind::Drink => ThirstLaw::of(world, rules, 0).relief(i64::from(c.thirst.points()) * 1000),
+        Kind::Drink => ThirstLaw::of(world, rules, 0, mind.loss_percent(rules))
+            .relief(i64::from(c.thirst.points()) * 1000),
         Kind::EatCarried => food(carried),
         Kind::EatHearth => food(piece.kj),
         Kind::Eat => food(u64::MAX),
@@ -1279,7 +1285,7 @@ pub(super) struct ThirstLaw<'a> {
 impl<'a> ThirstLaw<'a> {
     /// Its law in `world` now, a minute worth `minute` (read only without
     /// the price of death).
-    pub(super) fn of(world: &World, rules: &'a Content, minute: i64) -> Self {
+    pub(super) fn of(world: &World, rules: &'a Content, minute: i64, loss: i64) -> Self {
         let n = &rules.needs;
         let season = world.time().season;
         let light = i64::from(n.night_from_percent.get(season)).max(1) * 1_440 / 100;
@@ -1289,7 +1295,7 @@ impl<'a> ThirstLaw<'a> {
         ThirstLaw {
             worth: &n.worth,
             power,
-            death: super::fears::death_permille(world, rules).saturating_mul(1000),
+            death: super::fears::death_permille(world, rules, loss).saturating_mul(1000),
             road: road.max(1),
             rise: thirst_a_day(rules, season) / light,
             minute,
@@ -1390,7 +1396,7 @@ pub(super) struct FoodLaw {
 
 impl FoodLaw {
     /// Its law in `world` now.
-    pub(super) fn of(world: &World, rules: &Content, body: &Body) -> Self {
+    pub(super) fn of(world: &World, rules: &Content, body: &Body, loss: i64) -> Self {
         let n = &rules.needs;
         let c = body.condition();
         let season = world.time().season;
@@ -1405,7 +1411,7 @@ impl FoodLaw {
             ketosis: i64::from(c.ketosis.min(1_000_000)),
             day_rise: i64::from(n.hunger_per_day.max(1)) * 1000,
             power,
-            death: super::fears::death_permille(world, rules).saturating_mul(1000),
+            death: super::fears::death_permille(world, rules, loss).saturating_mul(1000),
             reserve: reserve.max(1),
             road: (reserve * 100 / i64::from(power + 100) + starve).max(1),
             rise: 1_000_000 / light,
@@ -2113,7 +2119,7 @@ mod tests {
         // road its food covers.
         let (world, rules, _, id) = one(0);
         let body = world.body(id).expect("its body");
-        let law = FoodLaw::of(&world, &rules, body);
+        let law = FoodLaw::of(&world, &rules, body, 200);
         assert!(law.priced());
         let starve = 100 * 1_000_000 / i64::from(rules.needs.starving_per_day.max(1));
         let end = law.reserve + starve;

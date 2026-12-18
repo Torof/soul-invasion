@@ -5,11 +5,16 @@
 //! and its two audits, laws 1 to 3).
 //!
 //! Everyone, caller or listener, weighs a move alike, on its own accounts:
-//! **going and staying, each against its usual life**; what is below it
-//! counts `moving.loss_percent` of what is above (Kahneman and Tversky);
-//! what lasts is summed over the stay it expects, each journée discounted
-//! (`moving.half_value_seasons`, Ainslie and Mazur); what happens once
-//! counts once.
+//! **going and staying, each against its usual life**; what lasts is summed
+//! over the stay it expects, each journée discounted by its own patience
+//! (Ainslie and Mazur; decision lot 2, 19 December 2026: a dial of each,
+//! [`super::dials`], before one `moving.half_value_seasons` for all); what
+//! happens once counts once. **What it leaves of its own** (its food laid,
+//! its fire) is a loss, weighed by its own fear of losing
+//! ([`super::whose::owner_loss`]); the walk, the fears and a place worse
+//! than home count as they are (decision lot 2: before, everything below
+//! its usual life counted `moving.loss_percent`, an idea or a walk as a
+//! thing held).
 //!
 //! - **Law 1, the push**: its recent days worse than its usual days of the
 //!   season ([`super::push_of`]), felt by every body each nightfall: staying
@@ -36,7 +41,7 @@
 use super::{Mind, PlaceKey, far, place_centre, place_of, place_side};
 use crate::content::Content;
 use crate::memory::{RecordId, Store};
-use crate::{Pos, World};
+use crate::{BodyId, Pos, World};
 
 /// Where a mind lives, and how long it usually stays (lot D1).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -107,8 +112,8 @@ pub(super) struct DeathSeen {
 pub(super) const DEATHS_KEPT: usize = 8;
 
 /// The sum of `stay` journées, each `d` journées ahead worth
-/// `H / (H + d)` of one now (`H` the content's `half_value_seasons` in
-/// journées; 0: no discount), in thousandths of a journée.
+/// `H / (H + d)` of one now (`H` its patience in journées,
+/// [`Mind::half_days`]; 0: no discount), in thousandths of a journée.
 pub(super) fn discounted(stay: u64, half_days: u64) -> i64 {
     let sum = if half_days == 0 {
         stay * 1000
@@ -175,10 +180,12 @@ pub(super) struct Frame {
     /// What the place lived holds it to a journée there less here.
     pub(super) attach: i64,
     /// What happens once, staying against going, each against its usual
-    /// life (the walk, settling, the fears, the deaths).
+    /// life (the walk, settling, the fears, the deaths, what it leaves of
+    /// its own).
     pub(super) once: i64,
-    /// A loss's weight, in percent.
-    loss: i64,
+    /// What it leaves of its own going, once, weighed by its fear of
+    /// losing (decision lot 2).
+    pub(super) left: i64,
     /// The departure's cost, once, unweighed: the walk and settling.
     pub(super) cost: i64,
     /// The walk by the way its map knows, in tiles.
@@ -196,13 +203,12 @@ impl Frame {
     /// gain a journée there over home it believes: the place alone, in
     /// per mille of a day of need over its stay.
     pub(super) fn worth(&self, delta: i64) -> i64 {
-        let v = |x: i64| if x >= 0 { x } else { x * self.loss / 100 };
-        v(delta + self.attach).saturating_mul(self.stay) / 1000 + self.once
+        (delta + self.attach).saturating_mul(self.stay) / 1000 + self.once
     }
 
     /// What its ties weigh over its stay, `per_day` what they weigh a
     /// journée for going, already weighed account by account, a gain once
-    /// and a loss `loss` ([`super::worlds::ties`]; the groups held in
+    /// and a lost tie by its fear of losing ([`super::worlds::ties`]; the groups held in
     /// minds, lot 1, 12 December 2026: one currency with the land's).
     /// Before, every tie counted as a loss, gained or lost.
     pub(super) fn ties(&self, per_day: i64) -> i64 {
@@ -213,7 +219,7 @@ impl Frame {
     /// its place `worth` at `delta` and its ties `ties` (audit B: the
     /// trial of a belief by the act, D59, born of the weighing).
     pub(super) fn feared_most(&self, delta: i64, ties: i64) -> Option<(RecordId, u8)> {
-        let fear = self.fear * self.loss / 100;
+        let fear = self.fear;
         let place = self.worth(delta) - self.once;
         (fear > 0 && fear >= place && fear >= ties)
             .then_some(self.belief)
@@ -287,17 +293,22 @@ impl Mind {
     }
 }
 
-/// `mind`'s frame for a move from its home to `to` (lot D1): the push it
-/// feels, its expected stay discounted, the place lived here and there,
-/// the walk by its map and settling, its fears and its dead, here and
-/// there.
-pub(super) fn frame(world: &World, rules: &Content, memory: &Store, mind: &Mind, to: Pos) -> Frame {
-    let moving = &rules.needs.moving;
+/// `id`'s frame for a move from its home to `to` (lot D1): the push it
+/// feels, its expected stay discounted by its patience, the place lived
+/// here and there, the walk by its map and settling, its fears and its
+/// dead, here and there, and what it leaves of its own.
+pub(super) fn frame(
+    world: &World,
+    rules: &Content,
+    (memory, seed): (&Store, u64),
+    (id, mind): (BodyId, &Mind),
+    to: Pos,
+) -> Frame {
     let home = mind.ways.home;
     let today = u32::try_from(super::today(world)).unwrap_or(u32::MAX);
     let season = (world.calendar().days_per_cycle() / 4).max(1);
     let stay = mind.stay.expected(today, season);
-    let stay = discounted(stay, u64::from(moving.half_value_seasons * season));
+    let stay = discounted(stay, mind.half_days(rules, season));
     let reach = mind.reach_tiles(rules);
     let walk = mind.walk(rules);
     // The walk by the way its map knows between its home and the place,
@@ -313,22 +324,43 @@ pub(super) fn frame(world: &World, rules: &Content, memory: &Store, mind: &Mind,
     let cost =
         i64::try_from(walk.at_need(tiles).saturating_add(SETTLING_PERMILLE)).unwrap_or(i64::MAX);
     let fears = super::acting::fears(world, rules, memory, mind, to);
-    let loss = i64::from(moving.loss_percent.max(100));
-    let v = |x: i64| if x >= 0 { x } else { x * loss / 100 };
+    let left = super::whose::owner_loss(
+        rules,
+        mind,
+        left_at(world, rules, (id, seed), mind, to),
+        true,
+    );
     let stay_once = -(fears.here + mind.deaths_near(rules, home, reach));
     let go_once = -(cost + fears.there + mind.deaths_near(rules, to, reach));
     Frame {
         stay,
         push: i64::try_from(mind.push).unwrap_or(i64::MAX),
         attach: mind.attached_at(rules, to, reach) - mind.attached_at(rules, home, reach),
-        once: v(go_once) - v(stay_once),
-        loss,
+        once: go_once - stay_once - left,
+        left,
         cost,
         tiles,
         fear: fears.here - fears.there,
         belief: fears.top,
         reach,
     }
+}
+
+/// What `id` leaves of its own going to live at `to`, unweighed, in per
+/// mille of a day of need (decision lot 2; the possession card, step 2):
+/// the food it laid that lies away from `to`, as it believes it holds
+/// (its hands' memory: a move takes it away without its things), against
+/// what its body burns a day, and its fire ([`super::fire::left_at`]).
+fn left_at(world: &World, rules: &Content, (id, seed): (BodyId, u64), mind: &Mind, to: Pos) -> i64 {
+    let Some(body) = world.body(id) else {
+        return 0;
+    };
+    let chain = i32::try_from(rules.needs.camps.chain_tiles).unwrap_or(i32::MAX);
+    let away = |p: Pos| (p.x - to.x).abs() > chain || (p.y - to.y).abs() > chain;
+    let kj = super::pooling::laid_kj_where(world, rules, body.pos(), mind, away);
+    let need = super::need_kj_per_day(rules, body).max(1);
+    let food = i64::try_from(kj.saturating_mul(1000) / need).unwrap_or(i64::MAX);
+    food.saturating_add(super::fire::left_at(world, rules, (id, seed), mind, to))
 }
 
 /// A gain read in its own notes, `lived` thousandths of a journée there,

@@ -19,8 +19,8 @@
 
 use std::collections::BTreeMap;
 
-use super::Brains;
-use crate::{BodyId, Content, Event, ItemId, Place, World};
+use super::{Brains, Mind};
+use crate::{BodyId, Content, Event, ItemId, Place, Pos, World};
 
 /// What a mind believes of whose the things lying around it are.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -49,6 +49,35 @@ impl Whose {
     pub(super) fn len(&self) -> usize {
         self.seen.len()
     }
+}
+
+/// The owner's loss (the possession card's step 2, decision lot 2, 19
+/// December 2026): losing `worth` (per mille of a day of need) of what is
+/// its own and tied to it weighs its fear of losing times the worth
+/// ([`Mind::loss_percent`]); of what is not its own, the worth alone: not
+/// having another's is a gain not had (Gintis 2007). Its own are what it
+/// holds by its own deed or tie: the food it laid (its hands' memory,
+/// [`super::handwork::Laid`]), its fire ([`fire_owned`]), its ties, its own
+/// life; never an idea it holds (a bed chosen, a gesture under way), nor
+/// the place it lived (the place's own law, the attachment).
+pub(super) fn owner_loss(rules: &Content, mind: &Mind, worth: i64, own: bool) -> i64 {
+    if own {
+        worth.saturating_mul(mind.loss_percent(rules)) / 100
+    } else {
+        worth
+    }
+}
+
+/// Whether the fire on `tile` is `id`'s own (the link, the possession
+/// card's step 2, decision lot 2): a piece burning there it laid itself,
+/// lighting it or feeding it. Its own deed, as its hands know what they
+/// laid: the world's record of who laid a thing ([`crate::Item::laid_by`])
+/// is read only for itself, never another's.
+pub(super) fn fire_owned(world: &World, id: BodyId, tile: Pos) -> bool {
+    world
+        .burning_lying_on(tile)
+        .iter()
+        .any(|&(item, _)| world.item(item).and_then(crate::Item::laid_by) == Some(id))
 }
 
 impl Brains {
@@ -265,5 +294,69 @@ mod tests {
             news.as_slice(),
             [News::LaidForgotten { item, stays: false, .. }] if *item == flint
         ));
+    }
+
+    #[test]
+    fn each_fears_losing_its_own_and_what_it_would_leave_weighs_that_fear() {
+        // Decision lot 2 (19 December 2026): each its own patience and fear
+        // of losing, drawn around the content's medians; the fear reads
+        // only what is its own; going to live far, the food it laid at
+        // home is left, and weighs it; next door, nothing is left.
+        let mut rules = Content::sample();
+        rules.needs.temperament = crate::content::Temperament::placeholders();
+        rules.needs.pooling = crate::content::Pooling::placeholders();
+        rules.needs.fire = crate::content::Fire::placeholders();
+        let at: Vec<Pos> = (0..40).map(|k| Pos::new(10 + k, 20)).collect();
+        let (mut world, mut brains, ids) = field(&rules, &at);
+        let mut loss: Vec<i64> = ids
+            .iter()
+            .map(|id| brains.minds[id].loss_percent(&rules))
+            .collect();
+        loss.sort_unstable();
+        assert!(loss[0] < 120 && loss[39] > 300, "{loss:?}");
+        assert!((130..=230).contains(&loss[20]), "{loss:?}");
+        let patience: std::collections::BTreeSet<u64> = ids
+            .iter()
+            .map(|id| brains.minds[id].half_days(&rules, 160))
+            .collect();
+        assert!(patience.len() > 20, "{patience:?}");
+        // The owner's loss: its own weighs its fear; another's, as it is.
+        let me = ids[0];
+        let fear = brains.minds[&me].loss_percent(&rules);
+        assert_eq!(
+            super::owner_loss(&rules, &brains.minds[&me], 1000, true),
+            10 * fear
+        );
+        assert_eq!(
+            super::owner_loss(&rules, &brains.minds[&me], 1000, false),
+            1000
+        );
+        // Two kilograms of berries it laid where it sleeps.
+        let home = brains.minds[&me].ways.home;
+        let berries = world.spawn_item("berries", 2000, home);
+        let material = rules
+            .materials
+            .iter()
+            .position(|m| m.id == "berries")
+            .unwrap();
+        {
+            let mind = brains.minds.get_mut(&me).unwrap();
+            mind.stores = super::super::Stores::wanting(50_000).knowing(&rules);
+            let now = world.tick().0;
+            mind.handwork
+                .lay_heap(berries, home, (u16::try_from(material).unwrap(), 2000), now);
+        }
+        let frame = |to: Pos| {
+            super::super::place::frame(
+                &world,
+                &rules,
+                (&brains.memory, 7),
+                (me, &brains.minds[&me]),
+                to,
+            )
+        };
+        let going = frame(Pos::new(home.x + 100, home.y));
+        assert!(going.left > 0, "{going:?}");
+        assert_eq!(frame(home).left, 0, "staying, nothing is left");
     }
 }

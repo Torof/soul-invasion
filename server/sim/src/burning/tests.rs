@@ -601,6 +601,14 @@ fn a_couple_lights_its_kit_fire_beside_its_bed_toward_the_spouse_the_first_eveni
     }
     w.step(&rules, &mut events);
     assert_eq!(burning_tiles(&w), [Pos::new(6, 5)]);
+    // The world knows who lit it, as who laid any thing (decision lot 2):
+    // the first of the two to lie down.
+    let lit: Vec<Option<BodyId>> = w
+        .burning_lying_on(Pos::new(6, 5))
+        .iter()
+        .map(|&(item, _)| w.item(item).and_then(crate::Item::laid_by))
+        .collect();
+    assert_eq!(lit, [Some(husband)]);
     assert!(!w.holds_kit_fire(wife) && !w.holds_kit_fire(husband));
     assert_eq!(w.fire_log().fires.last().map(|f| f.cause), Some(Cause::Kit));
     // Laid on earth cleared of its grass: the dry grass around it does

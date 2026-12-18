@@ -139,19 +139,15 @@ impl Parts {
     }
 
     /// What it is worth over `held`, the idea it holds, account by
-    /// account: a gain counted once, a loss `loss_percent` of a gain (the
-    /// reference-dependent choice, Tversky and Kahneman 1991, *Quarterly
-    /// Journal of Economics* 106: 1039–1061; `moving.loss_percent`, as the
-    /// weighing by sequences lets a goal held go and the bed holds its
-    /// place).
-    pub fn over(&self, held: &Parts, loss_percent: i64) -> i64 {
+    /// account, a loss as a gain (decision lot 2, 19 December 2026: an
+    /// idea held is worth what it gives ahead, once; the fear of losing
+    /// reads only what one holds; before, a loss `moving.loss_percent` of
+    /// a gain).
+    pub fn over(&self, held: &Parts) -> i64 {
         self.accounts()
             .iter()
             .zip(held.accounts())
-            .map(|(&a, b)| {
-                let d = a - b;
-                if d >= 0 { d } else { d * loss_percent / 100 }
-            })
+            .map(|(&a, b)| a - b)
             .sum()
     }
 }
@@ -196,18 +192,17 @@ impl Plans {
     /// Where it sleeps tonight, one idea (the evening one weighing, 17
     /// December 2026): home, or out here by its best plan out. `held`,
     /// the idea it holds today (home, or out): another wins only worth
-    /// more over it account by account, a loss `loss_percent` of a gain
-    /// ([`Parts::over`]); none held, the best plan.
-    pub fn chosen(&self, held: Option<bool>, loss_percent: i64) -> Plan {
+    /// more over it ([`Parts::over`]); none held, the best plan.
+    pub fn chosen(&self, held: Option<bool>) -> Plan {
         let out = self.best_out();
         let (Some(home), Some(out_parts)) = (self.parts_of(Plan::Home), self.parts_of(out)) else {
             return self.best();
         };
         match held {
             None => self.best(),
-            Some(true) if out_parts.over(&home, loss_percent) > 0 => out,
+            Some(true) if out_parts.over(&home) > 0 => out,
             Some(true) => Plan::Home,
-            Some(false) if home.over(&out_parts, loss_percent) > 0 => Plan::Home,
+            Some(false) if home.over(&out_parts) > 0 => Plan::Home,
             Some(false) => out,
         }
     }
@@ -478,7 +473,7 @@ pub(super) fn plans(
     let thirst_kpm = (body.condition().thirst.points() > 0
         && world.water_carried(id, rules).is_empty())
     .then(|| {
-        super::shadow::ThirstLaw::of(world, rules, 0)
+        super::shadow::ThirstLaw::of(world, rules, 0, mind.loss_percent(rules))
             .per_minute(i64::from(body.condition().thirst.points()) * 1000)
     })
     .filter(|&k| k > 0);
@@ -859,7 +854,7 @@ pub(super) fn fear_parts(
             let price = if of_walk {
                 lost_price
             } else {
-                super::fears::death_permille(world, rules)
+                super::fears::death_permille(world, rules, mind.loss_percent(rules))
             };
             super::fears::weight(world, rules, held, price)
         } else {
