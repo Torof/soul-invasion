@@ -434,6 +434,10 @@ pub struct Laid {
     /// The tick it last had it in its hands' sight: forgotten, with a
     /// word, `hands.laid_days` journées after.
     pub seen: u64,
+    /// Food laid where it sleeps (D58, amended 18 December 2026): its
+    /// material (the content's index) and its grams as it last saw them;
+    /// none for any other thing.
+    pub food: Option<(u16, u32)>,
 }
 
 /// A gesture of the trial under way that gave a thing (D57, amended 28
@@ -896,7 +900,18 @@ impl Handwork {
             left: false,
             stays,
             seen: now,
+            food: None,
         });
+    }
+
+    /// It lays the food heap `item` where it sleeps, at `at` (D58,
+    /// amended 18 December 2026): laid to stay, its material and grams
+    /// remembered as it lays it.
+    pub(super) fn lay_heap(&mut self, item: ItemId, at: Pos, food: (u16, u32), now: u64) {
+        self.lay(item, at, (true, now));
+        if let Some(laid) = self.laid.last_mut() {
+            laid.food = Some(food);
+        }
     }
 
     /// The thing `gone` it laid joined the heap `into` it laid there
@@ -910,8 +925,13 @@ impl Handwork {
         // a heap laid at the feet there drew the hearth's food back into
         // the arms, laid down again, again and again).
         let stays = self.laid[i].stays;
+        let food = self.laid[i].food;
         if let Some(heap) = self.laid.iter().position(|l| l.item == into) {
             self.laid[heap].stays |= stays;
+            // Its grams join the heap's as it saw them both.
+            if let (Some((m, a)), Some((_, b))) = (self.laid[heap].food, food) {
+                self.laid[heap].food = Some((m, a.saturating_add(b)));
+            }
             self.laid.remove(i);
         } else {
             self.laid[i].item = into;
@@ -1597,11 +1617,13 @@ fn things_seen<'w>(
     let mut out: Vec<(ItemId, Pos, &str)> = world
         .things_near(here, near, |m| Some(m) != wet)
         .into_iter()
-        .filter(|&(id, at, material)| {
+        .filter(|&(id, _, _)| {
             !mind.handwork.barred(world, Barred::Item(id))
                 && !heavy(world, mind, id)
-                // Not what it believes another's or a hearth's food (N1).
-                && !mind.whose.another_s(id, at, world.is_food(material))
+                // Not what it believes another's (N1), nor its heaps laid
+                // to stay where it sleeps (D58).
+                && !mind.whose.another_s(id)
+                && !laid_to_stay(mind, id)
         })
         .collect();
     out.sort_by_key(|&(id, p, _)| (super::far(p, here), id));
@@ -1703,13 +1725,13 @@ fn nearest_kinds(
         .filter(|name| Some(*name) != wet)
         .collect();
     let mut best: Vec<(u16, (i64, ItemId), Pos)> = Vec::new();
-    for (id, p, material) in world.things_near(here, near, |m| names.contains(&m)) {
+    for (id, p, _) in world.things_near(here, near, |m| names.contains(&m)) {
         let Some(kind) = world.item(id).and_then(|t| kind_of(world, rules, t)) else {
             continue;
         };
-        // Not what it believes another's or a hearth's food (N1), as
-        // [`things_seen`].
-        if mind.whose.another_s(id, p, world.is_food(material)) {
+        // Not what it believes another's (N1), nor its heaps laid to
+        // stay, as [`things_seen`].
+        if mind.whose.another_s(id) || laid_to_stay(mind, id) {
             continue;
         }
         if !kinds.contains(&kind) {
@@ -2474,8 +2496,12 @@ fn look_at_laid(
             return true;
         }
         laid.seen = at;
-        match world.item(item).map(|i| i.place) {
-            Some(crate::Place::Ground { pos }) if pos == laid.at => {
+        match world.item(item).map(|i| (i.place, i.mass_g())) {
+            Some((crate::Place::Ground { pos }, grams)) if pos == laid.at => {
+                // A heap of food it laid: its grams as it sees them now.
+                if let Some((_, g)) = laid.food.as_mut() {
+                    *g = grams;
+                }
                 if taking.contains(&item) && handful == Some(item) {
                     // A handful of it taken: back in its arms in part,
                     // the rest laid still, remembered.
@@ -2494,7 +2520,7 @@ fn look_at_laid(
                 }
                 true
             }
-            Some(crate::Place::Carried { body }) if body == id => {
+            Some((crate::Place::Carried { body }, _)) if body == id => {
                 news.push(News::LaidBack {
                     body: id,
                     item,
@@ -2507,7 +2533,7 @@ fn look_at_laid(
                 // Gone from where it lay: carried by one it sees there, or
                 // eaten, spoiled, taken out of its sight.
                 let by = match place {
-                    Some(crate::Place::Carried { body }) => world
+                    Some((crate::Place::Carried { body }, _)) => world
                         .body(body)
                         .filter(|b| in_sight(b.pos(), here, near))
                         .map(|_| body),
@@ -2526,14 +2552,10 @@ fn look_at_laid(
     });
 }
 
-/// Whether `item` laid at `here` is laid to stay: food laid at a hearth's
-/// fire is the hearth's, its own layer's belief too (N1: one belief);
-/// elsewhere a thing lies a while.
-fn to_stay(world: &World, mind: &Mind, item: ItemId, here: Pos) -> bool {
-    world
-        .item(item)
-        .is_some_and(|i| world.is_food(i.material()))
-        && mind.whose.at_hearth(here)
+/// Whether `mind` laid `item` to stay (its heaps where it sleeps, D58):
+/// never taken back by its hands.
+fn laid_to_stay(mind: &Mind, item: ItemId) -> bool {
+    mind.handwork.laid.iter().any(|l| l.item == item && l.stays)
 }
 
 /// Whether a thing at `at` is within reach of the hands of a body at
@@ -4316,8 +4338,7 @@ fn act_on(
     }
     if let Some(rest) = world.in_the_way(id, &things) {
         let now = world.tick().0;
-        let stays = to_stay(world, mind, rest, here);
-        mind.handwork.lay(rest, here, (stays, now));
+        mind.handwork.lay(rest, here, (false, now));
         mind.handwork.clearing = Some((target, deed, here));
         news.push(News::Laid {
             body: id,
@@ -8768,32 +8789,19 @@ mod tests {
 
     #[test]
     fn a_hands_piece_gives_way_where_an_earlier_step_of_its_thought_could_choose() {
-        // Lot E, amended 6 December 2026 (the shadow diagnostic): at its
-        // camp with its hearth's share in its arms, its thought lays it at
-        // the reserve before its hands; sought by kin, it searches. The
-        // piece then hands back to a thought.
+        // Lot E, amended 6 December 2026 (the shadow diagnostic): its walk
+        // stopped, its thought reads why before its hands. The piece then
+        // hands back to a thought.
         let (rules, world, mut brains, id, _) = by_a_birch();
         let body = world.body(id).unwrap();
         let here = body.pos();
-        let super::super::Brains {
-            minds, reserves, ..
-        } = &mut brains;
+        let super::super::Brains { minds, ties, .. } = &mut brains;
         let mind = minds.get_mut(&id).unwrap();
         mind.ways.home = here;
         let mut hold = |mind: &mut Mind| {
-            super::super::hands_hold(
-                &world,
-                &rules,
-                reserves,
-                (id, body, here),
-                mind,
-                (false, false),
-            )
+            super::super::hands_hold(&world, &rules, ties, (id, body, here), mind, (false, false))
         };
         assert!(hold(mind), "nothing before its hands");
-        mind.hearth_carried_kj = 1;
-        assert!(!hold(mind), "its hearth's share to lay at the reserve");
-        mind.hearth_carried_kj = 0;
         mind.stopped = true;
         assert!(!hold(mind), "its walk stopped: its thought reads why");
     }

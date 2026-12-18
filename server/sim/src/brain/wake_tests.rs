@@ -284,11 +284,11 @@ fn a_parent_judges_its_day_at_the_camp_by_the_children_it_sees() {
     // The one away is hungry; the one by its mother is not.
     let away_body = world.bodies.iter_mut().find(|b| b.id() == away).unwrap();
     away_body.condition.hunger = crate::Gauge::at(super::TEST_HUNGER);
-    assert!(!super::kin_fed(&world, &rules, &brains.minds, &brains.reserves)[&mother]);
+    assert!(!super::kin_fed(&world, &rules, &brains.minds, &brains.ties)[&mother]);
     rules.needs.temperance.kin_seen = true;
-    assert!(super::kin_fed(&world, &rules, &brains.minds, &brains.reserves)[&mother]);
+    assert!(super::kin_fed(&world, &rules, &brains.minds, &brains.ties)[&mother]);
     // None of its children in sight: not judged.
     let near_body = world.bodies.iter_mut().find(|b| b.id() == near).unwrap();
     near_body.at = Pos::new(50, 52).centre();
-    assert!(!super::kin_fed(&world, &rules, &brains.minds, &brains.reserves).contains_key(&mother));
+    assert!(!super::kin_fed(&world, &rules, &brains.minds, &brains.ties).contains_key(&mother));
 }

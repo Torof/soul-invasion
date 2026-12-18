@@ -1,5 +1,6 @@
-//! The hearth's measures (D58, 25 November 2026): what each hearth's
-//! reserve received, gave and lost, day by day; how many grown went out;
+//! The hearth's measures (D58, 25 November 2026; amended 18 December
+//! 2026, the pile per campement removed): what was laid where its layers
+//! sleep, by campement, eaten and lost, day by day; how many grown went out;
 //! the parents of young children against the other grown (tiles walked,
 //! fatigue at nightfall, thin and weak days); the children dead before
 //! eight and before sixteen.
@@ -211,8 +212,40 @@ impl HearthProbe {
             self.parents = crate::carried::parents_of_young(world);
             self.parents_day = day;
         }
+        let lay = crate::lay_of(events);
         for event in events {
             match event {
+                // A heap laid where its layer sleeps, eaten from or
+                // spoiled (D58, amended 18 December 2026: before, the
+                // hearth's reserve's news).
+                Event::BodyAte {
+                    body,
+                    item,
+                    energy_kj,
+                    ..
+                } if self.on && lay.contains_key(item) && brains.heap_layer(*item).is_some() => {
+                    let camp = brains
+                        .mind(*body)
+                        .map_or(Pos::new(0, 0), |m| brains.hearth_camp(m.home()));
+                    self.ate_laid(world, (*body, camp), u64::from(*energy_kj), day);
+                }
+                Event::Spoiled {
+                    item,
+                    material,
+                    grams,
+                    holder: None,
+                } if self.on => {
+                    if let Some(layer) = brains.heap_layer(*item) {
+                        let camp = brains
+                            .mind(layer)
+                            .map_or(Pos::new(0, 0), |m| brains.hearth_camp(m.home()));
+                        let kj = content
+                            .material(material)
+                            .and_then(|m| m.food)
+                            .map_or(0, |f| u64::from(f.energy_kj(*grams)));
+                        self.day(day).hearths.entry(camp).or_default().spoiled_kj += kj;
+                    }
+                }
                 Event::BodyMoved { body, to, .. } => {
                     *self.walked.entry(*body).or_default() += 1;
                     if let Some(mind) = brains.mind(*body) {
@@ -227,8 +260,11 @@ impl HearthProbe {
                     self.gathered.insert(*body);
                 }
                 Event::DayStarted { .. } => {
-                    for (camp, kj) in brains.reserves_kj(world, content) {
-                        self.day(day).hearths.entry(camp).or_default().dawn_kj = kj;
+                    // The food laid where its layers sleep that lies at
+                    // dawn, by its layer's campement (D58, amended 18
+                    // December 2026: before, each hearth's reserve).
+                    for (camp, kj) in brains.laid_heaps(world, content) {
+                        self.day(day).hearths.entry(camp).or_default().dawn_kj += kj;
                     }
                 }
                 Event::NightFell { .. } => self.nightfall(world, content, day),
@@ -277,46 +313,30 @@ impl HearthProbe {
         today.others.add(&other_day);
     }
 
-    /// The brains' news of the hearths.
-    pub fn news(&mut self, news: &News, world: &World, day: u64) {
-        match news {
-            News::PutDown { camp, kj, .. } => {
-                self.day(day).hearths.entry(*camp).or_default().put_kj += kj;
-            }
-            News::AteAtHearth { body, camp, kj, .. } => {
-                let age = world.body(*body).map(|b| world.age_milli(b));
-                let young = age.is_some_and(|a| a < 16_000);
-                let parent = self.parents.contains(body);
-                let eaters = &mut self.day(day).eaters;
-                match age {
-                    Some(a) if a < 8_000 => eaters.under_eight_kj += kj,
-                    Some(a) if a < 16_000 => eaters.eight_to_sixteen_kj += kj,
-                    _ if parent => eaters.parents_kj += kj,
-                    _ => eaters.others_kj += kj,
-                }
-                let h = self.day(day).hearths.entry(*camp).or_default();
-                h.eaten_kj += kj;
-                if young {
-                    h.eaten_young_kj += kj;
-                }
-            }
-            News::HungerBar {
-                starving, reserve, ..
-            } => {
-                self.hunger_bar[usize::from(*reserve)][usize::from(*starving)] += 1;
-            }
-            News::SpoiledAtHearth { camp, kj, .. } => {
-                self.day(day).hearths.entry(*camp).or_default().spoiled_kj += kj;
-            }
-            News::SawHearth {
-                seen_kj, cared_kj, ..
-            } => {
-                let d = self.day(day);
-                d.gathering_for += 1;
-                d.seen_kj += seen_kj;
-                d.cared_kj += cared_kj;
-            }
-            _ => {}
+    /// A meal of `kj` by `body` off a heap laid where its layer sleeps,
+    /// counted at `camp` (the eater's campement).
+    fn ate_laid(&mut self, world: &World, (body, camp): (BodyId, Pos), kj: u64, day: u64) {
+        let age = world.body(body).map(|b| world.age_milli(b));
+        let young = age.is_some_and(|a| a < 16_000);
+        let parent = self.parents.contains(&body);
+        let eaters = &mut self.day(day).eaters;
+        match age {
+            Some(a) if a < 8_000 => eaters.under_eight_kj += kj,
+            Some(a) if a < 16_000 => eaters.eight_to_sixteen_kj += kj,
+            _ if parent => eaters.parents_kj += kj,
+            _ => eaters.others_kj += kj,
+        }
+        let h = self.day(day).hearths.entry(camp).or_default();
+        h.eaten_kj += kj;
+        if young {
+            h.eaten_young_kj += kj;
+        }
+    }
+
+    /// The brains' news of the food laid (D58).
+    pub fn news(&mut self, news: &News, day: u64) {
+        if let News::PutDown { camp, kj, .. } = news {
+            self.day(day).hearths.entry(*camp).or_default().put_kj += kj;
         }
     }
 

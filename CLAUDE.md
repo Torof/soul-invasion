@@ -41,7 +41,8 @@ never write behaviour.
 - The brain and human character lose as little as possible; wood, objects on the
   ground and the like take light systems.
 - One tolerance only: a provisional rule, named, noted to be replaced. Today:
-  marriage made by the world.
+  marriage made by the world; a body neither takes nor eats food it saw
+  another lay (until reciprocity).
 
 **The test, before proposing or coding:** Is it a law, or an order? Is it seen
 in humans or in the real world? Am I describing the behaviour I want to see

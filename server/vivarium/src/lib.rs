@@ -3885,7 +3885,7 @@ pub fn run_watched(
         // --- end of the mental map ---
         // --- the hearth's pooling (25 November 2026) ---
         for news in &batch {
-            pooling.news(news, &world, day);
+            pooling.news(news, day);
         }
         // --- end of the hearth's pooling ---
         hands.news(&brains, (&world, content), &people, &batch, (day, age_year));
@@ -4268,10 +4268,6 @@ pub fn run_watched(
                 | News::GoalEnded { .. }
                 | News::Followed { .. }
                 | News::PutDown { .. }
-                | News::AteAtHearth { .. }
-                | News::SpoiledAtHearth { .. }
-                | News::SawHearth { .. }
-                | News::HungerBar { .. }
                 | News::Turned { .. }
                 | News::Rested { .. }
                 | News::Stood { .. }
@@ -8030,8 +8026,6 @@ fn learnt_json(brains: &Brains, world: &World) -> serde_json::Value {
                 "day": day,
                 "residents": residents,
             })).collect::<Vec<_>>(),
-            "missed": f.missed,
-            "learnt_by_sight": f.learnt_by_sight,
             "learnt_at_circle": f.learnt_at_circle,
         },
         "products": {

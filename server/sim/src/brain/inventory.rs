@@ -80,7 +80,7 @@ impl Brains {
         inv.add("brains/left_lying", self.left_lying.len());
         inv.add("brains/searching", self.searching.len());
         self.deaths.inventory(inv);
-        self.reserves.inventory(inv);
+        self.ties.inventory(inv);
         self.memory.inventory(inv);
         for mind in self.minds.values() {
             mind.inventory(inv);
