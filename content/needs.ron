@@ -1469,6 +1469,23 @@
         //                fais confiance »); its worth is still learnt: its
         //                count against the cold is born empty (D66).
         founders_feed_fire: true,
+        // founders_hollow_years: 8 — the founders of 8 and over hold what
+        //                their people taught them of the hollow (the start
+        //                kit, 20 December 2026; the project lead: « le kit,
+        //                on leur dit voilà, tu as la boîte, tu sais comment
+        //                la faire, tu ramènes avec la boîte »): how to make
+        //                one, the edge it is cut with included, and that
+        //                food holds in it, as memories with their counts
+        //                (each way, the count a way kept is born with, one
+        //                occasion each side, as their people's word: its
+        //                size RÉGLÉ, as the starting beliefs'). Every band
+        //                of the field carries one (« It's in the bag »,
+        //                Evol. Hum. Sci. 2020: every forager society of
+        //                eHRAF); where the basket counts, children begin
+        //                making it around eight (Lew-Levy et al. 2017,
+        //                Human Nature). The younger learn it by the laws
+        //                that exist, seeing, hearing, living it.
+        founders_hollow_years: Some(8),
         near_tiles: 4,
         tries: true,
         fold_suppleness: 5,

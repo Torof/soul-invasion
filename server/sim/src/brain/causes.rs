@@ -810,6 +810,44 @@ pub(super) fn known(rules: &Content, mind: &mut Mind, (deed, problem): (Deed, u8
     });
 }
 
+/// `deed` is held by `mind` for the problem `problem` as its people's
+/// tradition tells it (the start kit, 20 December 2026: the founders hold
+/// what generations taught them, as memories with their counts): the
+/// count a way kept is born with ([`born`]: one occasion done and gone
+/// well, one without it gone badly), heard at `share` per mille of a
+/// lived one (the word's law, lot 3b), as the tradition's fears are
+/// held. What the bad costs is not told: its own felt price of the
+/// problem prices it, as a count no pain marked. Nothing without the
+/// content's `causes`, or when it holds a count of it.
+pub(super) fn told(
+    rules: &Content,
+    mind: &mut Mind,
+    (deed, problem): (Deed, u8),
+    (share, day): (u32, u32),
+) {
+    if rules.needs.causes.is_none() || mind.counts.at(deed).is_some() {
+        return;
+    }
+    let mut tally = Tally::default();
+    let heard = u16::try_from(u64::from(share) * u64::from(WHOLE) / 1000).unwrap_or(u16::MAX);
+    tally.heard[DONE_GOOD] = heard;
+    tally.heard[NOT_BAD] = heard;
+    mind.counts.held.push(Counted {
+        cause: Cause::Act(Act::Hands(deed)),
+        problem: Some(problem),
+        tally,
+        heard_from: None,
+        credit: 0,
+        last_done: None,
+        spent_since: 0,
+        done_since: false,
+        spent: 0,
+        renewed: day,
+        counted: day,
+        fresh: false,
+    });
+}
+
 /// `mind` did `deed`, taking `minutes` game minutes from setting out to
 /// the gesture's end (D66): when it holds a count of it, its last doing,
 /// its renewal and what it spent.

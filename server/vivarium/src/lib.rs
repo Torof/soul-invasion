@@ -3003,6 +3003,9 @@ pub fn run_watched(
                     // The founders know a branch laid on embers gives
                     // flames again (block 2, lot L3).
                     brains.teach_fire(&world, content, id);
+                    // What their people taught them of the hollow (the
+                    // start kit, 20 December 2026).
+                    brains.teach_container(&world, content, id);
                 }
                 if knowers > 0 && !infant && age_days >= 18 * per_year {
                     knowers -= 1;

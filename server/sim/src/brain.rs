@@ -9003,6 +9003,49 @@ impl Brains {
         true
     }
 
+    /// What a founder holds of the hollow (the start kit, 20 December
+    /// 2026; the project lead: « le kit, on leur dit voilà, tu as la
+    /// boîte, tu sais comment la faire, tu ramènes avec la boîte »): what
+    /// generations taught its people, as memories with their counts. The
+    /// deeds that make one and fill it ([`container_deeds`]) are its
+    /// hands' ways, what each gives seen (« this gives that »), the tool
+    /// of the cut one that served it, as a way kept leaves them
+    /// (`handwork::keep`); each holds the count a way kept is born with
+    /// against the full arms, as its people's word tells it
+    /// (`causes::told`): food held in such a hollow, the count the
+    /// trip's weighing reads. Nothing for a founder younger than the
+    /// content's `hands.founders_hollow_years`, without it, or without
+    /// the full arms' problem.
+    pub fn teach_container(&mut self, world: &World, rules: &Content, id: BodyId) {
+        let Some(years) = rules.needs.hands.founders_hollow_years else {
+            return;
+        };
+        let Some(full) = rules.needs.problems.kind_of("full") else {
+            return;
+        };
+        let (Some(mind), Some(body)) = (self.minds.get_mut(&id), world.body(id)) else {
+            return;
+        };
+        let age = world.age_milli(body);
+        if age < u64::from(years) * 1000 {
+            return;
+        }
+        let deeds = container_deeds(rules);
+        // The tradition is its people's word, by the word's law (lot 3b),
+        // as the starting beliefs are held.
+        let stranger = u8::try_from(rules.needs.trust.stranger_percent.min(100)).unwrap_or(100);
+        let share = mind.word_share(rules, stranger, age);
+        let day = today_u32(world);
+        for deed in deeds.iter() {
+            mind.ways.hands.add(deed);
+            mind.handwork.see(deed, rules.needs.hands.seen_kept);
+            if deed.gesture == crate::hands::Gesture::Cut && deed.with != NOTHING {
+                mind.handwork.serve(deed.with);
+            }
+            causes::told(rules, mind, (deed, full), (share, day));
+        }
+    }
+
     /// How many due minds the last turn left waiting for the next
     /// ([`THOUGHT_WORK_PER_SECOND`]): none while the crowd fits.
     pub fn waiting(&self) -> usize {

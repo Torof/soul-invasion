@@ -1017,7 +1017,7 @@ impl Handwork {
     }
 
     /// A thing of `material` served it.
-    fn serve(&mut self, material: u16) {
+    pub(super) fn serve(&mut self, material: u16) {
         if !self.served.contains(&material) {
             self.served.push(material);
         }
@@ -1318,8 +1318,12 @@ pub(super) fn will_chance(rules: &Content, mind: &Mind) -> u64 {
 /// material, cut with it a tree whose bark it works loose and which takes
 /// a hollow when folded, fold that bark, put the content's first food
 /// in that hollow (amended 27 November 2026: a hollow nothing is put in
-/// holds nothing); the first such chain in the content's order. Not the experiment's: its diagnostic (the vivarium's
-/// `--hands-known`), founders who know them from birth. Empty when the
+/// holds nothing); the first such chain in the content's order. The edge
+/// is made too when a stone breaks into it (the start kit, 20 December
+/// 2026: the ground gives flint as nodules): take up that stone and the
+/// first in the content's order that breaks it so, strike it with that.
+/// What the start kit's founders know ([`super::Brains::teach_container`]),
+/// and the vivarium's diagnostic (`--hands-known`). Empty when the
 /// content holds no such chain.
 #[must_use]
 pub fn container_deeds(rules: &Content) -> Deeds {
@@ -1340,6 +1344,9 @@ pub fn container_deeds(rules: &Content) -> Deeds {
             };
             if folds_into(rules, bark).is_none() {
                 continue;
+            }
+            for deed in edge_deeds(rules, tool) {
+                deeds.add(deed);
             }
             for deed in [
                 Deed {
@@ -1376,6 +1383,47 @@ pub fn container_deeds(rules: &Content) -> Deeds {
         }
     }
     deeds
+}
+
+/// The deeds that make the edge `tool` from a stone that breaks into it
+/// ([`container_deeds`]): take up that stone and the first in the
+/// content's order whose blow breaks it into `tool`, strike the one with
+/// the other. None when no stone breaks into it.
+fn edge_deeds(rules: &Content, tool: &crate::content::Material) -> Vec<Deed> {
+    for (n, stone) in rules.materials.iter().enumerate() {
+        if stone.breaks_into.as_deref() != Some(tool.id.as_str()) {
+            continue;
+        }
+        let Ok(n) = u16::try_from(n) else {
+            continue;
+        };
+        let by = rules.materials.iter().enumerate().find(|(_, by)| {
+            rules
+                .strike_gives(stone, by)
+                .is_some_and(|piece| piece.id == tool.id)
+        });
+        let Some(h) = by.and_then(|(h, _)| u16::try_from(h).ok()) else {
+            continue;
+        };
+        return vec![
+            Deed {
+                gesture: Gesture::PickUp,
+                on: n,
+                with: NOTHING,
+            },
+            Deed {
+                gesture: Gesture::PickUp,
+                on: h,
+                with: NOTHING,
+            },
+            Deed {
+                gesture: Gesture::Strike,
+                on: n,
+                with: h,
+            },
+        ];
+    }
+    Vec::new()
 }
 
 /// A material's index in the content.
@@ -6012,6 +6060,27 @@ mod tests {
             on: material(&rules, "berries"),
             with: material(&rules, "birch_bark") | HOLLOW,
         });
+        // The edge made from the stone the ground gives (the start kit).
+        let (nodule, pebble) = (material(&rules, "flint_nodule"), material(&rules, "pebble"));
+        for deed in [
+            Deed {
+                gesture: Gesture::PickUp,
+                on: nodule,
+                with: NOTHING,
+            },
+            Deed {
+                gesture: Gesture::PickUp,
+                on: pebble,
+                with: NOTHING,
+            },
+            Deed {
+                gesture: Gesture::Strike,
+                on: nodule,
+                with: pebble,
+            },
+        ] {
+            deeds.add(deed);
+        }
         assert_eq!(container_deeds(&rules), deeds);
         assert!(container_deeds(&Content::sample()).is_empty());
     }
