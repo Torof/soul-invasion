@@ -1147,6 +1147,7 @@ clock, the only field no seed decides.
 | `water.thirst_problem.keepers.rows[].trips_after` | Its trips to drink since | count |
 | `water.thirst_problem.keepers.rows[].days_after` | Its dawns since | days |
 | `learnt.fire.passed[]` | Each fire passed to another home of its campement (N2a, 3 December 2026): `day` (the journée), `residents` (who lived there then) | rows |
+| `learnt.fire.passed[].day`, `.residents` | The journée it passed, and who lived there then | journée, count |
 | `learnt.fire.learnt_at_circle` | Bodies who saw their campement's fire elsewhere than they last saw it, sitting at the evening's circle (`missed` and `learnt_by_sight`, the reserve's, went with the pile on 18 December 2026, D58 amended) | count |
 | `learnt.products.lived` | At the end, over the living (O47, 3 December 2026): of the deeds each keeps, saw give a thing or heard told (a take left out), those whose product it knows by its own hands | deeds |
 | `learnt.products.told` | Of them, known by a tale that named the product | deeds |
@@ -1500,11 +1501,13 @@ a function of the minds; the credit's jitter is a stateless hash).
 | `trust.seasons[].minds[].held[]` | Each person its trust book keeps (lot 3a, 20 December 2026), by id; never itself | list of objects |
 | `trust.seasons[].minds[].held[].who` | Whom | integer |
 | `trust.seasons[].minds[].held[].trust` | Its trust in that one (`Mind::trust`): (right − wrong) / (right + wrong + prior) of what it lived of that one's word, faded, the figure's start in; 0 is a stranger | −100 to 100 |
-| `trust.seasons[].minds[].held[].credit` | The credit a call to move from that one reads tonight, by the path the call takes (`Mind::call_credit`), the night's jitter in | 1 to 100 |
-| `trust.seasons[].minds[].held[].stranger` | A stranger's credit the same night, the same listener, the same teller's jitter (trust 0) | 1 to 100 |
+| `trust.seasons[].minds[].held[].credit` | Its credit in that one's word that day, the word's law (`Mind::credit`, lot 3b, 20 December 2026): the book's reading when it checks, the kit's `trust.stranger_percent` when not | 1 to 100 |
+| `trust.seasons[].minds[].held[].stranger` | A stranger's credit (the kit's, `trust.stranger_percent`) | 1 to 100 |
+| `trust.seasons[].minds[].held[].checked` | Whether it pays the thought of checking that one (`brain::willpower::checks`, lot 3b) | boolean |
 | `trust.seasons[].minds[].held[].right` | The evidence: what it lived of that one's word found as told, faded to that day | hundredths of a unit |
 | `trust.seasons[].minds[].held[].wrong` | The same, found false (a wrong counts double fresh) | hundredths of a unit |
-| `trust.seasons[].minds[].below_stranger` | How many of `held` read a call's credit below a stranger's | count |
+| `trust.seasons[].minds[].below_stranger` | How many of `held` it credits below a stranger | count |
+| `trust.seasons[].minds[].checked` | How many of `held` it checks (lot 3b) | count |
 | `trust.seasons[].minds[].spread` | `held`'s credits: `mean`, `sd` (population), `min`, `max`, rounded to whole points; `null` with nobody held | object or `null` |
 | `trust.seasons[].minds[].spread.mean`, `.sd`, `.min`, `.max` | | points |
 | `trust.calls.off`, `.own`, `.moot`, `.accepted`, `.verify`, `.refused` | The listeners of the run's calls to move (`move_calls[].weighed[]`) by how they took the tale (`doubted`): `verify` went to see | count |

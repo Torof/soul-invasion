@@ -97,6 +97,27 @@ impl Book {
             .map_or((0, 0), |k| k.left(rules, today))
     }
 
+    /// What it holds of `who`'s word on `today` as its reading counts it
+    /// (lot 3b): (right, wrong) in hundredths of a unit, faded, its
+    /// attachment figure's start in the right; nothing without a book.
+    pub(super) fn held(
+        &self,
+        rules: &Trust,
+        (who, figure): (BodyId, bool),
+        today: u32,
+    ) -> (u64, u64) {
+        if !rules.on() {
+            return (0, 0);
+        }
+        let (right, wrong) = self.evidence(rules, who, today);
+        let start = if figure {
+            u64::from(rules.figure_units) * UNIT
+        } else {
+            0
+        };
+        (right + start, wrong)
+    }
+
     /// Everyone it keeps, by id.
     pub(super) fn whom(&self) -> Vec<BodyId> {
         let mut w: Vec<BodyId> = self.known.iter().map(|k| k.who).collect();

@@ -18,7 +18,6 @@ use std::collections::BTreeMap;
 
 use crate::BodyId;
 use crate::brain::{Deed, Lately, Way, Ways};
-use crate::r#gen::scatter::{self, purpose};
 use crate::map::{ChunkPos, Pos};
 
 /// A record's number in the store.
@@ -369,6 +368,30 @@ pub enum Key {
     Belief(BodyId, u32, u8, Sign, Vec<Suspect>),
 }
 
+impl Key {
+    /// What it says as four words, for a stateless draw (decision lot 3b:
+    /// which tale a listener catches among equals): its kind, whose or
+    /// where, its day, and what (a deed's thing, a problem's kind). Two
+    /// keys may share their words; the draw is then a tie, settled after.
+    #[must_use]
+    pub fn words(&self) -> [u64; 4] {
+        let signed = |v: i32| u64::from(v.cast_unsigned());
+        match self {
+            Key::Place((x, y), day, _) => [0, signed(*x) << 32 | signed(*y), u64::from(*day), 0],
+            Key::Water(c, day, _) => [1, signed(c.x) << 32 | signed(c.y), u64::from(*day), 0],
+            Key::Trial(b, day, _) => [2, u64::from(b.0), u64::from(*day), 0],
+            Key::Deed(b, day, deed) => [
+                3,
+                u64::from(b.0),
+                u64::from(*day),
+                u64::from(deed.on) << 16 | u64::from(deed.with),
+            ],
+            Key::Episode(b, day, k) => [4, u64::from(b.0), u64::from(*day), u64::from(*k)],
+            Key::Belief(b, day, k, ..) => [5, u64::from(b.0), u64::from(*day), u64::from(*k)],
+        }
+    }
+}
+
 /// An access a body holds to a record: the number, who it has it from
 /// (itself when it saw, the teller when it heard) and the day it got it.
 /// Twelve bytes; its credit is a function ([`credit`]), not a field.
@@ -540,75 +563,53 @@ impl Store {
     }
 }
 
-/// A listener's credit in what a teller told it, 1 to 100, judged once
-/// the night it heard it and never again: a perception, a function of
-/// the seed, the listener (its will: a strong will believes others
-/// less), the teller's standing with the listener (what the listener has
-/// seen of the teller's worth, its reputation 0 to 100; amended 29
-/// November 2026: before, the teller's hidden will; amended 3 December
-/// 2026, D67: its trust, -100 to 100, a teller found false believed less
-/// than a stranger; amended 20 December 2026, lot 3a: the trust its book
-/// holds of the teller, learnt from what it lived with it, in place of a
-/// reputation and records by activity), the record's age
-/// that night and the night itself (a jitter of twenty). Never stored:
-/// an access gives the same credit each time it is asked.
+/// The word's law (decision v3 § 2 point 2, lot 3b, 20 December 2026;
+/// the project lead, 20 December 2026, on « une seule loi de la parole
+/// partout »: « Vas-y, oui »): one law wherever a mind believes what it
+/// hears, a place told, a call, a count, a fear, a tradition.
+///
+/// **The credit** is the chance the teller's word holds, as the
+/// listener's trust book reads it: what it lived of that word, right and
+/// wrong, beside a « not sure » prior worth `prior` that leans as the kit
+/// teaches the people (`stranger`, in percent): `(right + stranger ×
+/// prior) / (right + wrong + prior)`, the beta estimate of Jøsang and
+/// Ismail 2002 (counts in hundredths of a unit). **Checking a teller
+/// costs a thought** (`checks`, read with the Willpower,
+/// `brain::willpower`): who does not pay it reads anyone at the kit's
+/// `stranger`. Nothing else: no will taken off, no age of the news, no
+/// die (before lot 3b: `50 + trust / 2 + a die of 20 − will / 4 −
+/// age`). Never stored: asked again, the same.
 #[must_use]
-pub fn credit(
-    seed: u64,
-    listener: (BodyId, u8),
-    teller: (BodyId, i16),
-    record_day: u32,
-    heard_day: u32,
-) -> u8 {
-    credit_lasting(
-        seed,
-        listener,
-        teller,
-        (record_day, heard_day, heard_day),
-        TRUST_DAYS,
-    )
-}
-
-/// How many days of its age a record told takes to lose the 50 points of
-/// age in a listener's credit, by default: a way judged, a water found
-/// (five points a day, lot 4's pace).
-pub const TRUST_DAYS: u32 = 10;
-
-/// The credit ([`credit`]) on `today` in a record heard on `heard_day`
-/// whose news lasts `lasting_days` (D55, amended by lot 5a): the jitter is
-/// the night's it was heard, the record's age is counted to `today` and
-/// takes its 50 points over `lasting_days` instead of [`TRUST_DAYS`]. A
-/// place heard is believed less as it ages, as long as the listener
-/// remembers its kind bore (K12, 2 December 2026; `content/needs.ron`,
-/// `fire.told_days_max`). Still a
-/// function, never stored: asked again the same day, the same.
-#[must_use]
-pub fn credit_lasting(
-    seed: u64,
-    (listener, listener_will): (BodyId, u8),
-    (teller, trust): (BodyId, i16),
-    (record_day, heard_day, today): (u32, u32, u32),
-    lasting_days: u32,
-) -> u8 {
-    if listener == teller {
-        return 100;
+pub fn credit((right, wrong): (u64, u64), prior: u64, stranger: u32, checks: bool) -> u8 {
+    let stranger = u64::from(stranger.min(100));
+    if !checks {
+        return u8::try_from(stranger.max(1)).unwrap_or(100);
     }
-    let age = u64::from(today.saturating_sub(record_day));
-    let jitter = scatter::roll(
-        seed,
-        purpose::FIRE_CREDIT,
-        &[
-            u64::from(listener.0),
-            u64::from(teller.0),
-            u64::from(heard_day),
-        ],
-    ) % 21;
-    let base = 50 + i64::from(trust) / 2 + i64::try_from(jitter).unwrap_or(0);
-    let lasting = u64::from(lasting_days.max(1));
-    let less = u64::from(listener_will) / 4 + age.min(lasting) * 50 / lasting;
-    let less = i64::try_from(less).unwrap_or(i64::MAX);
-    u8::try_from(base.saturating_sub(less).clamp(1, 100)).expect("under 101")
+    let all = (right + wrong + prior).max(1);
+    let c = (right * 100 + stranger * prior + all / 2) / all;
+    u8::try_from(c.clamp(1, 100)).unwrap_or(100)
 }
+
+/// **Weighed against what one holds** (the same law): what a word told
+/// at `credit` is worth beside an equally sure word of one's own, in per
+/// mille, a listener of reserve `weight` (per mille: the weight it gives
+/// a stranger's word against an equally sure opinion, Bailey et al. 2023,
+/// mean 0.39) reading a stranger at `stranger` percent: `credit × weight
+/// / stranger`, never above one's own. A count heard (D66), a belief's
+/// strength heard (D59), a tradition, each set beside what the listener
+/// lives, take this share of a lived one. A place never seen holds
+/// nothing of one's own to set the word against: its tale counts at the
+/// credit alone.
+#[must_use]
+pub fn word_share(credit: u8, weight: u32, stranger: u32) -> u32 {
+    let share = u64::from(credit) * u64::from(weight) / u64::from(stranger.max(1));
+    u32::try_from(share.min(1000)).unwrap_or(1000)
+}
+
+/// How many days the news of a record told lasts, by default: a way
+/// judged, a water found (D55, lot 4's pace; since lot 3b no longer read
+/// by the credit).
+pub const TRUST_DAYS: u32 = 10;
 
 #[cfg(test)]
 mod tests {
@@ -659,63 +660,23 @@ mod tests {
     }
 
     #[test]
-    fn a_record_lasting_ten_days_ages_as_before_and_a_short_lived_one_is_old_news_in_a_day() {
-        let me = (BodyId(7), 50);
-        let teller = (BodyId(14), 60);
-        for (rec, heard) in [(12, 12), (10, 12), (0, 40)] {
-            assert_eq!(
-                credit_lasting(1, me, teller, (rec, heard, heard), TRUST_DAYS),
-                credit(1, me, teller, rec, heard),
-                "ten days: lot 4's five points a day"
-            );
-        }
-        let fresh = credit_lasting(1, me, teller, (12, 12, 12), 1);
-        let day_old = credit_lasting(1, me, teller, (12, 12, 13), 1);
-        assert_eq!(
-            fresh - day_old,
-            50,
-            "a day-long news loses its age in a day"
-        );
-        assert_eq!(
-            day_old,
-            credit_lasting(1, me, teller, (12, 12, 40), 1),
-            "and no more after"
-        );
-        assert_eq!(
-            credit_lasting(1, me, teller, (12, 12, 13), 20),
-            fresh - 2,
-            "a twenty-day news loses two and a half points a day"
-        );
-        assert_eq!(
-            credit_lasting(1, me, teller, (12, 12, 14), 20),
-            fresh - 5,
-            "the jitter is the night's it was heard: another day, only the age moves"
-        );
+    fn the_credit_is_the_books_reading_and_who_does_not_check_reads_the_kits() {
+        let prior = 200;
+        assert_eq!(credit((0, 0), prior, 56, true), 56, "a stranger");
+        assert_eq!(credit((0, 0), prior, 56, false), 56);
+        // Fourteen and a half right, one and a half wrong (Kone's book).
+        let known = credit((1450, 150), prior, 56, true);
+        assert_eq!(known, 87);
+        assert_eq!(credit((1450, 150), prior, 56, false), 56, "not checked");
+        assert!(credit((0, 100), prior, 56, true) < 56, "found false");
+        assert!((1..=100).contains(&credit((0, 6400), prior, 56, true)));
     }
 
     #[test]
-    fn the_credit_is_a_function_rising_with_the_tellers_will_and_falling_with_age() {
-        let me = (BodyId(7), 50);
-        let strong = (BodyId(14), 100);
-        let weak = (BodyId(9), 0);
-        let once = credit(1, me, strong, 12, 12);
-        assert_eq!(
-            once,
-            credit(1, me, strong, 12, 12),
-            "judged once, the same each time"
-        );
-        assert!(credit(1, me, strong, 12, 12) > credit(1, me, weak, 12, 12));
-        assert!(credit(1, me, strong, 12, 12) > credit(1, me, strong, 2, 12));
-        assert!(
-            credit(1, (BodyId(7), 100), strong, 12, 12) < credit(1, (BodyId(7), 0), strong, 12, 12),
-            "a strong will believes others less"
-        );
-        assert_eq!(credit(1, me, (me.0, 50), 12, 12), 100, "one's own look");
-        for will in [0_u8, 50, 100] {
-            let c = credit(1, (BodyId(7), will), (BodyId(14), i16::from(will)), 0, 40);
-            assert!((1..=100).contains(&c));
-        }
-        // A teller found false (D67): believed less than a stranger.
-        assert!(credit(1, me, (BodyId(14), -100), 12, 12) < credit(1, me, (BodyId(14), 0), 12, 12));
+    fn a_word_weighs_by_its_credit_and_the_listeners_reserve() {
+        assert_eq!(word_share(56, 390, 56), 390, "Bailey's stranger");
+        assert_eq!(word_share(87, 390, 56), 605);
+        assert!(word_share(20, 390, 56) < 150, "a liar's");
+        assert_eq!(word_share(100, 900, 56), 1000, "never above one's own");
     }
 }

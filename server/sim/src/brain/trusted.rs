@@ -2,9 +2,9 @@
 //! decisions read it today (9 December 2026; the study
 //! `lot-5/confiance`, the project lead: « c'est un oui pour tout »). A
 //! measure, read by no rule: a function of the minds as they are, which
-//! changes no mind, no memo and no draw (the credit's jitter is a
-//! stateless hash, [`crate::memory::credit`]). Since lot 3a (20 December
-//! 2026) what each holds is its trust book (`brain::book`).
+//! changes no mind, no memo and no draw. Since lot 3a (20 December 2026)
+//! what each holds is its trust book (`brain::book`); since lot 3b its
+//! credits are the word's law ([`crate::memory::credit`]).
 
 use super::{Brains, Content, Mind, today_u32};
 use crate::BodyId;
@@ -18,12 +18,13 @@ pub struct Trusted {
     pub who: BodyId,
     /// Its trust in `who` (`Mind::trust`), -100 to 100; 0 is a stranger.
     pub trust: i16,
-    /// The credit a call to move from `who` reads today, 1 to 100: the
-    /// path the call takes (`Mind::call_credit`), the night's jitter
-    /// in.
+    /// Its credit in `who`'s word today, 1 to 100: the word's law
+    /// (`Mind::credit`, lot 3b), every tale and call read so.
     pub credit: u8,
-    /// A stranger's credit read the same night by the same listener for
-    /// the same teller (trust 0, the same jitter).
+    /// Whether it pays the thought of checking `who` (lot 3b): if not,
+    /// its credit is the kit's for anyone.
+    pub checked: bool,
+    /// A stranger's credit (the kit's, `trust.stranger_percent`).
     pub stranger: u8,
     /// What it lived of `who`'s word, faded to today, in hundredths of a
     /// unit: found as told.
@@ -33,35 +34,22 @@ pub struct Trusted {
 }
 
 impl Mind {
-    /// The credit a call to move from `caller` reads today (D56, D67): its
-    /// ordinary credit in `caller` ([`crate::memory::credit`]) of its
-    /// trust in it (trust, lot 1, 9 December 2026: before, one it believed
-    /// best at living was read at its raw reputation credit plus its own
-    /// record, 0 to 100 taken as a credit, so that following a caller well
-    /// made him less believed; lot 3a, 20 December 2026: its book's).
-    pub(super) fn call_credit(
-        &self,
-        rules: &Content,
-        (seed, id, caller): (u64, BodyId, BodyId),
-        today: u32,
-    ) -> u8 {
-        let trust = self.trust(rules, caller, today);
-        crate::memory::credit(seed, (id, self.will), (caller, trust), today, today)
-    }
-
     /// Everyone it holds something of today ([`Trusted`]), by id.
-    fn trusted(&self, rules: &Content, (seed, id): (u64, BodyId), today: u32) -> Vec<Trusted> {
+    fn trusted(&self, rules: &Content, id: BodyId, today: u32) -> Vec<Trusted> {
         self.book
             .whom()
             .into_iter()
             .filter(|&who| who != id)
             .map(|who| {
                 let (right, wrong) = self.book.evidence(&rules.needs.trust, who, today);
+                let (credit, checked) = self.credit_checked(rules, (id, who), today);
                 Trusted {
                     who,
                     trust: self.trust(rules, who, today),
-                    credit: self.call_credit(rules, (seed, id, who), today),
-                    stranger: crate::memory::credit(seed, (id, self.will), (who, 0), today, today),
+                    credit,
+                    checked,
+                    stranger: u8::try_from(rules.needs.trust.stranger_percent.min(100))
+                        .unwrap_or(100),
                     right: u32::try_from(right).unwrap_or(u32::MAX),
                     wrong: u32::try_from(wrong).unwrap_or(u32::MAX),
                 }
@@ -78,7 +66,7 @@ impl Brains {
         let today = today_u32(world);
         self.minds
             .iter()
-            .map(|(&id, mind)| (id, mind.trusted(rules, (self.seed, id), today)))
+            .map(|(&id, mind)| (id, mind.trusted(rules, id, today)))
             .collect()
     }
 }
@@ -102,10 +90,10 @@ mod tests {
         let (right, liar) = (BodyId(7), BodyId(9));
         let mut mind = Mind::new(Pos::new(0, 0));
         mind.will = 20;
-        assert!(mind.trusted(&rules, (7, me), 3).is_empty(), "nobody held");
+        assert!(mind.trusted(&rules, me, 3).is_empty(), "nobody held");
         mind.learn_of(&rules, right, (true, 100), 3);
         mind.learn_of(&rules, liar, (false, 100), 3);
-        let held = mind.trusted(&rules, (7, me), 3);
+        let held = mind.trusted(&rules, me, 3);
         let of = |who: BodyId| held.iter().find(|t| t.who == who).expect("held");
         assert_eq!(
             held.iter().map(|t| t.who).collect::<Vec<_>>(),
@@ -120,7 +108,7 @@ mod tests {
         );
         assert_eq!(
             of(right).credit,
-            mind.call_credit(&rules, (7, me, right), 3),
+            mind.credit(&rules, (me, right), 3),
             "read as a call reads it"
         );
     }
@@ -135,14 +123,13 @@ mod tests {
         let mut mind = Mind::new(Pos::new(0, 0));
         mind.will = 20;
         mind.learn_of(&rules, man, (true, 100), 23);
-        let stranger = crate::memory::credit(7, (me, 20), (man, 0), 23, 23);
-        let followed = mind.call_credit(&rules, (7, me, man), 23);
+        let stranger = mind.credit(&rules, (me, BodyId(5)), 23);
+        let followed = mind.credit(&rules, (me, man), 23);
         assert!(followed > stranger, "{followed} against {stranger}");
         let faded = 23 + 40;
         assert!(
-            mind.call_credit(&rules, (7, me, man), faded)
-                <= crate::memory::credit(7, (me, 20), (man, 33), faded, faded),
-            "forgetting him never raises him"
+            (stranger..=followed).contains(&mind.credit(&rules, (me, man), faded)),
+            "forgetting him never raises him, nor drops him below a stranger"
         );
     }
 }

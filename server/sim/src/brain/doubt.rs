@@ -109,6 +109,57 @@ impl Mind {
             .trust(&rules.needs.trust, (who, self.figure == Some(who)), today)
     }
 
+    /// Its credit in `who`'s word on `today`, 1 to 100: the word's law
+    /// (lot 3b, [`crate::memory::credit`]): what its book holds of `who`,
+    /// read beside the kit's « not sure » when it pays the thought of
+    /// checking ([`super::willpower::checks`]), else the kit's credit
+    /// for anyone. `id` is its own: its own look, 100.
+    pub(super) fn credit(&self, rules: &Content, (id, who): (BodyId, BodyId), today: u32) -> u8 {
+        self.credit_checked(rules, (id, who), today).0
+    }
+
+    /// [`Mind::credit`], and whether it checked.
+    pub(super) fn credit_checked(
+        &self,
+        rules: &Content,
+        (id, who): (BodyId, BodyId),
+        today: u32,
+    ) -> (u8, bool) {
+        credit_in(
+            rules,
+            (&self.book, self.figure, self.will),
+            (id, who),
+            today,
+        )
+    }
+
+    /// The weight it gives a stranger's word against an equally sure
+    /// opinion of its own, in per mille (lot 3b): its reserve's dial, a
+    /// child leaning toward the word by its age in thousandths of a year
+    /// (`age_milli`).
+    pub(super) fn word_weight(&self, rules: &Content, age_milli: u64) -> u32 {
+        let t = &rules.needs.temperament;
+        let z = self.dials.map_or(0, |d| d.word.z());
+        let grown = u64::from(t.word_child_years) * 1000;
+        let lean = if age_milli < grown {
+            i64::from(t.word_child_milli) * i64::try_from(grown - age_milli).unwrap_or(0)
+                / i64::try_from(grown).unwrap_or(1).max(1)
+        } else {
+            0
+        };
+        super::dials::weight_permille(t.word_median_percent, t.word_spread_milli, z + lean)
+    }
+
+    /// What a word told at `credit` is worth beside its own, in per mille
+    /// of a lived one (the word's law, [`crate::memory::word_share`]).
+    pub(super) fn word_share(&self, rules: &Content, credit: u8, age_milli: u64) -> u32 {
+        crate::memory::word_share(
+            credit,
+            self.word_weight(rules, age_milli),
+            rules.needs.trust.stranger_percent,
+        )
+    }
+
     /// One lived event of `who`'s word (lot 3a): found as told (`right`)
     /// or false, weighing `percent` of a unit ([`Trust::event`]), into its
     /// book. Its trust before and after; `None` with no book.
@@ -123,8 +174,15 @@ impl Mind {
     ) -> Option<(i16, i16)> {
         let trust = &rules.needs.trust;
         let figure = self.figure == Some(who);
-        self.book
-            .learn(trust, (who, figure), trust.event(right, percent), today)
+        let event = trust.event(right, percent);
+        let learnt = self.book.learn(trust, (who, figure), event, today);
+        // Its reserve toward the word moves by what it lived (lot 3b).
+        if learnt.is_some()
+            && let Some(d) = self.dials.as_mut()
+        {
+            d.word_lived(rules, event);
+        }
+        learnt
     }
 
     /// A place it knows in the grove of `to` (D67), not beyond an obstacle
@@ -150,6 +208,27 @@ impl Mind {
             .min_by_key(|(key, _)| (far(place_centre(**key, side), to), **key))
             .map(|(key, _)| *key)
     }
+}
+
+/// [`Mind::credit_checked`] of a mind's book, attachment figure and will,
+/// borrowed apart (lot 3b).
+pub(super) fn credit_in(
+    rules: &Content,
+    (book, figure, will): (&super::book::Book, Option<BodyId>, u8),
+    (id, who): (BodyId, BodyId),
+    today: u32,
+) -> (u8, bool) {
+    if id == who {
+        return (100, true);
+    }
+    let t = &rules.needs.trust;
+    let (right, wrong) = book.held(t, (who, figure == Some(who)), today);
+    let prior = u64::from(t.prior_units) * 100;
+    let checks = super::willpower::checks(t, will, (right + wrong, prior));
+    (
+        crate::memory::credit((right, wrong), prior, t.stranger_percent, checks),
+        checks,
+    )
 }
 
 /// Whether a body goes to see before deciding (D67, amended 3 December
@@ -519,6 +598,56 @@ impl Brains {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn one_law_of_the_word_reads_the_book_checked_at_a_thoughts_price_and_weighs_it_by_the_reserve()
+    {
+        // Lot 3b (20 December 2026): the credit is the book's reading
+        // when one pays the thought of checking, the kit's for anyone
+        // when not; a word told is worth the credit weighed by one's
+        // reserve beside one's own; a child leans toward the word; the
+        // reserve moves by what one lives of words.
+        let mut rules = Content::sample();
+        rules.needs.trust = crate::content::Trust::placeholders();
+        rules.needs.temperament = crate::content::Temperament::placeholders();
+        let (me, teller, liar, stranger) = (BodyId(1), BodyId(7), BodyId(9), BodyId(11));
+        let mut thinker = Mind::new(Pos::new(0, 0));
+        thinker.dials = Some(super::super::dials::Dials::born(&rules, 3, me, 20));
+        thinker.will = 20;
+        let flat = thinker.word_weight(&rules, 30_000);
+        thinker.learn_of(&rules, teller, (true, 400), 3);
+        thinker.learn_of(&rules, liar, (false, 100), 3);
+        let kit = 56;
+        assert_eq!(thinker.credit(&rules, (me, stranger), 3), kit, "a stranger");
+        assert_eq!(thinker.credit(&rules, (me, me), 3), 100, "its own look");
+        let trusted = thinker.credit(&rules, (me, teller), 3);
+        assert!(trusted > 80, "{trusted}: its book, checked");
+        assert!(thinker.credit(&rules, (me, liar), 3) < kit, "found false");
+        // The same book in a mind for which a thought costs dear.
+        let mut follower = thinker.clone();
+        follower.will = 3;
+        assert_eq!(follower.credit(&rules, (me, teller), 3), kit, "not checked");
+        assert_eq!(follower.credit(&rules, (me, liar), 3), kit);
+        // The reserve: four units as told and one false (double) moved it
+        // toward the word.
+        let weight = thinker.word_weight(&rules, 30_000);
+        assert!(weight > flat, "{weight} against {flat}");
+        assert!(thinker.word_weight(&rules, 2_000) > weight, "a child leans");
+        // A count told, from the trusted and from the liar.
+        let share = |c| thinker.word_share(&rules, c, 30_000);
+        assert_eq!(
+            share(kit),
+            weight,
+            "a stranger's word: its reserve's weight"
+        );
+        let mut told = super::super::causes::Tally::default();
+        told.lived[0] = 4;
+        let from_teller = super::super::fears::heard(&told, share(trusted));
+        let from_liar =
+            super::super::fears::heard(&told, share(thinker.credit(&rules, (me, liar), 3)));
+        assert!(from_teller.heard[0] > from_liar.heard[0]);
+        assert!(from_teller.heard[0] <= 400, "never above its own");
+    }
 
     #[test]
     fn gone_to_see_it_saw_the_ground_around_the_place_on_its_day_there() {

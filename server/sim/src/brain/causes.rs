@@ -41,8 +41,10 @@
 //!   costs nothing and changes nothing stays (Foster and Kokko 2009).
 //! - **Heard**: the count is told at the fire the night after it moved,
 //!   its lived numbers only; a listener who keeps the same deed holds it
-//!   apart as its heard count, `heard_percent` of a lived one times its
-//!   credit in the teller (Yaniv 2004), from one source, replaced only by
+//!   apart as its heard count, each occasion told worth the word's share
+//!   of a lived one (its credit in the teller weighed by its reserve, the
+//!   word's law, [`crate::memory::word_share`]; amended 20 December 2026,
+//!   lot 3b: before, 30 % times the credit), from one source, replaced only by
 //!   a newer count (no echo, D59 amended 1 December 2026). A fallen deed
 //!   told reaches its holders as occasions "done and nothing".
 //! - **Doubt** is the state of the count, never a feeling ([`Tally::doubt`]):
@@ -58,7 +60,7 @@
 use super::handwork::Deed;
 use super::{Brains, Mind, News};
 use crate::content::{Causes as Rules, Content};
-use crate::memory;
+
 use crate::{BodyId, World};
 
 /// The four cells of a count: done and good, done and bad, not done and
@@ -153,7 +155,7 @@ pub struct Tally {
     /// good, not done and bad.
     pub lived: [u16; 4],
     /// The count it heard, in hundredths of an occasion, already weighed
-    /// by `heard_percent` and its credit in the teller.
+    /// by the word's law (its credit in the teller, its reserve).
     pub heard: [u16; 4],
     /// The occasions it saw another live, the deed done within its sight
     /// and what came of it shown to its eye (lot 3a of « apprendre », 17
@@ -167,7 +169,7 @@ pub struct Tally {
     /// What the bad cost as it was felt, in per mille of a day of need
     /// (lot D2, 13 December 2026: the law of the instant): the mean of
     /// its bad occasions lived, each the price of the pain felt then; or,
-    /// before any, what it heard told, at `heard_percent` × the credit.
+    /// before any, what it heard told, at the word's share.
     /// 0 for a count no pain marked.
     pub felt: u32,
     /// What the good brought as it was felt, in per mille of a day of
@@ -1353,9 +1355,9 @@ impl Brains {
 
     /// `id` hears `told` at dawn (D66): when it keeps the same deed and
     /// the count is newer than the one it heard, it holds it as its heard
-    /// count, `heard_percent` of a lived one times its credit in the
-    /// teller (halved for a count not renewed for its whole seasons, as a
-    /// belief); a fallen deed told is heard as its done occasions "done
+    /// count, the word's share of a lived one (its credit in the teller,
+    /// halved for a count not renewed for its whole seasons, as a belief,
+    /// weighed by its reserve); a fallen deed told is heard as its done occasions "done
     /// and nothing". Its own lived count stays apart. The deed may fall
     /// of it.
     fn hear_count(
@@ -1377,14 +1379,7 @@ impl Brains {
             return;
         }
         let dawn = super::today_u32(world);
-        let standing = mind.trust(rules, told.teller, dawn);
-        let mut credit = memory::credit(
-            self.seed,
-            (id, mind.will),
-            (told.teller, standing),
-            told.counted,
-            dawn.saturating_sub(1),
-        );
+        let mut credit = mind.credit(rules, (id, told.teller), dawn);
         let (whole, _) = causes.whole_days(world.calendar().days_per_cycle());
         if dawn.saturating_sub(told.renewed) >= whole {
             credit /= 2;
@@ -1395,10 +1390,13 @@ impl Brains {
             lived[DONE_BAD] = lived[DONE_BAD].saturating_add(lived[DONE_GOOD]);
             lived[DONE_GOOD] = 0;
         }
-        let weight = u64::from(causes.heard_percent) * u64::from(credit);
+        // The word's law (lot 3b): a lived occasion told is worth its
+        // share of one's own.
+        let age = world.body(id).map_or(0, |b| world.age_milli(b));
+        let share = u64::from(mind.word_share(rules, credit, age));
         let heard: [u16; 4] = std::array::from_fn(|k| {
-            // lived * 100 hundredths * percent / 100 * credit / 100.
-            u16::try_from(u64::from(lived[k]) * weight / 100).unwrap_or(u16::MAX)
+            // lived * 100 hundredths * share / 1000.
+            u16::try_from(u64::from(lived[k]) * share / 10).unwrap_or(u16::MAX)
         });
         let now = world.tick().0;
         let held = &mut mind.counts.held[i];
@@ -1594,7 +1592,7 @@ mod tests {
     }
 
     #[test]
-    fn a_count_told_is_heard_at_thirty_percent_of_the_credit_by_one_who_keeps_the_deed() {
+    fn a_count_told_is_heard_at_the_words_share_by_one_who_keeps_the_deed() {
         let (rules, mut world, mut brains, [a, b]) = valley();
         let deed = stone(&rules);
         keeps(&world, &rules, &mut brains, a, deed);
@@ -1612,11 +1610,12 @@ mod tests {
         brains.sit_among(&circle);
         brains.tell_counts(&world, &rules, &circle);
         let heard = brains.minds[&b].counts.of(deed).unwrap();
-        let credit = u64::from(heard.credit);
+        let age = world.body(b).map_or(0, |x| world.age_milli(x));
+        let share = u64::from(brains.minds[&b].word_share(&rules, heard.credit, age));
         let told = brains.minds[&a].counts.of(deed).unwrap().tally.lived;
         assert_eq!(told, [1, 0, 2, 1]);
         for (k, (&h, &t)) in heard.tally.heard.iter().zip(&told).enumerate() {
-            assert_eq!(u64::from(h), u64::from(t) * 30 * credit / 100, "cell {k}");
+            assert_eq!(u64::from(h), u64::from(t) * share / 10, "cell {k}");
         }
         assert_eq!(heard.tally.lived, [1, 0, 0, 1], "its own count apart");
         assert_eq!(heard.heard_from.map(|h| h.0), Some(a));

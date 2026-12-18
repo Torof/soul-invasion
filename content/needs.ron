@@ -857,6 +857,23 @@
     //                  measured (1.33 to 3, a ratio of 2.26); with the
     //                  median above, the mean is 2.03 (Brown: 1.96). Some
     //                  fear losing less than they love gaining, as measured.
+    // word_median_percent: 39 — the reserve toward the word (lot 3b): a
+    //                  stranger's word against an equally sure opinion of
+    //                  one's own weighs 0.39 (Bailey et al. 2023, meta-
+    //                  analysis, 346 measures); one keeps the rest to its
+    //                  own. A told unit is worth credit × weight / stranger
+    //                  of a lived one, never more (memory::word_share);
+    // word_spread_milli: 800 — RÉGLÉ: the logit's standard deviation: two
+    //                  people in three between 0.23 and 0.58;
+    // word_child_milli: 1000, word_child_years: 16 — RÉGLÉ: a newborn
+    //                  leans a deviation toward the word (about 0.58), the
+    //                  lean fading to nothing at sixteen (Harris et al.
+    //                  2018: children learn from testimony and trust it);
+    // word_step_milli: 20 — RÉGLÉ: a unit of a word lived as told lowers
+    //                  the reserve by two hundredths of a deviation, a
+    //                  unit found false (counted double) raises it
+    //                  (Fetchenhauer and Dunning 2010); the learnt part
+    //                  comes back toward birth as every dial's.
     temperament: (
         return_permille: 500,
         patience_season_permille: 1000,
@@ -864,6 +881,11 @@
         patience_will_milli: 250,
         loss_median_percent: 169,
         loss_spread_milli: 604,
+        word_median_percent: 39,
+        word_spread_milli: 800,
+        word_child_milli: 1000,
+        word_child_years: 16,
+        word_step_milli: 20,
     ),
     // The trust book (decision v3 piece 9, lot 3a, 20 December 2026; the
     // trust study content/ai-reserve/review/vivarium/lot-5/confiance, its
@@ -876,7 +898,7 @@
     // empty). Hearing alone moves nobody. Read as -100 to 100, 0 a
     // stranger: (right - wrong) / (right + wrong + prior), the beta
     // estimate of « his word holds » with a « not sure » prior, on the
-    // scale every credit reads (memory::credit, unchanged until lot 3b).
+    // book every credit reads (memory::credit, the word's law of lot 3b).
     // Never a title, never by activity (the land is one body of
     // knowledge: Blurton Jones and Konner 1976; Lee 1979).
     // known: 48 — the people a book keeps (the lead's yes, 9 December
@@ -914,6 +936,24 @@
     //             one it trusts most, above a stranger, "where is food?"
     //             and gets that one's best place: a telling to one, apart
     //             from the accounts' slots, four a fire at most.
+    // The word's law (decision lot 3b, 20 December 2026; the project
+    // lead: « Vas-y, oui »): one law wherever one believes what one hears.
+    // The credit in a teller is the chance its word holds as the book
+    // reads it, (right + stranger × prior) / (right + wrong + prior), when
+    // the listener pays the thought of checking; else the kit's credit
+    // for anyone. No will taken off, no age of the news, no die.
+    // stranger_percent: 56 — the chance a stranger's word holds as the
+    //             kit teaches the people: the mean credit a stranger had
+    //             before lot 3b, kept (people trust strangers about half
+    //             the time, Van Lange 2015; Cesarini et al. 2008);
+    // check_price: 400 — RÉGLÉ: one checks a teller when the share its
+    //             evidence makes of the book's reading (evidence / (evidence
+    //             + prior), percent) times its will reaches 400: will 8
+    //             checks one it lived two units with, will 20 half a unit,
+    //             will 4 and under nobody (Lieder and Griffiths 2020: a
+    //             thought is thought while what it could change is worth
+    //             its price; Pennycook and Rand 2019: the credulous think
+    //             less).
     trust: (
         known: 48,
         prior_units: 2,
@@ -924,6 +964,8 @@
         figure_units: 2,
         join_percent: 100,
         questions_per_night: 4,
+        stranger_percent: 56,
+        check_price: 400,
     ),
     // The dependence count (the children's lot, decided by the project
     // lead on 3 December 2026; the study etude-enfants-2026-12-03.md, § 4):
@@ -2206,7 +2248,9 @@
     //                drawn from (a kin's death of it, one's own illness, a
     //                sick body seen), in points; it fades as the belief
     //                does (whole, then half), renewed by what agrees;
-    //   heard_percent: 50 — a belief heard carries half its teller's;
+    //   (a belief heard carries the word's share of its teller's, the
+    //                word's law of lot 3b; before, heard_percent: 50 for
+    //                all, whoever told it);
     //   fear_tenths:  50 — a point of a fear's strength weighs half a per
     //                mille of a day of need: a fear of strength 100 weighs
     //                half a day;
@@ -2259,7 +2303,6 @@
             strength_kin_death: 100,
             strength_own: 60,
             strength_seen: 30,
-            heard_percent: 50,
             fear_tenths: 50,
             reward_tenths: 25,
             keep_percent: 50,
@@ -2410,7 +2453,8 @@
         //                went well; its size, one, RÉGLÉ (only the share,
         //                all of them, weighs). What the bad cost is told,
         //                not felt: the pain a minute in flames gives, at
-        //                its price, heard at `causes.heard_percent`.
+        //                its price, heard as its people's word (the word's
+        //                law, lot 3b).
         starting: [
             (
                 problem: "lost_dark",
@@ -2443,8 +2487,9 @@
         // occasion of the dark: home, it went well; lost, badly. A night
         // lain out of its camp and lived through is a good occasion of the
         // beasts; a body a beast killed, seen, a bad one, read on the scene.
-        // A belief told at the fire carries its count, heard at
-        // `causes.heard_percent` × the credit in the teller, one source.
+        // A belief told at the fire carries its count, heard at the word's
+        // share (the credit in the teller weighed by the listener's
+        // reserve, lot 3b), one source.
         // Its weight on a plan is the share of its occasions in those
         // circumstances that went badly × what the bad costs: for the dark,
         // the night out it then lies, as its own weighing prices lying out
@@ -2599,13 +2644,12 @@
     // work". A deed that costs nothing and changes nothing stays (Foster
     // and Kokko 2009). Its count is told at the fire the night after it
     // moved; a listener who keeps the same deed hears it as its own
-    // heard count, `heard_percent` of a lived one times its credit in the
-    // teller, kept apart from its lived count. D30 placeholders:
+    // heard count, the word's share of a lived one (its credit in the
+    // teller weighed by its reserve, lot 3b), kept apart from its lived
+    // count. D30 placeholders:
     //   each_side: 3 — the study's m: three occasions each side
     //                (Tversky and Kahneman 1971: people trust small
     //                samples);
-    //   heard_percent: 30 — Yaniv 2004, about 70 against 30, the
-    //                project lead's answer of 2 December 2026;
     //   told_per_night: 2 — the counts a body tells at a fire, at most,
     //                the fallen first, then the freshest;
     //   windows — what was done this long before the occasion counts as
@@ -2620,7 +2664,6 @@
     // The section absent: nothing is counted, bit for bit as before.
     causes: (
         each_side: 3,
-        heard_percent: 30,
         told_per_night: 2,
         windows: [
             ("full", Seasons(1)),
@@ -2785,8 +2828,8 @@
     //              scale, an intensity, not what it costs.) The price felt
     //              is what a mark leaves on what was there at its instant
     //              (D59, D66: the law of the instant), told at the fire
-    //              with its count and heard at causes.heard_percent × the
-    //              credit. Never tuned on a run.
+    //              with its count and heard at the word's share (lot
+    //              3b). Never tuned on a run.
     // Absent: no wound hurts.
     pain: (
         burns: [

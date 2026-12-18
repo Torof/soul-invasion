@@ -55,7 +55,7 @@ use super::acting::{self, Doing};
 use super::{Brains, Mind, News, place_of, place_side, problems, season_of_day, today, today_u32};
 use crate::content::{Content, Learning};
 use crate::r#gen::scatter::{self, purpose};
-use crate::memory::{self, Access, Clue, PlaceKey, Record, RecordId, Sign, Store, Suspect};
+use crate::memory::{Access, Clue, PlaceKey, Record, RecordId, Sign, Store, Suspect};
 use crate::{Ailment, Body, BodyId, Event, World};
 
 /// The hollows a body remembers filling, at most.
@@ -1496,6 +1496,11 @@ impl Brains {
             return;
         };
         let day = today_u32(world);
+        // The tradition is its people's word, by the word's law (lot 3b):
+        // read as the kit teaches the people (no one of them lived with
+        // yet), weighed by its reserve.
+        let stranger = u8::try_from(rules.needs.trust.stranger_percent.min(100)).unwrap_or(100);
+        let people = mind.word_share(rules, stranger, world.age_milli(body));
         for (i, start) in learning.starting.iter().enumerate() {
             let Some(kind) = rules.needs.problems.kind_of(&start.problem) else {
                 continue;
@@ -1556,12 +1561,13 @@ impl Brains {
                             || super::fears::burn_kind(rules, kind)
                     })
                     .map(|c| {
-                        let mut count = super::fears::tradition(rules, c);
+                        let mut count = super::fears::tradition(c, people);
                         if super::fears::burn_kind(rules, kind) {
                             count.felt = super::fears::burn_told_price(
                                 world,
                                 rules,
                                 mind.loss_percent(rules),
+                                people,
                             );
                         }
                         count
@@ -2111,21 +2117,15 @@ impl Brains {
         let Some(needed) = copy_needed(rules, learning, told.kind, (carries, child)) else {
             return;
         };
-        // On what it has seen of the teller, never the teller's will (no
-        // telepathy, amended 29 November 2026).
-        let standing = mind.trust(rules, teller, dawn32);
-        let mut credit = memory::credit(
-            self.seed,
-            (id, mind.will),
-            (teller, standing),
-            told.renewed,
-            dawn32.saturating_sub(1),
-        );
+        // On what it has lived of the teller, never the teller's will (no
+        // telepathy, amended 29 November 2026): the word's law (lot 3b).
+        let mut credit = mind.credit(rules, (id, teller), dawn32);
         if half {
             credit /= 2;
         }
+        let share = mind.word_share(rules, credit, world.age_milli(body));
         let will = mind.will;
-        let heard = acting::heard_strength(learning, told.strength_on(learning, dawn32, cycle));
+        let heard = acting::heard_strength(told.strength_on(learning, dawn32, cycle), share);
         let held = mind
             .learner
             .beliefs
@@ -2145,7 +2145,7 @@ impl Brains {
                 again.renewed = told.renewed;
                 // A fear of the night or the burn: the count heard replaced (one
                 // source, D66), its own lived kept (P).
-                if let Some(count) = super::fears::told_count(rules, told.kind, &told.count, credit)
+                if let Some(count) = super::fears::told_count(rules, told.kind, &told.count, share)
                 {
                     again.count.heard = count.heard;
                     if super::fears::night_kind(rules, told.kind).is_some() {
@@ -2182,7 +2182,7 @@ impl Brains {
             return;
         }
         self.memory.hold(record);
-        let count = super::fears::told_count(rules, told.kind, &told.count, credit);
+        let count = super::fears::told_count(rules, told.kind, &told.count, share);
         mind.learner.beliefs.push(Held {
             kind: told.kind,
             access: Access {
@@ -3855,7 +3855,7 @@ pub(super) mod tests {
                 brains.minds[&ids[2]].loss_percent(&rules)
             )
         );
-        // Heard from the one whose pain was 70, at full credit: 30 %.
+        // Heard from the one whose pain was 70, at a share of 30 %.
         let count = brains.minds[&ids[1]]
             .learner
             .beliefs
@@ -3863,7 +3863,7 @@ pub(super) mod tests {
             .find(|h| h.kind == kind)
             .unwrap()
             .count;
-        let heard = super::super::fears::heard(&rules, &count, 100);
+        let heard = super::super::fears::heard(&count, 300);
         assert_eq!(heard.felt, count.felt * 30 / 100);
         assert_eq!(heard.lived, [0; 4], "heard, not lived");
     }

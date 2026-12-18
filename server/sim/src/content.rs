@@ -1216,10 +1216,6 @@ pub struct Causes {
     /// The occasions each side of a count (done, not done) needs before
     /// the count may make its thing fall (the study's *m*).
     pub each_side: u32,
-    /// A count heard weighs this percent of a lived one, times the
-    /// listener's credit in the teller (Yaniv 2004: about 70 against 30;
-    /// the project lead, 2 December 2026).
-    pub heard_percent: u32,
     /// The counts a body tells at a fire, at most.
     pub told_per_night: u32,
     /// The window of each problem's occasion, by its refusal: a deed done
@@ -1240,7 +1236,6 @@ impl Causes {
     pub fn placeholders() -> Self {
         Self {
             each_side: 3,
-            heard_percent: 30,
             told_per_night: 2,
             windows: vec![
                 ("full".to_owned(), Window::Seasons(1)),
@@ -1282,13 +1277,12 @@ impl Causes {
             Window::Seasons(s) => (1..=8).contains(&s),
         });
         if !(1..=20).contains(&self.each_side)
-            || self.heard_percent > 100
             || self.told_per_night > 8
             || !windows
             || self.whole_seasons == 0
         {
             return Err(ContentError::Needs(
-                "causes: each_side 1 to 20, heard_percent at most 100, told_per_night at most 8, \
+                "causes: each_side 1 to 20, told_per_night at most 8, \
                  windows of 1 to 400 journées or 1 to 8 seasons, whole_seasons at least 1",
             ));
         }
@@ -2947,7 +2941,7 @@ pub struct StartingBelief {
     pub strength: (u32, u32),
     /// The count the tradition tells of it, for a fear learnt by its count
     /// ([`Learning::fears`]): occasions in its circumstances gone badly,
-    /// and gone well, held as heard (`acting.heard_percent`). Absent: none.
+    /// and gone well, held as heard (the word's law, `memory::word_share`). Absent: none.
     #[serde(default)]
     pub count: Option<(u32, u32)>,
     /// The founders of this age or older hold it, in years.
@@ -2979,9 +2973,6 @@ pub struct Acting {
     pub strength_own: u32,
     /// …a sick body seen (a kin, a mate at the fire).
     pub strength_seen: u32,
-    /// A belief heard carries this share of its teller's strength, in
-    /// percent.
-    pub heard_percent: u32,
     /// What a point of strength weighs on a move for a fear, in tenths of
     /// a per mille of a day of need…
     pub fear_tenths: u32,
@@ -3006,7 +2997,6 @@ impl Acting {
             strength_kin_death: 100,
             strength_own: 60,
             strength_seen: 30,
-            heard_percent: 50,
             fear_tenths: 50,
             reward_tenths: 25,
             keep_percent: 50,
@@ -3061,13 +3051,12 @@ impl Acting {
             ]
             .iter()
             .any(|&s| s > 100)
-            || self.heard_percent > 100
             || self.keep_percent > 100
             || self.fear_tenths > 1000
             || self.reward_tenths > 1000
         {
             return Err(ContentError::Needs(
-                "learning.acting: strengths and heard_percent and keep_percent at most 100, \
+                "learning.acting: strengths and keep_percent at most 100, \
                  fear_tenths and reward_tenths at most 1000, levers each a kind of CLUE_KINDS once \
                  with a lever of LEVERS",
             ));
@@ -4732,6 +4721,35 @@ pub struct Temperament {
     /// The spread of the fear of losing at birth: the standard deviation of
     /// its logarithm, in thousandths.
     pub loss_spread_milli: u32,
+    /// The reserve toward the word (decision lot 3b): the median weight a
+    /// stranger's word takes against an equally sure opinion of one's own,
+    /// in percent (Bailey et al. 2023). The share of one's own opinion
+    /// kept is the rest.
+    #[serde(default = "word_median")]
+    pub word_median_percent: u32,
+    /// The spread of that weight at birth: the standard deviation of its
+    /// logit, in thousandths.
+    #[serde(default)]
+    pub word_spread_milli: u32,
+    /// How far toward the word a newborn leans, in thousandths of a
+    /// deviation, the lean fading to nothing at `word_child_years`
+    /// (Harris et al. 2018).
+    #[serde(default)]
+    pub word_child_milli: u32,
+    /// See `word_child_milli`.
+    #[serde(default)]
+    pub word_child_years: u32,
+    /// What a unit of a word lived as told lowers the reserve, and a unit
+    /// found false raises it, in thousandths of a deviation of its
+    /// learnt part (Fetchenhauer and Dunning 2010).
+    #[serde(default)]
+    pub word_step_milli: u32,
+}
+
+/// The weight of a stranger's word, absent from the content: Bailey et
+/// al. 2023's mean.
+fn word_median() -> u32 {
+    39
 }
 
 impl Default for Temperament {
@@ -4744,6 +4762,11 @@ impl Default for Temperament {
             patience_will_milli: 0,
             loss_median_percent: 100,
             loss_spread_milli: 0,
+            word_median_percent: word_median(),
+            word_spread_milli: 0,
+            word_child_milli: 0,
+            word_child_years: 0,
+            word_step_milli: 0,
         }
     }
 }
@@ -4771,6 +4794,11 @@ impl Temperament {
             patience_will_milli: 250,
             loss_median_percent: 169,
             loss_spread_milli: 604,
+            word_median_percent: 39,
+            word_spread_milli: 800,
+            word_child_milli: 1000,
+            word_child_years: 16,
+            word_step_milli: 20,
         }
     }
 
@@ -4780,10 +4808,16 @@ impl Temperament {
             || self.loss_median_percent == 0
             || self.patience_spread_milli > 2000
             || self.loss_spread_milli > 2000
+            || !(1..=99).contains(&self.word_median_percent)
+            || self.word_spread_milli > 2000
+            || self.word_child_milli > 3000
+            || self.word_child_years > 100
+            || self.word_step_milli > 1000
         {
             return Err(ContentError::Needs(
                 "temperament: return_permille and patience_will_milli at most 1000, \
-                 loss_median_percent above 0, spreads at most 2000",
+                 loss_median_percent above 0, word_median_percent 1 to 99, spreads at most 2000, \
+                 word_child_milli at most 3000, word_child_years at most 100, word_step_milli at most 1000",
             ));
         }
         Ok(())
@@ -4956,6 +4990,23 @@ pub struct Trust {
     /// How many questions ("where is food?") are answered at one fire,
     /// apart from the accounts' slots. 0: nobody asks.
     pub questions_per_night: u32,
+    /// The chance a stranger's word holds, as the kit teaches the people,
+    /// in percent (decision lot 3b): what a book reads of someone it
+    /// holds nothing of, and what one who does not check reads of anyone.
+    #[serde(default = "stranger_credit")]
+    pub stranger_percent: u32,
+    /// The price of checking a teller (decision lot 3b), read with the
+    /// Willpower (`brain::willpower`): one checks a teller when the share
+    /// of its book's reading its evidence makes, in percent, times its
+    /// will, reaches this. 0: everyone checks.
+    #[serde(default)]
+    pub check_price: u32,
+}
+
+/// The chance a stranger's word holds, absent from the content: the mean
+/// credit a stranger had before lot 3b.
+fn stranger_credit() -> u32 {
+    56
 }
 
 impl Default for Trust {
@@ -4971,6 +5022,8 @@ impl Default for Trust {
             figure_units: 0,
             join_percent: 0,
             questions_per_night: 0,
+            stranger_percent: stranger_credit(),
+            check_price: 0,
         }
     }
 }
@@ -4989,6 +5042,8 @@ impl Trust {
             figure_units: 2,
             join_percent: 100,
             questions_per_night: 4,
+            stranger_percent: 56,
+            check_price: 400,
         }
     }
 
@@ -5018,9 +5073,11 @@ impl Trust {
             || !(1..=64).contains(&self.window_units)
             || self.apart_days == 0
             || self.figure_units > 64
+            || !(1..=99).contains(&self.stranger_percent)
+            || self.check_price > 10_000
         {
             return Err(ContentError::Needs(
-                "trust: known 256 at most, prior and window 1 to 64 units, glance 100 %, wrong 400 %, apart 1 journée or more, figure 64 units",
+                "trust: known 256 at most, prior and window 1 to 64 units, glance 100 %, wrong 400 %, apart 1 journée or more, figure 64 units, stranger 1 to 99 %, check price 10000 at most",
             ));
         }
         Ok(())
@@ -8235,9 +8292,6 @@ mod bounds_tests {
         let mut c = Causes::placeholders();
         c.each_side = 0;
         assert!(c.validate().is_err(), "a count needs an occasion a side");
-        c = Causes::placeholders();
-        c.heard_percent = 101;
-        assert!(c.validate().is_err());
         c = Causes::placeholders();
         c.windows.push(("full".to_owned(), Window::Journees(0)));
         assert!(c.validate().is_err(), "a window lasts");

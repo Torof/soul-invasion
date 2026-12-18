@@ -83,16 +83,19 @@ fn mind(id: BodyId, held: &[Trusted]) -> Value {
                 "trust": t.trust,
                 "credit": t.credit,
                 "stranger": t.stranger,
+                "checked": t.checked,
                 "right": t.right,
                 "wrong": t.wrong,
             })
         })
         .collect();
     let below = held.iter().filter(|t| t.credit < t.stranger).count();
+    let checked = held.iter().filter(|t| t.checked).count();
     json!({
         "body": id.0,
         "held": held_json,
         "below_stranger": below,
+        "checked": checked,
         "spread": spread(held.iter().map(|t| i64::from(t.credit))),
     })
 }
