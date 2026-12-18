@@ -291,17 +291,6 @@ pub enum Record {
         /// What it accuses, one or a few.
         suspects: Vec<Suspect>,
     },
-    /// Who is believed to know (D56, PR 1 ter): "32 knows where berries
-    /// are", dated by the day the belief was last renewed. Each body
-    /// holding it has its own credit in it; nobody holds it as a title.
-    Reputed {
-        /// The one believed to know.
-        who: BodyId,
-        /// The activity, an index in `content::ACTIVITIES`.
-        activity: u8,
-        /// The day it was last renewed.
-        day: u32,
-    },
 }
 
 impl Record {
@@ -314,8 +303,7 @@ impl Record {
             | Record::Trial { day, .. }
             | Record::Deed { day, .. }
             | Record::Episode { day, .. }
-            | Record::Belief { day, .. }
-            | Record::Reputed { day, .. } => *day,
+            | Record::Belief { day, .. } => *day,
         }
     }
 
@@ -328,13 +316,12 @@ impl Record {
             | Record::Deed { body, .. }
             | Record::Episode { body, .. }
             | Record::Belief { body, .. } => Some(*body),
-            Record::Reputed { .. } => None,
         }
     }
 
     /// What makes it the same record as another: a place, a day and its
     /// states, whoever looked; a water, a day and where; a body's way on a
-    /// day; who is reputed at what, renewed on a day. It orders two
+    /// day. It orders two
     /// records by what they say, never by their numbers, which the store
     /// gives again once freed (7 December 2026): a tie broken by it does
     /// not move when the store frees sooner or later.
@@ -361,7 +348,6 @@ impl Record {
                 sign,
                 suspects,
             } => Key::Belief(*body, *day, *kind, *sign, suspects.clone()),
-            Record::Reputed { who, activity, day } => Key::Reputed(*who, *activity, *day),
         }
     }
 }
@@ -377,8 +363,6 @@ pub enum Key {
     Trial(BodyId, u32, Way),
     /// A body's deed told on a day.
     Deed(BodyId, u32, Deed),
-    /// Who is reputed at what, on a day.
-    Reputed(BodyId, u8, u32),
     /// A body's episode of a problem on a day.
     Episode(BodyId, u32, u8),
     /// A body's belief of a problem on a day.
@@ -506,9 +490,7 @@ impl Store {
     /// [`crate::inventory`]): its live records by kind, its numbers ever
     /// given (freed ones included), those freed and its index.
     pub fn inventory(&self, inv: &mut crate::inventory::Inventory) {
-        for kind in [
-            "place", "water", "trial", "deed", "episode", "belief", "reputed",
-        ] {
+        for kind in ["place", "water", "trial", "deed", "episode", "belief"] {
             inv.add(&format!("well/records/{kind}"), 0);
         }
         for (_, record, _) in self.records() {
@@ -519,7 +501,6 @@ impl Store {
                 Record::Deed { .. } => "deed",
                 Record::Episode { .. } => "episode",
                 Record::Belief { .. } => "belief",
-                Record::Reputed { .. } => "reputed",
             };
             inv.add(&format!("well/records/{kind}"), 1);
         }
@@ -565,9 +546,10 @@ impl Store {
 /// less), the teller's standing with the listener (what the listener has
 /// seen of the teller's worth, its reputation 0 to 100; amended 29
 /// November 2026: before, the teller's hidden will; amended 3 December
-/// 2026, D67: its trust, -100 to 100, the reputation and what its own
-/// verifications found of the teller, a teller found false believed less
-/// than a stranger), the record's age
+/// 2026, D67: its trust, -100 to 100, a teller found false believed less
+/// than a stranger; amended 20 December 2026, lot 3a: the trust its book
+/// holds of the teller, learnt from what it lived with it, in place of a
+/// reputation and records by activity), the record's age
 /// that night and the night itself (a jitter of twenty). Never stored:
 /// an access gives the same credit each time it is asked.
 #[must_use]

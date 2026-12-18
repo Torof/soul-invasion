@@ -865,43 +865,63 @@
         loss_median_percent: 169,
         loss_spread_milli: 604,
     ),
-    // Who is believed to know (D56, PR 1 ter): "32 knows where berries
-    // are" is a record in the common memory (D55); each body holds, for
-    // each activity, only the one it believes best there, with its own
-    // credit (0 to 100). Never a title (D30): a belief, wrong at times.
-    // activities: explore (who finds places that feed), gather (whose
-    //             calls feed those who join).
-    // seen_gain:  20 — a day it followed one (joined its call, went where
-    //             its answer or its account said) and came back with a day
-    //             of its need;
-    // heard_gain: 10 — an account at the fire: a place new told by its
-    //             finder, a group home with half of it fed or more;
-    // wear:       15 — a day it followed one and came back empty; half of
-    //             it, heard at the fire that a whole group came back empty;
-    // fade_per_day: 1 — a point a day since the record's day: a belief
-    //             not renewed is gone in a season or two;
+    // The trust book (decision v3 piece 9, lot 3a, 20 December 2026; the
+    // trust study content/ai-reserve/review/vivarium/lot-5/confiance, its
+    // § 3 as corrected by its audits; the project lead, 9 December 2026:
+    // « c'est un oui pour tout… un seul cœur »). Each body keeps one trust
+    // per person known, learnt from what it lived with them: what its own
+    // checks found of their word, right or wrong (a place heard of,
+    // glanced at; a place called, gone to see; a home trial after their
+    // call, kept or given up; a gathering call joined, back fed or back
+    // empty). Hearing alone moves nobody. Read as -100 to 100, 0 a
+    // stranger: (right - wrong) / (right + wrong + prior), the beta
+    // estimate of « his word holds » with a « not sure » prior, on the
+    // scale every credit reads (memory::credit, unchanged until lot 3b).
+    // Never a title, never by activity (the land is one body of
+    // knowledge: Blurton Jones and Konner 1976; Lee 1979).
+    // known: 48 — the people a book keeps (the lead's yes, 9 December
+    //             2026: the band's circle, about 50, Zhou et al. 2005;
+    //             the same capacity for all). A 49th met lets go one read
+    //             exactly as if absent, else the one with the least
+    //             evidence left;
+    // prior_units: 2 — a stranger's « not sure » weighs two units (a
+    //             beta count started at one and one, Jøsang and Ismail
+    //             2002): one word found false moves a stranger a lot, an
+    //             old companion little (Behrens et al. 2008);
+    // glance_percent: 25 — a place heard of, glanced at in passing, is a
+    //             quarter of a day lived on someone's word (réglé);
+    // wrong_percent: 200 — a word found false counts double, fresh
+    //             (Slovic 1993; D67's 10 up, 20 down); an old one by what
+    //             was left of its news (a place picked since is nobody's
+    //             lie);
+    // window_units: 16 — past 16 units both counts shrink together: trust
+    //             tells the recent word of a person, and a liar who mends
+    //             is trusted again by what he does (Schweitzer et al. 2006)
+    //             (réglé);
+    // apart_days: 64 — a cycle apart halves what was lived with someone,
+    //             a power-like fade (Wixted and Ebbesen 1991), its wrongs
+    //             in twice as long (Buchner et al. 2009); seen at one's
+    //             fire, one is not apart (réglé);
+    // figure_units: 2 — a child's trust in its attachment figure (D69)
+    //             starts as two units found right: a child trusts its
+    //             carer's word by default and drops it when she proves
+    //             wrong (Corriveau and Harris 2009) (réglé);
     // join_percent: 100 — a call weighs by the trust in its caller: a
     //             place called is worth what the caller said, believed
-    //             at the credit in it at gathering, when more than one's
-    //             own notes say (4 December 2026, O26; before, the call of
-    //             whom one believed best joined first by a chance of the
-    //             credit); 0: calls weigh nothing;
-    // "live" (24 November 2026): who is believed to know where to live.
-    //             One who joined a move called at the fire (D56) gains
-    //             seen_gain in its caller when its own home trial there is
-    //             kept, and loses wear when it is given up; its trust in
-    //             the next call of that caller is that credit.
-    // questions_per_night: 4 — one with no place to go asks whom it
-    //             believes best "where is food?" and gets that one's best
-    //             place: a telling to one, apart from the accounts' slots,
-    //             four a fire at most. Its success, when it follows the
-    //             answer, counts as a success of the one who answered.
-    reputation: (
-        activities: ["explore", "gather", "live"],
-        seen_gain: 20,
-        heard_gain: 10,
-        wear: 15,
-        fade_per_day: 1,
+    //             at the credit in it, when more than one's own notes say
+    //             (O26); 0: calls weigh nothing;
+    // questions_per_night: 4 — one with no place to go asks the present
+    //             one it trusts most, above a stranger, "where is food?"
+    //             and gets that one's best place: a telling to one, apart
+    //             from the accounts' slots, four a fire at most.
+    trust: (
+        known: 48,
+        prior_units: 2,
+        glance_percent: 25,
+        wrong_percent: 200,
+        window_units: 16,
+        apart_days: 64,
+        figure_units: 2,
         join_percent: 100,
         questions_per_night: 4,
     ),
@@ -2612,14 +2632,10 @@
     ),
     // Doubt and verification (D67, 3 December 2026; the study
     // content/ai-reserve/review/vivarium/lot-5/etude-causes-2026-12-02.md,
-    // its section 6 and second step). A body keeps, for each teller, what
-    // its own verifications found of what that teller told, by activity
-    // (a place of food told, the explorer's; a home called, "live"): a
-    // place heard of looked at (found as told, or bare where food was
-    // told), a place called gone to see, a home trial a call led to. That record and the
-    // teller's reputation make its trust in the teller, which makes every
-    // credit it gives the teller's tales: a teller found false is believed
-    // less than a stranger (Koenig and Harris 2005). A tale weighed at a
+    // its section 6 and second step). What a body's own checks find of a
+    // teller goes into its trust book (above), which makes every credit
+    // it gives the teller's tales: a teller found false is believed less
+    // than a stranger (Koenig and Harris 2005). A tale weighed at a
     // decision whose truth decides it (a move called: one would go if the
     // place is as told, not if it is not) has a doubt, a hundred less the
     // credit, and three outcomes (the project lead, 2 December 2026): low,
@@ -2633,25 +2649,12 @@
     // and back takes more than half its day's light, it cannot go to see. Its own memory of a
     // place is doubted the same way before calling a move there: old (its
     // last day there a season ago is fully doubted) or of another season.
-    // D30 placeholders:
-    //   confirmed_points: 10, refuted_points: 20 — trust is lost faster
-    //                than it is won (Slovic 1993; Yaniv and Kleinberger
-    //                2000); a tale found false long after it was told
-    //                costs its teller in proportion of what was left of
-    //                its news (a place picked since is nobody's lie);
-    //   fade_per_day: 1 — the record fades a point a journée, as a
-    //                reputation does;
-    //   tellers: 16 — the tellers a body keeps a record of.
     // A place gone to see confirms the tale when, as the body saw it, it
     // is worth the move (N9, 3 December 2026: before, `found_percent`,
-    // half the gain told, a number written).
-    // The section absent: no doubt, bit for bit as before.
-    doubt: (
-        confirmed_points: 10,
-        refuted_points: 20,
-        fade_per_day: 1,
-        tellers: 16,
-    ),
+    // half the gain told, a number written). Its four numbers of a record
+    // by teller and activity went into the trust book (lot 3a).
+    // The section absent: no doubt, nobody goes to see.
+    doubt: (),
     // Where one lies (D70, step b of the campement): a body does not lie
     // on a tile where another lies (a carried infant lies with its
     // carrier); a sleeper near one who lies down or gets up may wake; each

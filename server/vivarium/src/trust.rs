@@ -10,7 +10,7 @@ use sim::BodyId;
 use sim::World;
 use sim::brain::trusted::Trusted;
 use sim::brain::{Brains, Doubted};
-use sim::content::{ACTIVITIES, Content};
+use sim::content::Content;
 
 use crate::{MoveCall, Verification};
 
@@ -72,34 +72,19 @@ impl TrustProbe {
     }
 }
 
-/// An activity's name.
-fn activity(a: u8) -> &'static str {
-    ACTIVITIES.get(usize::from(a)).copied().unwrap_or("?")
-}
-
 /// One mind's reading: each person held, how many read below a
 /// stranger, and the spread of the credits.
 fn mind(id: BodyId, held: &[Trusted]) -> Value {
     let held_json: Vec<Value> = held
         .iter()
         .map(|t| {
-            let reputed: serde_json::Map<String, Value> = t
-                .reputed
-                .iter()
-                .map(|&(a, c)| (activity(a).to_owned(), json!(c)))
-                .collect();
-            let vouched: serde_json::Map<String, Value> = t
-                .vouched
-                .iter()
-                .map(|&(a, p)| (activity(a).to_owned(), json!(p)))
-                .collect();
             json!({
                 "who": t.who.0,
                 "trust": t.trust,
                 "credit": t.credit,
                 "stranger": t.stranger,
-                "reputed": reputed,
-                "vouched": vouched,
+                "right": t.right,
+                "wrong": t.wrong,
             })
         })
         .collect();

@@ -4,12 +4,13 @@
 //! 2026, with his correction: "quand on a trop de doutes et que le niveau
 //! est trop élevé, on est dans le rejet").
 //!
-//! - **Trust in a teller** is its reputation (D56, what the body saw of it
-//!   and was told of it) plus **its own record** of the teller
-//!   ([`Vouch`]): what its own verifications found of what the teller
-//!   told. Found as told, the record rises; found false, it falls more
-//!   (trust is lost faster than won), by what was left of the tale's news
-//!   (a place picked since is nobody's lie). A teller found false is
+//! - **Trust in a teller** is what its trust book holds of the teller's
+//!   word ([`super::book`]; amended 20 December 2026, lot 3a: before, a
+//!   reputation, D56, plus its own record of the teller by activity):
+//!   what its own verifications found of what the teller told, among
+//!   everything it lived with it. Found as told, it rises; found false, it
+//!   falls more (a wrong counts double), by what was left of the tale's
+//!   news (a place picked since is nobody's lie). A teller found false is
 //!   believed less than a stranger (Koenig and Harris 2005). The trust
 //!   makes every credit the body gives the teller's tales
 //!   ([`crate::memory::credit`]), so the counts heard (D66), the places
@@ -31,8 +32,8 @@
 //!   one refuses without going.
 //! - **Verifying**: a day gathering at the place ([`Checking`]), then, at
 //!   the next fire, its own notes decide: the tale is found as told when
-//!   the place, as it saw it, is worth the move; what they found moves its
-//!   record of the teller.
+//!   the place, as it saw it, is worth the move; what they found goes into
+//!   its book, a day lived on the teller's word.
 //! - **No written threshold** (amended 3 December 2026, N9; the project
 //!   lead: « On retire les seuils écrits et on fait une estimation. »):
 //!   the reach was half a day's light, a check was held three journées, a
@@ -41,44 +42,15 @@
 //!   dropped at the fire after its journée if it saw nothing; found as
 //!   told is what the decision needs.
 //!
-//! Lightness: a record is eight bytes a teller (sixteen tellers at most), a
-//! check twenty-four; nothing runs by tick.
+//! Lightness: a check twenty-four bytes; nothing runs by tick.
 
 use super::{
-    Brains, Content, Mind, News, PlaceKey, Pos, Said, Store, Walk, Weighed, activity_index,
-    call_move, far, grove_side, lived_best, own_gain_since, place_centre, place_of, place_side,
-    weigh_in_rounds,
+    Brains, Content, Mind, News, PlaceKey, Pos, Said, Walk, Weighed, call_move, far, grove_side,
+    lived_best, own_gain_since, place_centre, place_of, place_side, weigh_in_rounds,
 };
 use crate::BodyId;
 use crate::World;
 use std::collections::BTreeMap;
-
-/// What a body's own verifications found of one teller at one activity
-/// (D67; the study: "par activité, comme aujourd'hui": a place of food
-/// told is the explorer's, a home called the "live" one): points, -100 to
-/// 100, fading toward nothing a point a journée (the content's
-/// `doubt.fade_per_day`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) struct Vouch {
-    who: BodyId,
-    activity: u8,
-    points: i16,
-    day: u32,
-}
-
-impl Vouch {
-    /// Its points on `today`, faded toward nothing.
-    fn now(self, fade: u32, today: u32) -> i16 {
-        let faded = i64::from(today.saturating_sub(self.day)) * i64::from(fade);
-        let p = i64::from(self.points);
-        let left = if p > 0 {
-            (p - faded).max(0)
-        } else {
-            (p + faded).min(0)
-        };
-        i16::try_from(left).unwrap_or(0)
-    }
-}
 
 /// A move called it goes to see before deciding (D67): the place, the gain
 /// told, who told it (itself for its own memory), the journée it goes, and
@@ -129,72 +101,30 @@ pub enum Checked {
 }
 
 impl Mind {
-    /// Its own record of `who` at `activity` on `today` (D67; `None`: a
-    /// tale of no activity, a deed or a way, read in the mean of its
-    /// records of `who`): 0 without the content's `doubt`, or for one it
-    /// never checked.
-    pub(super) fn vouched(
-        &self,
-        rules: &Content,
-        who: BodyId,
-        activity: Option<u8>,
-        today: u32,
-    ) -> i16 {
-        vouched_in(&self.vouched, rules, (who, activity), today)
+    /// Its trust in `who` on `today` (D67, amended 20 December 2026, lot
+    /// 3a): what its book holds of `who`'s word ([`super::book`]), -100 to
+    /// 100; 0: a stranger.
+    pub(super) fn trust(&self, rules: &Content, who: BodyId, today: u32) -> i16 {
+        self.book
+            .trust(&rules.needs.trust, (who, self.figure == Some(who)), today)
     }
 
-    /// Its trust in `who` for a tale of `activity` (D67), -100 to 100: the
-    /// reputation it holds of it ([`Mind::standing_of`]) and its own
-    /// record of it ([`Mind::vouched`]). 0: a stranger.
-    pub(super) fn trust_in(
-        &self,
-        memory: &Store,
-        rules: &Content,
-        (who, activity): (BodyId, Option<u8>),
-        today: u32,
-    ) -> i16 {
-        let standing = self.standing_of(memory, &rules.needs.reputation, who, today);
-        (i16::from(standing) + self.vouched(rules, who, activity, today)).clamp(-100, 100)
-    }
-
-    /// What one of its verifications found of `who` (D67): `delta` points
-    /// to its record of it, kept for `doubt.tellers` tellers at most (the
-    /// record nearest nothing forgotten first). Its record before and
-    /// after; `None` without the content's `doubt` or with nothing to add.
-    pub(super) fn vouch(
+    /// One lived event of `who`'s word (lot 3a): found as told (`right`)
+    /// or false, weighing `percent` of a unit ([`Trust::event`]), into its
+    /// book. Its trust before and after; `None` with no book.
+    ///
+    /// [`Trust::event`]: crate::content::Trust::event
+    pub(super) fn learn_of(
         &mut self,
         rules: &Content,
-        (who, activity): (BodyId, u8),
-        delta: i16,
+        who: BodyId,
+        (right, percent): (bool, u64),
         today: u32,
     ) -> Option<(i16, i16)> {
-        let doubt = rules.needs.doubt.as_ref()?;
-        if delta == 0 {
-            return None;
-        }
-        let before = self.vouched(rules, who, Some(activity), today);
-        let after = before.saturating_add(delta).clamp(-100, 100);
-        self.vouched
-            .retain(|v| (v.who, v.activity) != (who, activity));
-        self.vouched.push(Vouch {
-            who,
-            activity,
-            points: after,
-            day: today,
-        });
-        let most = usize::try_from(doubt.tellers).unwrap_or(usize::MAX);
-        if self.vouched.len() > most {
-            let fade = doubt.fade_per_day;
-            self.vouched.sort_by_key(|v| {
-                (
-                    std::cmp::Reverse(v.now(fade, today).unsigned_abs()),
-                    v.who,
-                    v.activity,
-                )
-            });
-            self.vouched.truncate(most);
-        }
-        Some((before, after))
+        let trust = &rules.needs.trust;
+        let figure = self.figure == Some(who);
+        self.book
+            .learn(trust, (who, figure), trust.event(right, percent), today)
     }
 
     /// A place it knows in the grove of `to` (D67), not beyond an obstacle
@@ -220,41 +150,6 @@ impl Mind {
             .min_by_key(|(key, _)| (far(place_centre(**key, side), to), **key))
             .map(|(key, _)| *key)
     }
-}
-
-/// Each record among `vouched` on `today`, faded: (who, activity,
-/// points); none without the content's `doubt` (trust, lot 0: a
-/// measure).
-pub(super) fn records(vouched: &[Vouch], rules: &Content, today: u32) -> Vec<(BodyId, u8, i16)> {
-    let Some(doubt) = rules.needs.doubt.as_ref() else {
-        return Vec::new();
-    };
-    let mut out: Vec<(BodyId, u8, i16)> = vouched
-        .iter()
-        .map(|v| (v.who, v.activity, v.now(doubt.fade_per_day, today)))
-        .collect();
-    out.sort_unstable();
-    out
-}
-
-/// A record of `who` at `activity` among `vouched` on `today`
-/// ([`Mind::vouched`]).
-pub(super) fn vouched_in(
-    vouched: &[Vouch],
-    rules: &Content,
-    (who, activity): (BodyId, Option<u8>),
-    today: u32,
-) -> i16 {
-    let Some(doubt) = rules.needs.doubt.as_ref() else {
-        return 0;
-    };
-    let fade = doubt.fade_per_day;
-    let mut of = vouched
-        .iter()
-        .filter(|v| v.who == who && activity.is_none_or(|a| v.activity == a))
-        .map(|v| i64::from(v.now(fade, today)));
-    let (sum, n) = of.by_ref().fold((0, 0), |(sum, n), p| (sum + p, n + 1));
-    i16::try_from(sum.checked_div(n).unwrap_or(0)).unwrap_or(0)
 }
 
 /// Whether a body goes to see before deciding (D67, amended 3 December
@@ -481,9 +376,9 @@ impl Brains {
         ),
     ) -> Vec<News> {
         let mut news = Vec::new();
-        let Some(doubt) = rules.needs.doubt.as_ref() else {
+        if rules.needs.doubt.is_none() {
             return news;
-        };
+        }
         let grove = grove_side(rules);
         for &(_, id) in speakers {
             let Some(c) = self.minds.get(&id).and_then(|m| m.checking) else {
@@ -543,13 +438,9 @@ impl Brains {
             let worth = super::place::frame(world, rules, (&self.memory, seed), (id, mind), c.to)
                 .worth(found);
             let confirmed = worth > 0;
-            let delta = if confirmed {
-                i16::try_from(doubt.confirmed_points).unwrap_or(0)
-            } else {
-                -i16::try_from(doubt.refuted_points).unwrap_or(0)
-            };
+            // One day lived on its word (lot 3a): a unit.
             let trust = mind
-                .vouch(rules, (c.caller, activity_index("live")), delta, today)
+                .learn_of(rules, c.caller, (confirmed, 100), today)
                 .unwrap_or((0, 0));
             news.push(News::Verified {
                 body: id,
@@ -657,36 +548,6 @@ mod tests {
         assert_eq!(seen_around(&rules, &mind, to, 13), None, "nothing since");
         mind.lived.remove(0);
         assert_eq!(seen_around(&rules, &mind, to, 12), None, "too far, too old");
-    }
-
-    #[test]
-    fn a_record_fades_toward_nothing_from_either_side() {
-        let v = |points| Vouch {
-            who: BodyId(3),
-            activity: 0,
-            points,
-            day: 10,
-        };
-        assert_eq!(v(20).now(1, 10), 20);
-        assert_eq!(v(20).now(1, 15), 15);
-        assert_eq!(v(20).now(1, 40), 0, "never past nothing");
-        assert_eq!(v(-20).now(1, 15), -15);
-        assert_eq!(v(-20).now(1, 40), 0);
-    }
-
-    #[test]
-    fn a_record_is_kept_by_activity_and_a_tale_of_none_reads_their_mean() {
-        let mut rules = Content::sample();
-        rules.needs.doubt = Some(crate::content::Doubt::placeholders());
-        let mut mind = Mind::new(Pos::new(5, 5));
-        let who = BodyId(4);
-        let live = activity_index("live");
-        mind.vouch(&rules, (who, 0), 40, 3);
-        mind.vouch(&rules, (who, live), -20, 3);
-        assert_eq!(mind.vouched(&rules, who, Some(0), 3), 40);
-        assert_eq!(mind.vouched(&rules, who, Some(live), 3), -20);
-        assert_eq!(mind.vouched(&rules, who, Some(1), 3), 0, "never checked");
-        assert_eq!(mind.vouched(&rules, who, None, 3), 10, "the mean");
     }
 
     #[test]

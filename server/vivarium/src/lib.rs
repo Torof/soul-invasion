@@ -1005,23 +1005,6 @@ pub struct DecisionYear {
     pub aside_fed: [u32; ACTS],
 }
 
-/// Who a tribe's living believed best at an activity at a year's end (D56,
-/// PR 1 ter): the one believed, by how many, their credits summed.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Reputed {
-    /// The activity, an index in `sim::content::ACTIVITIES`.
-    pub activity: u8,
-    /// The one believed best.
-    pub who: BodyId,
-    /// How many believed it.
-    pub believers: u32,
-    /// Their credits in it, summed.
-    pub credit: u32,
-}
-
-/// The most believed kept a tribe, a year and an activity.
-const REPUTED_KEPT: usize = 3;
-
 /// An act's index in [`Act::ALL`].
 fn act_index(act: Act) -> usize {
     Act::ALL.iter().position(|&a| a == act).unwrap_or(4)
@@ -1150,7 +1133,7 @@ impl HearthLog {
 pub struct RecordRow {
     /// Its number.
     pub id: RecordId,
-    /// `place`, `water`, `trial`, `reputed`, `deed`, `episode` or `belief`.
+    /// `place`, `water`, `trial`, `deed`, `episode` or `belief`.
     pub kind: &'static str,
     /// Its day.
     pub day: u32,
@@ -1206,7 +1189,6 @@ fn record_row(id: RecordId, record: &Record, refs: u32) -> RecordRow {
             row.kept = Some(*kept);
             row.will = Some(*will);
         }
-        Record::Reputed { .. } => row.kind = "reputed",
         Record::Deed { will, .. } => {
             row.kind = "deed";
             row.way = Some(Way::Hands);
@@ -2499,9 +2481,6 @@ pub struct Report {
     /// The evening's decisions and the day's groups by tribe and year
     /// (D56).
     pub decisions: BTreeMap<(u8, u64), DecisionYear>,
-    /// Who the living believed best at each activity at each year's end,
-    /// by tribe and year, the most believed first (D56, PR 1 ter).
-    pub reputed: BTreeMap<(u8, u64), Vec<Reputed>>,
     /// What the tribe's living knew at each year's end (D55).
     pub knowledge: BTreeMap<(u8, u64), Knowledge>,
     /// The places the tribe's living knew at each year's end, each with
@@ -4723,7 +4702,6 @@ pub fn run_watched(
         seasons: tally.seasons,
         bilan: tally.bilan,
         decisions: tally.decisions,
-        reputed: tally.reputed,
         knowledge,
         known_places,
         settlements,
@@ -5149,9 +5127,6 @@ struct FireTally {
     /// Those set aside at this dawn's fire (D56, PR 1 ter): their day is
     /// counted at nightfall.
     aside_now: BTreeSet<BodyId>,
-    /// Who the living believed best at each year's end, by tribe and
-    /// year (D56, PR 1 ter).
-    reputed: BTreeMap<(u8, u64), Vec<Reputed>>,
     /// The seasons' measure, by tribe and season from the first (D56, PR 1
     /// ter: does a tribe go looking when it knows nothing more to gather?).
     seasons: BTreeMap<(u8, u64), SeasonProbe>,
@@ -5324,10 +5299,6 @@ fn wills_of(
     tally: &mut FireTally,
 ) {
     let bold = content.needs.temperance.bold_will;
-    let rep = &content.needs.reputation;
-    let today =
-        u32::try_from(world.tick().0 / world.calendar().ticks_per_day()).unwrap_or(u32::MAX);
-    let mut believed: BTreeMap<(u8, BodyId), (u32, u32)> = BTreeMap::new();
     let counts = tally.decisions.entry((t, year)).or_default();
     for body in world.bodies() {
         let Some(mind) = brains.mind(body.id()) else {
@@ -5339,43 +5310,12 @@ fn wills_of(
         }
         counts.minds += 1;
         counts.bold += u32::from(u32::from(mind.will()) >= bold);
-        for (activity, who, credit) in mind.reputed(brains.memory(), rep, today) {
-            let entry = believed.entry((activity, who)).or_default();
-            entry.0 += 1;
-            entry.1 += u32::from(credit);
-        }
         let its_year = person.habit_years.entry(year).or_default();
         its_year.will = Some(mind.will());
         let held = mind.confidences(&content.needs.temperance);
         if held.iter().any(Option::is_some) {
             its_year.confidence = Some(held.map(|c| c.unwrap_or(0)));
         }
-    }
-    let mut rows: Vec<Reputed> = believed
-        .into_iter()
-        .map(|((activity, who), (believers, credit))| Reputed {
-            activity,
-            who,
-            believers,
-            credit,
-        })
-        .collect();
-    rows.sort_by_key(|r| {
-        (
-            r.activity,
-            std::cmp::Reverse(r.believers),
-            std::cmp::Reverse(r.credit),
-            r.who,
-        )
-    });
-    let mut kept: Vec<Reputed> = Vec::new();
-    for row in rows {
-        if kept.iter().filter(|k| k.activity == row.activity).count() < REPUTED_KEPT {
-            kept.push(row);
-        }
-    }
-    if !kept.is_empty() {
-        tally.reputed.insert((t, year), kept);
     }
 }
 
