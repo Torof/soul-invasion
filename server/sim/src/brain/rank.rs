@@ -1753,6 +1753,12 @@ fn way_home(t: &mut Thought<'_>, mind: &mut Mind) -> Option<Offer> {
         {
             return Some(Offer::of(decision));
         }
+        // And what its hands' ways lack (the start kit, 20 December 2026).
+        if !night
+            && let Some(decision) = handwork::seek(world, rules, (id, here, camp), mind, t.news)
+        {
+            return Some(Offer::of(decision));
+        }
         // On its way (something else made it think): it goes on.
         if !mind.stopped {
             return Some(Offer::of(None));
@@ -2014,6 +2020,11 @@ fn home_by_day(t: &mut Thought<'_>, mind: &mut Mind) -> Option<Offer> {
     // Setting off home, wood for its fire is weighed: a branch at hand, or
     // a place it remembers wood at, by the walk's detour (block 2, B3).
     if let Some(decision) = fire::gather(world, rules, (id, here, camp, t.seed), mind, t.news) {
+        return Some(Offer::of(decision));
+    }
+    // And what its hands' ways lack: at hand, or by the detour to where it
+    // remembers one (the start kit, 20 December 2026).
+    if let Some(decision) = handwork::seek(world, rules, (id, here, camp), mind, t.news) {
         return Some(Offer::of(decision));
     }
     let Some((target, by_way)) = set_off(world, rules, mind, (id, here, camp)) else {

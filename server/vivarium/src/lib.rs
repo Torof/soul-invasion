@@ -8586,9 +8586,17 @@ mod tests {
             camp.push(h);
         }
         assert!(homes.iter().all(|h| camp.contains(h)), "{homes:?}");
+        // Nothing tried nor copied: the ways are the start's, the hands'
+        // those the start kit gives (20 December 2026), none other.
+        let kit = sim::brain::container_deeds(content());
         assert!(control.people.values().all(|p| p.ways.is_some_and(|w| {
             let c = control.camps[0];
-            Ways { home: c, ..w } == Ways::at(c)
+            w.hands.iter().all(|d| kit.contains(d))
+                && Ways {
+                    home: c,
+                    hands: Ways::at(c).hands,
+                    ..w
+                } == Ways::at(c)
         })));
         let html = control.fixed();
         assert!(!html.contains(" tries a way: "));

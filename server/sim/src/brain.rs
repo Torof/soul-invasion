@@ -13629,6 +13629,7 @@ impl Brains {
             if mind.unseen.len() < before {
                 let day = u32::try_from(today(world)).unwrap_or(u32::MAX);
                 fire::see_wood(world, rules, (at, day), mind);
+                handwork::see_needs(world, rules, (at, day), mind);
                 remember_places(
                     &self.food,
                     rules,
@@ -14326,6 +14327,7 @@ fn look_timed(
                 mind.seasons.learn(kind, land.food.now(kind), day, false);
             }
             fire::see_wood(world, rules, (at, day), mind);
+            handwork::see_needs(world, rules, (at, day), mind);
             remember_places(
                 land.food,
                 rules,
