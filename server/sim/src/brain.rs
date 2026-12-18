@@ -7582,6 +7582,7 @@ pub struct Brains {
 type Heard = (
     std::cmp::Reverse<u8>,
     std::cmp::Reverse<u32>,
+    u64,
     BodyId,
     memory::Key,
     RecordId,
@@ -11932,14 +11933,37 @@ impl Brains {
                 .filter_map(|&(record, teller)| {
                     let rec_day = self.memory.get(record)?.day();
                     let credit = listener.credit(rules, (id, teller), dawn);
-                    // At a tie, by its teller, then by what it says: never
-                    // by its number, which a store freeing sooner or later
-                    // gives otherwise (7 December 2026).
+                    let key = self.memory.get(record)?.key();
+                    // Among tales of equal credit and equal freshness, the
+                    // one it happens to catch is chance (decision lot 3b,
+                    // 20 December 2026): a stateless draw from the
+                    // listener, the teller, what the tale says and the
+                    // journée. No number, no preference written; not lot
+                    // 3c's draw by belief. Before, its teller's number
+                    // decided, and with the credit flat at the kit's 56 the
+                    // same low numbers were always heard. The teller, then
+                    // what it says, only make the order total: never the
+                    // record's number, which a store freeing sooner or
+                    // later gives otherwise (7 December 2026).
+                    let w = key.words();
+                    let caught = scatter::roll(
+                        self.seed,
+                        purpose::FIRE_CAUGHT,
+                        &[
+                            u64::from(id.0) << 32 | u64::from(teller.0),
+                            w[0],
+                            w[1],
+                            w[2],
+                            w[3],
+                            u64::from(day),
+                        ],
+                    );
                     Some((
                         std::cmp::Reverse(credit),
                         std::cmp::Reverse(rec_day),
+                        caught,
                         teller,
-                        self.memory.get(record)?.key(),
+                        key,
                         record,
                     ))
                 })
@@ -11950,9 +11974,9 @@ impl Brains {
             // 2026: `dedup` after the sort by credit left both, two places
             // of its `keep` for one thing).
             let mut once = BTreeSet::new();
-            heard.retain(|h| once.insert(h.4));
+            heard.retain(|h| once.insert(h.5));
             let mind = self.minds.get_mut(&id).expect("present");
-            for (credit, _, teller, _, record) in heard.into_iter().take(keep) {
+            for (credit, _, _, teller, _, record) in heard.into_iter().take(keep) {
                 // A place new to the listener (D56): what its finder found,
                 // when the finder told it tonight itself (B12: not only
                 // when the teller it believes best is the finder). The

@@ -368,6 +368,30 @@ pub enum Key {
     Belief(BodyId, u32, u8, Sign, Vec<Suspect>),
 }
 
+impl Key {
+    /// What it says as four words, for a stateless draw (decision lot 3b:
+    /// which tale a listener catches among equals): its kind, whose or
+    /// where, its day, and what (a deed's thing, a problem's kind). Two
+    /// keys may share their words; the draw is then a tie, settled after.
+    #[must_use]
+    pub fn words(&self) -> [u64; 4] {
+        let signed = |v: i32| u64::from(v.cast_unsigned());
+        match self {
+            Key::Place((x, y), day, _) => [0, signed(*x) << 32 | signed(*y), u64::from(*day), 0],
+            Key::Water(c, day, _) => [1, signed(c.x) << 32 | signed(c.y), u64::from(*day), 0],
+            Key::Trial(b, day, _) => [2, u64::from(b.0), u64::from(*day), 0],
+            Key::Deed(b, day, deed) => [
+                3,
+                u64::from(b.0),
+                u64::from(*day),
+                u64::from(deed.on) << 16 | u64::from(deed.with),
+            ],
+            Key::Episode(b, day, k) => [4, u64::from(b.0), u64::from(*day), u64::from(*k)],
+            Key::Belief(b, day, k, ..) => [5, u64::from(b.0), u64::from(*day), u64::from(*k)],
+        }
+    }
+}
+
 /// An access a body holds to a record: the number, who it has it from
 /// (itself when it saw, the teller when it heard) and the day it got it.
 /// Twelve bytes; its credit is a function ([`credit`]), not a field.

@@ -196,6 +196,10 @@ pub(crate) mod purpose {
     /// December 2026): from the seed and its id, never inherited. (Before,
     /// `FIRE_CREDIT`, the die of a credit, gone with lot 3b.)
     pub(crate) const WORD_RESERVE: u64 = 0x1220_3b0d;
+    /// Which tale a listener catches at a fire among tales of equal credit
+    /// and equal freshness (decision lot 3b): chance, from the seed, the
+    /// listener, the teller, what the tale says and the journée.
+    pub(crate) const FIRE_CAUGHT: u64 = 0x1220_ca07;
 
     /// The evening's decisions (D56): whether a present goes looking
     /// tomorrow, and which way when two are as little known.
@@ -272,7 +276,7 @@ pub(crate) mod purpose {
 
     /// Every purpose, to check that they differ.
     #[cfg(test)]
-    pub(crate) const ALL: [u64; 94] = [
+    pub(crate) const ALL: [u64; 95] = [
         PATIENCE,
         LOSS_FEAR,
         BEAST_NIGHT,
@@ -350,6 +354,7 @@ pub(crate) mod purpose {
         TRIAL_COPY,
         TRIAL_COPY_WAY,
         WORD_RESERVE,
+        FIRE_CAUGHT,
         FIRE_LOOK,
         SOCIABILITY,
         ATTACHMENT,
