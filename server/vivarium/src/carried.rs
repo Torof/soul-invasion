@@ -224,6 +224,15 @@ pub struct Hollows {
     pub taken_with_food: u64,
     /// The food in them then, in grams.
     pub taken_food_g: u64,
+    /// Hollows taken up, with food in them or not.
+    pub taken: u64,
+    /// Hollows a body left behind: went beyond its hands' sight of, or let
+    /// be, once each a body and a hollow.
+    pub left: u64,
+    /// Of them, those with food lying in them then.
+    pub left_with_food: u64,
+    /// The food in them then, in grams.
+    pub left_food_g: u64,
 }
 
 /// The trips home of the grown: each coming back within
@@ -370,6 +379,8 @@ pub struct CarryProbe {
     pub trips: Trips,
     /// The grown away from their camp.
     away: BTreeSet<BodyId>,
+    /// The hollows each body left behind, counted once.
+    left: BTreeSet<(BodyId, sim::ItemId)>,
     /// The parents of a child under eight, and the day they were read.
     parents: BTreeSet<BodyId>,
     parents_day: u64,
@@ -453,6 +464,7 @@ impl CarryProbe {
                 Event::ItemRemoved {
                     item, by: Some(by), ..
                 } if world.item(*item).is_some_and(|i| i.hollow_ml() > 0) => {
+                    self.hollows.taken += 1;
                     let food: u32 = world.body(*by).map_or(0, |b| {
                         b.inventory()
                             .filter_map(|i| world.item(i))
@@ -632,6 +644,27 @@ impl CarryProbe {
         if !self.on {
             return;
         }
+        for n in news {
+            if let News::LaidLeft { body, item, .. } | News::LaidLetBe { body, item, .. } = n
+                && world.item(*item).is_some_and(|i| i.hollow_ml() > 0)
+                && self.left.insert((*body, *item))
+            {
+                self.hollows.left += 1;
+                let food: u32 = world.item(*item).and_then(sim::Item::pos).map_or(0, |at| {
+                    world
+                        .food_in_hollows_at((at, *body), content)
+                        .into_iter()
+                        .filter(|&(hollow, _)| hollow == *item)
+                        .filter_map(|(_, food)| world.item(food))
+                        .map(sim::Item::mass_g)
+                        .sum()
+                });
+                if food > 0 {
+                    self.hollows.left_with_food += 1;
+                    self.hollows.left_food_g += u64::from(food);
+                }
+            }
+        }
         for (body, decision) in decisions {
             let Some(mind) = brains.mind(*body) else {
                 continue;
@@ -757,6 +790,10 @@ impl CarryProbe {
             "gathered_g": h.gathered_g,
             "taken_with_food": h.taken_with_food,
             "taken_food_g": h.taken_food_g,
+            "taken": h.taken,
+            "left": h.left,
+            "left_with_food": h.left_with_food,
+            "left_food_g": h.left_food_g,
         });
         pooling["trips_home"] = json!({
             "trips": t.trips,

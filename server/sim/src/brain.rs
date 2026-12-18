@@ -20149,13 +20149,14 @@ fn ahead<'a>(
 
 /// The effort ahead of `body` given `decision` (D61): the walk to its
 /// target, or on to the end of its route; or the gathering it is at,
-/// until its arms are full. In game minutes at its rested pace.
+/// until the room of its trip is full. In game minutes at its rested pace.
 fn effort_ahead(
     world: &World,
     rules: &Content,
-    (body, beliefs): (&Body, &store::Stores),
+    (body, mind): (&Body, &Mind),
     decision: Option<&Decision>,
 ) -> Option<(crate::content::Exertion, u64)> {
+    let beliefs = &mind.stores;
     let here = body.pos();
     let walk_to = match decision {
         Some(Decision {
@@ -20208,7 +20209,7 @@ fn effort_ahead(
             .unwrap_or(rules.crops.get(crop)?.per_hour_g)
             .max(1),
     );
-    let room = u64::from(body.arms_room_g(&rules.movement));
+    let room = u64::from(handwork::trip_room_g(world, rules, body, mind));
     Some((crate::content::Exertion::Gather, room * 60 / per_hour))
 }
 
@@ -20232,9 +20233,7 @@ fn rest_or_walk(
     {
         return decision;
     }
-    let Some((exertion, full)) =
-        effort_ahead(world, rules, (body, &mind.stores), decision.as_ref())
-    else {
+    let Some((exertion, full)) = effort_ahead(world, rules, (body, mind), decision.as_ref()) else {
         return decision;
     };
     let Some(ahead) = ahead(
@@ -20661,9 +20660,9 @@ fn look_on(
         return false;
     }
     // As its thought reads them first ([`decide_own`]): the light left,
-    // the room in its arms.
+    // the room of its trip.
     mind.light_umin = light_left_umin(world, rules);
-    mind.room_g = body.arms_room_g(&rules.movement);
+    mind.room_g = handwork::trip_room_g(world, rules, body, mind);
     if goal_ends(world, rules, (id, body, here), mind, (thirsty, hungry)).is_some()
         || carer::carer_of(world, rules, (body, mind), 0).is_some()
         || pooling::may_feed(world, rules, land.ties, (id, body, here), mind)
