@@ -9553,12 +9553,21 @@ impl Brains {
                 {
                     lay_down.push(id);
                 }
-                // Its hands idle, it leaves where it worked: what it
-                // laid at its feet there is taken along first (D57,
-                // amended 28 November 2026, fifth round).
-                if mind.handwork.idle && handwork::leaves(&decision.intention, body.pos()) {
-                    handwork::leave_with(world, rules, (id, body.pos()), mind, land.news);
-                }
+                // It leaves where it worked, its hands idle or its step
+                // beyond their sight: what it laid at its feet there is
+                // taken along first, its arms' loose food first put into
+                // the hollow its trip prefers (D57, amended 28 November
+                // 2026, fifth round, and 21 December 2026).
+                let here = body.pos();
+                let decision = if handwork::leaves(&decision.intention, here)
+                    && (mind.handwork.idle
+                        || handwork::leaves_sight(rules, &decision.intention, here))
+                {
+                    handwork::leave_with(world, rules, (id, here), mind, land.news)
+                        .unwrap_or(decision)
+                } else {
+                    decision
+                };
                 decisions.extend(handwork::along(id, mind).map(|taken| (id, taken)));
                 decisions.push((id, decision));
             }
