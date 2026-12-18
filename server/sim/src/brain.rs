@@ -2265,6 +2265,11 @@ struct Yesterday {
     /// That grove lies near its home (within a grove's side of it), or
     /// it gathered nothing: it stayed near home.
     near: bool,
+    /// It went gathering: it gathered at a grove, or visited one to
+    /// gather and found nothing there (an empty visit). One whose day held
+    /// no gathering says nothing of what gathering gives
+    /// ([`Brains::hear_shares`]).
+    went: bool,
 }
 
 /// The food of one's own days counted at most, in per mille of a day of
@@ -11627,6 +11632,19 @@ impl Brains {
     /// it sees at the fire, up to a day's need: each journée, then faded
     /// as its recent days ([`Mind::home_share`]). One at no fire, its own
     /// return, its mouth alone.
+    ///
+    /// Only a day spent gathering speaks of what gathering about home
+    /// gives (amended 19 December 2026, the measured home): the returns of
+    /// those who went gathering, an empty visit heard as nothing found;
+    /// one whose day held no gathering (its store full, it stayed in camp)
+    /// says nothing of home's food, as a place only drunk at says nothing
+    /// of its food ([`own_food_in`]: what was not looked for is not
+    /// absent). Home is then read by the measure of the place a move
+    /// proposes ([`place_delta`]): what a day gathering there gives. Before,
+    /// such a day was heard as home feeding nothing, and since the written
+    /// pile left (#601) home read 634 against 1,000 at the call that split
+    /// Lanune from Kotsa (611, journée 26). Nobody heard who went: the
+    /// share is not folded that journée.
     fn hear_shares(&mut self, world: &World, rules: &Content, circles: &[(Pos, Vec<BodyId>)]) {
         let moving = &rules.needs.moving;
         if !moving.on() {
@@ -11644,7 +11662,7 @@ impl Brains {
             minds
                 .get(&b)
                 .and_then(|m| m.yesterday)
-                .filter(|y| y.day == day)
+                .filter(|y| y.day == day && y.went)
                 .map(|y| y.gathered)
         };
         let mut shares: Vec<(BodyId, u64)> = Vec::new();
@@ -11670,7 +11688,7 @@ impl Brains {
         }
         for (&id, mind) in &self.minds {
             if !at_fire.contains(&id)
-                && let Some(y) = mind.yesterday.filter(|y| y.day == day)
+                && let Some(y) = mind.yesterday.filter(|y| y.day == day && y.went)
             {
                 shares.push((id, y.gathered.min(1000)));
             }
@@ -17227,6 +17245,7 @@ fn yesterday_of(night: &Night, day: u32, near: impl Fn(Pos) -> bool, grove: i32)
         gathered,
         grove: most.map(|a| (a.place, food(a), a.spot, a.saved)),
         near: most.is_none_or(|a| near(place_centre(a.place, grove))),
+        went: night.day.iter().any(|a| a.grove),
     }
 }
 
@@ -38470,8 +38489,54 @@ mod tests {
                 gathered,
                 grove: (gathered > 0).then_some(((0, 0), gathered, (2, 2), 0)),
                 near,
+                went: true,
             });
         }
+    }
+
+    /// The measured home (19 December 2026): two at a fire whose stores
+    /// are full and who gathered nothing yesterday still read home as
+    /// what a day gathering there gives, heard from the two who went (900
+    /// and 700: 800 a mouth, four grown mouths); a journée when nobody
+    /// went, home is not read again, never as feeding nothing.
+    #[test]
+    fn stayers_with_full_stores_read_home_as_a_gathering_day_there() {
+        let rules = moving_rules();
+        let (world, mut brains) = camp_of(4, &rules);
+        let present: Vec<BodyId> = (1..=4).map(BodyId).collect();
+        let day = u32::try_from(today(&world)).unwrap() - 1;
+        let camp = Pos::new(5, 5);
+        yesterdays(&mut brains, day, &[(3, true, 900), (4, true, 700)]);
+        for id in [1, 2] {
+            brains.minds.get_mut(&BodyId(id)).unwrap().yesterday = Some(Yesterday {
+                day,
+                gathered: 0,
+                grove: None,
+                near: true,
+                went: false,
+            });
+        }
+        brains.sit_among_ids(&present);
+        let circles = [(camp, present.clone())];
+        brains.hear_shares(&world, &rules, &circles);
+        let home = |brains: &Brains, id: u32| {
+            let mind = &brains.minds[&BodyId(id)];
+            stay_share(&rules, mind, (4, 0))
+        };
+        for id in 1..=4 {
+            assert_eq!(home(&brains, id), 800, "{id}: a gathering day at home");
+        }
+        for id in 1..=4 {
+            let y = brains.minds.get_mut(&BodyId(id)).unwrap();
+            y.yesterday = y.yesterday.map(|y| Yesterday {
+                gathered: 0,
+                grove: None,
+                went: false,
+                ..y
+            });
+        }
+        brains.hear_shares(&world, &rules, &circles);
+        assert_eq!(home(&brains, 1), 800, "nobody went: home not read again");
     }
 
     #[test]
