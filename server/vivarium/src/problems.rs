@@ -14,7 +14,7 @@
 use std::collections::BTreeMap;
 
 use serde_json::{Value, json};
-use sim::brain::{Brains, CountStep, Deed, LookHow, LookStep, News, ProblemStep};
+use sim::brain::{Brains, CarryStep, CountStep, Deed, LookHow, LookStep, News, ProblemStep};
 use sim::content::Content;
 use sim::hands::Gesture;
 use sim::{BodyId, World};
@@ -77,6 +77,46 @@ pub struct ProblemsProbe {
     /// What the judge kept and what it costs (D57, amended 29 November
     /// 2026).
     pub judge: JudgeProbe,
+    /// The act « carry home and lay » (the store found, 21 December 2026).
+    pub carry: CarryProbe,
+}
+
+/// The act « carry home and lay » (the store found, 21 December 2026):
+/// drawn in trials, kept (the day, who, the problem), held from the kit,
+/// fallen (the day, who), faded, and who holds it at the last cycle's
+/// end.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CarryProbe {
+    drawn: u64,
+    told: u64,
+    kept: Vec<(u64, BodyId, u8)>,
+    fell: Vec<(u64, BodyId)>,
+    faded: u64,
+    holders: Vec<BodyId>,
+}
+
+impl CarryProbe {
+    fn step(&mut self, body: BodyId, step: &CarryStep, day: u64) {
+        match *step {
+            CarryStep::Drawn => self.drawn += 1,
+            CarryStep::Told => self.told += 1,
+            CarryStep::Kept { problem } => self.kept.push((day, body, problem)),
+            CarryStep::Fell { .. } => self.fell.push((day, body)),
+            CarryStep::Faded { .. } => self.faded += 1,
+        }
+    }
+
+    fn json(&self, names: &[String]) -> Value {
+        let name = |k: u8| names.get(usize::from(k)).cloned().unwrap_or_default();
+        json!({
+            "drawn": self.drawn,
+            "told": self.told,
+            "kept": self.kept.iter().map(|&(day, b, k)| json!({"day": day, "body": b.0, "problem": name(k)})).collect::<Vec<_>>(),
+            "fell": self.fell.iter().map(|&(day, b)| json!({"day": day, "body": b.0})).collect::<Vec<_>>(),
+            "faded": self.faded,
+            "holders_end": self.holders.iter().map(|b| b.0).collect::<Vec<_>>(),
+        })
+    }
 }
 
 /// One kept trial's deeds, as its hands said them (`News::DeedKept`).
@@ -891,6 +931,10 @@ impl ProblemsProbe {
         batch: &[News],
     ) {
         for news in batch {
+            if let News::Carry { body, step, .. } = news {
+                self.carry.step(*body, step, world.time().day);
+                continue;
+            }
             let News::Problem {
                 body, kind, step, ..
             } = news
@@ -925,6 +969,12 @@ impl ProblemsProbe {
     /// the mean will of the living, infants aside.
     pub fn cycle_end(&mut self, (world, content): (&World, &Content), brains: &Brains, cycle: u64) {
         let mut row = CycleRow::default();
+        self.carry.holders = world
+            .bodies()
+            .iter()
+            .filter(|b| b.condition().vitality.points() > 0 && brains.carries_home(content, b.id()))
+            .map(sim::Body::id)
+            .collect();
         for b in world.bodies() {
             if world.is_infant(b, content) || b.condition().vitality.points() == 0 {
                 continue;
@@ -1001,6 +1051,7 @@ impl ProblemsProbe {
             "drew_heard": heard,
             "cycles": cycles,
             "judge": self.judge.json(&self.names, self.person_days),
+            "carry": self.carry.json(&self.names),
         })
     }
 }

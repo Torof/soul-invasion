@@ -1261,6 +1261,7 @@ impl Causes {
                 ("full".to_owned(), Window::Seasons(1)),
                 ("thirst".to_owned(), Window::Seasons(1)),
                 ("cold".to_owned(), Window::Journees(1)),
+                ("hunger".to_owned(), Window::Seasons(1)),
             ],
             whole_seasons: 4,
             half_seasons: 4,
@@ -3851,12 +3852,14 @@ pub struct Problems {
     /// The things to think about a body keeps, at most (the project
     /// lead's design): a full list lets its oldest drop off.
     pub mind_slots: u32,
-    /// The refusal `thirst` (D57, amended 29 November 2026): a drink is
-    /// a walk thirst cost when it was taken at least this many tiles
-    /// from where thirst called the body; nearer, it drank where it
-    /// stood. Read only with a kind `thirst`.
-    #[serde(default)]
-    pub thirst_walk_tiles: u32,
+    /// The refusals `thirst` and `hunger`, one law (D57, amended 29
+    /// November 2026; the store found, 21 December 2026): a need is
+    /// answered by a walk it cost when its answer was taken at least this
+    /// many tiles from where the need called the body; nearer, it was
+    /// answered where it stood. Read only with a kind `thirst` or
+    /// `hunger` (named `thirst_walk_tiles` before the store found).
+    #[serde(default, alias = "thirst_walk_tiles")]
+    pub walk_tiles: u32,
     /// The judge names no gesture (D57, amended 29 November 2026; the
     /// project lead: "qu'ils trouvent le geste en réponse à un
     /// problème"): a trial begun from a lived problem aims at nothing in
@@ -3912,7 +3915,7 @@ impl ProblemKind {
 }
 
 /// The refusals a problem may name (D50, amended 26 November 2026).
-const PROBLEM_REFUSALS: [&str; 8] = [
+const PROBLEM_REFUSALS: [&str; 9] = [
     "full",
     "ill_gut",
     "ill_chest",
@@ -3921,6 +3924,7 @@ const PROBLEM_REFUSALS: [&str; 8] = [
     "cold",
     "burnt",
     "beast",
+    "hunger",
 ];
 
 impl Problems {
@@ -3957,10 +3961,18 @@ impl Problems {
                 // Killed by a beast, seen (5 December 2026): believed, no
                 // trial of the hands.
                 ProblemKind::felt("beast"),
+                // Hunger came and nothing at hand answered it (the store
+                // found, 21 December 2026): thirst's law, tried as it is.
+                // The last: the others keep their index.
+                ProblemKind {
+                    refusal: "hunger".to_owned(),
+                    tried: true,
+                    gives_up_seasons: 1,
+                },
             ],
             fades_seasons: 2,
             mind_slots: 3,
-            thirst_walk_tiles: 16,
+            walk_tiles: 16,
             judge_on_outcome: true,
             cold_woke_points: 50,
         }
@@ -4008,7 +4020,8 @@ impl Problems {
             || !unique
             || self.fades_seasons == 0
             || !(1..=255).contains(&self.mind_slots)
-            || (self.kind_of("thirst").is_some() && self.thirst_walk_tiles == 0)
+            || ((self.kind_of("thirst").is_some() || self.kind_of("hunger").is_some())
+                && self.walk_tiles == 0)
             || (self.kind_of("cold").is_some() && !(1..=100).contains(&self.cold_woke_points))
             || !self
                 .kinds
@@ -4017,8 +4030,9 @@ impl Problems {
         {
             return Err(ContentError::Needs(
                 "problems: each refusal once, one the simulation knows \
-                 (full, ill_gut, ill_chest, thirst, lost_dark), gives_up_seasons and fades_seasons at least 1, mind_slots 1 to 255, \
-                 thirst_walk_tiles at least 1 with a kind thirst",
+                 (full, ill_gut, ill_chest, thirst, lost_dark, cold, burnt, beast, hunger), \
+                 gives_up_seasons and fades_seasons at least 1, mind_slots 1 to 255, \
+                 walk_tiles at least 1 with a kind thirst or hunger",
             ));
         }
         Ok(())

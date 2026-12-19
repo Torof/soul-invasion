@@ -85,6 +85,10 @@ pub enum Act {
     /// A look: it stands and looks far (lot 2 of « apprendre », 17
     /// December 2026): what it saw is worth the walk it spares (L4).
     Look,
+    /// Food carried home and laid there (the store found, 21 December
+    /// 2026; [`super::carry`]): done when it lays food at home, counted at
+    /// the occasions of the problem it was kept from.
+    CarryHome,
 }
 
 /// A thing a body holds for a cause (D66): a way of doing, an act counted
@@ -617,7 +621,7 @@ impl Counted {
     pub fn deed(&self) -> Option<Deed> {
         match self.cause {
             Cause::Act(Act::Hands(d)) => Some(d),
-            Cause::Act(Act::Look) => None,
+            Cause::Act(Act::Look | Act::CarryHome) => None,
         }
     }
 
@@ -684,9 +688,12 @@ impl Counts {
     }
 
     pub(super) fn at(&self, deed: Deed) -> Option<usize> {
-        self.held
-            .iter()
-            .position(|c| c.cause == Cause::Act(Act::Hands(deed)))
+        self.at_act(Act::Hands(deed))
+    }
+
+    /// Where its count of `act` is, if it holds one.
+    pub(super) fn at_act(&self, act: Act) -> Option<usize> {
+        self.held.iter().position(|c| c.cause == Cause::Act(act))
     }
 
     /// The count of `deed`, if it holds one.
@@ -758,6 +765,18 @@ pub(super) fn born(
     rules: &Content,
     mind: &mut Mind,
     (deed, problem): (Deed, Option<u8>),
+    when: (u32, usize, u64),
+) {
+    born_act(world, rules, mind, (Act::Hands(deed), problem), when);
+}
+
+/// [`born`], of any act (the store found, 21 December 2026: the act
+/// « carry home and lay » kept from a trial is born the same way).
+pub(super) fn born_act(
+    world: &World,
+    rules: &Content,
+    mind: &mut Mind,
+    (act, problem): (Act, Option<u8>),
     (day, season, now): (u32, usize, u64),
 ) {
     if rules.needs.causes.is_none() {
@@ -767,9 +786,11 @@ pub(super) fn born(
         minutes_permille(world, rules, mind, mind.counts.felt_minutes(kind))
     });
     let counts = &mut mind.counts;
-    if let Some(i) = counts.at(deed) {
+    if let Some(i) = counts.at_act(act) {
         counts.held.remove(i);
-        counts.heard_by.retain(|h| h.0 != deed);
+        if let Act::Hands(deed) = act {
+            counts.heard_by.retain(|h| h.0 != deed);
+        }
     }
     let mut tally = Tally::default();
     if problem.is_some() {
@@ -777,7 +798,7 @@ pub(super) fn born(
         tally.live_bad(NOT_BAD, season, price);
     }
     counts.held.push(Counted {
-        cause: Cause::Act(Act::Hands(deed)),
+        cause: Cause::Act(act),
         problem,
         tally,
         heard_from: None,
@@ -830,9 +851,20 @@ pub(super) fn told(
     rules: &Content,
     mind: &mut Mind,
     (deed, problem): (Deed, u8),
+    heard: (u32, u32),
+) {
+    told_act(rules, mind, (Act::Hands(deed), problem), heard);
+}
+
+/// [`told`], of any act (the store found, 21 December 2026: the founders
+/// hold « carry home and lay » as their people's word tells it).
+pub(super) fn told_act(
+    rules: &Content,
+    mind: &mut Mind,
+    (act, problem): (Act, u8),
     (share, day): (u32, u32),
 ) {
-    if rules.needs.causes.is_none() || mind.counts.at(deed).is_some() {
+    if rules.needs.causes.is_none() || mind.counts.at_act(act).is_some() {
         return;
     }
     let mut tally = Tally::default();
@@ -840,7 +872,7 @@ pub(super) fn told(
     tally.heard[DONE_GOOD] = heard;
     tally.heard[NOT_BAD] = heard;
     mind.counts.held.push(Counted {
-        cause: Cause::Act(Act::Hands(deed)),
+        cause: Cause::Act(act),
         problem: Some(problem),
         tally,
         heard_from: None,
@@ -858,9 +890,14 @@ pub(super) fn told(
 /// `mind` did `deed`, taking `minutes` game minutes from setting out to
 /// the gesture's end (D66): when it holds a count of it, its last doing,
 /// its renewal and what it spent.
-pub(super) fn done(mind: &mut Mind, deed: Deed, minutes: u32, (day, now): (u32, u64)) {
+pub(super) fn done(mind: &mut Mind, deed: Deed, minutes: u32, when: (u32, u64)) {
+    done_act(mind, Act::Hands(deed), minutes, when);
+}
+
+/// [`done`], of any act.
+pub(super) fn done_act(mind: &mut Mind, act: Act, minutes: u32, (day, now): (u32, u64)) {
     let counts = &mut mind.counts;
-    let Some(i) = counts.at(deed) else {
+    let Some(i) = counts.at_act(act) else {
         return;
     };
     let c = &mut counts.held[i];
@@ -1212,15 +1249,30 @@ fn fall(
     if let Some(deed) = c.deed() {
         mind.counts.heard_by.retain(|h| h.0 != deed);
     }
-    let Some(deed) = c.deed() else {
+    let deed = match c.cause {
+        Cause::Act(Act::Hands(deed)) => deed,
         // A look fell: its count is gone, told by nobody yet (lot 3).
-        return News::Look {
-            body: id,
-            step: super::LookStep::Fell {
-                looks: u32::from(c.tally.lived[DONE_GOOD]) + u32::from(c.tally.lived[DONE_BAD]),
-            },
-            at: now,
-        };
+        Cause::Act(Act::Look) => {
+            return News::Look {
+                body: id,
+                step: super::LookStep::Fell {
+                    looks: u32::from(c.tally.lived[DONE_GOOD]) + u32::from(c.tally.lived[DONE_BAD]),
+                },
+                at: now,
+            };
+        }
+        // Carrying home fell: it no longer holds it, told by nobody yet.
+        Cause::Act(Act::CarryHome) => {
+            return News::Carry {
+                body: id,
+                step: super::CarryStep::Fell {
+                    tally: c.tally,
+                    cost_minutes: c.cost_minutes(),
+                    worth_minutes: worth,
+                },
+                at: now,
+            };
+        }
     };
     mind.handwork
         .unkeep(&mut mind.ways.hands, deed, rules.needs.hands.seen_kept);
@@ -1263,16 +1315,30 @@ pub(super) fn fade(world: &World, rules: &Content, (id, mind): (BodyId, &mut Min
         if let Some(deed) = c.deed() {
             mind.counts.heard_by.retain(|h| h.0 != deed);
         }
-        let Some(deed) = c.deed() else {
+        let deed = match c.cause {
+            Cause::Act(Act::Hands(deed)) => deed,
             // A look not done for so long: forgotten.
-            out.push(News::Look {
-                body: id,
-                step: super::LookStep::Fell {
-                    looks: u32::from(c.tally.lived[DONE_GOOD]) + u32::from(c.tally.lived[DONE_BAD]),
-                },
-                at: now,
-            });
-            continue;
+            Cause::Act(Act::Look) => {
+                out.push(News::Look {
+                    body: id,
+                    step: super::LookStep::Fell {
+                        looks: u32::from(c.tally.lived[DONE_GOOD])
+                            + u32::from(c.tally.lived[DONE_BAD]),
+                    },
+                    at: now,
+                });
+                continue;
+            }
+            // Carrying home neither done nor renewed for so long:
+            // forgotten.
+            Cause::Act(Act::CarryHome) => {
+                out.push(News::Carry {
+                    body: id,
+                    step: super::CarryStep::Faded { tally: c.tally },
+                    at: now,
+                });
+                continue;
+            }
         };
         mind.handwork
             .unkeep(&mut mind.ways.hands, deed, rules.needs.hands.seen_kept);
