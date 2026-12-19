@@ -48,12 +48,15 @@
 //!   (In P0's shadow the day's worth alone made enduring win 10,832 times
 //!   on seed 611, 10,740 of them over a hungry body's gathering below its
 //!   past days' average: the average counted as if it were on offer.);
-//! - **less twice what it loses** of what is already its own
-//!   (`moving.loss_percent`, Tversky and Kahneman 1992; the project lead,
-//!   14 December 2026: the expected end of a goal decided counts): the net
-//!   `H` still promises, at the chance it believes in, when a sequence
-//!   lets it go; a gesture cut, the minutes it put in (the world loses a
-//!   cut gesture whole: a simplification, named).
+//! - **nothing counted twice** (decision lot 4, 21 December 2026, the
+//!   v3 § 9.2): a sequence that lets `H` go lacks what `H` would have
+//!   brought, and that is all it loses; the time already put in counts
+//!   only where the world truly loses it, forward: a gesture set aside
+//!   ends with nothing in the world ([`crate::World::make`]), so taken up
+//!   again it is done whole, its minutes walked through again. Before,
+//!   what `H` still promised was taken twice from every sequence that let
+//!   it go (`moving.loss_percent`), and a gesture cut lost its minutes put
+//!   in twice besides.
 //!
 //! A sequence must beat going on by more than the doubt of the two
 //! estimates (D66). The rivals come from the group's proposers by their
@@ -88,6 +91,8 @@ pub enum Kind {
     Gesture,
     /// The next act of a way of doing it keeps (lot 1 of « apprendre »).
     Way,
+    /// Its project: the walk toward the home it chose (decision lot 4).
+    Project,
     /// Nothing for now.
     Endure,
 }
@@ -104,6 +109,7 @@ impl Kind {
             Kind::Store => "store",
             Kind::Gesture => "gesture",
             Kind::Way => "way",
+            Kind::Project => "project",
             Kind::Endure => "endure",
         }
     }
@@ -203,7 +209,8 @@ pub struct Shade {
     /// A change: by how much the winner beats going on above the margin,
     /// in thousandths of a per mille of a day of need.
     pub above_margin: i64,
-    /// Going on wins with the double loss, and would lose without it.
+    /// Going on wins with the double loss, and would lose without it: none
+    /// since decision lot 4 (nothing counts twice), kept for the report.
     pub stubborn: bool,
     /// Endure wins over a rival that answers a need it feels.
     pub frozen: bool,
@@ -285,6 +292,16 @@ impl Piece {
             stop: minutes,
             gain: gain.saturating_mul(1000),
             ..Piece::at(Kind::Way, at, 0)
+        }
+    }
+
+    /// Its project (decision lot 4): the walk toward `to`, the home it
+    /// chose, worth `per_day` per mille of a day of need a journée sooner
+    /// there ([`super::HeldGoal::per_day`]).
+    pub(super) fn project(to: Pos, per_day: i64) -> Self {
+        Piece {
+            gain: per_day.saturating_mul(1000),
+            ..Piece::at(Kind::Project, to, 0)
         }
     }
 
@@ -479,7 +496,6 @@ struct Laws<'a> {
     /// The best gathering on offer is worth less a minute than its usual:
     /// the usual is not on offer now.
     offer_binds: bool,
-    loss_percent: i64,
     tired_permille_per_hour: i64,
     /// Thirst and hunger rise, in thousandths of a point a minute.
     thirst_rate: i64,
@@ -716,6 +732,14 @@ pub(super) fn held(
         Doing::ToEat(_, at) => Some(Piece::at(Kind::Eat, at, u64::MAX)),
         _ => None,
     };
+    // Its project, held while nothing else is (decision lot 4): the walk
+    // toward the home it chose, while it believes light is left.
+    let piece = piece.or_else(|| {
+        let goal = mind.goal?;
+        let super::GoalTo::Home(to) = goal.to;
+        (mind.light_umin >= 1_000_000 && !super::within(here, to, super::HOME_TILES))
+            .then(|| Piece::project(to, goal.per_day))
+    });
     Held { piece }
 }
 
@@ -762,7 +786,6 @@ impl<'a> Laws<'a> {
             need,
             minute: i64::try_from(minute).unwrap_or(i64::MAX),
             offer_binds: minute < usual,
-            loss_percent: i64::from(n.moving.loss_percent),
             tired_permille_per_hour: i64::from(n.worth.tired_permille_per_hour),
             thirst_rate: per_day(n.thirst_per_day, n.thirst_heat_percent.get(season)),
             hunger_rate: per_day(n.hunger_per_day, 100),
@@ -996,6 +1019,10 @@ impl<'a> Laws<'a> {
         p: &Piece,
         part: Part,
     ) {
+        if p.key.kind == Kind::Project {
+            self.project((world, rules, body), s, p);
+            return;
+        }
         self.walk(world, rules, body, s, p.key.at);
         let chance = 100 - i64::from(p.doubt) / 2;
         let minutes = match part {
@@ -1060,8 +1087,45 @@ impl<'a> Laws<'a> {
                     s.value += p.gain * chance / 100;
                 }
             }
-            Kind::Endure => {}
+            Kind::Project | Kind::Endure => {}
         }
+    }
+
+    /// Its project walked (decision lot 4): toward the home it chose while
+    /// the light holds, the night falling first on the straight line. A
+    /// journée sooner there is worth what the project is worth a journée
+    /// (Sutton, Precup and Singh 1999: leaving today or tomorrow differ by
+    /// the day): arrived today, all of it; short of it, the share of a
+    /// journée's walk it walked (a simplification, named: the arrival
+    /// comes that much sooner).
+    fn project(&self, (world, rules, body): (&World, &Content, &Body), s: &mut State, p: &Piece) {
+        let tiles = self.tiles(s.pos, p.key.at);
+        let left = self.light_min.saturating_sub(s.min);
+        if tiles == 0 || left == 0 {
+            return;
+        }
+        let full = worth::walk_minutes(world, rules, body, tiles).max(1);
+        let walked = if full <= left {
+            tiles
+        } else {
+            tiles * left / full
+        };
+        if walked == 0 {
+            return;
+        }
+        let to = if walked == tiles {
+            p.key.at
+        } else {
+            toward(s.pos, p.key.at, (walked, tiles))
+        };
+        self.walk(world, rules, body, s, to);
+        let day_tiles = (tiles * self.day_light / full).max(1);
+        s.value += if walked == tiles {
+            p.gain
+        } else {
+            p.gain * i64::try_from(walked.min(day_tiles)).unwrap_or(0)
+                / i64::try_from(day_tiles).unwrap_or(1)
+        };
     }
 
     /// What a point more of its hunger gauge (its room to eat) adds to a
@@ -1075,12 +1139,23 @@ impl<'a> Laws<'a> {
     }
 
     /// To the horizon: the rest at the price of a minute, its needs still
-    /// rising; resting, its body rests meanwhile.
+    /// rising; resting, its body rests meanwhile. Its usual life's minutes
+    /// of light earn a gathering's minute, and cost its effort (decision
+    /// lot 4: before, they earned it for nothing, and a gathering held
+    /// lost to its own usual life but for the promise counted twice); its
+    /// minutes of night are its sleep.
     fn tail(&self, s: &mut State, horizon: u64, spend: Spend) {
         let from = s.min;
         s.value -= self.cold(self.night_minutes(from, horizon), self.warmth_at(s.pos));
-        self.pass(s, horizon.saturating_sub(from), spend);
-        s.value += self.day_minutes(from, horizon) * self.minute;
+        let day = self.day_minutes(from, horizon);
+        if matches!(spend, Spend::Usual) {
+            let light = u64::try_from(day).unwrap_or(0);
+            self.pass(s, light, Spend::Gather);
+            self.pass(s, horizon.saturating_sub(from + light), spend);
+        } else {
+            self.pass(s, horizon.saturating_sub(from), spend);
+        }
+        s.value += day * self.minute;
     }
 
     /// The minutes from `from` to `to` that its light still holds: a
@@ -1237,7 +1312,7 @@ pub(super) fn bound(
         Kind::EatHearth => food(piece.kj),
         Kind::Eat => food(u64::MAX),
         Kind::Store => i64::try_from(mind.home_seen.1 * 1_000_000 / need).unwrap_or(0),
-        Kind::Way => piece.gain,
+        Kind::Way | Kind::Project => piece.gain,
         Kind::Gesture | Kind::Endure => 0,
     };
     relief * (100 - i64::from(piece.doubt) / 2) / 100 - walk
@@ -1661,42 +1736,15 @@ pub(super) fn weigh(
         }
         ends
     };
-    // What H still promises of net, at its chance: lost twice when let go.
+    // What H still promises of net, at its chance: what it expects of the
+    // goal it holds, for its glance (decision lot 4: no longer taken from
+    // the sequences that let it go, which lack it already).
     let held_net = hold.map_or(0, |hold| {
         let mut s = start;
         laws.piece(ctx, &mut s, &hold, Part::Whole);
         s.value.max(0) * (100 - i64::from(hold.doubt) / 2) / 100
     });
-    let held_loss = hold.map_or(0, |hold| {
-        let cut = if hold.key.kind == Kind::Gesture {
-            i64::try_from(hold.done).unwrap_or(0) * laws.minute
-        } else {
-            0
-        };
-        (held_net + cut) * laws.loss_percent / 100
-    });
-    let gesture_again = hold
-        .filter(|hold| hold.key.kind == Kind::Gesture)
-        .map_or(0, |hold| {
-            i64::try_from(hold.done).unwrap_or(0) * laws.minute * laws.loss_percent / 100
-        });
-    let values = |seqs: &[Sequence], ends: &[State], with_loss: bool| -> Vec<i64> {
-        seqs.iter()
-            .zip(ends)
-            .map(|(q, s)| {
-                let taken = if !with_loss {
-                    0
-                } else if q.lets_h_go {
-                    held_loss
-                } else if matches!(q.moment, Moment::SetAside | Moment::OnTheWay) {
-                    gesture_again
-                } else {
-                    0
-                };
-                s.value - taken
-            })
-            .collect()
-    };
+    let values = |ends: &[State]| -> Vec<i64> { ends.iter().map(|s| s.value).collect() };
     // The best rival weighed whole; the second only if its bound beats
     // what the best gained over the baseline. A rival left unweighed keeps
     // what its bound lacked, for its need's glance.
@@ -1704,7 +1752,7 @@ pub(super) fn weigh(
     for (i, (bound, rival)) in rivals.iter().enumerate() {
         if i > 0 {
             let ends = project(&seqs);
-            let v = values(&seqs, &ends, true);
+            let v = values(&ends);
             let best = v.iter().copied().max().unwrap_or(0);
             let baseline = seqs.first().filter(|q| q.rival.is_none()).map(|_| v[0]);
             if let Some(b) = baseline.filter(|b| *bound <= best - b) {
@@ -1750,9 +1798,8 @@ pub(super) fn weigh(
             (on, 0)
         }
     };
-    let with = values(&seqs, &ends, true);
+    let with = values(&ends);
     let (win, above) = pick(&with);
-    let (win_free, _) = pick(&values(&seqs, &ends, false));
     let q = &seqs[win];
     let moment = q.moment;
     let first_piece = q.steps[0].0;
@@ -1859,7 +1906,7 @@ pub(super) fn weigh(
                 0
             },
             above_margin: above,
-            stubborn: starts_h(q) && !starts_h(&seqs[win_free]),
+            stubborn: false,
             frozen,
             cut_nothing: false,
             resume_after,
@@ -1871,6 +1918,20 @@ pub(super) fn weigh(
         plan,
         served,
     })
+}
+
+/// The point `part.0` of `part.1` parts of the straight line from `from`
+/// to `to`.
+fn toward(from: Pos, to: Pos, (walked, of): (u64, u64)) -> Pos {
+    let (w, o) = (
+        i64::try_from(walked).unwrap_or(0),
+        i64::try_from(of.max(1)).unwrap_or(1),
+    );
+    let step = |a: i32, b: i32| {
+        let d = i64::from(b) - i64::from(a);
+        a + i32::try_from(d * w / o).unwrap_or(0)
+    };
+    Pos::new(step(from.x, to.x), step(from.y, to.y))
 }
 
 /// The pace and the effort, per mille of the flat's, of the straight walk

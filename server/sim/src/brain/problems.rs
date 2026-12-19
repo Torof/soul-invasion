@@ -818,8 +818,6 @@ fn begin(
         started_day: day,
         before_days: before_trial(world, trials, mind, Way::Hands, day),
         heard: super::HeardDays::default(),
-        slept: 0,
-        caller: None,
         problem: Some(ProblemAim {
             kind,
             returns: 0,
@@ -2270,19 +2268,17 @@ mod tests {
     }
 
     #[test]
-    fn on_the_outcome_a_problem_back_and_never_absent_is_given_up_and_a_trial_cut_short_keeps_nothing()
-     {
+    fn on_the_outcome_a_problem_back_and_never_absent_is_given_up() {
         let (mut rules, mut world, mut brains, id) = valley();
         rules.needs.problems.judge_on_outcome = true;
         willing(&mut brains, id, 100);
         flint_here(&mut world, id);
         drank(&world, &rules, &mut brains, id, 40, None);
-        let (fill, stone) = (put_water(&rules), pebble(&rules));
+        let fill = put_water(&rules);
         let hollow = set_hollow(&mut world, &rules, id);
         let mind = brains.minds.get_mut(&id).unwrap();
         mind.handwork.gestured = true;
         mind.handwork.made(fill, [None, Some(hollow)], hollow);
-        let mut cut = mind.clone();
         // Even its own water drunk does not judge it: only thirst come
         // again does. Walked again, then its time out: given up.
         drank(&world, &rules, &mut brains, id, 40, None);
@@ -2292,13 +2288,5 @@ mod tests {
         let mind = &brains.minds[&id];
         assert!(mind.trial.is_none() && !mind.ways.hands.contains(fill));
         assert_eq!(steps(&news), [ProblemStep::Abandoned]);
-        // Cut short (a move followed), though water it put in held and
-        // was drunk where it stood: not judged on its problem, nothing
-        // kept.
-        cut.handwork.eased_by(hollow, fill.on, None);
-        cut.handwork.made(stone, [None, None], crate::ItemId(901));
-        let trial = cut.trial.unwrap();
-        let told = handwork::cut_short(&rules, (id, 1, 0), &mut cut, &trial);
-        assert!(told.is_none() && cut.ways.hands.is_empty());
     }
 }

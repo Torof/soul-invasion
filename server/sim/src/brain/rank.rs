@@ -30,13 +30,13 @@ use std::collections::BTreeMap;
 
 use super::shadow::{self, First, Kind as SKind, Piece, Rival};
 use super::{
-    Body, BodyId, Content, DarkFear, Decision, Doing, Food, Goal, Going, Group, Intention, Land,
-    Means, Mind, News, NightLived, Origin, Placed, Pos, RouteStep, Store, TripChoice, Turn, Wake,
-    Way, Why, World, at_place, barred_food_detour, carer, carried_believed, carried_food,
+    Body, BodyId, Content, DarkFear, Decision, Doing, Food, Goal, GoalEnd, Going, Group, Intention,
+    Land, Means, Mind, News, NightLived, Origin, Placed, Pos, RouteStep, Store, TripChoice, Turn,
+    Wake, Way, Why, World, at_place, barred_food_detour, carer, carried_believed, carried_food,
     carried_kj, carte, causes, clear_line, detour_step, end_goal, far, fears, feet_clear, fire,
-    follow_or_wait, food_to_go_for, found_again, go_back, go_for, go_looking, goal, goal_ends,
-    group_turn, handwork, hears_camp, hollow_to_drink, home_ground, home_reason, home_walk_stopped,
-    in_the_dark, keep_obstacle, knows_camp, light_left_umin, look_out, lost_in_the_dark, move_turn,
+    follow_or_wait, food_to_go_for, found_again, go_for, go_looking, goal, goal_ends, group_turn,
+    handwork, hears_camp, hollow_to_drink, home_ground, home_reason, home_walk_stopped,
+    in_the_dark, keep_obstacle, knows_camp, light_left_umin, look_out, lost_in_the_dark,
     need_kj_per_day, nothing_home, objective, on_the_way, pasts, place_of, place_side, planned,
     point_reached, pooling, problems, ripe_known, search, see_mates_gone, seen_on_line, set_off,
     setting_off, sight_at, skirted_on_line, stand_on, stopped_short, store, today, too_dark,
@@ -284,7 +284,6 @@ pub(super) struct Thought<'t> {
     c: &'t Condition,
     seed: u64,
     here: Pos,
-    thirsty: bool,
     hungry: bool,
     asleep: bool,
     night: bool,
@@ -381,7 +380,7 @@ pub(super) fn decide_own(
     let c = body.condition();
     let here = body.pos();
     stand_on(world, rules, (id, here), mind, news);
-    let (thirsty, hungry, asleep, _) = pasts(world, rules, id, Some(mind));
+    let (_, hungry, asleep, _) = pasts(world, rules, id, Some(mind));
     if !asleep {
         fire::see_fires(world, rules, &ties.camps, here, mind);
     }
@@ -462,7 +461,6 @@ pub(super) fn decide_own(
         c,
         seed,
         here,
-        thirsty,
         hungry,
         asleep,
         night,
@@ -660,26 +658,26 @@ fn sleep_on(t: &mut Thought<'_>, _mind: &mut Mind) -> Option<Offer> {
     })
 }
 
-/// A goal held (D56, amended 24 November 2026): got there, or the body
-/// says stop, before it drinks or eats.
+/// Its project (D56, amended 24 November 2026; decision lot 4): it got
+/// there, or another home is its aim; it offers nothing, its walk is
+/// weighed ([`weighed`]).
 fn goal_held(t: &mut Thought<'_>, mind: &mut Mind) -> Option<Offer> {
-    let (world, rules, id, now) = (t.world, t.rules, t.id, t.now);
-    if let Some(end) = goal_ends(
-        world,
-        rules,
-        (id, t.body, t.here),
-        mind,
-        (t.thirsty, t.hungry),
-    ) {
+    let (world, id, now, here) = (t.world, t.id, t.now, t.here);
+    if let Some(end) = goal_ends(here, mind) {
         let day = u32::try_from(today(world)).unwrap_or(u32::MAX);
-        let home = mind.ways.home;
-        end_goal(rules, (id, now, day), mind, end, &mut *t.news);
-        // Its move given up beyond a day: the way back is a journey too
-        // (amended 30 November 2026).
-        if mind.ways.home != home
-            && let Some(set) = go_back(world, rules, id, mind)
-        {
-            t.news.push(set);
+        let leader = mind.goal.and_then(|g| g.leader);
+        end_goal((id, now, day), mind, end, &mut *t.news);
+        // Arrived: the group it walked in today knows it (D56).
+        if end == GoalEnd::Arrived {
+            if mind.plan.is_some_and(|p| p.moving && p.day == day) {
+                super::plan_done(mind);
+            }
+            if let Some(g) = leader.and_then(|l| t.groups.get_mut(&l)) {
+                g.arrived.entry(id).or_insert(now);
+                if g.members[0] == id {
+                    g.home = true;
+                }
+            }
         }
     }
     t.camp = mind.ways.home;
@@ -711,6 +709,19 @@ fn weighed(t: &mut Thought<'_>, mind: &mut Mind) -> Option<Offer> {
         First::Nothing if t.home_due => way_home(t, mind).or_else(|| home_by_day(t, mind)),
         First::Nothing => None,
         First::Held if body.making().is_some() => Some(Offer::of(None)),
+        // Its project (decision lot 4): its walk toward the home it chose.
+        First::Held if weighed.shade.first.kind == SKind::Project => {
+            let (world, rules, id, here, now) = (t.world, t.rules, t.id, t.here, t.now);
+            let decision = super::project_walk(
+                world,
+                rules,
+                t.groups,
+                (id, here, t.at_elbow),
+                mind,
+                (now, &mut *t.news),
+            );
+            Some(Offer::of(decision).says(Means::Move))
+        }
         First::Held => match mind.doing {
             Doing::Gathering(_) => Some(Offer::of(None)),
             Doing::ToDrink(_) => thirst(t, mind),
@@ -837,8 +848,13 @@ fn weigh_now(t: &mut Thought<'_>, mind: &mut Mind, store: bool) -> Option<shadow
     // or tonight's plan sleeps there and its walk home is due (lot P3:
     // tomorrow begins from its bed), else what it holds, else where it
     // stands.
-    let life = if t.going_home || mind.doing == Doing::Home || t.home_due {
+    // Its project held, its usual life goes on where it stands: the walk
+    // toward its new home is the project's own piece (decision lot 4).
+    let project = hold.is_some_and(|h| h.key.kind == SKind::Project);
+    let life = if t.going_home || t.home_due || (mind.doing == Doing::Home && !project) {
         home
+    } else if project {
+        t.here
     } else {
         hold.map_or(t.here, |h| h.key.at)
     };
@@ -1548,8 +1564,8 @@ fn hands(t: &mut Thought<'_>, mind: &mut Mind) -> Option<Offer> {
     None
 }
 
-/// The day's plan said at the fire (D56): the move, a group's turn, a
-/// look out.
+/// The day's plan said at the fire (D56): a group's turn, a look out. The
+/// move is walked by its project, weighed ([`weighed`], decision lot 4).
 fn fire_plan(t: &mut Thought<'_>, mind: &mut Mind) -> Option<Offer> {
     let (world, rules, id, here, now, night) = (t.world, t.rules, t.id, t.here, t.now, t.night);
     let (fed, going_home, held_home) = (t.fed, t.going_home, t.held_home);
@@ -1557,16 +1573,6 @@ fn fire_plan(t: &mut Thought<'_>, mind: &mut Mind) -> Option<Offer> {
     t.group_home = false;
     if night {
         return None;
-    }
-    if let Turn::Decide(decision) = move_turn(
-        world,
-        rules,
-        t.groups,
-        (id, here, t.at_elbow),
-        mind,
-        (now, &mut *t.news),
-    ) {
-        return Some(Offer::of(decision).says(Means::Move));
     }
     if !fed && !going_home && !held_home {
         match group_turn(world, rules, t.groups, (id, here), mind, t.full, now) {

@@ -90,7 +90,6 @@ const fn step_key(step: Step) -> &'static str {
 const fn way_key(way: Way) -> &'static str {
     match way {
         Way::SleepOut => "sleep_out",
-        Way::Home => "home",
         Way::Hands => "hands",
     }
 }
@@ -536,7 +535,6 @@ impl Report {
                             "spouse": spouse.map(id),
                             "why": match why {
                                 Unheard::Before => "before",
-                                Unheard::Trial => "trial",
                                 Unheard::Child => "child",
                             },
                         })).collect::<Vec<_>>(),
@@ -562,9 +560,6 @@ impl Report {
                         "load_kj": g.load_kj,
                         "end": g.end.map(|(end, _)| match end {
                             GoalEnd::Arrived => "arrived",
-                            GoalEnd::Load => "load",
-                            GoalEnd::Hunger => "hunger",
-                            GoalEnd::Thirst => "thirst",
                             GoalEnd::Dropped => "dropped",
                         }),
                         "end_day": g.end.map(|(_, day)| day),
@@ -1530,7 +1525,7 @@ pub(crate) fn checked_name(c: Checked) -> &'static str {
         Checked::Passing => "passing",
         Checked::Call => "call",
         Checked::Own => "own",
-        Checked::Trial => "trial",
+        Checked::Lived => "lived",
     }
 }
 

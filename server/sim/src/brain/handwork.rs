@@ -5260,67 +5260,6 @@ pub(super) fn leave_not_kept(mind: &mut Mind, trial: &super::Trial) {
     }
 }
 
-/// A trial of `mind` cut short, by a move followed or by another trial
-/// begun (D50 and D57, amended 28 November 2026, one verdict): any other
-/// way goes back as before, unjudged. A trial of the hands ends as every
-/// trial of the hands does: kept if and only if a chain of it served its
-/// lived problem, and then its will learns a success, the deeds are its
-/// own and the tale told at the fire is a success, its news returned;
-/// else unjudged, its will as it was, nothing told. What it was after is
-/// dropped either way.
-pub(super) fn cut_short(
-    rules: &Content,
-    (id, day, now): (BodyId, u64, u64),
-    mind: &mut Mind,
-    trial: &super::Trial,
-) -> Option<News> {
-    if trial.way == Way::Home {
-        // It keeps the home it lives in (amended 2 December 2026).
-        super::home_unkept(mind, trial);
-        return None;
-    }
-    if trial.way != Way::Hands {
-        leave_not_kept(mind, trial);
-        return None;
-    }
-    // A trial judged on its problem's outcome is judged only when the
-    // problem's occasion comes (D57, amended 29 November 2026): cut short
-    // before, it is not kept.
-    let kept =
-        !on_outcome(rules, trial) && keep_what_served(rules, mind, trial.problem.map(|a| a.kind));
-    mind.handwork.drop_aim();
-    if !kept {
-        return None;
-    }
-    let mut after = mind.ways;
-    after.hands = std::mem::take(&mut mind.handwork.tale);
-    mind.judged = Some(super::Judged {
-        way: Way::Hands,
-        after,
-        up: true,
-        kept: true,
-        before: trial.before_days,
-        during: mind.lately(rules.needs.trials.trial_days),
-        grades: None,
-        problem: trial.problem.map(|a| a.kind),
-        lost: 0,
-        turned: false,
-    });
-    mind.learn_will(rules, true);
-    mind.changed_day = Some(day);
-    Some(News::Tried {
-        body: id,
-        way: Way::Hands,
-        kept: true,
-        heard_days: trial.heard.days,
-        heard_nights: trial.heard.nights,
-        grades: None,
-        lost: 0,
-        turned: false,
-        at: now,
-    })
-}
-
 /// Of the deeds that gave a thing in `mind`'s trial of the hands, those
 /// that served become deeds its hands keep (D57, amended 27 and 28
 /// November 2026; the run of step 1 left "cut an oak with a flint" known
@@ -5720,7 +5659,7 @@ fn resolve(
 
 #[cfg(test)]
 mod tests {
-    use super::super::{Act, Brains, HeardDays, Lately, News, Said, Trial, Ways, start_trial};
+    use super::super::{Brains, HeardDays, Lately, News, Trial, Ways, start_trial};
     use super::*;
 
     /// Its hands' turn, the weighing having chosen the next act of a way
@@ -8842,8 +8781,6 @@ mod tests {
             started_day: day,
             before_days: Lately::default(),
             heard: HeardDays::default(),
-            slept: 0,
-            caller: None,
             problem: None,
         });
         let mut cut = false;
@@ -8889,8 +8826,6 @@ mod tests {
             started_day: day,
             before_days: Lately::default(),
             heard: HeardDays::default(),
-            slept: 0,
-            caller: None,
             problem: None,
         });
     }
@@ -9142,8 +9077,6 @@ mod tests {
             started_day: 0,
             before_days: Lately::default(),
             heard: HeardDays::default(),
-            slept: 0,
-            caller: None,
             problem: None,
         });
         let cut = Deed {
@@ -9686,104 +9619,6 @@ mod tests {
             .filter(|n| matches!(n, News::DeedKept { own: true, .. }))
             .count();
         assert_eq!(said, 4, "{news:?}");
-    }
-
-    #[test]
-    fn a_trial_of_the_hands_cut_short_by_a_move_followed_ends_by_its_one_verdict() {
-        // Defect of the audit of 28 November 2026: following a move put
-        // the hands back as before the trial (a hollow that had served
-        // was lost) and left the deeds heard as its aim with no trial
-        // (done again without end, twelve bark cuts in eleven days for
-        // one person of the run of seed 40). One verdict, the same day:
-        // cut short, the trial whose chain served is kept, a success
-        // learnt and told; the one that served nothing ends unjudged.
-        let (rules, world, mut brains, id, birch) = by_a_birch();
-        let flint = material(&rules, "flint");
-        let hollow_m = material(&rules, "birch_bark") | HOLLOW;
-        let put = Deed {
-            gesture: Gesture::PutIn,
-            on: material(&rules, "berries"),
-            with: hollow_m,
-        };
-        let cut_oak = Deed {
-            gesture: Gesture::Cut,
-            on: u16::try_from(rules.species.iter().position(|s| s.id == "oak").unwrap()).unwrap(),
-            with: flint,
-        };
-        let caller = BodyId(u32::MAX);
-        let mind = brains.minds.get_mut(&id).unwrap();
-        in_a_trial(mind, &[cut_oak], 0);
-        let hollow = mind
-            .handwork
-            .threaded(bark_deeds(&rules, birch).iter().chain([put]), 900);
-        let to = Pos::new(mind.ways.home.x + 40, mind.ways.home.y);
-        let said: Said = [(id, (Act::Joined, None, Some(caller), 0))].into();
-        let moves: BTreeMap<BodyId, Pos> = [(caller, to)].into();
-        let followed: BTreeMap<BodyId, BodyId> = [(id, caller)].into();
-        // Nothing served: unjudged, nothing told, its will as it was,
-        // its hands as before, what it was after dropped.
-        let mut idle = brains.clone();
-        let will = |m: &Mind| (m.will, m.will_rest, m.will_failures);
-        let before = will(&idle.minds[&id]);
-        idle.start_move(
-            &world,
-            &rules,
-            3,
-            &said,
-            (&moves, &followed),
-            (&BTreeMap::new(), &[], &BTreeMap::new()),
-        );
-        let mind = &idle.minds[&id];
-        assert!(mind.trial.is_some_and(|t| t.way == Way::Home), "it follows");
-        assert!(mind.ways.hands.is_empty() && mind.judged.is_none());
-        assert_eq!(will(mind), before);
-        assert!(mind.handwork.aim.is_empty(), "what it was after is dropped");
-        assert!(!idle.news().iter().any(|n| matches!(
-            n,
-            News::Tried {
-                way: Way::Hands,
-                ..
-            }
-        )));
-        // The hollow held food beyond its arms: kept, the chain its own,
-        // its will taught a success, the tale a success.
-        let mind = brains.minds.get_mut(&id).unwrap();
-        mind.handwork.eased_by(hollow, put.on, None);
-        let mut taught = mind.clone();
-        taught.learn_will(&rules, true);
-        brains.start_move(
-            &world,
-            &rules,
-            3,
-            &said,
-            (&moves, &followed),
-            (&BTreeMap::new(), &[], &BTreeMap::new()),
-        );
-        let mind = &brains.minds[&id];
-        assert!(mind.trial.is_some_and(|t| t.way == Way::Home), "it follows");
-        let mut served = bark_deeds(&rules, birch);
-        served.add(put);
-        assert_eq!(mind.ways.hands, served, "what served is kept");
-        assert_eq!(mind.handwork.kept.len(), 4, "its own");
-        assert_eq!(will(mind), will(&taught), "a success learnt");
-        assert!(
-            mind.judged
-                .is_some_and(|j| j.kept && j.way == Way::Hands && j.after.hands == served),
-            "told as a success"
-        );
-        assert!(mind.handwork.aim.is_empty(), "what it was after is dropped");
-        assert_eq!(mind.handwork.trial_seen, []);
-        // With no trial and no aim, the cut it heard is not among what
-        // its hands do again.
-        assert!(!wanted(&rules, mind, false).contains(&cut_oak));
-        assert!(brains.news().iter().any(|n| matches!(
-            n,
-            News::Tried {
-                way: Way::Hands,
-                kept: true,
-                ..
-            }
-        )));
     }
 
     #[test]
