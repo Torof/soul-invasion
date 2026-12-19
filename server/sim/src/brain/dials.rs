@@ -30,6 +30,15 @@
 //!   Dunning 2010): its learnt part, by what its trust book learns. Read
 //!   once, in the word's law ([`crate::memory::word_share`]), never as a
 //!   multiplier of the book.
+//! - **The tolerance of the unknown** (lot 3c, 21 December 2026): where
+//!   one draws in a wide belief, and nothing else
+//!   ([`super::belief::drawn`]): a rank moved up or down, in thousandths
+//!   of the belief's deviation (Hauser et al. 2017: a continuous trait;
+//!   the scale is réglé). High in the young, lower with age (Tymula et al.
+//!   2012: adolescents tolerate the unknown more than adults): the birth
+//!   point slides with age ([`super::Mind::tolerance_milli`]). Nothing
+//!   moves its learnt part yet (a risky choice that paid, or cost, comes
+//!   with the choice's own lot); it comes back like the others.
 
 use crate::BodyId;
 use crate::content::Content;
@@ -84,6 +93,9 @@ pub(super) struct Dials {
     /// Its reserve toward the word: read as the weight a stranger's word
     /// takes, in per mille (lot 3b).
     pub(super) word: Dial,
+    /// Its tolerance of the unknown: read in thousandths of a belief's
+    /// deviation (lot 3c).
+    pub(super) unknown: Dial,
 }
 
 impl Dials {
@@ -100,6 +112,7 @@ impl Dials {
             patience: Dial::born((r * lean + (1_000_000 - r * r).isqrt() * own) / 1000),
             loss: Dial::born(normal_milli(seed, purpose::LOSS_FEAR, key)),
             word: Dial::born(normal_milli(seed, purpose::WORD_RESERVE, key)),
+            unknown: Dial::born(normal_milli(seed, purpose::UNKNOWN_TOLERANCE, key)),
         }
     }
 
@@ -110,6 +123,7 @@ impl Dials {
         self.patience.settle(share);
         self.loss.settle(share);
         self.word.settle(share);
+        self.unknown.settle(share);
     }
 
     /// A word lived (lot 3b): `right` and `wrong` in hundredths of a unit,

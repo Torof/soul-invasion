@@ -23,9 +23,10 @@
 //!   cost is sure and at once: the walk by the way its map knows
 //!   (its routes, past the water it crossed) and a whole journée of need
 //!   lost to settling ([`SETTLING_PERMILLE`]; kept provisional until the
-//!   packing of the objectives, lot 1b), counted once, as a loss. The gain is read in
-//!   its own notes at the low end of what they tell
-//!   (`moving.known_days`).
+//!   packing of the objectives, lot 1b), counted once, as a loss. The gain is
+//!   read at a draw of what it believes of the place (decision lot 3c,
+//!   [`super::belief`]; before, at the low end of its notes, the same for
+//!   all, `moving.known_days`).
 //! - **Law 3, the place lived**: the nights it slept at a place hold it
 //!   there (`moving.place_attach_permille` times its innate attachment);
 //!   a death of one of its own it saw, and the illness its beliefs place
@@ -361,18 +362,6 @@ fn left_at(world: &World, rules: &Content, (id, seed): (BodyId, u64), mind: &Min
     let need = super::need_kj_per_day(rules, body).max(1);
     let food = i64::try_from(kj.saturating_mul(1000) / need).unwrap_or(i64::MAX);
     food.saturating_add(super::fire::left_at(world, rules, (id, seed), mind, to))
-}
-
-/// A gain read in its own notes, `lived` thousandths of a journée there,
-/// at the low end of what they tell (law 2): times `n / (n + known_days)`;
-/// a loss taken whole.
-pub(super) fn known_low(rules: &Content, gain: i64, lived: u64) -> i64 {
-    let k = u64::from(rules.needs.moving.known_days) * 1000;
-    if gain <= 0 || k == 0 {
-        return gain;
-    }
-    let share = i64::try_from(lived * 1000 / (lived + k)).unwrap_or(1000);
-    gain * share / 1000
 }
 
 #[cfg(test)]

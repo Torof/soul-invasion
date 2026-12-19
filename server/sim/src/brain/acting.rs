@@ -987,7 +987,9 @@ mod tests {
 
     #[test]
     fn a_fouled_camp_remembered_is_graded_down_when_choosing_a_home() {
-        let (rules, world, mut brains, ids) = valley(1);
+        let (mut rules, world, mut brains, ids) = valley(1);
+        // Its notes held sure: the draw in a belief is lot 3c's own test.
+        rules.needs.moving.known_days = 0;
         let id = ids[0];
         let kind = gut(&rules);
         let home = here(&rules, &brains, id);
