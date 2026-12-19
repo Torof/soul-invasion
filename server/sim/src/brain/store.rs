@@ -1009,6 +1009,19 @@ pub(super) fn wanted_now(rules: &Content, mind: &Mind) -> u64 {
     }
 }
 
+/// What `mind` wants in hand from its gathering now ([`refresh_store`]
+/// first): what it will eat, its hunger felt in kilojoules, and its
+/// reserve wanted on top ([`wanted_now`]). Its hunger sends it to gather
+/// whether it wants a reserve or not (hunger without a reserve, 21
+/// December 2026: before, going out to gather passed through the
+/// reserve's want alone, and one without the act « carry home and lay »
+/// had nothing that sent it out to eat).
+pub(super) fn to_gather(rules: &Content, body: &crate::Body, mind: &Mind) -> u64 {
+    let eat =
+        u64::from(body.condition().hunger.points()) * u64::from(rules.needs.kj_per_hunger_point);
+    eat.saturating_add(wanted_now(rules, mind))
+}
+
 #[cfg(test)]
 mod tests {
     use super::{How, Keep, Stores};

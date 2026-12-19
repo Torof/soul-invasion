@@ -1534,8 +1534,10 @@ fn hands(t: &mut Thought<'_>, mind: &mut Mind) -> Option<Offer> {
     // Knowing nothing yet of what it eats in a journée (no start kit, no
     // journée lived), it has nothing to count by: it gathers what its
     // arms hold; without the act « carry home and lay », nothing for a
-    // reserve (the store found, 21 December 2026).
-    let store = store::wanted_now(rules, mind);
+    // reserve (the store found, 21 December 2026). What it will eat comes
+    // first, its reserve on top: its hunger sends it out, reserve or not
+    // (21 December 2026, [`store::to_gather`]).
+    let store = store::to_gather(rules, t.body, mind);
     let carried = carried_believed(world, rules, id, mind);
     t.full = !t.can_carry
         || carried >= store

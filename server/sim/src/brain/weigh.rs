@@ -224,8 +224,8 @@ impl Plans {
 pub(super) struct Seen {
     /// It sees food around it ([`super::sees_food`]).
     pub sighted: bool,
-    /// What it still wants to gather today, in kilojoules (its store not
-    /// met; 0: met).
+    /// What its store still wants, in kilojoules (0: met, or no store
+    /// wanted); what it will eat is read from its hunger, on top.
     pub wanted_kj: u64,
     /// The share of its hearth's reserve it knows of, in kilojoules.
     pub hearth_kj: u64,
@@ -390,15 +390,30 @@ pub(super) fn plans(
     );
     // What gathering gives over `minutes` of light at `rate` kilojoules an
     // hour, its picking burn taken: at most what it wants, and what its
-    // arms still take; in kilojoules, then in per mille.
+    // arms still take; in kilojoules, then in per mille. What it wants of
+    // it: what it will eat, its hunger less what it eats before (what it
+    // picks up, and home, `before`, its hearth's share), and its store's
+    // want on top (hunger without a reserve, 21 December 2026: before, its
+    // store's want alone, and one wanting no reserve had nothing to stay
+    // and gather for, hungry or not).
     let burn = i64::try_from(mind.effort_j.1 / 1000).unwrap_or(0);
-    let bound = i64::try_from(seen.wanted_kj.min(room_left)).unwrap_or(i64::MAX);
-    let gathered_kj = |rate: i64, minutes: u64| {
+    let hunger_left = hunger_kj.saturating_sub(carried.min(hunger_kj));
+    let bound_of = |before: u64| {
+        i64::try_from(
+            hunger_left
+                .saturating_sub(before)
+                .saturating_add(seen.wanted_kj)
+                .min(room_left),
+        )
+        .unwrap_or(i64::MAX)
+    };
+    let gathered_kj = |rate: i64, minutes: u64, bound: i64| {
         ((rate - burn).max(0) * i64::try_from(minutes).unwrap_or(0) / 60).min(bound)
     };
-    let gathered = |rate: i64, minutes: u64| pm(gathered_kj(rate, minutes));
+    let stay_bound = bound_of(0);
+    let home_bound = bound_of(seen.hearth_kj);
     // Its hope of the unknown, seeing nothing to gather here (On).
-    let hope = (!seen.sighted && seen.wanted_kj > 0 && light_min > 0)
+    let hope = (!seen.sighted && stay_bound > 0 && light_min > 0)
         .then(|| {
             let (dx, dy) = (here.x - camp.x, here.y - camp.y);
             let dir = u8::try_from(octant(dx, dy)).unwrap_or(0);
@@ -578,13 +593,16 @@ pub(super) fn plans(
         let net = (rate_here - burn).max(0);
         let gather_min = if warmth > 0 && net > 0 {
             (0..window)
-                .take_while(|&m| gathered_kj(rate_here, m) < bound && gather_pays(net, arrive + m))
+                .take_while(|&m| {
+                    gathered_kj(rate_here, m, home_bound) < home_bound
+                        && gather_pays(net, arrive + m)
+                })
                 .count()
         } else {
             usize::try_from(window).unwrap_or(usize::MAX)
         };
         let gather_min = u64::try_from(gather_min).unwrap_or(window);
-        let near_kj = u64::try_from(gathered_kj(rate_here, gather_min)).unwrap_or(0);
+        let near_kj = u64::try_from(gathered_kj(rate_here, gather_min, home_bound)).unwrap_or(0);
         let food = meal + pm(i64::try_from(near_kj).unwrap_or(0));
         let base = tw.home.value() + food;
         // Its fears of its walk home ([`walk_fear`]): being lost costs it
@@ -667,9 +685,9 @@ pub(super) fn plans(
     });
     // Staying, it eats what it gathers here as it gathers it.
     let stay_by = || {
-        let kj = u64::try_from(gathered_kj(rate_here, light_min)).unwrap_or(0);
+        let kj = u64::try_from(gathered_kj(rate_here, light_min, stay_bound)).unwrap_or(0);
         Parts {
-            food: lie_parts.food + gathered(rate_here, light_min),
+            food: lie_parts.food + pm(i64::try_from(kj).unwrap_or(i64::MAX)),
             hunger: hunger_of(
                 &[
                     (carried_eat, 0),
@@ -681,7 +699,7 @@ pub(super) fn plans(
             ..lie_parts
         }
     };
-    let stay_parts = (seen.sighted && seen.wanted_kj > 0 && light_min > 0).then(stay_by);
+    let stay_parts = (seen.sighted && stay_bound > 0 && light_min > 0).then(stay_by);
     let on_parts = hope.map(|_| stay_by());
     Plans {
         home: home_parts.map(|p| p.value()),

@@ -135,6 +135,8 @@ mod going;
 #[cfg(test)]
 mod going_tests;
 mod handwork;
+#[cfg(test)]
+mod hunger_store_tests;
 mod inventory;
 #[cfg(test)]
 mod kit_tests;

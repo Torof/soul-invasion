@@ -498,9 +498,10 @@ fn corner(
         return ended(mind, CornerEnd::NoRoom);
     }
     if !to_eat {
-        // Its store met, it gathers no more (as its thought reads it).
+        // What it will eat and its store met, it gathers no more (as its
+        // thought reads it, [`store::to_gather`]).
         store::refresh_store(world, rules, id, mind);
-        let wanted = store::wanted_now(rules, mind);
+        let wanted = store::to_gather(rules, body, mind);
         let carried = carried_believed(world, rules, id, mind);
         // Its heaps read where it sees them (D58, amended 21 December
         // 2026, [`pooling::seen_laid_kj`]).
