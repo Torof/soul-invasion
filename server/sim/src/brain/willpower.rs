@@ -31,8 +31,32 @@
 //! they are not more partial (Pennycook and Rand 2019). Who does not
 //! check reads the teller as the kit teaches the people
 //! ([`crate::memory::credit`]).
+//!
+//! **Lot 5's reading: the places that come to mind** (decision v3 § 2.1,
+//! « ce qui vient à l'esprit »). To recall one more place and think it
+//! through is a thought, at its price: it comes to mind whole when what it
+//! could add to the best already in mind, times the will, pays the price.
+//! A weak memory costs more to bring back: recalling takes the longer as
+//! the memory is the weaker, inversely to the journées lived there, faded
+//! (ACT-R's retrieval, Anderson and Lebiere 1998: latency `F·e^−A`, its
+//! base-level activation `A` the memory's frequency and recency, Anderson
+//! and Schooler 1991). The price is the content's `moving.recall_price`
+//! (réglé, controlled by the 2 to 4 options people recall, Morris et al.
+//! 2021). The same form as checking a teller: what the step could change
+//! against a price that falls as the will rises, never to nothing.
 
 use crate::content::{Content, Trust};
+
+/// Whether a mind of will `will` thinks one more place through (decision
+/// lot 5): when what it could add over the best already in mind
+/// (`could_add`, in per mille of a day of need over the stay) times its
+/// will and its memory of the place (`lived`, the journées lived there,
+/// faded, in thousandths) reaches the content's `moving.recall_price` a
+/// journée. A price of 0: every place comes to mind.
+pub(super) fn recalls(rules: &Content, will: u8, (could_add, lived): (i64, u64)) -> bool {
+    let price = i128::from(rules.needs.moving.recall_price);
+    price == 0 || i128::from(could_add) * i128::from(will) * i128::from(lived) >= price * 1000
+}
 
 /// Whether a mind of will `will` checks a teller of whom it holds
 /// `evidence` (hundredths of a unit, right and wrong, its attachment

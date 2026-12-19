@@ -1841,6 +1841,9 @@ pub struct MovingProbe {
     /// Each doubt of its own memory before calling a move (D67): day,
     /// body, tribe, its doubt, what it did.
     pub own_doubt: Vec<(u64, BodyId, u8, u8, Doubted)>,
+    /// How many places came to mind whole at each nightfall's weighing of
+    /// a move (decision lot 5): the count, and how many weighings had it.
+    pub recalled: BTreeMap<u8, u32>,
     /// The nights each grown body was hungry at nightfall, by body: the
     /// days.
     pub hungry: BTreeMap<BodyId, BTreeSet<u64>>,
@@ -4045,6 +4048,9 @@ pub fn run_watched(
                         alone: *alone,
                     });
                 }
+                News::Recalled { count, .. } => {
+                    *moving.recalled.entry(*count).or_default() += 1;
+                }
                 News::MoveFelt {
                     body,
                     gain,
@@ -4239,6 +4245,7 @@ pub fn run_watched(
                 | News::RouteForgotten { .. }
                 | News::WayFoundAgain { .. }
                 | News::MoveCalled { .. }
+                | News::Recalled { .. }
                 | News::MoveFelt { .. }
                 | News::Surprised { .. }
                 | News::Widowed { .. }
@@ -8462,7 +8469,14 @@ mod tests {
     #[test]
     fn the_trials_are_told_on_the_pages_and_counted_by_the_year() {
         let settings = Settings { days: 6, ..small() };
-        let report = run_checked(&settings, &forced_trials());
+        // Every body tries from its first dawn, in distress or not: what is
+        // told here is the report, not what moves a body to try (decision
+        // lot 5: on the patch, the land unseen believed as poor as the
+        // land known, nobody goes looking and the first distress comes
+        // late).
+        let mut content = forced_trials();
+        content.needs.trials.trial_after_days = 0;
+        let report = run_checked(&settings, &content);
         // A trial begun at the run's last tick falls on the journée after
         // its last: no year counts it.
         let started = report

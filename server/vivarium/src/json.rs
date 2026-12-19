@@ -439,6 +439,10 @@ impl Report {
                 "trust_before": v.trust.0,
                 "trust_after": v.trust.1,
             })).collect::<Vec<_>>(),
+            "recalled": m.recalled.iter().map(|(&count, &n)| json!({
+                "count": count,
+                "weighings": n,
+            })).collect::<Vec<_>>(),
             "own_doubt": m.own_doubt.iter().map(|&(day, body, tribe, doubt, doubted)| json!({
                 "day": day,
                 "body": id(body),

@@ -634,11 +634,6 @@ fn every_season_100() -> BySeason<u32> {
     }
 }
 
-/// 100: a rate as it is.
-fn one_night() -> Vec<(u32, u32)> {
-    vec![(0, 1)]
-}
-
 fn nobody_calm() -> Vec<(u32, u32)> {
     vec![(0, 0)]
 }
@@ -4041,6 +4036,14 @@ pub struct Moving {
     /// twenty). 0: every note sure.
     #[serde(default = "Moving::default_known_days")]
     pub known_days: u32,
+    /// The price of recalling one more place (decision lot 5, the price of
+    /// a thought, [`crate::brain`]'s willpower): a place comes to mind
+    /// whole when what it could add to the best already in mind, in per
+    /// mille of a day of need over the stay, times the will reaches it.
+    /// RÉGLÉ, controlled by the 2 to 4 options people recall (Morris et
+    /// al. 2021). 0: every place lived comes to mind.
+    #[serde(default = "Moving::default_recall_price")]
+    pub recall_price: u32,
     /// What one's usual stay at a campement keeps of the stays before at
     /// each change of campement, per mille: a faded mean.
     #[serde(default = "Moving::default_stay_keep_permille")]
@@ -4134,6 +4137,7 @@ impl Default for Moving {
             loss_percent: 100,
             place_attach_permille: 0,
             known_days: 0,
+            recall_price: 0,
             stay_keep_permille: 0,
             circle_size: 0,
             circle_keep_permille: 0,
@@ -4167,6 +4171,7 @@ impl Moving {
             loss_percent: Self::default_loss_percent(),
             place_attach_permille: Self::default_place_attach_permille(),
             known_days: Self::default_known_days(),
+            recall_price: Self::default_recall_price(),
             stay_keep_permille: Self::default_stay_keep_permille(),
             circle_size: Self::default_circle_size(),
             circle_keep_permille: Self::default_circle_keep_permille(),
@@ -4196,6 +4201,10 @@ impl Moving {
 
     fn default_known_days() -> u32 {
         4
+    }
+
+    fn default_recall_price() -> u32 {
+        20_000
     }
 
     fn default_stay_keep_permille() -> u32 {
@@ -5497,12 +5506,6 @@ pub struct Trials {
     /// per mille), as `try_percent_by_will`. None when absent.
     #[serde(default = "nobody_calm")]
     pub calm_try_permille_by_will: Vec<(u32, u32)>,
-    /// The nights a body must have slept at a place before a trial may
-    /// set its home there (D50, amended 23 November 2026: the home goes to
-    /// a place it lived): (will, nights), the wills rising, straight lines
-    /// between the points; the bold trust one night, the timid want more.
-    #[serde(default = "one_night")]
-    pub home_nights_by_will: Vec<(u32, u32)>,
     /// What its notes of a place keep from one day to the next, in per
     /// mille (D53, amended 23 November 2026): the old nights fade, so a
     /// place that stops doing it good loses its grade.
@@ -5599,7 +5602,6 @@ impl Default for Trials {
             trial_days: 1,
             try_percent_by_will: vec![(0, 0)],
             calm_try_permille_by_will: nobody_calm(),
-            home_nights_by_will: one_night(),
             lived_keep_permille: 1000,
             grove_tiles: 64,
             idle_day_permille: 1000,
@@ -5693,14 +5695,12 @@ impl Trials {
             || self.calm_try_permille_by_will.iter().any(|p| p.1 > 1000)
             || self.lived_keep_permille > 1000
             || !(1..=1024).contains(&self.grove_tiles)
-            || self.home_nights_by_will.is_empty()
-            || !self.home_nights_by_will.windows(2).all(|p| p[0].0 < p[1].0)
             || !percent(self.imitate_percent)
             || self.trial_days == 0
         {
             return Err(ContentError::Needs(
                 "trials: try_percent_by_will not empty, its wills rising and its percents at \
-                 most 100; calm_try_permille_by_will likewise, at most 1000; home_nights_by_will not empty, its wills rising; \
+                 most 100; calm_try_permille_by_will likewise, at most 1000; \
                  lived_keep_permille at most 1000; grove_tiles 1 to 1024; imitate_percent at \
                  most 100; trial_days positive",
             ));
@@ -5764,14 +5764,6 @@ impl Trials {
     #[must_use]
     pub fn lesson_days(&self, days_per_cycle: u32) -> u32 {
         season_days(self.lesson_seasons, days_per_cycle)
-    }
-
-    /// The nights a body of `will` must have slept at a place before a
-    /// trial may set its home there.
-    #[must_use]
-    pub fn home_nights(&self, will: u8) -> u32 {
-        u32::try_from(along(&self.home_nights_by_will, u64::from(will) * 1000, 1))
-            .unwrap_or(u32::MAX)
     }
 
     /// The longest of the trials' days: what a mind keeps of its days.
