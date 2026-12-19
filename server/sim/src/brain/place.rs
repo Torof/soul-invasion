@@ -251,8 +251,19 @@ impl Mind {
     /// What the places it slept at hold it to at `p`, a journée, in per
     /// mille of a day of need (law 3): each place's nights over what its
     /// notes keep at most, times `moving.place_attach_permille` and its
-    /// innate attachment, falling with the distance at its reach.
-    pub(super) fn attached_at(&self, rules: &Content, p: Pos, reach: u64) -> i64 {
+    /// innate attachment, falling with the distance at its reach. Each
+    /// note's nights count less as it ages away from the place, on
+    /// `today`, by the forgetting of every memory ([`super::belief::aged`]:
+    /// half at a season of `season` journées, a third at two; decision lot
+    /// 4, 21 December 2026). Before, a home left long ago held as on the
+    /// day it was left: its nights faded only while its season was lived.
+    pub(super) fn attached_at(
+        &self,
+        rules: &Content,
+        p: Pos,
+        reach: u64,
+        (today, season): (u32, u32),
+    ) -> i64 {
         let moving = &rules.needs.moving;
         if moving.place_attach_permille == 0 {
             return 0;
@@ -264,9 +275,10 @@ impl Mind {
         let most = u64::from(moving.place_attach_permille) * u64::from(self.attach) / 100;
         let mut by_place: Vec<(PlaceKey, u64)> = Vec::new();
         for l in self.lived.iter().filter(|l| !l.grove && l.nights > 0) {
+            let nights = super::belief::aged(l.nights, today.saturating_sub(l.last), season);
             match by_place.iter_mut().find(|(k, _)| *k == l.place) {
-                Some((_, n)) => *n += l.nights,
-                None => by_place.push((l.place, l.nights)),
+                Some((_, n)) => *n += nights,
+                None => by_place.push((l.place, nights)),
             }
         }
         // Place to place, centre to centre: whole anywhere in a place.
@@ -343,7 +355,8 @@ pub(super) fn frame(
     Frame {
         stay,
         push: i64::try_from(mind.push).unwrap_or(i64::MAX),
-        attach: mind.attached_at(rules, to, reach) - mind.attached_at(rules, home, reach),
+        attach: mind.attached_at(rules, to, reach, (today, season))
+            - mind.attached_at(rules, home, reach, (today, season)),
         once: go_once - stay_once - left,
         left,
         cost,

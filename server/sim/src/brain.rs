@@ -21630,12 +21630,14 @@ struct AtFire<'a> {
 
 impl AtFire<'_> {
     /// Where `b` lives in the worlds `me` weighs, its home `home`, `pin`
-    /// one other set where it would weigh it (a sentence weighed): one
-    /// who said « je viens si tu viens » to it, or keeps to it, or follows
-    /// one who does, is with it; a hand up lives at the place it is up
-    /// for, one already there at the place weighed; one who follows
-    /// another lives where that one does; one present, at its home; else
-    /// as its circle saw it.
+    /// one other set where it would weigh it (a sentence weighed): where
+    /// it is seen or where it said it goes, never where the mind supposes
+    /// it will be. One who said « je viens si tu viens » to it is with it,
+    /// its hand down or up beside the mind's; one who keeps to it, or follows one who does,
+    /// is with it unless its own hand is up; a hand up lives at the place
+    /// it is up for, one already there at the place weighed; one who
+    /// follows another lives where that one does; one present, at its
+    /// home; else as its circle saw it.
     fn lives(
         &self,
         me: BodyId,
@@ -21649,25 +21651,36 @@ impl AtFire<'_> {
                 return Some(l);
             }
             let word = self.said.get(&x).copied();
+            if word == Some(me) {
+                // It said « je viens si tu viens » to the mind: it lives
+                // where its word says, with it, while its hand is up for
+                // the place the mind's is, or down (decision lot 4, 21
+                // December 2026: its hand up beside the mind's is up
+                // because the mind goes; read as its going whatever, each
+                // of two counted the other's going as a tie gained there,
+                // before the other had gone). Its hand kept down once it
+                // weighed the mind's hand up: it does not come, the world
+                // the word was said in is gone (food per mouth and
+                // belonging, 12 December 2026, the kept word gone), and it
+                // lives where its own hand says; so too its hand up for a
+                // place the mind's is not: it goes whatever.
+                let mine = self.up.get(&me);
+                let refused = mine.is_some() && self.refused.contains(&(x, me));
+                return Some(match self.up.get(&x) {
+                    Some(&j) if refused || mine != Some(&j) => Lives::At(self.places[j]),
+                    None if refused => Lives::At(home),
+                    _ => Lives::With,
+                });
+            }
             let leads = word.or_else(|| (self.follows)(x));
             if leads == Some(me) {
-                // It comes if it comes; its hand up, it goes whatever (the
-                // groups held in minds, lot 1: before, believed with it
-                // staying too, and left behind). Its word said, its hand
-                // kept down once it weighed the mind's hand up: it does not
-                // come, the world the word was said in is gone (food per
-                // mouth and belonging, 12 December 2026, the kept word
-                // gone); not weighed so yet, it comes if the mind comes.
-                return Some(if let Some(&j) = self.up.get(&x) {
-                    Lives::At(self.places[j])
-                } else if word == Some(me)
-                    && self.up.contains_key(&me)
-                    && self.refused.contains(&(x, me))
-                {
-                    Lives::At(home)
-                } else {
-                    Lives::With
-                });
+                // It keeps to the mind: with it, unless its own hand is up
+                // for a place (the groups held in minds, lot 1).
+                return Some(
+                    self.up
+                        .get(&x)
+                        .map_or(Lives::With, |&j| Lives::At(self.places[j])),
+                );
             }
             if let Some(&j) = self.up.get(&x) {
                 return Some(Lives::At(self.places[j]));
@@ -22766,11 +22779,11 @@ fn lived_best(
         mind.half_days(rules, season),
     );
     let reach = mind.reach_tiles(rules);
-    let here = mind.attached_at(rules, mind.ways.home, reach);
+    let here = mind.attached_at(rules, mind.ways.home, reach, (today, season));
     let mut recalled: u8 = 0;
     let mut chosen: Option<Weighing<'_>> = None;
     for &(_, l, whole, at) in &memories {
-        let attach = mind.attached_at(rules, at, reach) - here;
+        let attach = mind.attached_at(rules, at, reach, (today, season)) - here;
         let most = (whole.max(0) + attach).saturating_mul(stay) / 1000;
         let best = chosen.as_ref().map_or(0, |c| c.0.max(0));
         if !willpower::recalls(rules, mind.will, (most - best, l.lived())) {
@@ -33639,15 +33652,25 @@ mod tests {
         // other weighs the place for both, once, and they go together.
         // Its spouse a whole tie of its notebook, kin (the groups held in
         // minds, lot 1), left behind a loss counted twice.
-        // The other, hearing it while its own hand is up, may say it back
-        // (the groups held in minds, lot 1: one whose hand is up goes
-        // whatever, so it is no longer « with it » in both worlds): two who
-        // each come if the other comes go together.
+        // The one told it counts its spouse with it in both worlds, its
+        // hand up beside its own (decision lot 4: before, read as going
+        // whatever, each counted the other's going as a tie gained).
         assert!(w(2).with.is_some() || w(3).with.is_some(), "{weighed:?}");
         for (b, frame) in [2, 3].into_iter().zip(frames) {
+            let told = w(5 - b).with == Some(BodyId(b));
             let w = w(b);
             let spouse = w.mine;
             assert!(w.with.is_none_or(|x| x == BodyId(5 - b)), "{w:?}");
+            if told {
+                // Told « je viens si tu viens », its spouse's hand up beside
+                // its own is up because it goes (decision lot 4): with it in
+                // both worlds, weighing nothing; the place alone, worth it,
+                // decides, and they go together.
+                assert!(w.worth > 0 && w.ties == 0 && w.mine == 0, "{w:?}");
+                assert!(w.joined, "{w:?}");
+                assert_eq!(brains.minds[&BodyId(b)].ways.home, to);
+                continue;
+            }
             assert!(
                 w.worth > 0 && w.worth + frame.ties(-2 * spouse) <= 0,
                 "{w:?}"
@@ -36698,13 +36721,18 @@ mod tests {
         // Its innate attachment whole.
         mind.attach = 100;
         let night = night_with([0; SENSES], 0, vec![]);
-        let held = |mind: &Mind, p: Pos| mind.attached_at(&rules, p, 250);
+        let held = |mind: &Mind, p: Pos| mind.attached_at(&rules, p, 250, (0, 16));
         assert_eq!(held(&mind, Pos::new(5, 5)), 0, "nothing lived");
         lived_at(&mut mind, (0, 0), 3, &night, 1000);
         let three = held(&mind, Pos::new(5, 5));
         lived_at(&mut mind, (0, 0), 7, &night, 1000);
         let ten = held(&mind, Pos::new(5, 5));
         assert!(0 < three && three < ten, "{three} {ten}");
+        // Left a season ago, its nights hold half (the forgetting of every
+        // memory, decision lot 4); two seasons, a third.
+        let away = |days: u32| mind.attached_at(&rules, Pos::new(5, 5), 250, (days, 16));
+        assert!((away(16) - ten / 2).abs() <= 1, "{} {ten}", away(16));
+        assert!((away(32) - ten / 3).abs() <= 1, "{} {ten}", away(32));
         // Anywhere in the place alike; next door nearly whole; a
         // kilometre off, nearly nothing.
         assert_eq!(held(&mind, Pos::new(12, 12)), ten);
@@ -37149,9 +37177,11 @@ mod tests {
     fn no_hand_is_locked_by_a_word() {
         // Raka (food per mouth and belonging, 12 December 2026: the kept
         // word gone): « je viens si tu viens » is information. Said to
-        // her, she counts him with her, her hand down or weighed raised;
-        // once he kept his hand down weighing hers up, the world he said
-        // it in is gone: he stays home. His hand up, he goes.
+        // her, she counts him with her, her hand down or weighed raised,
+        // and his hand up beside hers (decision lot 4: up because she
+        // goes); once he kept his hand down weighing hers up, the world he
+        // said it in is gone: he stays home. His hand up without hers, he
+        // goes.
         let (she, he, other) = (BodyId(1), BodyId(2), BodyId(3));
         let (home, to) = (Pos::new(0, 0), Pos::new(400, 0));
         let present = [she, he, other];
@@ -37180,6 +37210,11 @@ mod tests {
             lives(&[she], &refusal),
             Some(Lives::At(home)),
             "the word dissolved"
+        );
+        assert_eq!(
+            lives(&[she, he], &none),
+            Some(Lives::With),
+            "up beside hers"
         );
         assert_eq!(lives(&[she, he], &refusal), Some(Lives::At(to)));
         assert_eq!(lives(&[he], &none), Some(Lives::At(to)));
