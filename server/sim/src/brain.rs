@@ -9571,21 +9571,21 @@ impl Brains {
                 {
                     lay_down.push(id);
                 }
-                // It leaves where it worked, its hands idle or its step
-                // beyond their sight: what it laid at its feet there is
-                // taken along first, its arms' loose food first put into
-                // the hollow its trip prefers (D57, amended 28 November
-                // 2026, fifth round, and 21 December 2026).
+                // A step away from what it laid weighs taking it along,
+                // its arms' loose food first put into the hollow its trip
+                // prefers, or a thing a few steps off fetched first (D57,
+                // amended 28 November 2026, fifth round, and 21 December
+                // 2026, twice).
                 let here = body.pos();
-                let decision = if handwork::leaves(&decision.intention, here)
-                    && (mind.handwork.idle
-                        || handwork::leaves_sight(rules, &decision.intention, here))
-                {
-                    handwork::leave_with(world, rules, (id, here), mind, land.news)
-                        .unwrap_or(decision)
-                } else {
-                    decision
-                };
+                let decision = handwork::leave_with(
+                    world,
+                    rules,
+                    (id, here),
+                    mind,
+                    &decision.intention,
+                    land.news,
+                )
+                .unwrap_or(decision);
                 decisions.extend(handwork::along(id, mind).map(|taken| (id, taken)));
                 decisions.push((id, decision));
             }
@@ -9788,6 +9788,21 @@ impl Brains {
             let put_off = timer.filter(|_| mind.woke & !Wake::Timer.bit() != 0);
             let corner = matches!(going, Some(going::Going::Corner(_)));
             if let Some(decision) = going::piece(world, rules, &mut land, (id, body), mind, seed) {
+                // A piece's step weighs what it laid as a thought's does
+                // (D57, amended 21 December 2026, second lot: before, a
+                // step from plant to plant, decided by no thought, left
+                // its hollow at the foot of the first).
+                let here = body.pos();
+                let decision = handwork::leave_with(
+                    world,
+                    rules,
+                    (id, here),
+                    mind,
+                    &decision.intention,
+                    land.news,
+                )
+                .unwrap_or(decision);
+                pieces.extend(handwork::along(id, mind).map(|taken| (id, taken)));
                 if let Some(at) = put_off {
                     mind.wake_at = Some(mind.wake_at.map_or(at, |w| w.min(at)));
                 }

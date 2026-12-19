@@ -3044,6 +3044,16 @@ fn food_of<'a>(rules: &Content, things: impl Iterator<Item = &'a crate::Item>) -
         .fold(0, |sum, t| sum.saturating_add(t.mass_g()))
 }
 
+/// The kilojoules of the food among `things`.
+fn food_kj<'a>(rules: &Content, things: impl Iterator<Item = &'a crate::Item>) -> u64 {
+    things
+        .filter_map(|t| {
+            let food = rules.material(t.material())?.food.as_ref()?;
+            Some(u64::from(food.energy_kj(t.mass_g())))
+        })
+        .sum()
+}
+
 /// Whether `mind` remembers loose food having held in a hollow of `kind`
 /// (D57, amended 20 December 2026): a count it holds of a put-in of food
 /// into such a hollow with an occasion done and gone well, lived, seen
@@ -3082,8 +3092,10 @@ struct LaidChoice {
     /// Within its reach, in the order of its preferences, as far as its
     /// arms and its load allow.
     take: Vec<ItemId>,
-    /// The first it prefers of those beyond its reach, within its sight.
-    far: Option<Laid>,
+    /// The first it prefers of those beyond its reach, within its sight,
+    /// that its arms and its load would take, with the kilojoules of food
+    /// it is or holds.
+    far: Option<(Laid, u64)>,
     /// Wanted no more, or more than it can carry with the rest.
     let_be: Vec<ItemId>,
     /// The heap of loose food of `take` it takes a handful of, its arms
@@ -3096,41 +3108,50 @@ struct LaidChoice {
     free: Option<(ItemId, Option<ItemId>)>,
 }
 
-/// What `id` would take along of the things it laid down (D57, amended
-/// 28 November 2026, the project lead: "s'il y a plusieurs choses qu'il
-/// veut prendre, à lui de choisir laquelle il préfère prendre"), **in
-/// the order of its existing preferences**: food when it is hungry; a
-/// thing of a kind that served it; a thing a deed it keeps uses or
-/// gives; food; and, in a trial of its hands, the rest. What none of
-/// these names is let be, and what no longer fits its arms or its load
-/// once the things it prefers are counted.
-fn laid_choice(
+/// A thing it laid and still wants ([`laid_wanted`]): (its rank, its
+/// turn), the thing, whether food, its whole mass and the kilojoules of
+/// food it is or holds.
+type Wanted = ((u8, usize), Laid, bool, (u32, u64));
+
+/// The things `id` laid that a step to `to` weighs ([`laid_choice`]), in
+/// the order of its preferences; those it wants no more go to `let_be`.
+fn laid_wanted(
     world: &World,
     rules: &Content,
-    (id, here): (BodyId, Pos),
+    (id, here, to): (BodyId, Pos, Option<Pos>),
     mind: &Mind,
     (trying, near): (bool, i32),
-) -> LaidChoice {
-    let mut out = LaidChoice::default();
-    let Some(body) = world.body(id) else {
-        return out;
-    };
+    let_be: &mut Vec<ItemId>,
+) -> Vec<Wanted> {
+    let mut wanted: Vec<Wanted> = Vec::new();
     let kept: Vec<Deed> = mind.ways.hands.iter().collect();
     let keeps = used(rules, mind, &kept);
+    let Some(body) = world.body(id) else {
+        return wanted;
+    };
     let hungry = super::hungry(world, rules, body, Some(mind));
     let is_food = |i: &crate::Item| {
         rules
             .material(i.material())
             .is_some_and(|m| m.food.is_some())
     };
-    // (its rank, its turn), the thing, whether food, its whole mass.
-    let mut wanted: Vec<((u8, usize), Laid, bool, u32)> = Vec::new();
     for (n, &laid) in mind.handwork.laid.iter().enumerate() {
-        if laid.stays || !in_sight(laid.at, here, near) {
+        if laid.stays
+            || !in_sight(laid.at, here, near)
+            || to.is_some_and(|to| in_reach(laid.at, to))
+        {
             continue;
         }
+        // What the eye sees lying where it laid it, and not in a hollow
+        // (it comes with the hollow): a thing it carries again, or one
+        // gone, is no thing to take up (D57, amended 21 December 2026,
+        // second lot; before, a step its hands looked at took up again
+        // a thing they already held).
         let Some((thing, kind)) = world
             .item(laid.item)
+            .filter(|t| {
+                t.place() == (crate::Place::Ground { pos: laid.at }) && t.within().is_none()
+            })
             .and_then(|t| Some((t, kind_of(world, rules, t)?)))
         else {
             continue;
@@ -3150,7 +3171,7 @@ fn laid_choice(
             with: NOTHING,
         };
         let rank = if mind.handwork.failed(take) {
-            out.let_be.push(laid.item);
+            let_be.push(laid.item);
             continue;
         } else if food && hungry {
             0
@@ -3163,15 +3184,50 @@ fn laid_choice(
         } else if trying {
             4
         } else {
-            out.let_be.push(laid.item);
+            let_be.push(laid.item);
             continue;
         };
         let mass = inside
             .iter()
             .fold(thing.mass_g(), |sum, i| sum.saturating_add(i.mass_g()));
-        wanted.push(((rank, n), laid, is_food(thing), mass));
+        let kj = food_kj(rules, std::iter::once(thing).chain(inside.iter().copied()));
+        wanted.push(((rank, n), laid, is_food(thing), (mass, kj)));
     }
     wanted.sort_by_key(|w| w.0);
+    wanted
+}
+
+/// What `id` would take along of the things it laid down (D57, amended
+/// 28 November 2026, the project lead: "s'il y a plusieurs choses qu'il
+/// veut prendre, à lui de choisir laquelle il préfère prendre"), **in
+/// the order of its existing preferences**: food when it is hungry; a
+/// thing of a kind that served it; a thing a deed it keeps uses or
+/// gives; food; and, in a trial of its hands, the rest. What none of
+/// these names is let be, and what no longer fits its arms or its load
+/// once the things it prefers are counted. A step to `to` weighs only
+/// the things it takes it away from: those that would no longer lie
+/// within its reach where it arrives (D57, amended 21 December 2026,
+/// second lot); `None`, every thing (a walk behind another, or its
+/// hands idle looking back at its things).
+fn laid_choice(
+    world: &World,
+    rules: &Content,
+    (id, here, to): (BodyId, Pos, Option<Pos>),
+    mind: &Mind,
+    (trying, near): (bool, i32),
+) -> LaidChoice {
+    let mut out = LaidChoice::default();
+    let Some(body) = world.body(id) else {
+        return out;
+    };
+    let wanted = laid_wanted(
+        world,
+        rules,
+        (id, here, to),
+        mind,
+        (trying, near),
+        &mut out.let_be,
+    );
     let mut food_room = body.food_room_g(&rules.movement);
     let mut load_room = body
         .capacity_g(&rules.movement)
@@ -3179,12 +3235,20 @@ fn laid_choice(
     // Loose food in its arms: no hollow is taken up beside it (D57,
     // amended 20 December 2026: the world refuses it).
     let mut armful = body.arms_food_g() > 0;
-    for (_, laid, food, mass) in wanted {
+    for (_, laid, food, (mass, kj)) in wanted {
+        let hollow = world.item(laid.item).is_some_and(|t| t.hollow_ml() > 0);
         if !in_reach(laid.at, here) {
-            out.far.get_or_insert(laid);
+            // A few steps off: one its arms and its load would take there,
+            // as they take what lies within reach (D57, amended 21
+            // December 2026, second lot: before, the first preferred,
+            // whether they would take it or not).
+            let room = if food { food_room } else { load_room };
+            let fits = mass <= room || (food && room > 0 && inside_none(world, laid));
+            if out.far.is_none() && !(hollow && armful) && fits {
+                out.far = Some((laid, kj));
+            }
             continue;
         }
-        let hollow = world.item(laid.item).is_some_and(|t| t.hollow_ml() > 0);
         if hollow && armful {
             // Its arms' loose food first, when its trip is worth more with
             // the hollow (D57, amended 21 December 2026; before, the
@@ -3301,20 +3365,37 @@ fn back_to_laid(
     if mind.handwork.laid.is_empty() {
         return None;
     }
-    let choice = laid_choice(world, rules, (id, here), mind, (trying, near));
-    let far = choice.far?;
+    let choice = laid_choice(world, rules, (id, here, None), mind, (trying, near));
+    let (far, _) = choice.far?;
     let now = world.tick().0;
     let_be(id, mind, &choice.let_be, now, news);
-    mind.handwork.taking.clone_from(&choice.take);
-    mind.handwork.handful = choice.handful;
-    mind.handwork.along = choice.take;
+    Some(walk_to_laid(
+        id,
+        mind,
+        (choice.take, choice.handful),
+        (far, now),
+    ))
+}
+
+/// `id` walks to the thing `far` it laid a few steps away, taking along
+/// first what it takes of what lies within its reach (`take`, its
+/// handful): its hands go on at the next tick, there.
+fn walk_to_laid(
+    id: BodyId,
+    mind: &mut Mind,
+    (take, handful): (Vec<ItemId>, Option<ItemId>),
+    (far, now): (Laid, u64),
+) -> Decision {
+    mind.handwork.taking.clone_from(&take);
+    mind.handwork.handful = handful;
+    mind.handwork.along = take;
     mind.wake_later(now, now + 1, super::Wake::Hands);
     mind.doing = Doing::ToHands;
     mind.handwork.to = None;
-    Some(Decision {
+    Decision {
         intention: Intention::move_to(id, far.at),
         why: Why::Hands,
-    })
+    }
 }
 
 /// Whether `intention` takes its body away from where it stands, at
@@ -3327,34 +3408,46 @@ pub(super) fn leaves(intention: &Intention, here: Pos) -> bool {
     }
 }
 
-/// `id` leaves the place where it worked (D57, amended 28 November 2026,
-/// fifth round, the project lead's rule: while a person keeps gesturing
-/// or gathering at the same place, what it laid stays laid at its feet;
-/// it takes its things back when it leaves the place): of the things it
-/// laid within its reach, those it takes along, by what it prefers and
-/// as far as it can carry ([`laid_choice`]); the rest is let be. Each is
-/// a true taking up, said with the step it decided ([`along`]). Called
-/// at every decision that takes it away (D57, amended 21 December 2026:
-/// its hands idle, or the step beyond their sight, whatever decided it —
-/// hunger, thirst, the way home, a look; before, only with its hands
-/// idle, and a need deciding first left its things behind). When its
-/// trip is worth more with a hollow it laid than with the loose food in
-/// its arms ([`trip_way`]), that food goes into the hollow first, or is
-/// laid down, the hollow full: the gesture it gives, in place of the
-/// step, which it thinks again after.
+/// `id` takes a step, `step` (D57, amended 28 November 2026, fifth
+/// round, the project lead's rule: while a person keeps gesturing or
+/// gathering at the same place, what it laid stays laid at its feet; it
+/// takes its things back when it leaves the place). Amended 21 December
+/// 2026, second lot (the project lead: « une boîte permet de porter
+/// beaucoup plus que les bras. Comment ça se fait ? »): one law for every
+/// step, whatever decided it, a thought or a piece of a held going, its
+/// hands idle or busy: the things it laid and still wants that the step
+/// takes it away from, those that would no longer lie within its reach
+/// where it arrives ([`laid_choice`]), are weighed. Those within its
+/// reach it takes along, by what it prefers and as far as it can carry;
+/// the rest is let be. Each is a true taking up, said with the step
+/// ([`along`]). One a few steps off, within its hands' sight, is fetched
+/// first when the walk to it costs no more than the food it is or holds
+/// is worth ([`fetch_worth`]): the walk, in place of the step, which it
+/// thinks again there. Before, only a thought's step, its hands idle or
+/// the step beyond their sight, weighed them, and never one a few steps
+/// off: a gatherer going from plant to plant left its hollow at the foot
+/// of the first. When its trip is worth more with a hollow it laid than
+/// with the loose food in its arms ([`trip_way`]), that food goes into the
+/// hollow first, or is laid down, the hollow full: the gesture it gives,
+/// in place of the step, which it thinks again after.
 pub(super) fn leave_with(
     world: &World,
     rules: &Content,
     (id, here): (BodyId, Pos),
     mind: &mut Mind,
+    step: &Intention,
     news: &mut Vec<News>,
 ) -> Option<Decision> {
-    if mind.handwork.laid.is_empty() {
+    if mind.handwork.laid.is_empty() || !leaves(step, here) {
         return None;
     }
+    let to = match step {
+        Intention::MoveTo { target, .. } => Some(*target),
+        _ => None,
+    };
     let near = i32::try_from(rules.needs.hands.near_tiles).unwrap_or(4);
     let trying = mind.trial.is_some_and(|t| t.way == Way::Hands);
-    let choice = laid_choice(world, rules, (id, here), mind, (trying, near));
+    let choice = laid_choice(world, rules, (id, here, to), mind, (trying, near));
     let now = world.tick().0;
     let_be(id, mind, &choice.let_be, now, news);
     if let Some((item, into)) = choice.free {
@@ -3378,21 +3471,46 @@ pub(super) fn leave_with(
             why: Why::Hands,
         });
     }
+    if let Some((far, kj)) = choice.far
+        && fetch_worth(world, rules, (id, here, to), mind, (far.at, kj))
+    {
+        return Some(walk_to_laid(
+            id,
+            mind,
+            (choice.take, choice.handful),
+            (far, now),
+        ));
+    }
     mind.handwork.taking.clone_from(&choice.take);
     mind.handwork.handful = choice.handful;
     mind.handwork.along = choice.take;
     None
 }
 
-/// Whether `intention` takes its body beyond its hands' sight of where it
-/// stands, at `here` (a walk behind another always may).
-pub(super) fn leaves_sight(rules: &Content, intention: &Intention, here: Pos) -> bool {
-    let near = i32::try_from(rules.needs.hands.near_tiles).unwrap_or(4);
-    match intention {
-        Intention::MoveTo { target, .. } => !in_sight(*target, here, near),
-        Intention::Follow { .. } => true,
-        _ => false,
-    }
+/// Whether the walk to a thing it laid at `at`, before its step to `to`,
+/// costs `id` no more than the food it is or holds is worth (`kj`), in
+/// per mille of its day of need (D61's one frame): the walk it adds to
+/// its step, there and on to where it goes (to it and back, for a walk
+/// behind another), at its pace and in the state it is in
+/// ([`super::worth::walk_now_cost`]).
+fn fetch_worth(
+    world: &World,
+    rules: &Content,
+    (id, here, to): (BodyId, Pos, Option<Pos>),
+    mind: &Mind,
+    (at, kj): (Pos, u64),
+) -> bool {
+    let Some(body) = world.body(id) else {
+        return false;
+    };
+    let tiles = |a: Pos, b: Pos| u64::try_from(super::far(a, b).isqrt()).unwrap_or(u64::MAX);
+    let added = match to {
+        Some(to) => (tiles(here, at) + tiles(at, to)).saturating_sub(tiles(here, to)),
+        None => 2 * tiles(here, at),
+    };
+    let cost = super::worth::walk_now_cost(world, rules, body, mind, added);
+    let worth = kj * 1000 / super::need_kj_per_day(rules, body).max(1);
+    cost <= i64::try_from(worth).unwrap_or(i64::MAX)
 }
 
 /// The takings up `id` makes as it leaves, before the step it decided
@@ -6077,8 +6195,10 @@ mod tests {
         // longer drawn.
         let laid = glowing(&mut world);
         let here = world.body(id).unwrap().pos();
-        mind.handwork.lay(laid, here, (false, world.tick().0));
-        let choice = laid_choice(&world, &rules, (id, here), mind, (true, 4));
+        // Where it lies (the world may lay it on the next tile).
+        let at = world.item(laid).unwrap().pos().unwrap();
+        mind.handwork.lay(laid, at, (false, world.tick().0));
+        let choice = laid_choice(&world, &rules, (id, here, None), mind, (true, 4));
         assert!(choice.let_be.contains(&laid) && !choice.take.contains(&laid));
     }
 
@@ -7723,7 +7843,8 @@ mod tests {
     ) -> Vec<ItemId> {
         let here = world.body(id).unwrap().pos();
         let mind = brains.minds.get_mut(&id).unwrap();
-        leave_with(world, rules, (id, here), mind, news);
+        let away = Intention::move_to(id, Pos::new(here.x + 30, here.y));
+        leave_with(world, rules, (id, here), mind, &away, news);
         let taken: Vec<ItemId> = along(id, mind)
             .map(|d| match d.intention {
                 Intention::PickUp { item, .. } => item,
@@ -8106,6 +8227,74 @@ mod tests {
     }
 
     #[test]
+    fn the_hollow_comes_along_from_any_step_away_and_from_a_few_steps_off() {
+        // D57, amended 21 December 2026, second lot: a step weighs the
+        // things it takes the body away from, those no longer within its
+        // reach where it arrives, its hands busy or idle; one a few steps
+        // off is walked to first.
+        let (rules, mut world, mut brains, id, _) = by_a_birch();
+        let hollow = with_a_hollow(&mut world, &rules, id);
+        set_down(&mut world, &rules, &mut brains, id, hollow);
+        let nuts = loaded(&mut world, &rules, id, "hazelnuts", 500);
+        world.queue(Intention::PutIn {
+            body: id,
+            item: nuts,
+            into: hollow,
+        });
+        world.advance(600, &rules, &mut Vec::new());
+        assert_eq!(world.body(id).unwrap().arms_food_g(), 0);
+        let here = world.body(id).unwrap().pos();
+        let (dx, dy) = [(1, 0), (-1, 0), (0, 1), (0, -1)]
+            .into_iter()
+            .find(|&(dx, dy)| {
+                (1..=12).all(|d| {
+                    world
+                        .map()
+                        .is_passable(Pos::new(here.x + dx * d, here.y + dy * d))
+                })
+            })
+            .expect("open ground");
+        let at = |d: i32| Pos::new(here.x + dx * d, here.y + dy * d);
+        let mut news = Vec::new();
+        let mind = brains.minds.get_mut(&id).unwrap();
+        mind.handwork.idle = false;
+        // A step beside it keeps it within reach: it stays at its feet.
+        let beside = Intention::move_to(id, at(1));
+        assert!(leave_with(&world, &rules, (id, here), mind, &beside, &mut news).is_none());
+        assert_eq!(mind.handwork.along, []);
+        // Three steps, within its hands' sight but out of its reach: it
+        // comes along (before, it was left, and the hands walked back for
+        // it, a loop of thousands of steps).
+        let three = Intention::move_to(id, at(3));
+        assert!(leave_with(&world, &rules, (id, here), mind, &three, &mut news).is_none());
+        let taken: Vec<Decision> = along(id, mind).collect();
+        assert!(
+            matches!(&taken[..], [Decision { intention: Intention::PickUp { item, .. }, .. }] if *item == hollow),
+            "{taken:?}"
+        );
+        // Two steps off it, a step farther away walks to it first.
+        world.queue(Intention::move_to(id, at(2)));
+        for _ in 0..600 {
+            world.advance(1, &rules, &mut Vec::new());
+            if world.body(id).unwrap().pos() == at(2) {
+                break;
+            }
+        }
+        let there = world.body(id).unwrap().pos();
+        assert_eq!(there, at(2));
+        let mind = brains.minds.get_mut(&id).unwrap();
+        let back = Intention::move_to(id, at(1));
+        assert!(leave_with(&world, &rules, (id, there), mind, &back, &mut news).is_none());
+        let away = Intention::move_to(id, at(12));
+        let fetched = leave_with(&world, &rules, (id, there), mind, &away, &mut news);
+        assert!(
+            matches!(&fetched, Some(Decision { intention: Intention::MoveTo { target, .. }, why: Why::Hands }) if *target == here),
+            "{fetched:?}"
+        );
+        assert!(!news.iter().any(|n| matches!(n, News::LaidLetBe { .. })));
+    }
+
+    #[test]
     fn the_harvest_laid_comes_along_whatever_decided_the_leaving() {
         // D57, amended 21 December 2026: a step beyond its hands' sight
         // takes along what it laid, its hands idle or not; the loose food
@@ -8134,16 +8323,16 @@ mod tests {
         world.advance(600, &rules, &mut Vec::new());
         let nuts = loaded(&mut world, &rules, id, "hazelnuts", 300);
         let here = world.body(id).unwrap().pos();
-        // A need decides a walk beyond its hands' sight, its hands busy:
-        // it leaves; a step at its feet is no leaving of its things.
+        // A need decides a walk away, its hands busy: it leaves; a step
+        // that keeps the hollow within its reach leaves it at its feet.
         let far = Intention::move_to(id, Pos::new(here.x + 30, here.y));
-        assert!(super::leaves_sight(&rules, &far, here));
-        let near = Intention::move_to(id, Pos::new(here.x + 2, here.y));
-        assert!(!super::leaves_sight(&rules, &near, here));
+        let near = Intention::move_to(id, Pos::new(here.x + 1, here.y));
         let mind = brains.minds.get_mut(&id).unwrap();
         mind.handwork.idle = false;
+        let decision = super::leave_with(&world, &rules, (id, here), mind, &near, &mut Vec::new());
+        assert!(decision.is_none() && mind.handwork.along.is_empty());
         // Its armful first into the hollow, in place of the step.
-        let decision = super::leave_with(&world, &rules, (id, here), mind, &mut Vec::new());
+        let decision = super::leave_with(&world, &rules, (id, here), mind, &far, &mut Vec::new());
         assert!(
             matches!(decision, Some(Decision { intention: Intention::PutIn { item, into, .. }, .. }) if item == nuts && into == hollow),
             "{decision:?}"
@@ -8153,7 +8342,7 @@ mod tests {
         assert_eq!(world.body(id).unwrap().arms_food_g(), 0);
         // Then the hollow, its harvest in it, is taken along.
         let mind = brains.minds.get_mut(&id).unwrap();
-        let decision = super::leave_with(&world, &rules, (id, here), mind, &mut Vec::new());
+        let decision = super::leave_with(&world, &rules, (id, here), mind, &far, &mut Vec::new());
         assert!(decision.is_none(), "{decision:?}");
         let along: Vec<Decision> = super::along(id, mind).collect();
         assert_eq!(along.len(), 1);
@@ -10069,7 +10258,7 @@ mod tests {
         let go = Intention::move_to(id, away);
         assert!(!leaves(&stay, here) && leaves(&go, here));
         let mind = brains.minds.get_mut(&id).unwrap();
-        leave_with(&world, &rules, (id, here), mind, &mut news);
+        leave_with(&world, &rules, (id, here), mind, &go, &mut news);
         let taken: Vec<Decision> = along(id, mind).collect();
         assert_eq!(taken.len(), mind.handwork.laid.len());
         assert_eq!(taken.len(), 2, "{taken:?}");

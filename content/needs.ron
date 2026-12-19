@@ -1648,13 +1648,24 @@
         //                 are not things).
         //   bark_reach_mm: 1000 — the height of trunk whose bark a
         //                 standing body's hands lift (28 November 2026).
-        //                 A trunk's bark is finite there: its girth
-        //                 times this height, over the area of one piece
-        //                 of its bark (area_dm2 in materials.ron), one
-        //                 piece at least: 4 pieces on a birch of 22 cm,
-        //                 10 on an oak of 55 cm. A cut lifts a piece and
-        //                 never bites the wood; the wood is cut only
-        //                 once the bark is gone. A placeholder.
+        //                 A trunk's bark is finite there: the strips
+        //                 (bark_strip_mm) this height holds, one at
+        //                 least: 2. A cut lifts a piece and never bites
+        //                 the wood; the wood is cut only once the bark
+        //                 is gone. A placeholder.
+        //   bark_strip_mm: 400 — the height of the strip of bark one cut
+        //                 lifts (21 December 2026): a piece is as long
+        //                 as its trunk's girth and this high, weighing
+        //                 as its material weighs for its face
+        //                 (materials.ron: birch, 200 g for 16 dm²). A
+        //                 birch of 22 cm gives 69 × 40 cm, folded into a
+        //                 box of 10 litres; one of 17 cm, 53 × 40 cm and
+        //                 7 litres; of 28 cm, 88 × 40 cm and 14 litres.
+        //                 Réglé: no field figure found for the height
+        //                 of a sheet peeled for a container; 40 cm is the
+        //                 side of the square sheet the content held
+        //                 until then (16 dm², what a trunk of 13 cm
+        //                 gives round its girth).
         //   notch_closes_seasons: 8 — a notch nobody deepens closes: a
         //                 notch as wide as the trunk's whole section
         //                 would take these seasons (two cycles), a
@@ -1683,6 +1694,7 @@
             crown_percent: 20,
             branches_most: 8,
             bark_reach_mm: 1000,
+            bark_strip_mm: 400,
             notch_closes_seasons: 8,
             bark_grows_seasons: 8,
         )),

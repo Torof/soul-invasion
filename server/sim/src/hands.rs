@@ -1557,8 +1557,12 @@ impl World {
                 };
                 if trunk.barked < trunk.plates {
                     // The bark is on: a piece comes away, or nothing
-                    // does; the wood under it is not reached.
-                    let (bark, mass_g) = bark?;
+                    // does; the wood under it is not reached. The piece
+                    // is as large as the trunk (amended 21 December
+                    // 2026): a strip round its girth.
+                    let (bark, _) = bark?;
+                    let parts = rules.needs.hands.trees.as_ref()?;
+                    let (_, mass_g) = parts.bark_piece(trunk.trunk_mm, rules.material(&bark)?);
                     let lifted = Trunk {
                         barked: trunk.barked + 1,
                         ..trunk
@@ -1719,7 +1723,7 @@ impl World {
             .bark
             .as_deref()
             .and_then(|bark| rules.material(bark))
-            .map_or(0, |bark| parts.bark_plates(trunk_mm, bark));
+            .map_or(0, |_| parts.bark_plates());
         let today = self.day_now();
         let (notch_mm2, barked) = self
             .changes_in(chunk)
@@ -1920,11 +1924,15 @@ impl World {
         if !self.carries(index, item) {
             return (None, false);
         }
+        // The piece as large as it is (amended 21 December 2026): its
+        // sides by its mass and what it is.
         let Some(folded) = self
             .item(item)
             .filter(|i| i.hollow_ml == 0)
-            .and_then(|i| rules.material(&i.material))
-            .map(|m| m.folded(rules.needs.hands.fold_suppleness))
+            .and_then(|i| Some((rules.material(&i.material)?, i.mass_g)))
+            .map(|(m, g)| {
+                m.folded_sides(rules.needs.hands.fold_suppleness, rules.sheet_sides(m, g))
+            })
         else {
             return (None, false);
         };
@@ -3305,24 +3313,32 @@ mod tests {
     }
 
     #[test]
-    fn a_trunk_wears_so_many_pieces_of_bark_by_its_girth_and_lifting_them_never_notches_it() {
+    fn a_trunk_wears_strips_of_bark_round_its_girth_and_lifting_them_never_notches_it() {
         let rules = tree_rules();
         let parts = rules.needs.hands.trees.clone().unwrap();
         let stuff = |id: &str| rules.material(id).unwrap();
-        // Its girth times the metre the hands reach, over a piece's
-        // area: 4 pieces on a birch of 22 cm, 10 on an oak of 55 cm, one
-        // at least on the thinnest stem.
-        assert_eq!(parts.bark_plates(220, stuff("birch_bark")), 4);
-        assert_eq!(parts.bark_plates(550, stuff("oak_bark")), 10);
-        assert_eq!(parts.bark_plates(10, stuff("oak_bark")), 1);
+        // A piece is a strip round the girth, 40 cm high (amended 21
+        // December 2026): two in the metre the hands reach; on a birch of
+        // 22 cm, 69 × 40 cm, weighing as birch bark weighs for its face.
+        assert_eq!(parts.bark_plates(), 2);
+        assert_eq!(
+            parts.bark_piece(220, stuff("birch_bark")),
+            ((691, 400), 345)
+        );
+        // Folded, the open box of the most volume that strip gives: 10
+        // litres, where the old square of 16 dm² gave 4.74.
+        assert_eq!(
+            stuff("birch_bark").folded_sides(rules.needs.hands.fold_suppleness, (691, 400)),
+            crate::content::Folded::Hollow(10_198)
+        );
         // Keen flint, that bites wood, lifts every piece and bites
         // nothing: no chip, no notch, the tree standing.
         let (mut world, id, chunk, tree) = by_a(&rules, "birch");
         let trunk_mm = world
             .trunk_mm(&standing(&world, chunk, tree).unwrap(), &rules)
             .unwrap();
-        let pieces = parts.bark_plates(trunk_mm, stuff("birch_bark"));
-        assert!((3..=5).contains(&pieces), "a birch: {pieces} pieces");
+        let pieces = parts.bark_plates();
+        assert!(trunk_mm > 0);
         assert_eq!(world.bark_left(chunk, tree, &rules), Some(pieces));
         let flint = picked(&mut world, &rules, id, "flint", 400);
         assert_eq!(
