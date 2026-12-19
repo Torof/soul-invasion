@@ -87,23 +87,48 @@ pub struct Look {
 }
 
 impl Material {
-    /// What comes of folding a piece of it (D57, amended 27 November
-    /// 2026), by what it is: nothing when it is no sheet; a sheet at
-    /// least `fold_suppleness` supple takes a hollow, the open box of
-    /// the most volume a square sheet of its face folds into (2/27 of
-    /// its side cubed); a stiffer sheet breaks.
+    /// What comes of folding a piece of it of its own face (D57, amended
+    /// 27 November 2026), a square ([`Material::folded_sides`]).
     #[must_use]
     pub fn folded(&self, fold_suppleness: u8) -> Folded {
+        let side = u32::try_from(u64::from(self.area_dm2) * 10_000)
+            .unwrap_or(u32::MAX)
+            .isqrt();
+        self.folded_sides(fold_suppleness, (side, side))
+    }
+
+    /// What comes of folding a piece of it `sides` millimetres (D57,
+    /// amended 27 November 2026, and 21 December 2026: a piece has its
+    /// own size), by what it is: nothing when it is no sheet; a sheet at
+    /// least `fold_suppleness` supple takes a hollow, the open box of
+    /// the most volume the sheet folds into, its corners turned up by
+    /// the height that makes the box largest (geometry: for a square,
+    /// 2/27 of its side cubed); a stiffer sheet breaks.
+    #[must_use]
+    pub fn folded_sides(&self, fold_suppleness: u8, (a, b): (u32, u32)) -> Folded {
         if self.form != Form::Sheet || self.area_dm2 == 0 {
             return Folded::Nothing;
         }
         if self.suppleness < fold_suppleness {
             return Folded::Breaks;
         }
-        // Its side in millimetres, then 2/27 of its cube: mm³ to ml.
-        let side_mm = u64::from(self.area_dm2 * 10_000).isqrt();
-        let ml = side_mm * side_mm * side_mm * 2 / 27 / 1000;
+        // In micrometres: the height h of the largest open box of a
+        // sheet a × b is ((a + b) − √(a² − ab + b²)) / 6; its volume
+        // h (a − 2h)(b − 2h), µm³ to ml.
+        let (a, b) = (u128::from(a) * 1000, u128::from(b) * 1000);
+        let h = (a + b - (a * a + b * b - a * b).isqrt()) / 6;
+        let ml = h * a.saturating_sub(2 * h) * b.saturating_sub(2 * h) / 1_000_000_000_000;
         Folded::Hollow(u32::try_from(ml).unwrap_or(u32::MAX).max(1))
+    }
+
+    /// The grams of a sheet of it `mm2` square millimetres: its mass for
+    /// its face, in proportion; one at least.
+    #[must_use]
+    pub fn sheet_g(&self, mm2: u64) -> u32 {
+        let face = u64::from(self.area_dm2.max(1)) * 10_000;
+        u32::try_from(u64::from(self.mass_g()) * mm2 / face)
+            .unwrap_or(u32::MAX)
+            .max(1)
     }
 
     /// Whether a piece of `self` in hand works a piece of `other` loose
@@ -3527,6 +3552,10 @@ pub struct TreeParts {
     /// millimetres (amended 28 November 2026): with the trunk's girth,
     /// how many pieces of its bark a tree gives before its wood is bare.
     pub bark_reach_mm: u32,
+    /// The height of the strip of bark one cut lifts, in millimetres
+    /// (amended 21 December 2026): a piece of bark is as long as its
+    /// trunk's girth and as high as this, within the reach.
+    pub bark_strip_mm: u32,
     /// The seasons a notch as wide as the trunk's whole section would
     /// take to close, nobody deepening it (amended 28 November 2026): a
     /// lesser notch closes in proportion.
@@ -3554,6 +3583,7 @@ impl TreeParts {
             crown_percent: 20,
             branches_most: 8,
             bark_reach_mm: 1000,
+            bark_strip_mm: 400,
             notch_closes_seasons: 8,
             bark_grows_seasons: 8,
         }
@@ -3570,11 +3600,12 @@ impl TreeParts {
             || self.crown_percent > 100
             || self.branches_most > 64
             || !(1..=10_000).contains(&self.bark_reach_mm)
+            || !(1..=self.bark_reach_mm).contains(&self.bark_strip_mm)
             || !(1..=4000).contains(&self.notch_closes_seasons)
             || !(1..=4000).contains(&self.bark_grows_seasons)
         {
             return Err(ContentError::Needs(
-                "hands.trees: slender and slender_big 10 to 200, girth_spread_percent at most 90, bite_mm2 1 to a million, chips_g_per_cm2 at most 1000, stem_form_percent 1 to 100, wood_kg_per_m3 100 to 2000, crown_percent at most 100, branches_most at most 64, bark_reach_mm 1 to 10000, notch_closes_seasons and bark_grows_seasons 1 to 4000",
+                "hands.trees: slender and slender_big 10 to 200, girth_spread_percent at most 90, bite_mm2 1 to a million, chips_g_per_cm2 at most 1000, stem_form_percent 1 to 100, wood_kg_per_m3 100 to 2000, crown_percent at most 100, branches_most at most 64, bark_reach_mm 1 to 10000, bark_strip_mm 1 to bark_reach_mm, notch_closes_seasons and bark_grows_seasons 1 to 4000",
             ));
         }
         Ok(())
@@ -3641,17 +3672,30 @@ impl TreeParts {
         u32::try_from(u64::from(mm2) * u64::from(self.chips_g_per_cm2) / 100).unwrap_or(u32::MAX)
     }
 
-    /// How many pieces of `bark` a trunk `trunk_mm` thick wears where
-    /// the hands reach (amended 28 November 2026): its girth times the
-    /// height reached, over the area of one piece; one at least.
+    /// How many pieces of bark a trunk wears where the hands reach
+    /// (amended 28 November 2026; 21 December 2026: a piece is a strip
+    /// round the whole girth, [`TreeParts::bark_piece`]): the strips the
+    /// height reached holds; one at least.
     #[must_use]
-    pub fn bark_plates(&self, trunk_mm: u32, bark: &Material) -> u32 {
-        // π as 355 / 113; a square decimetre is 10,000 mm².
-        let girth_mm = u64::from(trunk_mm) * 355 / 113;
-        let piece_mm2 = u64::from(bark.area_dm2.max(1)) * 10_000;
-        u32::try_from(girth_mm * u64::from(self.bark_reach_mm) / piece_mm2)
+    pub fn bark_plates(&self) -> u32 {
+        (self.bark_reach_mm / self.bark_strip_mm.max(1)).max(1)
+    }
+
+    /// The piece of `bark` one cut lifts from a trunk `trunk_mm` thick
+    /// (amended 21 December 2026; before, a piece of the material's own
+    /// face, 16 dm² for birch, whatever the trunk): a strip as long as
+    /// the trunk's girth and `bark_strip_mm` high, weighing as the
+    /// material weighs for its face. Its sides in millimetres, the long
+    /// first, and its grams, one at least.
+    #[must_use]
+    pub fn bark_piece(&self, trunk_mm: u32, bark: &Material) -> ((u32, u32), u32) {
+        // π as 355 / 113.
+        let girth = u32::try_from(u64::from(trunk_mm) * 355 / 113)
             .unwrap_or(u32::MAX)
-            .max(1)
+            .max(1);
+        let strip = self.bark_strip_mm.max(1);
+        let grams = bark.sheet_g(u64::from(girth) * u64::from(strip));
+        ((girth.max(strip), girth.min(strip)), grams)
     }
 
     /// The journées a notch as wide as the whole section takes to close,
@@ -7519,6 +7563,39 @@ impl Content {
             light.validate()?;
         }
         Ok(())
+    }
+
+    /// The sides of a sheet of `material` weighing `mass_g`, in
+    /// millimetres, the long first (amended 21 December 2026): its face
+    /// by its mass ([`Material::sheet_g`]); a tree's bark where trees
+    /// have parts is a strip `bark_strip_mm` high ([`TreeParts::bark_piece`]),
+    /// any other sheet a square.
+    #[must_use]
+    pub fn sheet_sides(&self, material: &Material, mass_g: u32) -> (u32, u32) {
+        let face = u64::from(material.area_dm2) * 10_000;
+        let mm2 = u64::from(mass_g) * face / u64::from(material.mass_g().max(1));
+        let strip = self
+            .needs
+            .hands
+            .trees
+            .as_ref()
+            .map(|t| t.bark_strip_mm)
+            .filter(|_| {
+                self.species
+                    .iter()
+                    .any(|s| s.bark.as_deref() == Some(material.id.as_str()))
+            });
+        let side = |v: u64| u32::try_from(v).unwrap_or(u32::MAX).max(1);
+        match strip {
+            Some(strip) if strip > 0 => {
+                let girth = side(mm2 / u64::from(strip));
+                (girth.max(strip), girth.min(strip))
+            }
+            _ => {
+                let square = side(mm2.isqrt());
+                (square, square)
+            }
+        }
     }
 
     /// A material by id.

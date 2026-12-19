@@ -6117,11 +6117,31 @@ impl World {
 
     /// The grams the body at `index` can still gather into `into`: the
     /// room of a hollow lying within its reach ([`World::room_left_g`]),
-    /// or its arms' ([`Body::food_room_g`]); 0 when the hollow no longer
-    /// lies within its reach.
+    /// as far as it could still take the hollow up with the rest of its
+    /// load (amended 21 December 2026: a hollow as large as its bark may
+    /// hold more than a body carries), or its arms' ([`Body::food_room_g`]);
+    /// 0 when the hollow no longer lies within its reach.
     fn gather_room_g(&self, index: usize, into: Option<ItemId>, rules: &Content) -> u32 {
         match into.filter(|&h| self.item(h).is_some_and(|h| h.hollow_ml > 0)) {
-            Some(hollow) if self.lies_in_reach(index, hollow) => self.room_left_g(hollow, rules),
+            Some(hollow) if self.lies_in_reach(index, hollow) => {
+                let body = &self.bodies[index];
+                let lift = self.item(hollow).map_or(0, |h| {
+                    let inside = match h.place {
+                        Place::Ground { pos } => self
+                            .inside_on_ground(hollow, pos)
+                            .into_iter()
+                            .filter_map(|i| self.item(i))
+                            .fold(0_u32, |sum, i| sum.saturating_add(i.mass_g)),
+                        Place::Carried { .. } => 0,
+                    };
+                    h.mass_g.saturating_add(inside)
+                });
+                let can = body
+                    .capacity_g(&rules.movement)
+                    .saturating_sub(body.load_g)
+                    .saturating_sub(lift);
+                self.room_left_g(hollow, rules).min(can)
+            }
             Some(_) => 0,
             None => self.bodies[index].food_room_g(&rules.movement),
         }
