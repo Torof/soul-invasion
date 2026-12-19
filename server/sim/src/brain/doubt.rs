@@ -16,9 +16,10 @@
 //!   ([`crate::memory::credit`]), so the counts heard (D66), the places
 //!   heard (D55) and the calls (D56) all follow it.
 //! - **Doubt** of a tale is a hundred less its credit; of its own memory
-//!   of a place, how old its last day there is against a season, or half
-//!   when its notes are of another season ([`own_doubt`]). Never a
-//!   feeling: read at the moment of deciding.
+//!   of a place, the chance its notes do not hold, by their journées there
+//!   and their age (decision lot 3c, [`super::belief`]; before, its last
+//!   day's age in a straight line over a season, half for notes of another
+//!   season). Never a feeling: read at the moment of deciding.
 //! - **Three outcomes** (the project lead, 2 December 2026): when the truth
 //!   of the tale decides (one would go if the place is as told, not if it
 //!   is not), the body goes to see first when what it expects to lose by
@@ -327,43 +328,6 @@ fn seen_around(rules: &Content, mind: &Mind, to: Pos, since: u32) -> Option<Pos>
         .map(|l| place_centre(l.place, if l.grove { grove } else { side }))
         .filter(|&at| far(at, to) <= reach)
         .min_by_key(|&at| (far(at, to), at.x, at.y))
-}
-
-/// Its doubt of its own memory of the place of `at` (D67, the study's
-/// §6.10), 0 to 100, read in its notes of the place and of the grove `at`
-/// stands in (a day gathering in the grove renews what it knows of the
-/// place): how old its last day there is, a season fully doubted (a
-/// memory fades, the place changes: Ebbinghaus; Schacter 1999), and at
-/// least half when none of those notes is of this season. Simplified: a
-/// straight line over a season. `sides`: the place's and the grove's.
-#[must_use]
-pub(super) fn own_doubt(
-    mind: &Mind,
-    at: Pos,
-    sides: (i32, i32),
-    today: u32,
-    season_days: u32,
-) -> u8 {
-    let (place, grove) = (place_of(at, sides.0), place_of(at, sides.1));
-    let notes = || {
-        mind.lived.iter().filter(move |l| {
-            l.lived() > 0
-                && if l.grove {
-                    l.place == grove
-                } else {
-                    l.place == place
-                }
-        })
-    };
-    let old = notes().map(|l| l.last).max().map_or(100, |last| {
-        (u64::from(today.saturating_sub(last)) * 100 / u64::from(season_days.max(1))).min(100)
-    });
-    let other = if notes().any(|l| l.season == mind.season) {
-        0
-    } else {
-        50
-    };
-    u8::try_from(old.max(other)).unwrap_or(100)
 }
 
 /// Whose home stands within a campement's reach of `to` (D64's 30 m): those

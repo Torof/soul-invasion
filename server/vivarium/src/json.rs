@@ -485,6 +485,8 @@ impl Report {
                             "spouse": spouse.map(id),
                             "balance_permille": w.balance,
                             "trust": w.trust,
+                            "held_permille": w.held,
+                            "drawn_permille": w.drawn,
                             "home_fare_permille": w.home_fare,
                             "joined": w.joined,
                             "worth_permille": w.worth,

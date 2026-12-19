@@ -4034,10 +4034,11 @@ pub struct Moving {
     /// lived, Lewicka 2011). 0: no attachment to a place.
     #[serde(default = "Moving::default_place_attach_permille")]
     pub place_attach_permille: u32,
-    /// A gain read in one's own notes of a place is taken at the low end of
-    /// what they tell: times `n / (n + known_days)`, `n` the journées
-    /// lived there (a note of two journées says less than one of twenty).
-    /// 0: every note taken whole.
+    /// The weight, in journées, of « no better than home » before anything
+    /// is known of a place (decision lot 3c): one's notes of `n` journées
+    /// there, aged, hold at `n / (n + known_days)`, the chance of the
+    /// belief one draws in (a note of two journées says less than one of
+    /// twenty). 0: every note sure.
     #[serde(default = "Moving::default_known_days")]
     pub known_days: u32,
     /// What one's usual stay at a campement keeps of the stays before at
@@ -4751,6 +4752,19 @@ pub struct Temperament {
     /// learnt part (Fetchenhauer and Dunning 2010).
     #[serde(default)]
     pub word_step_milli: u32,
+    /// The tolerance of the unknown (decision lot 3c): how far a deviation
+    /// of the dial moves the rank one draws in a wide belief, in
+    /// thousandths of the belief's deviation (Hauser et al. 2017).
+    #[serde(default)]
+    pub unknown_spread_milli: u32,
+    /// How far up a newborn's tolerance of the unknown stands, in
+    /// thousandths of a belief's deviation, sliding to nothing at
+    /// `unknown_years` (Tymula et al. 2012).
+    #[serde(default)]
+    pub unknown_young_milli: u32,
+    /// See `unknown_young_milli`.
+    #[serde(default)]
+    pub unknown_years: u32,
 }
 
 /// The weight of a stranger's word, absent from the content: Bailey et
@@ -4774,6 +4788,9 @@ impl Default for Temperament {
             word_child_milli: 0,
             word_child_years: 0,
             word_step_milli: 0,
+            unknown_spread_milli: 0,
+            unknown_young_milli: 0,
+            unknown_years: 0,
         }
     }
 }
@@ -4806,6 +4823,9 @@ impl Temperament {
             word_child_milli: 1000,
             word_child_years: 16,
             word_step_milli: 20,
+            unknown_spread_milli: 500,
+            unknown_young_milli: 500,
+            unknown_years: 30,
         }
     }
 
@@ -4820,11 +4840,15 @@ impl Temperament {
             || self.word_child_milli > 3000
             || self.word_child_years > 100
             || self.word_step_milli > 1000
+            || self.unknown_spread_milli > 3000
+            || self.unknown_young_milli > 3000
+            || self.unknown_years > 100
         {
             return Err(ContentError::Needs(
                 "temperament: return_permille and patience_will_milli at most 1000, \
                  loss_median_percent above 0, word_median_percent 1 to 99, spreads at most 2000, \
-                 word_child_milli at most 3000, word_child_years at most 100, word_step_milli at most 1000",
+                 word_child_milli at most 3000, word_child_years at most 100, word_step_milli at most 1000, \
+                 unknown_spread_milli and unknown_young_milli at most 3000, unknown_years at most 100",
             ));
         }
         Ok(())

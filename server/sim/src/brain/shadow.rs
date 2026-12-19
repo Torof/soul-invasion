@@ -65,7 +65,7 @@
 
 use super::rank::Step;
 use super::{
-    Body, Content, Doing, Food, Mind, Pos, World, carried_kj, doubt, far, grove_side, kj_per_hour,
+    Body, Content, Doing, Food, Mind, Pos, World, carried_kj, far, grove_side, kj_per_hour,
     need_kj_per_day, place_side, today_u32, worth,
 };
 use crate::BodyId;
@@ -719,13 +719,15 @@ pub(super) fn held(
     Held { piece }
 }
 
-/// Its doubt of a place it gathers at (D66), with the content's `doubt`.
+/// Its doubt of a place it gathers at (D66), with the content's `doubt`:
+/// what its age took of its memory there (decision lot 3c,
+/// [`super::belief::forgotten`]).
 pub(super) fn place_doubt(world: &World, rules: &Content, mind: &Mind, at: Pos) -> u8 {
     if rules.needs.doubt.is_none() {
         return 0;
     }
     let per_year = world.calendar().days_per_cycle();
-    doubt::own_doubt(
+    super::belief::forgotten(
         mind,
         at,
         (place_side(rules), grove_side(rules)),

@@ -200,6 +200,12 @@ pub(crate) mod purpose {
     /// and equal freshness (decision lot 3b): chance, from the seed, the
     /// listener, the teller, what the tale says and the journée.
     pub(crate) const FIRE_CAUGHT: u64 = 0x1220_ca07;
+    /// A body's tolerance of the unknown at birth (decision lot 3c, 21
+    /// December 2026): from the seed and its id, never inherited.
+    pub(crate) const UNKNOWN_TOLERANCE: u64 = 0x1221_70e1;
+    /// The rank a body draws in its belief of a place (decision lot 3c):
+    /// from the seed, the body, the place and what it knows of it.
+    pub(crate) const BELIEF_DRAW: u64 = 0x1221_b0d7;
 
     /// The evening's decisions (D56): whether a present goes looking
     /// tomorrow, and which way when two are as little known.
@@ -276,7 +282,7 @@ pub(crate) mod purpose {
 
     /// Every purpose, to check that they differ.
     #[cfg(test)]
-    pub(crate) const ALL: [u64; 95] = [
+    pub(crate) const ALL: [u64; 97] = [
         PATIENCE,
         LOSS_FEAR,
         BEAST_NIGHT,
@@ -355,6 +361,8 @@ pub(crate) mod purpose {
         TRIAL_COPY_WAY,
         WORD_RESERVE,
         FIRE_CAUGHT,
+        UNKNOWN_TOLERANCE,
+        BELIEF_DRAW,
         FIRE_LOOK,
         SOCIABILITY,
         ATTACHMENT,

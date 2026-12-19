@@ -104,6 +104,7 @@ use worlds::{Lives, Worlds};
 mod absences;
 mod acting;
 mod bed;
+mod belief;
 mod book;
 mod carer;
 #[cfg(test)]
@@ -1245,6 +1246,13 @@ pub struct Weighed {
     pub balance: i64,
     /// Its trust in the caller, 0 to 100.
     pub trust: u8,
+    /// The chance, per mille, that the place is as it believes it
+    /// rather than no better than home (decision lot 3c: its notes and the
+    /// tale, each counting by what it is worth; `brain::belief`).
+    pub held: u16,
+    /// The share of what it believes that its draw of the belief read,
+    /// per mille (lot 3c: within nothing, no better than home, and all).
+    pub drawn: u16,
     /// How it fares at its own home by its notes (`fare`), if it slept
     /// there.
     pub home_fare: Option<i64>,
@@ -21514,7 +21522,7 @@ fn call_move(
             world,
             rules,
             (body, mind),
-            (b.at, &b.frame, (b.told, 100)),
+            (b.at, &b.frame, (b.told, b.drawn)),
             &[],
         );
         (value > 0).then_some((b, 0, value))
@@ -21617,18 +21625,21 @@ fn own_best(
         .into_iter()
         .filter_map(|to| {
             let frame = place::frame(world, rules, (memory, seed), (id, mind), to);
-            let gain = own_gain(rules, mind, to).unwrap_or(0);
+            // What its notes there tell, at its draw of them (lot 3c).
+            let own = own_told(rules, mind, to);
+            let (told, held, drawn) = believed(world, rules, seed, (id, mind), to, (own, None));
+            let noted = own_gain(rules, mind, to).unwrap_or(0);
+            let gain = noted * i64::from(drawn) / 1000;
             let worth = frame.worth(gain);
-            let told = own_told(rules, mind, to).unwrap_or(Told {
-                rest: 0,
-                holds: None,
-            });
             let (balance, ours) =
-                projected(world, rules, (body, mind), (to, &frame, (told, 100)), &[]);
+                projected(world, rules, (body, mind), (to, &frame, (told, drawn)), &[]);
             (balance > 0 && ours > 0).then_some((
                 Candidate {
                     at: to,
                     gain,
+                    noted,
+                    held,
+                    drawn,
                     told,
                     worth,
                     frame,
@@ -21680,17 +21691,18 @@ fn fever_of(rules: &Content, body: &Body) -> i64 {
 
 /// Its own memory of the place `c` it would call a move to, doubted (D67,
 /// the study's §6.10; the project lead: "ils vont vérifier si leur
-/// souvenir est bon"): its doubt ([`doubt::own_doubt`]: how old its last
-/// day there is, of another season), the stake (the gain a day over the
-/// stay it expects, the cost once: lot D1), and going there and back, when
-/// it is at a fire to say so and knows a place there to gather at. A memory fully
-/// doubted is as likely as not still true (nothing known of the place
-/// now, not a lie): the chance it is wrong is half its doubt. It goes to
-/// see first ([`doubt::goes_to_see`]; tomorrow, a day there, then weighs
-/// again at the next fire), calls on what it believes (the gain times
-/// its belief, weighed whole and above nothing, lot D1),
-/// or refuses its own memory: no call tonight. Nothing without the
-/// content's `doubt`, nor for a memory not doubted. `false`: no call.
+/// souvenir est bon"): its doubt, the chance its notes do not hold (lot
+/// 3c, [`belief`]: their journées there, each counting less as it ages,
+/// against the prior's; before, `doubt::own_doubt`, its last day's age in
+/// a straight line over a season and half for notes of another season,
+/// halved again as « as likely as not »), the stake (the gain a day over
+/// the stay it expects, the cost once: lot D1), and going there and back,
+/// when it is at a fire to say so and knows a place there to gather at.
+/// It goes to see first ([`doubt::goes_to_see`]: on the whole belief;
+/// tomorrow, a day there, then weighs again at the next fire), calls on
+/// its draw of the belief (weighed whole and above nothing, lot D1), or
+/// refuses its own memory: no call tonight. Nothing without the content's
+/// `doubt`, nor for a memory held sure. `false`: no call.
 fn own_memory_weighed(
     world: &World,
     rules: &Content,
@@ -21702,7 +21714,6 @@ fn own_memory_weighed(
     if rules.needs.doubt.is_none() {
         return true;
     }
-    let per_year = world.calendar().days_per_cycle();
     let today = u32::try_from(day).unwrap_or(u32::MAX);
     // Gone to see its own memory already: the call waits for what it sees
     // there, weighed at the next fire ([`Brains::checks_due`]), not doubted
@@ -21714,8 +21725,7 @@ fn own_memory_weighed(
         }
         mind.checking = None;
     }
-    let sides = (place_side(rules), grove_side(rules));
-    let doubt = doubt::own_doubt(mind, c.at, sides, today, per_year / 4);
+    let doubt = u8::try_from(100 - c.held.min(1000) / 10).unwrap_or(100);
     if doubt == 0 {
         return true;
     }
@@ -21727,17 +21737,13 @@ fn own_memory_weighed(
         .filter(|_| at_fire && mind.to_see.is_none_or(|t| t.0 != next));
     let tiles = u64::try_from(far(home, c.at)).unwrap_or(u64::MAX).isqrt();
     let check = spot.and_then(|_| doubt::check_cost(mind.walk(rules), tiles));
-    // A memory fully doubted is a place it knows nothing of now, as likely
-    // as not still as it was: not a lie (the study's "rien su").
-    let unlikely = doubt / 2;
-    // The place as it remembers it, as no better than home, and as it
-    // believes it, each weighed whole (lot D1): over its stay, the cost
+    // The place as its notes tell it, as no better than home, and as its
+    // draw reads it, each weighed whole (lot D1): over its stay, the cost
     // once.
-    let believed = c.frame.worth(c.gain * i64::from(100 - unlikely) / 100);
     let doubted = doubt::doubted(
-        (c.frame.worth(c.gain), c.frame.worth(0), 0),
-        (unlikely, 1, urgency(world, rules, id), check),
-        believed > 0,
+        (c.frame.worth(c.noted), c.frame.worth(0), 0),
+        (doubt, 1, urgency(world, rules, id), check),
+        c.frame.worth(c.gain) > 0,
     );
     news.push(News::OwnDoubt {
         body: id,
@@ -22269,7 +22275,7 @@ fn projected(
     world: &World,
     rules: &Content,
     (body, mind): (&Body, &Mind),
-    (to, frame, (told, trust)): (Pos, &place::Frame, (Told, u8)),
+    (to, frame, (told, drawn)): (Pos, &place::Frame, (Told, u32)),
     seen: &[BodyId],
 ) -> (i64, i64) {
     let home = mind.ways.home;
@@ -22310,7 +22316,7 @@ fn projected(
     let (delta, ..) = place_delta(world, rules, (body, mind), (to, told), &ties);
     (
         frame
-            .worth(delta * i64::from(trust) / 100)
+            .worth(delta * i64::from(drawn) / 1000)
             .saturating_add(frame.ties(ties.per_day)),
         ties.mine,
     )
@@ -22331,20 +22337,109 @@ fn told_world(
 ) -> Option<i64> {
     let body = world.body(id)?;
     let frame = place::frame(world, rules, (memory, seed), (id, mind), to);
-    let (told, trust) = match own_told(rules, mind, to) {
-        Some(own) => (own, 100),
-        None => (told, mind.credit(rules, (id, teller), today)),
-    };
+    let credit = mind.credit(rules, (id, teller), today);
+    let own = own_told(rules, mind, to);
+    let (told, _, drawn) = believed(
+        world,
+        rules,
+        seed,
+        (id, mind),
+        to,
+        (own, Some((teller, told, credit))),
+    );
     Some(
         projected(
             world,
             rules,
             (body, mind),
-            (to, &frame, (told, trust)),
+            (to, &frame, (told, drawn)),
             present,
         )
         .0,
     )
+}
+
+/// What `id` believes the place `to` gives, how sure it is, and its draw
+/// (decision lot 3c, [`belief`]): its own notes there (`own`), a tale
+/// (the teller, what it said, its credit), or both, each counting by what
+/// it is worth: its notes by their journées there, aged; a tale alone by
+/// its credit (the word's law); a tale beside its notes by the share a
+/// word takes beside a lived journée ([`Mind::word_share`]). Before, its
+/// own notes won whole. A note of another season says nothing of this
+/// one's food: a tale of what the place holds, told this evening, is read
+/// alone (food per mouth and belonging, trial 3: on 611, journée 33,
+/// Ithtor read a place told a full day as nothing, by his notes of
+/// another season; [`own_food_now`]). What it believes, the chance it
+/// holds and the share its draw reads, per mille.
+fn believed(
+    world: &World,
+    rules: &Content,
+    seed: u64,
+    (id, mind): (BodyId, &Mind),
+    to: Pos,
+    (own, tale): (Option<Told>, Option<(BodyId, Told, u8)>),
+) -> (Told, u32, u32) {
+    let today = today_u32(world);
+    let season = (world.calendar().days_per_cycle() / 4).max(1);
+    let sides = (place_side(rules), grove_side(rules));
+    let notes = belief::notes(mind, to, sides, today, season);
+    let known_days = rules.needs.moving.known_days;
+    let age = world.body(id).map_or(0, |b| world.age_milli(b));
+    let stale =
+        tale.is_some_and(|(_, t, _)| t.holds.is_some()) && own_food_now(rules, mind, to).is_none();
+    let (told, held) = match (own, tale) {
+        (Some(own), Some((_, told, credit))) if !stale => {
+            let heard = u64::from(mind.word_share(rules, credit, age));
+            let mixed = Told::mixed((own, notes.lived), (told, heard));
+            (mixed, belief::held(notes.lived + heard, known_days))
+        }
+        (_, Some((_, told, credit))) => (told, u32::from(credit.min(100)) * 10),
+        // Its own word with no notes there (a call for where its own
+        // live, whose reason is them): as it said it.
+        (Some(own), None) if notes.lived == 0 => (own, 1000),
+        (Some(own), None) => (own, belief::held(notes.lived, known_days)),
+        (None, None) => (
+            Told {
+                rest: 0,
+                holds: None,
+            },
+            1000,
+        ),
+    };
+    let said = tale.map_or([0, 0, u64::MAX], |(teller, t, _)| {
+        [
+            u64::from(teller.0) + 1,
+            t.rest.cast_unsigned(),
+            t.holds.map_or(u64::MAX, i64::cast_unsigned),
+        ]
+    });
+    let rank = belief::rank(
+        seed,
+        id.0,
+        place_of(to, sides.0),
+        [u64::from(notes.last), said[0], said[1], said[2]],
+    );
+    let drawn = belief::drawn(held, rank, mind.tolerance_milli(rules, age));
+    (told, held, drawn)
+}
+
+impl Told {
+    /// Two beliefs of a place set together, each at its weight.
+    fn mixed((a, wa): (Told, u64), (b, wb): (Told, u64)) -> Told {
+        let (wa, wb) = (
+            i64::try_from(wa).unwrap_or(i64::MAX / 4),
+            i64::try_from(wb).unwrap_or(i64::MAX / 4),
+        );
+        let all = (wa + wb).max(1);
+        let mean = |x: i64, y: i64| (x.saturating_mul(wa) + y.saturating_mul(wb)) / all;
+        Told {
+            rest: mean(a.rest, b.rest),
+            holds: match (a.holds, b.holds) {
+                (Some(x), Some(y)) => Some(mean(x, y)),
+                (x, None) | (None, x) => x,
+            },
+        }
+    }
 }
 
 /// What `mind`'s own notes tell of `to` when it lived there ([`own_gain`]):
@@ -22403,17 +22498,22 @@ fn weigh_move(
         mind.credit(rules, (id, caller), today)
     };
     let frame = place::frame(world, rules, (memory, seed), (id, mind), to);
-    // A listener who lived there itself trusts its own notes, not the
-    // tale (amended 24 November 2026); but a note of another season says
-    // nothing of this one's food, and a tale of what the place holds,
-    // told this evening, beats it (food per mouth and belonging, trial 3:
-    // on 611, journée 33, Ithtor read a place told a full day as
-    // nothing, by his notes of another season; [`own_food_now`]).
+    // What it believes of the place, how sure, and its draw (lot 3c): its
+    // own notes and the tale, each counting by what it is worth; the one
+    // who proposed weighs its own notes, as it drew them to call.
     let own = own_told(rules, mind, to).filter(|_| caller != id);
-    let stale = told.holds.is_some() && own_food_now(rules, mind, to).is_none();
-    let (told, trust) = match own {
-        Some(own) if !stale => (own, 100),
-        _ => (told, trust),
+    let (told, sure, drawn) = if caller == id {
+        let (_, sure, drawn) = believed(world, rules, seed, (id, mind), to, (Some(told), None));
+        (told, sure, drawn)
+    } else {
+        believed(
+            world,
+            rules,
+            seed,
+            (id, mind),
+            to,
+            (own, Some((caller, told, trust))),
+        )
     };
     let ties = worlds::ties(
         world,
@@ -22429,7 +22529,7 @@ fn weigh_move(
     );
     let (gain, there, stay) = place_delta(world, rules, (body, mind), (to, told), &ties);
     let food = gain - told.rest;
-    let believed = gain * i64::from(trust) / 100;
+    let believed = gain * i64::from(drawn) / 1000;
     let worth = frame.worth(believed);
     let held = frame.ties(ties.per_day);
     let balance = worth.saturating_add(held);
@@ -22437,6 +22537,8 @@ fn weigh_move(
         body: id,
         balance,
         trust,
+        held: u16::try_from(sure).unwrap_or(1000),
+        drawn: u16::try_from(drawn).unwrap_or(1000),
         home_fare: home_fare(rules, mind),
         joined: balance > 0,
         worth,
@@ -22484,8 +22586,9 @@ fn weigh_move(
         } else if follows_figure {
             Doubted::Moot
         } else {
-            // The tale doubted (D67): accepted, gone to see, or refused.
-            let doubt = 100 - trust.min(100);
+            // The tale doubted (D67): accepted, gone to see, or refused;
+            // its doubt, the chance it is no better than home (lot 3c).
+            let doubt = u8::try_from(100 - sure.min(1000) / 10).unwrap_or(100);
             let far_tiles = u64::try_from(far(mind.ways.home, to))
                 .unwrap_or(u64::MAX)
                 .isqrt();
@@ -22571,8 +22674,7 @@ fn ties_now(
 /// What `mind`'s own notes say it would gain a day living at `to` rather
 /// than at its home, season against season ([`season_grades`]), when it
 /// lived a day or more in the grove or the place of `to` (amended 24
-/// November 2026: a listener who knows the place uses its own notes), at
-/// the low end of what they tell (lot D1, [`place::known_low`]).
+/// November 2026: a listener who knows the place uses its own notes).
 fn own_gain(rules: &Content, mind: &Mind, to: Pos) -> Option<i64> {
     own_gain_by(rules, mind, to, mind.walk(rules))
 }
@@ -22588,26 +22690,11 @@ fn own_rest(rules: &Content, mind: &Mind, to: Pos) -> Option<i64> {
     own_gain_by(rules, mind, to, walk)
 }
 
-/// [`own_gain`] with its walk's food as `walk` counts it.
+/// [`own_gain`] with its walk's food as `walk` counts it: what its notes
+/// tell, whole; how sure they are is its belief's (decision lot 3c,
+/// [`believed`]; before, taken at their low end, the same for all).
 fn own_gain_by(rules: &Content, mind: &Mind, to: Pos, walk: Walk) -> Option<i64> {
-    let gain = own_gain_walk(rules, mind, to, (1000, 0), walk)?;
-    // At the low end of what its notes tell (lot D1, law 2).
-    let sides = (place_side(rules), grove_side(rules));
-    let lived = [
-        (place_of(to, sides.0), false),
-        (place_of(to, sides.1), true),
-    ]
-    .into_iter()
-    .map(|(key, grove)| {
-        mind.lived
-            .iter()
-            .filter(|l| l.place == key && l.grove == grove)
-            .map(Lived::lived)
-            .sum::<u64>()
-    })
-    .max()
-    .unwrap_or(0);
-    Some(place::known_low(rules, gain, lived))
+    own_gain_walk(rules, mind, to, (1000, 0), walk)
 }
 
 /// [`own_gain`] on notes of at least `least` per mille of a day lived
@@ -22798,10 +22885,16 @@ struct Candidate {
     /// Where it slept, drank or gathered there (D64); else the walkable
     /// tile nearest the place's middle.
     at: Pos,
-    /// Its grade less the home's, season against season, at the low end
-    /// of what its notes tell ([`place::known_low`]), per mille of a day
-    /// of need.
+    /// Its grade less the home's, season against season, at its draw of
+    /// what its notes tell (decision lot 3c, [`believed`]), per mille of a
+    /// day of need.
     gain: i64,
+    /// What its notes tell of it, whole: its grade less the home's.
+    noted: i64,
+    /// The chance, per mille, that its notes hold (lot 3c).
+    held: u32,
+    /// The share of them its draw reads, per mille (lot 3c).
+    drawn: u32,
     /// What it would tell of it (food per mouth): its food aside, and
     /// what it gathers there a journée.
     told: Told,
@@ -22824,8 +22917,9 @@ struct Candidate {
 /// (`trials.home_nights_by_will`: three for the timid, one for the bold),
 /// whatever it did there: gathered, drank or slept; never a place it only
 /// heard of. Graded season against season with its home, less what its
-/// tried homes lacked it ([`graded`]), the gain taken at the low end of
-/// what its notes tell; chosen by what the place alone is worth to it
+/// tried homes lacked it ([`graded`]), the gain at its draw of what its
+/// notes tell (decision lot 3c, [`believed`]; before, at their low end,
+/// the same for all); chosen by what the place alone is worth to it
 /// ([`place::Frame::worth`]: its push, its stay, the walk by its map and
 /// settling once, the place lived, its fears and its dead, a loss weighing
 /// twice), above nothing. The home never slept at counts 0. Before, the
@@ -22858,7 +22952,7 @@ fn lived_best(
                 .find(|&at| map.is_passable(at))
         })
     };
-    let (worth, gain, best, at, frame) = merged
+    let (worth, gain, best, at, frame, (whole, held, drawn)) = merged
         .iter()
         .filter(|l| {
             // Any place lived on as many days as its will asks, whatever
@@ -22876,9 +22970,17 @@ fn lived_best(
                 None,
             )?;
             let at = stand_of(l)?;
-            let gain = place::known_low(rules, new - old, l.lived());
+            // What its notes tell, at its draw of them (lot 3c).
+            let whole = new - old;
+            let nothing = Told {
+                rest: 0,
+                holds: None,
+            };
+            let (_, held, drawn) =
+                believed(world, rules, seed, (id, mind), at, (Some(nothing), None));
+            let gain = whole * i64::from(drawn) / 1000;
             let frame = place::frame(world, rules, (memory, seed), (id, mind), at);
-            Some((frame.worth(gain), gain, l, at, frame))
+            Some((frame.worth(gain), gain, l, at, frame, (whole, held, drawn)))
         })
         .max_by_key(|(worth, _, l, ..)| (*worth, !l.grove, l.lived(), std::cmp::Reverse(l.place)))
         .filter(|(worth, ..)| *worth > 0)?;
@@ -22899,9 +23001,7 @@ fn lived_best(
         },
         None,
     )
-    .map_or(0, |(old, new)| {
-        place::known_low(rules, new - old, best.lived())
-    });
+    .map_or(0, |(old, new)| new - old);
     let all = Walk {
         food_cap: None,
         ..walk
@@ -22925,6 +23025,9 @@ fn lived_best(
     Some(Candidate {
         at,
         gain,
+        noted: whole,
+        held,
+        drawn,
         told: Told { rest, holds },
         worth,
         frame,
@@ -33578,10 +33681,11 @@ mod tests {
         );
         let weighed = weighed_of(&news);
         assert_eq!(weighed.len(), 7, "each who heard it weighed it");
-        // The loner: the gain told at its trust over its stay, nothing to
-        // lack (lot D1).
+        // The loner: the gain told at its draw of the tale (lot 3c; its
+        // chance, its credit) over its stay, nothing to lack (lot D1).
         assert!(weighed[0].joined && weighed[0].balance > 0);
-        assert_eq!(weighed[0].gain, 400 * i64::from(weighed[0].trust) / 100);
+        assert_eq!(u32::from(weighed[0].held), u32::from(weighed[0].trust) * 10);
+        assert_eq!(weighed[0].gain, 400 * i64::from(weighed[0].drawn) / 1000);
         assert_eq!((weighed[0].ties, weighed[0].balance), (0, weighed[0].worth));
         // The sociable: weighed in rounds, each knowing the others' answers
         // (D56, amended 25 November 2026), the crowd goes together: none
@@ -33611,16 +33715,18 @@ mod tests {
         );
         // The sociable when the others stay, each busy with a trial of its
         // own: two go, five stay here; the crowd it would lack weighs more
-        // than the gain told.
+        // than the gain told, believed whole (a stranger's word sure: the
+        // draw in a wide belief is lot 3c's own test).
         let (world, mut rules, mut brains, _, camp) = deciding(8);
         rules.needs.company = crate::content::Company::placeholders();
         rules.needs.trials.idle_day_permille = 0;
+        rules.needs.trust.stranger_percent = 100;
         brains.minds.get_mut(&BodyId(1)).unwrap().will = 90;
         for (&id, mind) in &mut brains.minds {
             mind.sociable = if id == BodyId(2) { 0 } else { 100 };
         }
         campmates(&world, &mut brains, 2..=8, (100, camp));
-        calling_at(&world, &mut brains, BodyId(1), to, 400);
+        calling_at(&world, &mut brains, BodyId(1), to, 224);
         busy(&mut brains, 4..=8);
         let news = decide_evening(&world, &rules, &mut brains, camp, &present);
         let weighed = weighed_of(&news);
@@ -34921,6 +35027,9 @@ mod tests {
         let evening = |caller_sociable: u8| {
             let (mut world, mut rules, mut brains, _, camp) = deciding(10);
             rules.needs.company = crate::content::Company::placeholders();
+            // The tale believed whole (a stranger's word sure): the draw in
+            // a wide belief is lot 3c's own test.
+            rules.needs.trust.stranger_percent = 100;
             let to = Pos::new(camp.x + 40, camp.y);
             wed(&mut world, BodyId(1), BodyId(2));
             for (&id, mind) in &mut brains.minds {
@@ -39339,9 +39448,111 @@ mod tests {
     }
 
     #[test]
-    fn its_own_memory_of_a_place_is_doubted_by_its_age_and_its_season() {
-        // D67, the study's §6.10: a memory a season old is fully doubted,
-        // one of another season at least half, a fresh one not.
+    fn a_belief_is_as_wide_as_its_evidence_and_each_reads_one_draw_of_it() {
+        // Decision lot 3c, its laws together on a small world: a tale alone
+        // holds at its credit, and each listener reads one draw of it, the
+        // same while it knows the same; a new word redraws. Its own notes
+        // hold by their journées against `moving.known_days`, a tale beside
+        // them counting the word's share; a sure belief draws itself. The
+        // young stand higher in a wide belief.
+        let (mut world, mut rules, brains, _, camp) = deciding(6);
+        rules.needs.temperament.unknown_young_milli = 1000;
+        rules.needs.temperament.unknown_years = 30;
+        let to = Pos::new(camp.x + 40, camp.y);
+        let told = Told {
+            rest: 300,
+            holds: None,
+        };
+        let mind = |b: u32| &brains.minds[&BodyId(b)];
+        let heard = |world: &World, rules: &Content, b: u32, told: Told| {
+            believed(
+                world,
+                rules,
+                7,
+                (BodyId(b), mind(b)),
+                to,
+                (None, Some((BodyId(1), told, 56))),
+            )
+        };
+        let draws: Vec<u32> = (2..=6).map(|b| heard(&world, &rules, b, told).2).collect();
+        assert!(
+            (2..=6).all(|b| heard(&world, &rules, b, told).1 == 560),
+            "the credit"
+        );
+        assert!(
+            draws.iter().any(|&d| d != draws[0]),
+            "each its own draw: {draws:?}"
+        );
+        let again: Vec<u32> = (2..=6).map(|b| heard(&world, &rules, b, told).2).collect();
+        assert_eq!(draws, again, "the same knowledge, the same draw");
+        let other = Told {
+            rest: 301,
+            holds: None,
+        };
+        let redrawn: Vec<u32> = (2..=6).map(|b| heard(&world, &rules, b, other).2).collect();
+        assert_ne!(draws, redrawn, "another word, another draw");
+        // The young draw higher in the same wide belief.
+        let per_year = u64::from(world.calendar().days_per_age_year());
+        world.set_birth(BodyId(2), 17 * per_year, crate::content::Sex::Female);
+        let young = heard(&world, &rules, 2, told).2;
+        world.set_birth(BodyId(2), 40 * per_year, crate::content::Sex::Female);
+        let grown = heard(&world, &rules, 2, told).2;
+        assert!(young >= grown, "{young} {grown}");
+        // Its own notes: twenty journées there, today.
+        let today = today_u32(&world);
+        let mut knows = mind(3).clone();
+        knows.lived.push(Lived {
+            place: place_of(to, place_side(&rules)),
+            grove: false,
+            season: knows.season,
+            days: 20_000,
+            last: today,
+            ..Lived::default()
+        });
+        let own = Told {
+            rest: 100,
+            holds: None,
+        };
+        let (_, alone, _) = believed(
+            &world,
+            &rules,
+            7,
+            (BodyId(3), &knows),
+            to,
+            (Some(own), None),
+        );
+        assert_eq!(alone, 833, "twenty journées against four");
+        let (mixed, both, _) = believed(
+            &world,
+            &rules,
+            7,
+            (BodyId(3), &knows),
+            to,
+            (Some(own), Some((BodyId(1), told, 56))),
+        );
+        assert!(
+            both > alone && mixed.rest > 100 && mixed.rest < 300,
+            "{mixed:?} {both}"
+        );
+        // Sure, it draws itself.
+        rules.needs.moving.known_days = 0;
+        let sure = believed(
+            &world,
+            &rules,
+            7,
+            (BodyId(3), &knows),
+            to,
+            (Some(own), None),
+        );
+        assert_eq!((sure.1, sure.2), (1000, 1000));
+    }
+
+    #[test]
+    fn its_own_memory_of_a_place_widens_with_its_age() {
+        // Decision lot 3c: its notes there count less as they age, half at
+        // a season, whatever their season; the belief they make holds at
+        // their journées against the prior's. Before (D67, the study's
+        // §6.10), a season old was fully doubted, another season half.
         let mut mind = Mind::new(Pos::new(5, 5));
         mind.season = 1;
         mind.lived.push(Lived {
@@ -39362,19 +39573,22 @@ mod tests {
         });
         // Groves of 32 tiles, places of 16: (3, 3) is the grove of (100, 100).
         let (sides, at) = ((16, 32), |x: i32| Pos::new(x * 32 + 4, x * 32 + 4));
-        assert_eq!(doubt::own_doubt(&mind, at(3), sides, 20, 16), 0);
-        assert_eq!(doubt::own_doubt(&mind, at(3), sides, 28, 16), 50);
-        assert_eq!(doubt::own_doubt(&mind, at(3), sides, 60, 16), 100);
+        assert_eq!(belief::forgotten(&mind, at(3), sides, 20, 16), 0);
+        assert_eq!(belief::forgotten(&mind, at(3), sides, 36, 16), 50);
+        assert_eq!(belief::forgotten(&mind, at(3), sides, 52, 16), 66);
         assert_eq!(
-            doubt::own_doubt(&mind, at(4), sides, 20, 16),
-            50,
-            "another season"
+            belief::forgotten(&mind, at(4), sides, 20, 16),
+            0,
+            "another season, as fresh"
         );
         assert_eq!(
-            doubt::own_doubt(&mind, at(9), sides, 20, 16),
+            belief::forgotten(&mind, at(9), sides, 20, 16),
             100,
             "never lived"
         );
+        let held = |today| belief::held(belief::notes(&mind, at(3), sides, today, 16).lived, 4);
+        assert_eq!(held(20), 428, "three journées against four");
+        assert_eq!(held(36), 272, "a season old, half of them");
     }
 
     #[test]
@@ -39402,6 +39616,9 @@ mod tests {
         let c = Candidate {
             at: Pos::new(40, 40),
             gain: 300,
+            noted: 300,
+            held: 500,
+            drawn: 1000,
             told: told(300),
             worth: 0,
             frame: place::frame(
@@ -40219,16 +40436,29 @@ mod tests {
         let caller = brains.minds.get_mut(&BodyId(1)).unwrap();
         (caller.push, caller.sociable, caller.will) = (1000, 0, 90);
         // A gain the walk and settling, counted once (decision lot 2), do
-        // not pay to those at ease.
+        // not pay to those at ease at their draw of the tale (lot 3c).
         calling_at(&world, &mut brains, BodyId(1), to, 80);
         let present: Vec<BodyId> = (1..=6).map(BodyId).collect();
         let news = decide_evening(&world, &rules, &mut brains, camp, &present);
+        // Each at its own draw of the tale (lot 3c): one who draws it whole
+        // finds the move just paid; the others stay; nobody goes for
+        // another.
+        let weighed = weighed_of(&news);
         assert!(
-            weighed_of(&news)
+            weighed
                 .iter()
-                .all(|w| !w.joined && w.with.is_none())
+                .all(|w| w.joined == (w.balance > 0) && w.with.is_none())
         );
-        assert_eq!(gone_to(&brains, to), vec![1]);
+        let mut went: Vec<u32> = weighed
+            .iter()
+            .filter(|w| w.joined)
+            .map(|w| w.body.0)
+            .collect();
+        assert!(went.len() < weighed.len() / 2, "{weighed:?}");
+        went.insert(0, 1);
+        let mut gone = gone_to(&brains, to);
+        gone.sort_unstable();
+        assert_eq!(gone, went);
     }
 
     #[test]
@@ -40376,8 +40606,10 @@ mod tests {
         // Lot 1 of the moves: two campements, both short of food, each with one
         // who knows the same refuge: each fire goes whole to it, without
         // a word between them; no decision of a tribe, two of the same
-        // cause.
-        let (world, rules, mut brains, camp) = levels(8, 60);
+        // cause. The tale believed whole (a stranger's word sure): the draw
+        // in a wide belief is lot 3c's own test.
+        let (world, mut rules, mut brains, camp) = levels(8, 60);
+        rules.needs.trust.stranger_percent = 100;
         let other = Pos::new(camp.x, camp.y + 60);
         let refuge = Pos::new(camp.x + 40, camp.y + 30);
         for (&id, mind) in &mut brains.minds {

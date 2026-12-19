@@ -874,6 +874,17 @@
     //                  unit found false (counted double) raises it
     //                  (Fetchenhauer and Dunning 2010); the learnt part
     //                  comes back toward birth as every dial's.
+    // unknown_spread_milli: 500 — RÉGLÉ: the tolerance of the unknown (lot
+    //                  3c, Hauser et al. 2017: a continuous trait): a
+    //                  deviation of the dial moves the rank one draws in a
+    //                  wide belief by half the belief's deviation; in a
+    //                  sure belief it moves nothing. The adults' middle is
+    //                  neutral: the laboratory's mean aversion to the
+    //                  unknown (Ellsberg) is not taken, a simplification;
+    // unknown_young_milli: 500, unknown_years: 30 — RÉGLÉ: a newborn
+    //                  stands half a deviation higher, sliding to nothing at
+    //                  thirty (Tymula et al. 2012: adolescents tolerate the
+    //                  unknown more than adults of thirty to fifty).
     temperament: (
         return_permille: 500,
         patience_season_permille: 1000,
@@ -886,6 +897,9 @@
         word_child_milli: 1000,
         word_child_years: 16,
         word_step_milli: 20,
+        unknown_spread_milli: 500,
+        unknown_young_milli: 500,
+        unknown_years: 30,
     ),
     // The trust book (decision v3 piece 9, lot 3a, 20 December 2026; the
     // trust study content/ai-reserve/review/vivarium/lot-5/confiance, its
@@ -1101,8 +1115,13 @@
     //                    one's innate attachment, as its nights there
     //                    grow (and fade, as the notes do); around it too,
     //                    less and less with the distance at one's reach;
-    // known_days:          4 — a gain read in one's notes of a place lived
-    //                    n journées is taken times n / (n + 4); and
+    // known_days:          4 — RÉGLÉ: the weight, in journées, of « no
+    //                    better than home » before anything is known of a
+    //                    place: notes of n journées there (aged: half at a
+    //                    season old) hold at n / (n + 4), the belief's
+    //                    chance, its width √(p (1 − p)) of the value (lot
+    //                    3c; before, the gain was taken times n / (n + 4),
+    //                    the same low end for all); and
     //                    since lot 1 of the moves, the first days of a
     //                    stay lived at its campement are its arrival, what
     //                    the push weighs its recent days against;
