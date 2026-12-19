@@ -506,8 +506,10 @@ fn corner(
             mind.stores.wanted()
         };
         let carried = carried_believed(world, rules, id, mind);
-        let full =
-            carried >= wanted || carried + pooling::laid_kj(world, rules, here, mind) >= wanted;
+        // Its heaps read where it sees them (D58, amended 21 December
+        // 2026, [`pooling::seen_laid_kj`]).
+        let full = carried >= wanted
+            || carried + pooling::seen_laid_kj(world, rules, here, mind) >= wanted;
         if full && !on_the_way(world, land.groups, id, mind) {
             return ended(mind, CornerEnd::StoreMet);
         }
