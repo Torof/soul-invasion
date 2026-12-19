@@ -144,6 +144,8 @@ mod learning;
 mod look;
 #[cfg(test)]
 mod look_tests;
+#[cfg(test)]
+mod no_way_home_tests;
 mod objective;
 #[cfg(test)]
 mod objective_tests;
@@ -5047,6 +5049,25 @@ impl Mind {
     pub(super) fn walk_home(&self, rules: &Content, from: Pos) -> u64 {
         let (walk, guess) = self.way_home(rules, from);
         walk.saturating_add(clock::margin_ticks(self, walk, guess))
+    }
+
+    /// The walk home it believes from `here` ([`Mind::walk_home`]), or
+    /// `None` when it knows no way home: its search of a way round home
+    /// given up and nothing new learnt since ([`Mind::gave_up`]), and its
+    /// map holding no way there nor its camp in its sight
+    /// ([`Mind::reach`]), what its walk home reads before it sets off
+    /// ([`set_off`]). The one input every weighing of tonight reads
+    /// (« no way known », [`weigh::Seen::home_tiles`]; 21 December 2026:
+    /// before, every caller gave a walk, and a body that knew it could
+    /// not get home chose home each evening, its walk refused at dawn).
+    pub(super) fn home_way(&self, world: &World, rules: &Content, here: Pos) -> Option<u64> {
+        let home = self.ways.home;
+        let lost = self.gave_up(home)
+            && !matches!(
+                self.reach(world, rules, (here, home)),
+                MapReach::Known(_) | MapReach::Seen
+            );
+        (!lost).then(|| self.walk_home(rules, here))
     }
 
     /// Its walk home from `from` as it lived it, without its doubt, and
@@ -20346,7 +20367,10 @@ fn trip_turn(
     {
         c.answered = true;
     }
-    let way = mind.walk_home(rules, here);
+    // Its walk home as it believes it; none when it knows no way home
+    // ([`Mind::home_way`]).
+    let home_way = mind.home_way(world, rules, here);
+    let way = home_way.unwrap_or_else(|| mind.walk_home(rules, here));
     let sighted = sees_food(world, rules, (id, here), mind, food);
     // A child stays not out (D69, step 3: one that lives by another's
     // voice; without the count, one its hearth feeds by age).
@@ -20368,7 +20392,7 @@ fn trip_turn(
             sighted,
             wanted_kj,
             hearth_kj,
-            home_tiles: Some(way),
+            home_tiles: home_way,
             room_kj: room_kj(world, rules, food, here, mind),
         },
     );

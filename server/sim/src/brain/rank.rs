@@ -817,7 +817,7 @@ fn weigh_now(t: &mut Thought<'_>, mind: &mut Mind, store: bool) -> Option<shadow
                 sighted: super::sees_food(world, rules, (id, here), mind, t.food),
                 wanted_kj,
                 hearth_kj,
-                home_tiles: Some(home_tiles),
+                home_tiles: mind.home_way(world, rules, here),
                 room_kj: super::room_kj(world, rules, t.food, here, mind),
             },
         ))
@@ -1045,8 +1045,12 @@ fn rivals(t: &mut Thought<'_>, mind: &mut Mind) -> (Vec<(i64, Rival)>, Option<i6
             t.going_home.then_some(t.home_seen.0),
         );
         let reach = |pos: Pos| (pos.x - here.x).abs() <= 1 && (pos.y - here.y).abs() <= 1;
-        let gathers = t.can_carry && !t.fed && !t.going_home && !t.night;
-        let looks = !t.night && !t.fed && !t.going_home && ripe_known(mind);
+        // Going home by its choice, its hunger is heard as any need:
+        // the food it would gather or look for rivals its walk home
+        // (21 December 2026; before, #582 left it unoffered while it
+        // walked home, and a body whose walk was refused sat hungry).
+        let gathers = t.can_carry && !t.fed && !t.night;
+        let looks = !t.night && !t.fed && ripe_known(mind);
         if let Some((_, pos)) = lying {
             if reach(pos) || !t.night {
                 offer(
@@ -1431,8 +1435,11 @@ fn hunger(t: &mut Thought<'_>, mind: &mut Mind) -> Option<Offer> {
                 .say(Means::ToFoodSeen),
         );
     }
-    // Going home by its choice, it gathers nor looks no more. In its night
-    // it eats what lies at its hand; staying out to gather is the night's
+    // Going home by its choice, its hunger still gathers or looks when its
+    // weighing chooses it over the walk (21 December 2026: before, it
+    // gathered nor looked no more, and a body whose walk home was refused
+    // sat hungry until the dusk). In its night it eats what lies at its
+    // hand; staying out to gather is the night's
     // weighing (`weigh::plans`, « stay and gather »), never a step of the
     // rank before it (a gathering groped on in the dark took the night
     // from the weighing, and in the valley of
@@ -1440,7 +1447,6 @@ fn hunger(t: &mut Thought<'_>, mind: &mut Mind) -> Option<Offer> {
     // young was fed any more).
     if t.can_carry
         && !fed
-        && !going_home
         && !night
         && let (Some(goal), _) = t.what_to_gather(mind)
     {
@@ -1466,7 +1472,6 @@ fn hunger(t: &mut Thought<'_>, mind: &mut Mind) -> Option<Offer> {
     // to the nearest, as to its home.
     if !night
         && !fed
-        && !going_home
         && let Some(step) = barred_food_detour(world, rules, (id, here), mind)
     {
         return Some(
@@ -1475,7 +1480,7 @@ fn hunger(t: &mut Thought<'_>, mind: &mut Mind) -> Option<Offer> {
                 .say(Means::GatherHungry),
         );
     }
-    if !night && !fed && !going_home && ripe_somewhere {
+    if !night && !fed && ripe_somewhere {
         let comings = mind.seasons.comings;
         let looks = go_looking(world, rules, id, here, mind, (seed, comings), Why::Hunger);
         return Some(Offer::of(looks).says(Means::LookForFood));
