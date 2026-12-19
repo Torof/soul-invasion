@@ -1093,7 +1093,22 @@ fn rivals(t: &mut Thought<'_>, mind: &mut Mind) -> (Vec<(i64, Rival)>, Option<i6
                         shadow::gather_at(mind, seen.best_kj, (stand, false, want))
                             .doubted(shadow::place_doubt(world, rules, mind, stand))
                     }),
-                None => looks.then(|| Piece::looked(SKind::Eat, beyond, u64::MAX)),
+                // Looking for food: what it believes a search gives an
+                // hour, the walk there and home counted (the search read
+                // in its belief of the land, 21 December 2026:
+                // [`super::search_hope`]), as a gathering where it stands,
+                // the burn of the gathering given back as the evening's
+                // weighing does, since the shadow's hours spend it. None
+                // where it hopes nothing. Before (#582), a whole meal at
+                // even odds, found at once a sight ahead.
+                None => looks
+                    .then(|| super::search_hope(world, rules, (id, here), mind, t.seed))
+                    .filter(|&hope| hope > 0)
+                    .map(|hope| {
+                        let burn = mind.effort_j.1 / 1000;
+                        let rate = u64::try_from(hope).unwrap_or(0).saturating_add(burn);
+                        shadow::gather_at(mind, rate, (here, false, want))
+                    }),
             };
             if let Some(piece) = piece {
                 offer(&mut out, mind, Step::Hunger, piece);
