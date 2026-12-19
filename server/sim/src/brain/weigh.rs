@@ -322,8 +322,7 @@ fn cold_of_ticks(world: &World, rules: &Content, ticks: u64) -> i64 {
     reason = "one weighing of the night, its accounts read top to bottom"
 )]
 pub(super) fn plans(
-    world: &World,
-    rules: &Content,
+    (world, rules, food): (&World, &Content, &super::Food),
     (id, body, here, camp): (BodyId, &Body, Pos, Pos),
     mind: &Mind,
     memory: &Store,
@@ -417,7 +416,7 @@ pub(super) fn plans(
         .then(|| {
             let (dx, dy) = (here.x - camp.x, here.y - camp.y);
             let dir = u8::try_from(octant(dx, dy)).unwrap_or(0);
-            mind.hope_of_unknown(world, rules, (id, dir))
+            mind.hope_of_unknown((world, rules, food), (id, dir))
         })
         .filter(|&hope| hope > 0);
     // The looking it would do today, wherever it sleeps (the forager's

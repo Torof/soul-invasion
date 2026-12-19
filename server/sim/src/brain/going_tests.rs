@@ -4,7 +4,7 @@
 
 use super::going::{Going, ends_a_piece};
 use super::{
-    Aim, Brains, Closed, Decision, Doing, Place, Seen, Wake, Why, carte, clock, place_of,
+    Aim, Bears, Brains, Closed, Decision, Doing, Place, Seen, Wake, Why, carte, clock, place_of,
     place_side, set_off,
 };
 use crate::content::Content;
@@ -401,9 +401,10 @@ fn run_hungry(
     }
 }
 
-/// A place by its camp it saw bearing and searched already (closed: no
-/// choice takes it), so that what it knows of its land gives something
-/// an hour: a search is hoped for ([`super::search_hope`]).
+/// A place by its camp it saw bearing, its kind believed in season, and
+/// searched already (closed: no choice takes it), so that what it knows
+/// of its land gives something an hour: a search is hoped for
+/// ([`super::search_hope`]).
 fn hoping(brains: &mut Brains, rules: &Content, id: BodyId) {
     let mind = brains.minds.get_mut(&id).unwrap();
     let camp = mind.ways.home;
@@ -416,6 +417,14 @@ fn hoping(brains: &mut Brains, rules: &Content, id: BodyId) {
         looked: Some(4),
     });
     place.closed = Some(Closed::Searched { day: 0, kj: 3_000 });
+    // Its kind seen bearing now.
+    let bears = Bears {
+        crop: 0,
+        year: 0,
+        kj: 3_000,
+        per_hour_g: 1_000,
+    };
+    mind.seasons.learn(0, Some(bears), 0, false);
     let at = Pos::new(camp.x + 20, camp.y);
     mind.places.insert(place_of(at, place_side(rules)), place);
 }

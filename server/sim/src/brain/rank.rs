@@ -808,8 +808,7 @@ fn weigh_now(t: &mut Thought<'_>, mind: &mut Mind, store: bool) -> Option<shadow
         t.tonight
     } else {
         Some(weigh::plans(
-            world,
-            rules,
+            (world, rules, t.food),
             (id, body, here, home),
             mind,
             memory,
@@ -1102,7 +1101,7 @@ fn rivals(t: &mut Thought<'_>, mind: &mut Mind) -> (Vec<(i64, Rival)>, Option<i6
                 // where it hopes nothing. Before (#582), a whole meal at
                 // even odds, found at once a sight ahead.
                 None => looks
-                    .then(|| super::search_hope(world, rules, (id, here), mind, t.seed))
+                    .then(|| super::search_hope((world, rules, t.food), (id, here), mind, t.seed))
                     .filter(|&hope| hope > 0)
                     .map(|hope| {
                         let burn = mind.effort_j.1 / 1000;
@@ -1608,7 +1607,7 @@ fn fire_plan(t: &mut Thought<'_>, mind: &mut Mind) -> Option<Offer> {
     }
     if t.gathers
         && !held_home
-        && let Turn::Decide(decision) = look_out(world, rules, id, here, mind)
+        && let Turn::Decide(decision) = look_out((world, rules, t.food), (id, here), mind)
     {
         return Some(Offer::of(decision).says(Means::LookOut));
     }

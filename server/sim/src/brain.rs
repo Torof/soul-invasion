@@ -6208,30 +6208,33 @@ impl Mind {
     /// against that), as its own days of looking weigh it
     /// ([`Mind::lean_to_look`]), gathered one leg (a sight from its camp)
     /// beyond the edge of what it knows that way, the walk there and home
-    /// counted. Before, an hour of the richest crop it believed bearing,
-    /// times its will as a taste for the unknown. The edge is the farthest place that way it saw
+    /// counted. Each place is read as it believes it gives (21 December
+    /// 2026, the project lead: « Ouais… c'est pas mal »): seen bearing
+    /// now, its fullest plant's hour; bare now, what its kinds give in
+    /// their season, by its beliefs of their crops ([`Place::rank_kj`],
+    /// the reading its notebook ranks it by); seen empty, nothing. Before,
+    /// a place bare now was believed to give nothing, whatever its season.
+    /// Before decision lot 5, an hour of the richest crop it believed
+    /// bearing, times its will as a taste for the unknown. The edge is the farthest place that way it saw
     /// itself, or the land it knows bare that way ([`Bare`]); a place only
     /// heard of tells nothing of the land on the way. Corrected the same
     /// day (Q5): the hope was the gross hour, set against the best place's
     /// net rate, so the unknown nearly always won. The farther it knows
     /// that way, the less it hopes there.
-    fn hope_of_unknown(&self, world: &World, rules: &Content, (id, dir): (BodyId, u8)) -> i64 {
+    fn hope_of_unknown(
+        &self,
+        (world, rules, food): (&World, &Content, &Food),
+        (id, dir): (BodyId, u8),
+    ) -> i64 {
         let camp = self.ways.home;
-        // What an hour of each place it saw gives now: its fullest plant
-        // seen holding, nothing where it saw none.
+        // What an hour of each place it saw gives as it believes: its
+        // fullest plant seen holding now, else its kinds in their season;
+        // nothing where it saw none.
         let (sum, known) = self
             .places
             .iter()
             .filter(|(_, place)| place.access.is_none_or(|a| a.is_own(id)))
-            .map(|(_, place)| {
-                place
-                    .kinds
-                    .iter()
-                    .filter(|s| s.holding > 0)
-                    .map(|s| s.best_kj)
-                    .max()
-                    .unwrap_or(0)
-            })
+            .map(|(_, place)| place.rank_kj(food, &self.seasons, &self.stores).1)
             .fold((0_u64, 0_u64), |(sum, n), kj| (sum + kj, n + 1));
         let hope = (sum / known.max(1)) * self.lean_to_look(rules) / 100;
         let side = place_side(rules);
@@ -12243,7 +12246,7 @@ impl Brains {
             let (map_end, out) = (last_tile(world.map()), 2 * sight_at(world, rules, camp));
             let shut = |dir: usize| mind.carte.beyond_edge(aimed_at(camp, dir, out), map_end);
             let octant = least_known(mind, rules, camp, (seed, id, today64), &shut);
-            if best < mind.hope_of_unknown(world, rules, (id, octant)) {
+            if best < mind.hope_of_unknown((world, rules, &self.food), (id, octant)) {
                 unreserve(&mut reserved, &mut rooms, id);
                 said.insert(id, (Act::Looked, None, None, octant));
                 continue;
@@ -17657,7 +17660,11 @@ fn group_turn(
 /// 5 December 2026: before, the look ended when the light left would not
 /// bring it home from the next leg); then it gathers as any day. [`Turn::Go`]: no such plan, or its look ended; [`Turn::Decide`]:
 /// what it does.
-fn look_out(world: &World, rules: &Content, id: BodyId, here: Pos, mind: &mut Mind) -> Turn {
+fn look_out(
+    (world, rules, food): (&World, &Content, &Food),
+    (id, here): (BodyId, Pos),
+    mind: &mut Mind,
+) -> Turn {
     let Some(plan) = plan_today(world, mind).filter(|p| p.act == Act::Looked) else {
         return Turn::Go;
     };
@@ -17689,7 +17696,7 @@ fn look_out(world: &World, rules: &Content, id: BodyId, here: Pos, mind: &mut Mi
     let side = place_side(rules);
     if plan.legs > 0
         && place_to_gather(world, rules, here, mind, side, None).is_some_and(|(_, worth)| {
-            worth >= mind.hope_of_unknown(world, rules, (id, plan.octant))
+            worth >= mind.hope_of_unknown((world, rules, food), (id, plan.octant))
         })
     {
         plan_done(mind);
@@ -20416,8 +20423,7 @@ fn trip_turn(
             u64::from(rules.needs.pooling.fed_until_years) * 1000,
         );
     let plans = weigh::plans(
-        world,
-        rules,
+        (world, rules, food),
         (id, body, here, home),
         mind,
         memory,
@@ -20810,8 +20816,7 @@ fn search_aim(
 /// (the search read in its belief of the land, 21 December 2026; before,
 /// a whole meal at even odds, found at once a sight ahead, #582).
 fn search_hope(
-    world: &World,
-    rules: &Content,
+    (world, rules, food): (&World, &Content, &Food),
     (id, here): (BodyId, Pos),
     mind: &Mind,
     seed: u64,
@@ -20823,7 +20828,7 @@ fn search_hope(
     } else {
         search_aim(world.map(), rules, (id, here), mind, (seed, day)).0
     };
-    mind.hope_of_unknown(world, rules, (id, u8::try_from(dir).unwrap_or(0)))
+    mind.hope_of_unknown((world, rules, food), (id, u8::try_from(dir).unwrap_or(0)))
 }
 
 /// The leg of a search for food out the way `dir` from the camp to
@@ -33418,7 +33423,7 @@ mod tests {
         mind.will = 100;
         let east = 0; // DIRECTIONS[0], (1, 0)
         // Knowing no place, it hopes nothing of the unknown but its walk.
-        assert!(mind.hope_of_unknown(&world, &rules, (id, east)) < 0);
+        assert!(mind.hope_of_unknown((&world, &rules, &food), (id, east)) < 0);
         // The same hour a leg beyond the farthest place it saw that way, by
         // [`worth`].
         let near = (here.0 + 1, here.1);
@@ -33427,7 +33432,7 @@ mod tests {
         assert!(gross > 0);
         let edge = far(camp, place_centre(near, side)).isqrt();
         let out = i32::try_from(edge + i64::from(sight_at(&world, &rules, camp))).unwrap();
-        let hope = mind.hope_of_unknown(&world, &rules, (id, east));
+        let hope = mind.hope_of_unknown((&world, &rules, &food), (id, east));
         assert_eq!(
             hope,
             worth(
@@ -33440,7 +33445,10 @@ mod tests {
         // One far place on another way does not touch the hope this way.
         mind.places
             .insert((here.0, here.1 + 40), place_with(&food, bramble, 2));
-        assert_eq!(mind.hope_of_unknown(&world, &rules, (id, east)), hope);
+        assert_eq!(
+            mind.hope_of_unknown((&world, &rules, &food), (id, east)),
+            hope
+        );
         // A place only heard of that way tells nothing of the land.
         let mut heard = place_with(&food, bramble, 2);
         heard.access = Some(Access {
@@ -33449,7 +33457,10 @@ mod tests {
             day: 0,
         });
         mind.places.insert((here.0 + 30, here.1), heard);
-        assert_eq!(mind.hope_of_unknown(&world, &rules, (id, east)), hope);
+        assert_eq!(
+            mind.hope_of_unknown((&world, &rules, &food), (id, east)),
+            hope
+        );
         // Seen itself, it does.
         let mut own = place_with(&food, bramble, 2);
         own.access = Some(Access {
@@ -33458,16 +33469,24 @@ mod tests {
             day: 0,
         });
         mind.places.insert((here.0 + 30, here.1), own);
-        let farther = mind.hope_of_unknown(&world, &rules, (id, east));
+        let farther = mind.hope_of_unknown((&world, &rules, &food), (id, east));
         assert!(farther < hope);
         // Its will is no taste for the unknown.
         mind.will = 0;
-        assert_eq!(mind.hope_of_unknown(&world, &rules, (id, east)), farther);
-        // A known place seen bare lowers what it hopes of the land.
+        assert_eq!(
+            mind.hope_of_unknown((&world, &rules, &food), (id, east)),
+            farther
+        );
+        // A place seen empty lowers what it hopes of the land.
+        mind.places.insert((here.0, here.1 - 40), Place::default());
+        assert!(mind.hope_of_unknown((&world, &rules, &food), (id, east)) < farther);
+        // A place seen bare of its kind is believed as its kind gives in
+        // its season (21 December 2026; before, nothing).
         let mut bare = place_with(&food, bramble, 2);
         bare.kinds[0].holding = 0;
-        mind.places.insert((here.0, here.1 - 40), bare);
-        assert!(mind.hope_of_unknown(&world, &rules, (id, east)) < farther);
+        let season = food.best_by(bramble, &mind.stores);
+        assert!(season > 0);
+        assert_eq!(bare.rank_kj(&food, &mind.seasons, &mind.stores).1, season);
     }
 
     #[test]
@@ -33487,7 +33506,7 @@ mod tests {
         // 1. One bearing place by its camp: a search hopes something.
         mind.places
             .insert((here.0 + 1, here.1), place_with(&food, bramble, 2));
-        let hoped = search_hope(&world, &rules, (id, camp), &mind, 7);
+        let hoped = search_hope((&world, &rules, &food), (id, camp), &mind, 7);
         assert!(hoped > 0, "a search hoped for: {hoped}");
         // 2. A look over land with nothing bearing food: the squares
         // wholly in its sight, on the map and placed, are seen empty.
@@ -33517,7 +33536,7 @@ mod tests {
         );
         assert!(mind.places.len() > before, "the land seen empty is kept");
         // 3. Counted with the land it knows: it hopes less of a search.
-        let less = search_hope(&world, &rules, (id, camp), &mind, 7);
+        let less = search_hope((&world, &rules, &food), (id, camp), &mind, 7);
         assert!(less < hoped, "{less} < {hoped}");
         // 4. Its places held to what it remembers, the empty ones first
         // forgotten: past the bound, a bearing place is still kept.
