@@ -9910,6 +9910,9 @@ mod tests {
         let super::super::Brains { minds, ties, .. } = &mut brains;
         let mind = minds.get_mut(&id).unwrap();
         mind.ways.home = here;
+        // Knowing nothing of its eating, its store is never short (read
+        // whole at its camp since 21 December 2026, [`pooling::camp_room_kj`]).
+        mind.stores = super::super::store::Stores::default();
         let mut hold = |mind: &mut Mind| {
             super::super::hands_hold(&world, &rules, ties, (id, body, here), mind, (false, false))
         };

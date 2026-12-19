@@ -322,6 +322,150 @@ pub(super) fn seen_laid_kj(world: &World, rules: &Content, here: Pos, mind: &Min
         .sum()
 }
 
+/// What a trip for its store from its camp brings that it will eat
+/// before it spoils ([`camp_room_kj`]), at most what its arms or its
+/// hollow still take of the food it reckons its store by ([`Mind::room_g`];
+/// no food in mind yet, nothing to bound it by).
+pub(super) fn trip_worth_kj(
+    world: &World,
+    rules: &Content,
+    ties: &Ties,
+    (id, here): (BodyId, Pos),
+    mind: &mut Mind,
+) -> u64 {
+    let room = camp_room_kj(world, rules, ties, (id, here), mind);
+    if room == 0 {
+        return 0;
+    }
+    let (food, _, _) = super::store::store_horizon(world, rules, id, mind);
+    let bring = food.map_or(u64::MAX, |m| mind.stores.kj_of(m, u64::from(mind.room_g)));
+    room.min(bring)
+}
+
+/// What a trip for its store is worth at its camp, in kilojoules (21
+/// December 2026, the project lead on Bortor's journée: « il faut réussir
+/// à trouver un moyen de faire qu'il ne retourne pas cueillir quand il a
+/// assez »): what it will eat of the food it would bring before that food
+/// spoils, by its own beliefs. At its camp it sees the camp's food whole:
+/// the food lying in its campement within its sight, its own heaps and
+/// the others', for the mouths it lives with there (the campement's
+/// people past infancy, each a mouth eating as it eats: a simplification,
+/// named), and what it carries, its own mouth's alone. What it counts is not what it takes: the
+/// interim rule (b) is untouched.
+///
+/// Its share of each heap is eaten, the one it believes spoils first
+/// first, each only until it spoils; the food it would bring, fresh,
+/// spoiling when it believes its food keeps, comes after those that spoil
+/// before it, over the journées its store is for (the lean season it
+/// knows, at most that keep, [`super::store::store_horizon`]), each eaten
+/// as it believes it eats at its camp in that journée's season
+/// ([`super::store::Stores::eating_ahead`], amended the same day: before,
+/// its whole usual eating, while most of it is eaten in the trees). What
+/// is left of those journées is what the trip's food feeds: food brought
+/// beyond it rots, worth nothing. Knowing nothing of its eating, none. A
+/// trip brings at most what its arms or its hollow still take
+/// ([`trip_worth_kj`]).
+pub(super) fn camp_room_kj(
+    world: &World,
+    rules: &Content,
+    ties: &Ties,
+    (id, here): (BodyId, Pos),
+    mind: &mut Mind,
+) -> u64 {
+    let need = mind.stores.need_kj();
+    if !on(rules) || need == 0 {
+        return 0;
+    }
+    let (_, keep, horizon) = super::store::store_horizon(world, rules, id, mind);
+    let per_day = world.calendar().ticks_per_day().max(1);
+    let now = world.tick().0;
+    let bring_ends = now.saturating_add(u64::from(keep) * per_day);
+    let ahead = mind
+        .stores
+        .eating_ahead(world.calendar(), super::store::today_of(world), horizon);
+    let wanted: u64 = ahead.iter().sum();
+    if wanted == 0 {
+        return 0;
+    }
+    // What it eats of its camp's food from now to `t`, the journées ahead
+    // counted from now.
+    let eaten_by = |t: u64| -> u64 {
+        let span = t.saturating_sub(now);
+        ahead
+            .iter()
+            .enumerate()
+            .map(|(d, &kj)| {
+                let from = u64::try_from(d).unwrap_or(u64::MAX).saturating_mul(per_day);
+                let part = span.saturating_sub(from).min(per_day);
+                u64::try_from(u128::from(kj) * u128::from(part) / u128::from(per_day))
+                    .unwrap_or(u64::MAX)
+            })
+            .sum()
+    };
+    let camp = ties
+        .camps
+        .camp_by_chain(mind.ways.home, rules.needs.camps.chain_tiles);
+    let mouths = camp.map_or(1, |c| {
+        c.members
+            .iter()
+            .filter_map(|&m| world.body(m))
+            .filter(|b| !world.is_infant(b, rules))
+            .count()
+            .max(1)
+    });
+    let mouths = u64::try_from(mouths).unwrap_or(1);
+    let in_camp = camp_reach(rules, ties, mind);
+    let sight = super::sight_at(world, rules, here);
+    let (low, high) = (
+        Pos::new(here.x - sight, here.y - sight).chunk(),
+        Pos::new(here.x + sight, here.y + sight).chunk(),
+    );
+    let mut heaps: Vec<Heap> = Vec::new();
+    for y in low.y..=high.y {
+        for x in low.x..=high.x {
+            heaps.extend(
+                world
+                    .laid_in(crate::map::ChunkPos::new(x, y))
+                    .filter(|i| {
+                        i.pos()
+                            .is_some_and(|p| super::within(p, here, sight) && in_camp(p))
+                    })
+                    .filter_map(|i| heap_of(world, rules, i)),
+            );
+        }
+    }
+    // What it carries is its own mouth's alone, whole.
+    let carried: Vec<Heap> = world.body(id).map_or_else(Vec::new, |body| {
+        body.inventory()
+            .filter_map(|item| heap(world, rules, item))
+            .collect()
+    });
+    let mut ends: Vec<(u64, ItemId, u64)> = heaps
+        .iter()
+        .map(|h| (h, mouths))
+        .chain(carried.iter().map(|h| (h, 1)))
+        .filter_map(|(h, mouths)| {
+            let end = h.believed_end(mind, per_day);
+            let kj = mind.stores.kj_of(h.material?, h.grams) / mouths;
+            (end > now && end <= bring_ends && kj > 0).then_some((end, h.item, kj))
+        })
+        .collect();
+    ends.sort_unstable();
+    // What its shares feed so far, of what it will eat ahead.
+    let mut fed = 0u64;
+    for (end, _, kj) in ends {
+        let can = eaten_by(end);
+        if can <= fed {
+            continue;
+        }
+        fed += kj.min(can - fed);
+        if fed >= wanted {
+            return 0;
+        }
+    }
+    wanted - fed
+}
+
 /// [`laid_kj`] of the heaps lying where `at` holds (decision lot 2: what
 /// it would leave going to live elsewhere), with the food lying in the
 /// hollows it laid there as it last saw it (D57, amended 20 December
@@ -882,9 +1026,12 @@ pub(super) fn put_down(
 }
 
 /// Whether a body's store is short of what it wants (D58, amended 25
-/// November 2026, then 18 December 2026): what it carries and what it
-/// laid that it believes still lies there ([`laid_kj`]), against its
-/// stock way. Never without laying, nor for a child fed by others by age.
+/// November 2026, then 18 December 2026, then 21 December 2026): read at
+/// its camp, the camp's food seen whole, what it carries its own, short
+/// while a trip would bring food it eats before it spoils
+/// ([`camp_room_kj`]; before, what it carried and what it laid that it
+/// believed still lay there against its store). Never without laying, nor
+/// for a child fed by others by age.
 pub(super) fn store_short(
     world: &World,
     rules: &Content,
@@ -894,8 +1041,7 @@ pub(super) fn store_short(
 ) -> bool {
     on(rules)
         && !fed_by_hearth(world, rules, ties, body)
-        && super::carried_believed(world, rules, id, mind) + laid_kj(world, rules, body.pos(), mind)
-            < mind.stores.wanted()
+        && camp_room_kj(world, rules, ties, (id, body.pos()), mind) > 0
 }
 
 /// The share of its fat reserve `body` has left, in per cent: what is
@@ -1102,6 +1248,8 @@ impl Brains {
 mod tests {
     /// A hunger that counts ([`super::super::hungry`]).
     const H: u32 = super::super::TEST_HUNGER;
+    /// The camp of [`field`].
+    const CAMP_AT: Pos = Pos::new(5, 5);
     use super::super::{BEARER_CHUNKS, Food, Land, Lru, Placed, Store, decide};
     use super::*;
     use crate::content::{Fire, Pooling};
@@ -1141,6 +1289,89 @@ mod tests {
             brains.adopt(&world, rules, id);
         }
         (world, brains, ids)
+    }
+
+    /// The store wanted is what one eats at camp (D58, amended 21 December
+    /// 2026): a founder remembers its eating at camp in each season; its
+    /// meals at its camp teach it, kept with their season (a meal away
+    /// teaches nothing); its store reads, for each journée ahead, the
+    /// belief of that journée's season; a trip for it is worth what the
+    /// camp's food it sees leaves of those journées.
+    #[test]
+    fn meals_at_camp_teach_each_seasons_eating_there_and_a_trip_is_worth_what_the_camp_leaves() {
+        use crate::time::Season;
+        let rules = laying();
+        let (world, mut brains, ids) = field(&rules, &[(CAMP_AT, 30), (Pos::new(40, 40), 30)]);
+        let (home, away) = (ids[0], ids[1]);
+        let need = brains.mind(home).unwrap().stores().need_kj();
+        for season in Season::ALL {
+            assert_eq!(
+                brains.mind(home).unwrap().stores().camp_kj(season),
+                need * 667 / 1000,
+                "the kit: the field's share, each season"
+            );
+        }
+        let berries = rules
+            .materials
+            .iter()
+            .position(|m| m.id == "berries")
+            .unwrap();
+        let material = u16::try_from(berries).unwrap();
+        let meal = |body| Event::BodyAte {
+            body,
+            item: ItemId(u64::MAX),
+            material: "berries".into(),
+            grams: 100,
+            energy_kj: 1500,
+        };
+        // Four journées of spring lived, a meal a journée each.
+        for _ in 0..4 {
+            brains.stores_events(
+                &[meal(home), meal(away), Event::DayStarted { day: 2 }],
+                &world,
+                &rules,
+            );
+        }
+        let (h, a) = (
+            brains.mind(home).unwrap().stores(),
+            brains.mind(away).unwrap().stores(),
+        );
+        assert_eq!(h.camp_kj(Season::Spring), 1500, "its meals at camp");
+        assert_eq!(a.camp_kj(Season::Spring), 0, "a meal away: none at camp");
+        assert_eq!(
+            h.camp_kj(Season::Summer),
+            need * 667 / 1000,
+            "summer not lived"
+        );
+        let last_of_spring = u64::from(world.calendar().days_per_cycle() / 4 - 1);
+        assert_eq!(
+            h.eating_ahead(world.calendar(), last_of_spring, 3),
+            vec![1500, need * 667 / 1000, need * 667 / 1000],
+            "each journée ahead by its season"
+        );
+        // A lean season of three journées known, berries believed to keep
+        // five: its store is three journées of its eating at camp.
+        let mind = brains.minds.get_mut(&home).unwrap();
+        mind.stores.believing(material, 5);
+        mind.stores.heard_lean(3);
+        super::super::store::refresh_store(&world, &rules, home, mind);
+        assert_eq!(mind.stores.wanted(), 4500, "not its whole eating");
+        let ties = Ties::default();
+        let room = |world: &World, mind: &mut Mind| {
+            camp_room_kj(world, &rules, &ties, (home, CAMP_AT), mind)
+        };
+        assert_eq!(room(&world, mind), 4500, "nothing at camp: all of it");
+        // Berries at camp worth two journées of it: one left to bring;
+        // worth three: nothing.
+        let per_kg = mind.stores.kj_per_kg(material).unwrap();
+        let grams = |kj: u64| u32::try_from(kj * 1000 / per_kg + 1).unwrap();
+        let mut world = world;
+        world.spawn_item("berries", grams(3000), CAMP_AT);
+        let mind = brains.minds.get_mut(&home).unwrap();
+        let left = room(&world, mind);
+        assert!(left.abs_diff(1500) < 30, "a journée left: {left}");
+        world.spawn_item("berries", grams(1500), CAMP_AT);
+        assert_eq!(room(&world, mind), 0, "the camp's food covers it: no trip");
     }
 
     fn hungry(world: &mut World, rules: &Content, id: BodyId, points: u32) {

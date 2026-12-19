@@ -25,8 +25,11 @@
 //!   surprises it (a risk learnt, not known).
 //! - **The reserve wanted**: what it will eat to hold through the lean
 //!   season it knows, never more than the food keeps, by its own beliefs:
-//!   its usual day's eating times the journées of the lean season it
-//!   knows (one, knowing none), at most the journées the food it carries
+//!   for each journée of the lean season it knows (one, knowing none),
+//!   what it eats at its camp in that journée's season (amended 21
+//!   December 2026: before, its whole usual day's eating, most of it eaten
+//!   in the trees; [`Stores::camp_kj`], learnt from its meals at camp,
+//!   kept by season, the kit's share from the field), at most the journées the food it carries
 //!   most of keeps (carrying nothing, the food it last ate). It replaces
 //!   the written 30,000 kJ and the way `stock_kj` (D50) that trials
 //!   doubled or halved, and (3 December 2026) the keep alone as the
@@ -55,6 +58,7 @@
 
 use super::{Brains, Mind, starting_permille};
 use crate::content::Content;
+use crate::time::{Calendar, Season};
 use crate::{BodyId, Event, World};
 
 /// How an estimate was come by.
@@ -124,10 +128,19 @@ pub struct Stores {
     keeps: Vec<Keep>,
     /// Its usual day's eating, kJ, and how it came by it.
     need: Option<(u64, How)>,
+    /// What it eats at its camp in a usual journée of each season, kJ,
+    /// and how it came by it (21 December 2026); a season it never lived
+    /// nor remembers, none.
+    camp: [Option<(u64, How)>; 4],
     /// What it ate today, kJ.
     eaten: u64,
-    /// What it ate the last journées, the latest last.
+    /// What it ate at its camp today, kJ.
+    camp_eaten: u64,
+    /// What it spent the last journées, the latest last.
     days: Vec<u64>,
+    /// What it ate at its camp the last journées of each season, the
+    /// latest last.
+    camp_days: [Vec<u64>; 4],
     /// The reserve it wants now, kJ ([`refresh_store`]).
     wanted: u64,
     /// The food it last ate: what it reckons by carrying nothing.
@@ -186,6 +199,13 @@ impl Stores {
     #[must_use]
     pub fn need_how(&self) -> Option<How> {
         self.need.map(|n| n.1)
+    }
+
+    /// What it eats at its camp in a usual journée of `season`, kJ, as it
+    /// believes it (21 December 2026); a season it knows nothing of, none.
+    #[must_use]
+    pub fn camp_kj(&self, season: Season) -> u64 {
+        self.camp[season as usize].map_or(0, |c| c.0)
     }
 
     /// The reserve it wants now, kJ.
@@ -414,17 +434,26 @@ impl Stores {
         learnt
     }
 
-    /// A journée closed: what it spent goes to its usual day's eating
-    /// (K14), lived from its first whole journée: what it ate, and what
-    /// its body lost besides, felt as thinner than the journée before
-    /// (`thin`, kJ of fat lacking now), or less what it put on.
     /// What it ate since the last dawn, kJ.
     pub(super) fn eaten_today(&self) -> u64 {
         self.eaten
     }
 
-    pub(super) fn day_closed(&mut self, thin: Option<u64>) {
+    /// A meal of `kj` eaten at its camp (21 December 2026): what it eats
+    /// at camp, learnt as its usual day's eating is.
+    pub(super) fn ate_at_camp(&mut self, kj: u64) {
+        self.camp_eaten += kj;
+    }
+
+    /// A journée of `season` closed: what it spent goes to its usual
+    /// day's eating (K14), lived from its first whole journée: what it
+    /// ate, and what its body lost besides, felt as thinner than the
+    /// journée before (`thin`, kJ of fat lacking now), or less what it put
+    /// on; what it ate at its camp to its eating at camp in that season
+    /// (21 December 2026), the same way.
+    pub(super) fn day_closed(&mut self, thin: Option<u64>, season: Season) {
         let eaten = std::mem::take(&mut self.eaten);
+        let at_camp = std::mem::take(&mut self.camp_eaten);
         // A hungry journée: it ate less than half its usual eating. The
         // longest stretch of them lived is the lean season it knows.
         if let Some((need, _)) = self.need {
@@ -456,6 +485,30 @@ impl Stores {
             let n = u64::try_from(self.days.len()).unwrap_or(1).max(1);
             self.need = Some((self.days.iter().sum::<u64>() / n, How::Lived));
         }
+        // Its eating at camp in that season, the same way, kept with the
+        // season it was lived in.
+        let s = season as usize;
+        let days = &mut self.camp_days[s];
+        days.push(at_camp);
+        if days.len() > DAYS_EATEN {
+            days.remove(0);
+        }
+        if self.camp[s].is_none() || days.len() >= DAYS_EATEN {
+            let n = u64::try_from(days.len()).unwrap_or(1).max(1);
+            self.camp[s] = Some((days.iter().sum::<u64>() / n, How::Lived));
+        }
+    }
+
+    /// What it believes it will eat at its camp each of the `horizon`
+    /// journées from `today` (counted from the world's first) its store is
+    /// for, in a cycle of `per_cycle` (21 December 2026, D58): each
+    /// journée what it eats at its camp in the season that journée falls
+    /// in, as it believes it. Indexed from `today`.
+    pub(super) fn eating_ahead(&self, cal: &Calendar, today: u64, horizon: u32) -> Vec<u64> {
+        let per_cycle = u64::from(cal.days_per_cycle().max(1));
+        (0..u64::from(horizon))
+            .map(|d| self.camp_kj(cal.season_of((today + d) % per_cycle)))
+            .collect()
     }
 
     /// A body believing `material` keeps `days` journées, lived (tests).
@@ -470,6 +523,7 @@ impl Stores {
     pub(super) fn wanting(kj: u64) -> Self {
         Stores {
             need: Some((kj, How::Kit)),
+            camp: [Some((kj, How::Kit)); 4],
             wanted: kj,
             ..Stores::default()
         }
@@ -504,7 +558,7 @@ impl Stores {
 
     /// A lean season of `days` told at a fire: longer than the one it
     /// knows, it takes it.
-    fn heard_lean(&mut self, days: u32) -> bool {
+    pub(super) fn heard_lean(&mut self, days: u32) -> bool {
         let takes = self.lean.is_none_or(|l| days > l.days);
         if takes {
             self.lean = Some(Lean {
@@ -568,10 +622,13 @@ impl Stores {
         }
         if let Some(body) = world.body(id) {
             let truth = super::need_kj_per_day(rules, body);
-            stores.need = Some((
-                truth * starting_permille(rules, seed, id, KIT_NEED) / 1000,
-                How::Kit,
-            ));
+            let need = truth * starting_permille(rules, seed, id, KIT_NEED) / 1000;
+            stores.need = Some((need, How::Kit));
+            // What it eats at its camp in each season (21 December 2026):
+            // the share of a journée's eating eaten in camp, from the
+            // field, the same in every season (réglé: no seasonal figure
+            // found), with the counts of its usual eating.
+            stores.camp = [Some((need * KIT_CAMP_PERMILLE / 1000, How::Kit)); 4];
         }
         stores
     }
@@ -581,6 +638,14 @@ impl Stores {
 /// ([`starting_permille`]: `what` 0 and 1 the light and the night, 2 and
 /// up the kinds' seasons).
 const KIT_NEED: u64 = 1 << 20;
+/// The share of a journée's eating a founder remembers eating at its
+/// camp, per mille (21 December 2026): among the Hadza about a third of
+/// what is eaten is eaten while foraging, the rest in camp (Marlowe 2010,
+/// « The Hadza: Hunter-Gatherers of Tanzania », University of California
+/// Press; Marlowe 2009, Evolutionary Psychology 7 (4), about 30 %). In the
+/// berry season much less is eaten in camp (the same book), with no
+/// figure: the kit holds the same share in every season (réglé).
+const KIT_CAMP_PERMILLE: u64 = 667;
 /// See [`KIT_NEED`]: a food's keep, by its material.
 const KIT_KEEPS: u64 = (1 << 20) + 1;
 /// See [`KIT_NEED`]: a crop's hour, by its index (N3).
@@ -681,6 +746,13 @@ impl Brains {
                     let (Some(m), Some(mind)) = (index(material), self.minds.get_mut(body)) else {
                         continue;
                     };
+                    // A meal at its camp (21 December 2026).
+                    if world
+                        .body(*body)
+                        .is_some_and(|b| super::pooling::in_camp(rules, &self.ties, mind, b.pos()))
+                    {
+                        mind.stores.ate_at_camp(u64::from(*energy_kj));
+                    }
                     // What a kilogram of it feeds, felt (K3).
                     if mind.stores.ate(m, u64::from(*grams), u64::from(*energy_kj)) {
                         self.stores_learnt.energies_lived += 1;
@@ -699,8 +771,12 @@ impl Brains {
                 Event::WorkStarted { .. } | Event::WorkStopped { .. } => {
                     self.stores_work(event, world, rules);
                 }
-                Event::DayStarted { .. } => {
+                Event::DayStarted { day } => {
                     let per_day = world.calendar().ticks_per_day();
+                    // The season of the journée closed (days count from 1).
+                    let closed = world
+                        .calendar()
+                        .season_of(day.saturating_sub(2) % u64::from(per_cycle.max(1)));
                     for (id, mind) in &mut self.minds {
                         let body = world.body(*id);
                         let thin = body.map(|b| b.condition().deficit_j / 1000);
@@ -718,7 +794,7 @@ impl Brains {
                                 self.effort_learnt += 1;
                             }
                         }
-                        mind.stores.day_closed(thin);
+                        mind.stores.day_closed(thin, closed);
                     }
                 }
                 _ => {}
@@ -952,13 +1028,37 @@ impl Brains {
     }
 }
 
-/// The reserve `mind` wants now (O11): its usual day's eating times the
-/// journées of the lean season it knows (one, knowing none), at most the
+/// The reserve `mind` wants now (O11): for each journée of the lean
+/// season it knows (one, knowing none), what it eats at its camp in that
+/// journée's season ([`Stores::eating_ahead`], 21 December 2026), at most the
 /// journées it believes the food it carries most of keeps; carrying
 /// nothing, the food it last ate (what it lives on); none known, a
 /// journée's eating. Kept in its [`Stores`] for the rules that read it.
 pub(super) fn refresh_store(world: &World, rules: &Content, id: BodyId, mind: &mut Mind) {
-    let need = mind.stores.need_kj();
+    let (_, _, horizon) = store_horizon(world, rules, id, mind);
+    mind.stores.wanted = mind
+        .stores
+        .eating_ahead(world.calendar(), today_of(world), horizon)
+        .iter()
+        .sum();
+}
+
+/// The journée now, counted from the world's first: what
+/// [`Stores::eating_ahead`] reads.
+pub(super) fn today_of(world: &World) -> u64 {
+    world.tick().0 / world.calendar().ticks_per_day().max(1)
+}
+
+/// The journées its store is for, by its own beliefs (O11): the lean
+/// season it knows (one, knowing none), never more than the journées it
+/// believes the food it carries most of keeps (carrying nothing, the food
+/// it last ate; none known, one); with that food and its keep.
+pub(super) fn store_horizon(
+    world: &World,
+    rules: &Content,
+    id: BodyId,
+    mind: &mut Mind,
+) -> (Option<u16>, u32, u32) {
     // What it carries as its mind holds it, read again only when its arms
     // changed (gathering by patch, lot 1, 7 December 2026: before, each
     // item was found again and its material looked for by name, at each
@@ -975,15 +1075,14 @@ pub(super) fn refresh_store(world: &World, rules: &Content, id: BodyId, mind: &m
             })
             .max()
     });
-    let keeps = most
-        .map(|(_, m)| m)
-        .or(mind.stores.last_eaten)
+    let food = most.map(|(_, m)| m).or(mind.stores.last_eaten);
+    let keeps = food
         .and_then(|m| mind.stores.keep(m))
         .map_or(1, |k| k.days.max(1));
     // Hold through the lean season it knows, never more than it keeps
     // (amended 3 December 2026).
     let lean = mind.stores.lean_days().unwrap_or(1).max(1);
-    mind.stores.wanted = need * u64::from(lean.min(keeps));
+    (food, keeps, lean.min(keeps))
 }
 
 #[cfg(test)]
@@ -993,6 +1092,7 @@ mod tests {
     use crate::content::Learning;
     use crate::content::{Content, Sex};
     use crate::map::{Map, Terrain};
+    use crate::time::Season;
     use crate::{Calendar, Event, Intention, Pos, World};
 
     const CAMP: Pos = Pos::new(5, 5);
@@ -1298,18 +1398,18 @@ mod tests {
         );
         // A founder keeps its kit's eating until it lived four journées.
         for _ in 0..3 {
-            s.day_closed(None);
+            s.day_closed(None, Season::Spring);
             s.eaten = 6000;
         }
         assert_eq!((s.need_kj(), s.need_how()), (8000, Some(How::Kit)));
-        s.day_closed(None);
+        s.day_closed(None, Season::Spring);
         assert_eq!(s.need_how(), Some(How::Lived));
         assert_eq!(s.need_kj(), (1000 + 3 * 6000) / 4);
         // Eating 2,000 and growing 6,000 thinner, it spent 8,000.
         let mut s = Stores::default();
-        s.day_closed(Some(10_000));
+        s.day_closed(Some(10_000), Season::Spring);
         s.eaten = 2000;
-        s.day_closed(Some(16_000));
+        s.day_closed(Some(16_000), Season::Spring);
         assert_eq!(s.days, vec![0, 8000]);
     }
 
@@ -1318,10 +1418,10 @@ mod tests {
         let (mut world, rules, mut brains, ids) = camp(1);
         let id = ids[0];
         let (material, _) = berries(&rules);
-        let need = brains.mind(id).unwrap().stores().need_kj();
         let mind = brains.minds.get_mut(&id).unwrap();
+        let camp = mind.stores.camp_kj(Season::Spring);
         super::refresh_store(&world, &rules, id, mind);
-        assert_eq!(mind.stores.wanted(), need, "carrying nothing: a journée");
+        assert_eq!(mind.stores.wanted(), camp, "carrying nothing: a journée");
         mind.stores.set(material, 5, How::Lived);
         let item = world.spawn_item("berries", 300, CAMP);
         world.queue(Intention::PickUp { body: id, item });
@@ -1330,15 +1430,15 @@ mod tests {
         super::refresh_store(&world, &rules, id, mind);
         assert_eq!(
             mind.stores.wanted(),
-            need,
+            camp,
             "no lean season known: a journée"
         );
         mind.stores.heard_lean(3);
         super::refresh_store(&world, &rules, id, mind);
-        assert_eq!(mind.stores.wanted(), need * 3, "the lean season known");
+        assert_eq!(mind.stores.wanted(), camp * 3, "the lean season known");
         mind.stores.heard_lean(9);
         super::refresh_store(&world, &rules, id, mind);
-        assert_eq!(mind.stores.wanted(), need * 5, "never past the keep");
+        assert_eq!(mind.stores.wanted(), camp * 5, "never past the keep");
     }
 
     #[test]
@@ -1349,7 +1449,7 @@ mod tests {
         s.need = Some((8000, How::Lived));
         for eaten in [1000, 3000, 2000, 9000, 500] {
             s.eaten = eaten;
-            s.day_closed(None);
+            s.day_closed(None, Season::Spring);
         }
         // Three hungry journées running, then a meal: three known.
         assert_eq!(s.lean_days(), Some(3));

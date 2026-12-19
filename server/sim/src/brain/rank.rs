@@ -433,19 +433,25 @@ pub(super) fn decide_own(
     // What it still wants reads its heaps where it sees them (D58,
     // amended 21 December 2026, [`pooling::seen_laid_kj`]); the meal home
     // holds for it, as it remembers them.
+    // At its camp, what it still wants is what a trip for its store is
+    // worth: what it will eat of it before it spoils, the camp's food seen
+    // whole (21 December 2026, [`pooling::trip_worth_kj`]).
     let home_seen = {
         let laid_kj = pooling::laid_kj(world, rules, here, mind);
-        let seen_kj = pooling::seen_laid_kj(world, rules, here, mind);
-        let store = if mind.stores.need_how().is_none() {
-            need_kj_per_day(rules, body)
-        } else {
-            mind.stores.wanted()
-        };
-        let carried = carried_believed(world, rules, id, mind);
-        (
-            laid_kj,
-            store.saturating_sub(carried.saturating_add(seen_kj)),
-        )
+        let wanted =
+            if mind.stores.need_how().is_some() && pooling::at_camp(rules, ties, here, mind) {
+                pooling::trip_worth_kj(world, rules, ties, (id, here), mind)
+            } else {
+                let seen_kj = pooling::seen_laid_kj(world, rules, here, mind);
+                let store = if mind.stores.need_how().is_none() {
+                    need_kj_per_day(rules, body)
+                } else {
+                    mind.stores.wanted()
+                };
+                let carried = carried_believed(world, rules, id, mind);
+                store.saturating_sub(carried.saturating_add(seen_kj))
+            };
+        (laid_kj, wanted)
     };
     mind.home_seen = home_seen;
     let mut t = Thought {
@@ -1521,9 +1527,18 @@ fn hands(t: &mut Thought<'_>, mind: &mut Mind) -> Option<Offer> {
         mind.stores.wanted()
     };
     let carried = carried_believed(world, rules, id, mind);
-    t.full = !t.can_carry
-        || carried >= store
-        || carried + pooling::seen_laid_kj(world, rules, here, mind) >= store;
+    // At its camp, setting off for its store is weighed by what the trip
+    // is worth (21 December 2026, [`pooling::camp_room_kj`]), not by its
+    // store met: nothing it would eat before it spoils, or not worth the
+    // walk to where it would gather ([`store_trip_pays`]), it stays. Out,
+    // its corner and its trip home end on what it carries, as before.
+    t.full = if mind.stores.need_how().is_some() && pooling::at_camp(rules, t.ties, here, mind) {
+        !t.can_carry || t.home_seen.1 == 0 || !store_trip_pays(t, mind)
+    } else {
+        !t.can_carry
+            || carried >= store
+            || carried + pooling::seen_laid_kj(world, rules, here, mind) >= store
+    };
     // At home by day, its fire in embers: a branch laid on it is weighed
     // with its hands' deeds, before it sets off (block 2, lot L3; by night,
     // at its lying down, [`lie_down`]).
@@ -1546,6 +1561,27 @@ fn hands(t: &mut Thought<'_>, mind: &mut Mind) -> Option<Offer> {
         return Some(Offer::of(decision).says(hands_means));
     }
     None
+}
+
+/// Whether a trip for its store from its camp pays its walk (21 December
+/// 2026): the store piece at the plant or place it would go to, worth
+/// what it would eat of it before it spoils ([`Mind::home_seen`]), less
+/// the walk there, by the weighing's bound ([`shadow::bound`]). By night,
+/// fed by its hearth, on its way home or knowing nowhere to go, its worth
+/// alone.
+fn store_trip_pays(t: &mut Thought<'_>, mind: &mut Mind) -> bool {
+    if t.night || t.fed || t.going_home || t.held_home {
+        return true;
+    }
+    let at = match t.what_to_gather(mind).0 {
+        Some(Goal::Plant(target)) => target.aim.at.tile(),
+        Some(Goal::Place(_, stand)) => stand,
+        None => return true,
+    };
+    let (world, rules) = (t.world, t.rules);
+    let piece = Piece::at(SKind::Store, at, 0).doubted(shadow::place_doubt(world, rules, mind, at));
+    let carried = carried_kj(world, rules, t.id);
+    shadow::bound((world, rules), t.body, mind, &piece, carried) > 0
 }
 
 /// The day's plan said at the fire (D56): the move, a group's turn, a
