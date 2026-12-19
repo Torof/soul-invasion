@@ -48,7 +48,8 @@ fn no_way_home_known_is_weighed_as_such_and_hunger_is_heard_on_the_way_home() {
     let body = world.body(id).unwrap().clone();
     let plans = |home_tiles| {
         weigh::plans(
-            (&world, &rules, &brains.food),
+            &world,
+            &rules,
             (id, &body, here, camp),
             &mind,
             &Store::new(),
