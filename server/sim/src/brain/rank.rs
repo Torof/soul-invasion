@@ -435,7 +435,9 @@ pub(super) fn decide_own(
     let home_seen = {
         let laid_kj = pooling::laid_kj(world, rules, here, mind);
         let seen_kj = pooling::seen_laid_kj(world, rules, here, mind);
-        let store = if mind.stores.need_how().is_none() {
+        let store = if !super::carry::holds(rules, mind) {
+            0
+        } else if mind.stores.need_how().is_none() {
             need_kj_per_day(rules, body)
         } else {
             mind.stores.wanted()
@@ -1325,6 +1327,7 @@ fn put_down(t: &mut Thought<'_>, mind: &mut Mind) -> Option<Offer> {
         // Laid what it lays: done at its heap.
         mind.doing = Doing::Nothing;
     }
+    mind.laying_since = None;
     None
 }
 
@@ -1530,12 +1533,9 @@ fn hands(t: &mut Thought<'_>, mind: &mut Mind) -> Option<Offer> {
     store::refresh_store(world, rules, id, mind);
     // Knowing nothing yet of what it eats in a journée (no start kit, no
     // journée lived), it has nothing to count by: it gathers what its
-    // arms hold.
-    let store = if mind.stores.need_how().is_none() {
-        u64::MAX
-    } else {
-        mind.stores.wanted()
-    };
+    // arms hold; without the act « carry home and lay », nothing for a
+    // reserve (the store found, 21 December 2026).
+    let store = store::wanted_now(rules, mind);
     let carried = carried_believed(world, rules, id, mind);
     t.full = !t.can_carry
         || carried >= store
@@ -1593,7 +1593,10 @@ fn fire_plan(t: &mut Thought<'_>, mind: &mut Mind) -> Option<Offer> {
     None
 }
 
-/// Gathering for its store.
+/// Gathering for its store: the act « carry home and lay » done at its
+/// occasion, while it holds it (the store found, 21 December 2026;
+/// [`super::carry`]): without it, it wants no reserve and nothing here
+/// sends it out. How much is still the written reserve (D58).
 fn gather_store(t: &mut Thought<'_>, mind: &mut Mind) -> Option<Offer> {
     let gather = if t.gathers {
         match t.what_to_gather(mind) {

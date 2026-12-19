@@ -3002,6 +3002,9 @@ pub fn run_watched(
                     // What their people taught them of the hollow (the
                     // start kit, 20 December 2026).
                     brains.teach_container(&world, content, id);
+                    // And of carrying food home (the store found, 21
+                    // December 2026).
+                    brains.teach_carry(&world, content, id);
                 }
                 if knowers > 0 && !infant && age_days >= 18 * per_year {
                     knowers -= 1;
@@ -4228,6 +4231,7 @@ pub fn run_watched(
                 | News::WayChosen { .. }
                 | News::SeenDone { .. }
                 | News::Look { .. }
+                | News::Carry { .. }
                 | News::NotAsTold { .. }
                 | News::TaleKnown { .. }
                 | News::TakenUpAgain { .. }

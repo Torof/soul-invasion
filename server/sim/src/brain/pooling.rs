@@ -847,6 +847,11 @@ pub(super) fn put_down(
         {
             mind.put_seen_kj += spare.kj;
         }
+        // The act « carry home and lay » done (the store found, 21
+        // December 2026): from when it set about laying.
+        let now = world.tick().0;
+        let since = mind.laying_since.replace(now);
+        super::carry::laid(world, mind, since);
         // Laying down is held until what it lays is laid (corrected 4
         // December 2026).
         mind.doing = Doing::ToHeap(tile);
@@ -875,6 +880,7 @@ pub(super) fn put_down(
         return None;
     }
     mind.doing = Doing::ToHeap(tile);
+    mind.laying_since.get_or_insert(world.tick().0);
     Some(Decision {
         intention: Intention::move_to(id, tile),
         why,

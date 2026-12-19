@@ -109,6 +109,7 @@ mod book;
 mod carer;
 #[cfg(test)]
 mod carer_tests;
+mod carry;
 mod carte;
 mod causes;
 mod circle;
@@ -166,6 +167,7 @@ mod worlds;
 mod worth;
 #[cfg(test)]
 mod worth_tests;
+pub use carry::CarryStep;
 pub use carte::{
     Barred as ObstacleBarred, Carte, Fade, Kind as LandmarkKind, Learnt, Size as CarteSize,
 };
@@ -2195,7 +2197,7 @@ struct Drinks {
     last_from_home: Option<u64>,
     /// Where its thirst first called it since its last drink (D57,
     /// amended 29 November 2026): what tells a walk thirst cost from a
-    /// drink where it stood ([`problems::thirst_called`]).
+    /// drink where it stood ([`problems::need_called`]).
     called_at: Option<Pos>,
     /// The drinks it took at a bank its last days, and the days, both
     /// faded as its notes and in thousandths (D53, amended 29 November
@@ -3169,6 +3171,16 @@ pub enum News {
         /// The tick.
         at: u64,
     },
+    /// `body`'s act « carry home and lay » (the store found, 21 December
+    /// 2026): drawn, kept, held from the kit, fallen or faded.
+    Carry {
+        /// Who.
+        body: BodyId,
+        /// What happened.
+        step: CarryStep,
+        /// The tick.
+        at: u64,
+    },
     /// `body` looked far (lot 2 of « apprendre », 17 December 2026): what
     /// the look found and what it is worth, or its count fallen.
     Look {
@@ -3700,6 +3712,13 @@ pub struct Mind {
     season: u8,
     /// What it keeps of its drinks.
     drinks: Drinks,
+    /// Where its hunger first called it since it last ate (the store
+    /// found, 21 December 2026, thirst's law): what tells a walk hunger
+    /// cost from a meal where it stood ([`problems::need_called`]).
+    hunger_called: Option<Pos>,
+    /// The tick it set about laying its food at home, for the minutes the
+    /// act « carry home and lay » takes ([`carry::laid`]).
+    laying_since: Option<u64>,
     /// Its arms lived full, and what they hold is still that armful: it
     /// has only eaten from it since (D50, amended 30 November 2026). A
     /// gathering that fills them again lives no new problem; laying,
@@ -4430,6 +4449,8 @@ impl Mind {
             lived: Vec::new(),
             season: 0,
             drinks: Drinks::default(),
+            hunger_called: None,
+            laying_since: None,
             full_armful: None,
             recent: Usual::default(),
             arrival: Usual::default(),
@@ -9439,7 +9460,7 @@ impl Brains {
                 mind.last_act = Some((act, day));
             }
             if let Some(decision) = decision {
-                problems::thirst_called(mind, body.pos(), &decision);
+                problems::need_called(mind, body.pos(), &decision);
                 if decision.why == Why::Night
                     && matches!(decision.intention, Intention::Sleep { .. })
                 {
@@ -24654,6 +24675,9 @@ mod tests {
     #[test]
     fn by_day_carrying_little_it_gathers_a_store() {
         let (mut world, rules, id, mut brains) = by_a_ripe_bramble(0);
+        // It holds « carry home and lay » (the store found, 21 December
+        // 2026).
+        carry::hold_told(&rules, brains.minds.get_mut(&id).unwrap());
         assert_eq!(carried_kj(&world, &rules, id), 0);
         let (events, decided) = run_valley(&mut world, &rules, &mut brains, 30);
         assert!(

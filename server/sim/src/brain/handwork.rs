@@ -78,6 +78,7 @@ use crate::memory::{Record, Store};
 use crate::trees::TreeKey;
 use crate::{BodyId, Event, GATHER_REACH_MM, Intention, ItemId, World};
 
+use super::causes::Act;
 use super::{AROUND, Decision, Doing, Mind, News, Way, Why, today, walkable};
 
 /// The most deeds a body holds in its ways. Sixteen (27 November 2026;
@@ -562,6 +563,14 @@ pub struct Handwork {
     pub(super) gestured: bool,
     /// In the trial of its hands under way, it drew a gesture at random.
     pub(super) drew: bool,
+    /// In the trial of its hands under way, it drew the act « carry home
+    /// and lay » (the store found, 21 December 2026): `Some(true)` once it
+    /// laid food at home since.
+    pub(super) carry: Option<bool>,
+    /// The act « carry home and lay » kept by its trial from the problem
+    /// it holds, its count born at its hands' next thought
+    /// ([`super::carry::born_kept`]).
+    pub(super) carry_kept: Option<u8>,
     /// The thing it set out to take up as the tool a cut it knows or
     /// heard names (D57, amended 25 November 2026).
     pub(super) fetch: Option<ItemId>,
@@ -1088,6 +1097,7 @@ impl Handwork {
         self.gave = None;
         self.gestured = false;
         self.drew = false;
+        self.carry = None;
         self.fetch = None;
         self.trial_seen.clear();
         self.thread.clear();
@@ -2492,6 +2502,7 @@ fn hands_look(
     news: &mut Vec<News>,
 ) -> (bool, Vec<(ItemId, u16)>) {
     let now = world.tick().0;
+    super::carry::born_kept(world, rules, (id, mind), news);
     for kept in std::mem::take(&mut mind.handwork.kept_news) {
         // Its count is born (D66): the occasion that kept it, in its season.
         let (day, season) = super::day_and_season(world);
@@ -3595,12 +3606,25 @@ fn draw(
     // December 2026): a look, where it stands or at a point in view,
     // drawn as a thing.
     let look = rules.needs.causes.is_some();
-    let n = u64::try_from(open.len() + usize::from(look))
+    // And the act « carry home and lay » (the store found, 21 December
+    // 2026), drawn as the look is: held for the trial, it gathers past
+    // its hunger and lays at home what it carries.
+    let carry = super::carry::drawable(rules, mind);
+    let n = u64::try_from(open.len() + usize::from(look) + usize::from(carry))
         .ok()
         .filter(|&n| n > 0)?;
     let k = usize::try_from(r % n).unwrap_or(0);
     if look && k == open.len() {
         mind.far_looks.drawn = Some(super::look::drawn_point(world, rules, here, pick));
+        return None;
+    }
+    if carry && k == open.len() + usize::from(look) {
+        mind.handwork.carry = Some(false);
+        news.push(News::Carry {
+            body: id,
+            step: super::CarryStep::Drawn,
+            at: world.tick().0,
+        });
         return None;
     }
     let gesture = open[k];
@@ -5321,10 +5345,12 @@ pub(super) fn on_outcome(rules: &Content, trial: &super::Trial) -> bool {
 /// Whether `mind`'s trial under way did something new: a gesture of its
 /// thread that gave a thing and that its hands do not keep.
 pub(super) fn anything_new(mind: &Mind) -> bool {
-    mind.handwork
-        .thread
-        .iter()
-        .any(|m| !mind.ways.hands.contains(m.deed))
+    mind.handwork.carry == Some(true)
+        || mind
+            .handwork
+            .thread
+            .iter()
+            .any(|m| !mind.ways.hands.contains(m.deed))
 }
 
 /// The problem `kind` came again and was not there (D57, amended 29
@@ -5344,7 +5370,13 @@ pub(super) fn keep_what_was_new(rules: &Content, mind: &mut Mind, kind: u8) -> b
             new.push(step.deed);
         }
     }
-    keep(rules, mind, &new, Some(kind))
+    // The act « carry home and lay », drawn and done in its days, is new
+    // as a gesture is (the store found, 21 December 2026).
+    let carried = mind.handwork.carry == Some(true) && mind.counts.at_act(Act::CarryHome).is_none();
+    if carried {
+        mind.handwork.carry_kept = Some(kind);
+    }
+    keep(rules, mind, &new, Some(kind)) || carried
 }
 
 /// `deeds` become deeds its hands keep, in that order (D57): forgotten as
@@ -7264,6 +7296,9 @@ mod tests {
                 "{drawn:?}"
             );
         }
+        // The act « carry home and lay » drawn says so apart (the store
+        // found, 21 December 2026).
+        news.retain(|n| !matches!(n, News::Carry { .. }));
         assert!(
             news.len() == 200
                 && news.iter().all(|n| matches!(

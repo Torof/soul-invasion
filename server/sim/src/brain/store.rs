@@ -957,7 +957,15 @@ impl Brains {
 /// journées it believes the food it carries most of keeps; carrying
 /// nothing, the food it last ate (what it lives on); none known, a
 /// journée's eating. Kept in its [`Stores`] for the rules that read it.
+/// None while it does not hold the act « carry home and lay » (the store
+/// found, 21 December 2026; [`super::carry`]): why one carries food home
+/// is that act, found or held from the kit; how much is still this
+/// written reserve (a provisional rule, named in D58, until lot O3).
 pub(super) fn refresh_store(world: &World, rules: &Content, id: BodyId, mind: &mut Mind) {
+    if !super::carry::holds(rules, mind) {
+        mind.stores.wanted = 0;
+        return;
+    }
     let need = mind.stores.need_kj();
     // What it carries as its mind holds it, read again only when its arms
     // changed (gathering by patch, lot 1, 7 December 2026: before, each
@@ -984,6 +992,21 @@ pub(super) fn refresh_store(world: &World, rules: &Content, id: BodyId, mind: &m
     // (amended 3 December 2026).
     let lean = mind.stores.lean_days().unwrap_or(1).max(1);
     mind.stores.wanted = need * u64::from(lean.min(keeps));
+}
+
+/// What `mind` wants to carry for its reserve, as its gathering reads it
+/// ([`refresh_store`] first): nothing without the act « carry home and
+/// lay » (the store found, 21 December 2026); knowing nothing yet of what
+/// it eats in a journée (no start kit, no journée lived), what its arms
+/// hold; else its reserve wanted.
+pub(super) fn wanted_now(rules: &Content, mind: &Mind) -> u64 {
+    if !super::carry::holds(rules, mind) {
+        0
+    } else if mind.stores.need_how().is_none() {
+        u64::MAX
+    } else {
+        mind.stores.wanted()
+    }
 }
 
 #[cfg(test)]

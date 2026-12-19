@@ -15,6 +15,19 @@
 //! next time thirst came, did it drink where it stood, of water its own
 //! hands had put in a thing?
 //!
+//! **A need came and nothing at hand answered it** (the store found, 21
+//! December 2026; the project lead: « je peux aller dehors, trouver un
+//! fruit, le manger, mais je peux aussi le ramener pour le conserver,
+//! pour le manger plus tard. Et pourquoi est-ce que je ferais ça? »):
+//! thirst's problem is one case of one law ([`answered`]), hunger the
+//! other (`hunger`): the need called the body somewhere, and it had to
+//! walk `walk_tiles` or farther to answer it. Its occasion is the need
+//! come as far from every answer the world gives that it knows (a
+//! drinking place; a place bearing food at its last look), and the
+//! problem is not there when it was answered where it stood: of water in
+//! a hollow, of food it carried or found laid. Nothing names what
+//! answers it.
+//!
 //! **The judge naming no gesture** (D57, amended 29 November 2026, behind
 //! the content's `problems.judge_on_outcome`; the project lead: "je vois
 //! un problème, je trouve une solution; et si je crois à quelque chose,
@@ -154,10 +167,25 @@ impl Brains {
         }
         let kinds = &rules.needs.problems;
         let (full, thirst) = (kinds.kind_of("full"), kinds.kind_of("thirst"));
-        if full.is_none() && thirst.is_none() {
+        let hunger = kinds.kind_of("hunger");
+        if full.is_none() && thirst.is_none() && hunger.is_none() {
             return;
         }
         for (index, event) in events.iter().enumerate() {
+            // Hunger answered (the store found, 21 December 2026): the
+            // law thirst's problem is a case of ([`answered`]).
+            if let (Event::BodyAte { body, .. }, Some(kind)) = (event, hunger) {
+                let (Some(mind), Some(b)) = (self.minds.get_mut(body), world.body(*body)) else {
+                    continue;
+                };
+                let Some(from) = mind.hunger_called.take() else {
+                    continue;
+                };
+                let within = (&self.memory, self.seed);
+                let news = answered(world, rules, within, (*body, b, kind), from, mind);
+                self.news.extend(news);
+                continue;
+            }
             let (id, kind, drank) = match (event, full, thirst) {
                 (
                     Event::WorkStopped {
@@ -322,30 +350,34 @@ fn woke(
     news
 }
 
-/// Thirst called `mind` where it stands (D57, amended 29 November 2026):
-/// it remembers where the first time, until it drinks; a walk decided
-/// for anything else and its thirst waits, the place forgotten. What
-/// tells a walk thirst cost from a drink where it stood
-/// ([`drank_thirsty`]).
-pub(super) fn thirst_called(mind: &mut Mind, here: Pos, decision: &super::Decision) {
-    if decision.why == super::Why::Thirst {
-        mind.drinks.called_at.get_or_insert(here);
-    } else if matches!(decision.intention, crate::Intention::MoveTo { .. }) {
-        mind.drinks.called_at = None;
+/// A need called `mind` where it stands (D57, amended 29 November 2026;
+/// the store found, 21 December 2026: one law for thirst and hunger): it
+/// remembers where the first time, until it is answered; a walk decided
+/// for anything else and the need waits, the place forgotten. What tells
+/// a walk the need cost from an answer where it stood ([`answered`]).
+pub(super) fn need_called(mind: &mut Mind, here: Pos, decision: &super::Decision) {
+    let walk = matches!(decision.intention, crate::Intention::MoveTo { .. });
+    for (need, called) in [
+        (super::Why::Thirst, &mut mind.drinks.called_at),
+        (super::Why::Hunger, &mut mind.hunger_called),
+    ] {
+        if decision.why == need {
+            called.get_or_insert(here);
+        } else if walk {
+            *called = None;
+        }
     }
 }
 
 /// `id` drank, called by its thirst (D57, amended 29 November 2026; the
 /// project lead: "plus près de l'eau, je peux être plus paresseux. J'ai
-/// moins soif et c'est moins long"): from `hollow`, or at a bank. The
-/// problem is lived when it drank `thirst_walk_tiles` or farther from
-/// where thirst called it: thirst pulled it off what it was doing and
-/// it had to walk. Its trial from that problem is kept when it drank
-/// where it stood of water its own hands put in a thing in that trial
-/// ([`handwork::note_quenched`]); a return is counted when it walked
-/// again. Lived, the problem is pushed and may be tried there and then,
-/// as the full arms are ([`lived`]). Thirst itself stays the reflex it
-/// is: nothing here decides a drink or a walk. The news.
+/// moins soif et c'est moins long"): from `hollow`, or at a bank. One
+/// case of the law of a need answered ([`answered`]). Drunk where it
+/// stood from a hollow its trial made or filled, the thirst eased
+/// through it ([`handwork::note_quenched`]). The written judge (the
+/// control run, `judge_on_outcome` off) keeps its trial then, and counts
+/// a return when it walked again. Thirst itself stays the reflex it is:
+/// nothing here decides a drink or a walk. The news.
 fn drank_thirsty(
     world: &World,
     rules: &Content,
@@ -357,32 +389,17 @@ fn drank_thirsty(
     let Some(from) = mind.drinks.called_at.take() else {
         return Vec::new();
     };
-    let line = i64::from(rules.needs.problems.thirst_walk_tiles);
-    let walked = super::far(from, body.pos()) >= line * line;
+    let walked = walked_for(rules, from, body.pos());
     let (day, now) = (today(world), world.tick().0);
     let mut news = Vec::new();
     // Drunk where it stood from a hollow its trial made or filled: the
     // thirst eased through it, in any trial of its hands (D57, amended 1
     // December 2026, O39).
     let eased = !walked && hollow.is_some_and(|h| handwork::note_quenched(world, rules, mind, h));
-    if rules.needs.problems.judge_on_outcome {
-        // Its occasion: thirst came where the problem is lived, as far
-        // from every drinking place it knows as a walk; drunk where it
-        // stood there, the problem was not there (D57, amended 29
-        // November 2026). Thirst come near water judges nothing.
-        if far_from_water(rules, mind, from) {
-            news.extend(occasion_walked(
-                world,
-                rules,
-                (id, mind),
-                kind,
-                (walked, from, body.pos()),
-            ));
-            news.extend(came_again(rules, (id, day, now), (kind, !walked), mind));
-        }
-    } else if let Some(trial) = mind
-        .trial
-        .filter(|t| t.problem.is_some_and(|a| a.kind == kind))
+    if !rules.needs.problems.judge_on_outcome
+        && let Some(trial) = mind
+            .trial
+            .filter(|t| t.problem.is_some_and(|a| a.kind == kind))
     {
         if walked {
             if let Some(aim) = mind.trial.as_mut().and_then(|t| t.problem.as_mut()) {
@@ -391,6 +408,49 @@ fn drank_thirsty(
         } else if eased {
             news.extend(judge(rules, (id, day, now), mind, &trial, Came::Absent));
         }
+    }
+    news.extend(answered(world, rules, within, (id, body, kind), from, mind));
+    news
+}
+
+/// Whether a need called at `from` and answered at `to` was answered by
+/// a walk it cost: `walk_tiles` or farther.
+fn walked_for(rules: &Content, from: Pos, to: Pos) -> bool {
+    let line = i64::from(rules.needs.problems.walk_tiles);
+    super::far(from, to) >= line * line
+}
+
+/// `id`'s need of the problem `kind` (thirst or hunger), called at
+/// `from`, answered where it stands (D57, amended 29 November 2026; the
+/// store found, 21 December 2026: one law, thirst's problem a case of
+/// it). The problem is lived when it was answered `walk_tiles` or
+/// farther from where the need called: the need pulled it off what it
+/// was doing and it had to walk ([`lived`]: pushed, and maybe tried there
+/// and then). Its occasion (the judge on the outcome, D66's count): the
+/// need came as far as a walk from every answer the world gives that it
+/// knows ([`far_from_answer`]); answered where it stood there, the
+/// problem was not there, whatever answered it. A need come near what
+/// the world gives judges nothing. The news.
+fn answered(
+    world: &World,
+    rules: &Content,
+    within: (&Store, u64),
+    (id, body, kind): (BodyId, &Body, u8),
+    from: Pos,
+    mind: &mut Mind,
+) -> Vec<News> {
+    let walked = walked_for(rules, from, body.pos());
+    let (day, now) = (today(world), world.tick().0);
+    let mut news = Vec::new();
+    if rules.needs.problems.judge_on_outcome && far_from_answer(rules, mind, kind, from) {
+        news.extend(occasion_walked(
+            world,
+            rules,
+            (id, mind),
+            kind,
+            (walked, from, body.pos()),
+        ));
+        news.extend(came_again(rules, (id, day, now), (kind, !walked), mind));
     }
     if walked {
         lived(world, rules, within, (id, body, kind), mind, &mut news);
@@ -494,7 +554,12 @@ fn occasion_walked(
     }
     let felt = if bad {
         let tiles = super::far(from, to).unsigned_abs().isqrt();
-        let back = if is_thirst(rules, kind) { 1 } else { 2 };
+        // The full arms walk home and back; a need walks to its answer.
+        let back = if rules.needs.problems.kind_of("full") == Some(kind) {
+            2
+        } else {
+            1
+        };
         let minutes = tiles * back * mind.tile_umin / 1_000_000;
         u32::try_from(minutes).unwrap_or(u32::MAX)
     } else {
@@ -610,16 +675,25 @@ fn lived(
     }
 }
 
-/// Whether `at` lies `problems.thirst_walk_tiles` or farther from every
-/// drinking place `mind` knows, none known being far (D57, amended 29
-/// November 2026, the occasion of thirst on the outcome; the lead's
-/// delegation): where thirst, come, would cost the walk the problem is.
-/// Only its own memory of water, read when it drinks.
-fn far_from_water(rules: &Content, mind: &Mind, at: Pos) -> bool {
-    let line = i64::from(rules.needs.problems.thirst_walk_tiles);
-    mind.water
-        .values()
-        .all(|w| super::far(w.stand, at) >= line * line)
+/// Whether `at` lies `problems.walk_tiles` or farther from every answer
+/// to the need of the problem `kind` the world gives that `mind` knows,
+/// none known being far (D57, amended 29 November 2026, the occasion of
+/// thirst on the outcome; the lead's delegation; the store found, 21
+/// December 2026: one law): where the need, come, would cost the walk
+/// the problem is. For thirst, the drinking places it knows; for hunger,
+/// the places it saw bearing food at its last look there. What hands
+/// laid or carried is no answer of the world's: it is what may make the
+/// problem not there. Only its own memory, read when it is answered.
+fn far_from_answer(rules: &Content, mind: &Mind, kind: u8, at: Pos) -> bool {
+    let line = i64::from(rules.needs.problems.walk_tiles);
+    let far = |p: Pos| super::far(p, at) >= line * line;
+    if is_thirst(rules, kind) {
+        return mind.water.values().all(|w| far(w.stand));
+    }
+    let side = super::place_side(rules);
+    mind.places.iter().all(|(&key, place)| {
+        !place.kinds.iter().any(|k| k.holding > 0) || far(super::place_centre(key, side))
+    })
 }
 
 /// Whether `kind` is the thirst a body had to walk for.
@@ -1997,7 +2071,7 @@ mod tests {
     fn thirst_that_cost_a_walk_is_lived_as_a_problem_and_a_drink_where_it_stood_is_not() {
         let (mut rules, world, mut brains, id) = valley();
         let kind = thirst_kind(&rules);
-        let line = i32::try_from(rules.needs.problems.thirst_walk_tiles).unwrap();
+        let line = i32::try_from(rules.needs.problems.walk_tiles).unwrap();
         willing(&mut brains, id, 0);
         // It drank where thirst called it, or a few steps from there.
         drank(&world, &rules, &mut brains, id, 0, None);
@@ -2030,10 +2104,10 @@ mod tests {
             intention: Intention::move_to(id, b),
             why,
         };
-        thirst_called(mind, a, &walk(super::super::Why::Thirst));
-        thirst_called(mind, b, &walk(super::super::Why::Thirst));
+        need_called(mind, a, &walk(super::super::Why::Thirst));
+        need_called(mind, b, &walk(super::super::Why::Thirst));
         assert_eq!(mind.drinks.called_at, Some(a), "the first place");
-        thirst_called(mind, b, &walk(super::super::Why::Hunger));
+        need_called(mind, b, &walk(super::super::Why::Hunger));
         assert_eq!(mind.drinks.called_at, None, "a walk for something else");
     }
 

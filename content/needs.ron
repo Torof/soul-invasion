@@ -1757,10 +1757,26 @@
     //                      during the trial. Thirst itself stays the
     //                      reflex it was. The last of the list: without it
     //                      (the control run) the others keep their index.
-    // thirst_walk_tiles:  16 — a drink taken this far or farther from
-    //                      where thirst called is a walk thirst cost (a
-    //                      game minute of walking); nearer, the body drank
-    //                      where it stood. A D30 placeholder.
+    // hunger (the store found, 21 December 2026; the project lead: « je
+    //                      peux aller dehors, trouver un fruit, le manger,
+    //                      mais je peux aussi le ramener pour le conserver,
+    //                      pour le manger plus tard. Et pourquoi est-ce que
+    //                      je ferais ça? »): thirst's law, one for every
+    //                      need — hunger called and nothing at hand
+    //                      answered it, the body had to walk to eat. Its
+    //                      occasion: hunger come as far from every place
+    //                      the body knows bearing food as walk_tiles; the
+    //                      problem not there when it ate where it stood.
+    //                      Tried like thirst, with whatever its hands and
+    //                      its body can do (the act « carry home and lay »
+    //                      among them, D50 amended the same day). The last
+    //                      of the list: the others keep their index.
+    // walk_tiles:         16 — a need answered this far or farther from
+    //                      where it called is a walk it cost (a game
+    //                      minute of walking); nearer, the body was
+    //                      answered where it stood. One line for thirst
+    //                      and hunger (thirst_walk_tiles before the store
+    //                      found). A D30 placeholder.
     // cold:               cold at waking (D57, amended 2 December 2026, the
     //                      fire lived; the study lot-5/etude-feu-vecu-
     //                      2026-12-02.md): a dawn with the cold gauge at
@@ -1793,7 +1809,7 @@
     //                      occasion comes (a gathering stopped full that
     //                      finds it carrying more than its arms; thirst
     //                      come as far from every drinking place the body
-    //                      knows as thirst_walk_tiles, and drunk where it
+    //                      knows as walk_tiles, and drunk where it
     //                      stood); then
     //                      whatever it did that was new in the trial is
     //                      kept, an answer or not. False (the vivarium's
@@ -1854,10 +1870,18 @@
                 tried: false,
                 gives_up_seasons: 1,
             ),
+            // Hunger came and nothing at hand answered it (the store
+            // found, 21 December 2026): thirst's law; tried as thirst is.
+            // The last: the others keep their index.
+            (
+                refusal: "hunger",
+                tried: true,
+                gives_up_seasons: 1,
+            ),
         ],
         fades_seasons: 2,
         mind_slots: 3,
-        thirst_walk_tiles: 16,
+        walk_tiles: 16,
         judge_on_outcome: true,
         cold_woke_points: 50,
     ),
@@ -2713,7 +2737,8 @@
     //                night before the dawn; the study's nightfall-to-dawn
     //                would never see the deeds, which are done by day);
     //                the full arms and thirst, a season (a container made
-    //                days before still serves);
+    //                days before still serves); hunger, a season (food laid
+    //                at home days before still feeds, « réglé » as thirst's);
     //   whole_seasons, half_seasons: 4, 4 — a deed neither done again
     //                nor heard of counts whole a cycle, at half another,
     //                then is forgotten (D59's law for a belief).
@@ -2725,6 +2750,7 @@
             ("full", Seasons(1)),
             ("thirst", Seasons(1)),
             ("cold", Journees(1)),
+            ("hunger", Seasons(1)),
         ],
         whole_seasons: 4,
         half_seasons: 4,
