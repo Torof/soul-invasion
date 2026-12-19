@@ -1212,6 +1212,13 @@ impl<'a> Laws<'a> {
             let left = self.leftover(s, p.key.kind);
             if value + left > 0 {
                 s.value += value;
+                // Its thirst as that answer leaves it, as its owed (21
+                // December 2026: before, the thirst it stood with at the
+                // horizon stayed and kept masking its hunger's closed form,
+                // [`FoodLaw::day_felt`]; a body thirsty by water it saw,
+                // with no answer to its hunger, priced the drink later
+                // cheaper than the drink now, and stood dying of thirst).
+                s.thirst = t.thirst;
                 s.thirst_owed = t.thirst_owed;
                 s.hunger_owed = t.hunger_owed;
                 s.hunger = t.hunger;

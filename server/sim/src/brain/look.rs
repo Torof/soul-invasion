@@ -173,7 +173,12 @@ fn worth_at(
 /// stands, and at the point in view its count reads best, each with what
 /// its count says it is worth there; nothing without a count of looks.
 /// The points in view are read only when its count says some
-/// circumstance brings more than here.
+/// circumstance brings more than here. A point it sees out of its reach
+/// (water or rock across the line with no way round it sees, or a goal
+/// it gave up, [`Mind::barred_seeing`], what every choice of a goal by
+/// its position asks) is not one it goes to (21 December 2026: before,
+/// a body by a river mouth was offered the far bank, its walk refused
+/// there, 414 times a journée, seed 733, person 31).
 pub(super) fn offers(
     world: &World,
     rules: &Content,
@@ -200,7 +205,9 @@ pub(super) fn offers(
             continue;
         }
         let key = (w, -super::far(at, here));
-        if best.is_none_or(|(bw, bd, _)| key > (bw, bd)) {
+        if best.is_none_or(|(bw, bd, _)| key > (bw, bd))
+            && !mind.barred_seeing(world, rules, (here, at))
+        {
             best = Some((key.0, key.1, at));
         }
     }

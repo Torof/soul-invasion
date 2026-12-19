@@ -78,8 +78,7 @@ fn hunger_sends_one_to_gather_and_to_stay_and_gather_whether_it_wants_a_store_or
     let plans = |world: &World, wanted_kj: u64| {
         let b = body(world);
         weigh::plans(
-            world,
-            &rules,
+            (world, &rules, &brains.food),
             (id, &b, bush, camp),
             &mind,
             &Store::new(),

@@ -50,9 +50,11 @@
 //!   demi-tour »; Simon's satisficing): the thought that sets off to look
 //!   for food fixes what it looks for (food, from its hunger), how far (the
 //!   hour it set itself for its outing, [`super::clock`], reckoned again
-//!   from each leg's end) and the way (the least known); each leg after it
-//!   is a piece while nothing it sees at the leg's end looks like food
-//!   ([`super::look_on`]). A find, a surprise or its hour wakes its mind.
+//!   from each leg's end) and the way (the least known); the walk of its
+//!   leg is a piece while nothing it sees looks like food
+//!   ([`super::look_on`]). A find, a surprise, its hour or the leg's end
+//!   wakes its mind (21 December 2026: before, the next leg too was a
+//!   piece).
 //!
 //! No activity keeps an hour of its own (step 3 of the core refound, 7
 //! December 2026): the hour the body set itself for its outing rings for
@@ -197,7 +199,6 @@ pub(super) fn piece(
     land: &mut Land<'_>,
     (id, body): (BodyId, &Body),
     mind: &mut Mind,
-    seed: u64,
 ) -> Option<Decision> {
     let going = mind.going?;
     let here = body.pos();
@@ -271,7 +272,7 @@ pub(super) fn piece(
             return carer::behind_again(world, rules, (id, body, here), &in_camp, mind, fed);
         }
         Going::Hands => hands(world, rules, land, (id, body), mind)?,
-        Going::Look => look(world, rules, land, (id, body), mind, !sated, seed)?,
+        Going::Look => look(world, rules, land, (id, body), mind, !sated)?,
     };
     let passed = passes(world, rules, land, (id, body), mind, decision);
     if passed.is_none() {
@@ -374,12 +375,14 @@ fn hands(
     Some(decision)
 }
 
-/// The next leg of its search for food (lot C of the wakes), what its
-/// thought would walk: nothing its thought reads first could choose
-/// otherwise, and nothing it sees looks like food ([`super::look_on`]);
-/// a point of its map's way to the leg's end not the last, it walks on to
-/// it ([`leg`]); at the leg's end, the next leg by the same reckoning as
-/// its thought ([`super::go_looking`]). Anything else, it thinks.
+/// The walk of a leg of its search for food (lot C of the wakes): nothing
+/// its thought reads first could choose otherwise, and nothing it sees
+/// looks like food ([`super::look_on`]); a point of its map's way to the
+/// leg's end not the last, it walks on to it ([`leg`]). At the leg's end
+/// it thinks: whether to look on is weighed by what it believes a search
+/// gives ([`super::search_hope`], 21 December 2026; before, the next leg
+/// was taken there with no thought, leg after leg until its hour to turn
+/// home).
 fn look(
     world: &World,
     rules: &Content,
@@ -387,16 +390,11 @@ fn look(
     (id, body): (BodyId, &Body),
     mind: &mut Mind,
     hungry: bool,
-    seed: u64,
 ) -> Option<Decision> {
     if !super::look_on(world, rules, land, (id, body), mind, (false, hungry)) {
         return None;
     }
-    let here = body.pos();
-    if let Some(on) = leg(world, rules, (id, here), mind, Why::Explore) {
-        return Some(on);
-    }
-    super::look_further(world, rules, (id, here), mind, seed)
+    leg(world, rules, (id, body.pos()), mind, Why::Explore)
 }
 
 /// The steps a thought's walk passes through ([`super::Brains::think`]):

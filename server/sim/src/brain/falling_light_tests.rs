@@ -116,9 +116,9 @@ fn the_timid_leave_the_bush_sooner_a_fire_lowers_the_fear_and_a_hungry_wait_cost
         home_tiles: Some(100),
         room_kj: u64::MAX,
     };
+    let food = Brains::new(7).food;
     let plans = weigh::plans(
-        &world,
-        &rules,
+        (&world, &rules, &food),
         (timid_id, body, bush, camp),
         &timid,
         &Store::new(),

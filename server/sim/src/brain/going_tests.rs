@@ -4,7 +4,8 @@
 
 use super::going::{Going, ends_a_piece};
 use super::{
-    Aim, Brains, Decision, Doing, Place, Wake, Why, carte, clock, place_of, place_side, set_off,
+    Aim, Bears, Brains, Closed, Decision, Doing, Place, Seen, Wake, Why, carte, clock, place_of,
+    place_side, set_off,
 };
 use crate::content::Content;
 use crate::crops::{PlantKey, Source};
@@ -400,57 +401,78 @@ fn run_hungry(
     }
 }
 
-#[test]
-fn a_search_for_food_that_finds_nothing_is_one_thought_till_its_limit() {
-    // « Je vais jusque-là pour trouver ça, sinon demi-tour »: the thought
-    // that sets off to look for food is the search's one thought; leg
-    // after leg, nothing seen looking like food, the body walks on with
-    // none; its hour to turn home come, it thinks once.
-    let (mut world, rules, mut brains, id) = hungry_on_bare_land();
-    let look = Going::Look.index();
-    run_hungry(&mut world, &rules, &mut brains, 40_000, &|b| {
-        b.cost.pieces[look] >= 4
+/// A place by its camp it saw bearing, its kind believed in season, and
+/// searched already (closed: no choice takes it), so that what it knows
+/// of its land gives something an hour: a search is hoped for
+/// ([`super::search_hope`]).
+fn hoping(brains: &mut Brains, rules: &Content, id: BodyId) {
+    let mind = brains.minds.get_mut(&id).unwrap();
+    let camp = mind.ways.home;
+    let mut place = Place::default();
+    place.kinds.push(Seen {
+        kind: 0,
+        plants: 4,
+        holding: 4,
+        best_kj: 3_000,
+        looked: Some(4),
     });
-    let mind = &brains.minds[&id];
-    assert_eq!(
-        mind.doing,
-        Doing::Exploring(Why::Hunger),
-        "it looks for food"
-    );
-    assert!(brains.cost.pieces[look] >= 4, "legs walked as pieces");
-    assert_eq!(
-        brains.cost.explore_arrivals, 0,
-        "no leg's end was a thought"
-    );
-    let arrived: u64 = brains.cost.thoughts[Wake::Arrived as usize].iter().sum();
-    assert_eq!(arrived, 0, "no stop woke it");
+    place.closed = Some(Closed::Searched { day: 0, kj: 3_000 });
+    // Its kind seen bearing now.
+    let bears = Bears {
+        crop: 0,
+        year: 0,
+        kj: 3_000,
+        per_hour_g: 1_000,
+    };
+    mind.seasons.learn(0, Some(bears), 0, false);
+    let at = Pos::new(camp.x + 20, camp.y);
+    mind.places.insert(place_of(at, place_side(rules)), place);
+}
+
+#[test]
+fn a_search_for_food_is_hoped_for_and_its_leg_ends_in_a_thought() {
+    // 21 December 2026: the search is weighed by what it believes a search
+    // gives; hoping something, it looks for food, and at its leg's end it
+    // thinks (before, the next leg was a piece, with no thought, till its
+    // hour to turn home). Hoping nothing of a land it knows nothing of, it
+    // does not set off looking.
+    let (mut world, rules, mut brains, id) = hungry_on_bare_land();
+    let mut none = brains.clone();
+    let mut bare = world.clone();
+    hoping(&mut brains, &rules, id);
+    run_hungry(&mut world, &rules, &mut brains, 40_000, &|b| {
+        b.cost.explore_arrivals >= 1
+    });
+    assert_eq!(brains.cost.explore_arrivals, 1, "its leg's end, a thought");
     let walked = world.body(id).unwrap().pos();
     assert!(
         (walked.x - 300).abs().max((walked.y - 300).abs()) > 30,
         "it went out: {walked:?}"
     );
-    // The light nearly gone: at its next stop its limit is come, and it
-    // thinks, once.
-    world.tick.0 = world.calendar().ticks_per_day() * 66 / 100;
-    let before = brains.cost.explore_arrivals;
-    run_hungry(&mut world, &rules, &mut brains, 20_000, &|b| {
-        b.cost.explore_arrivals > before || b.minds[&id].doing != Doing::Exploring(Why::Hunger)
-    });
+    // At its leg's end it saw land with nothing to eat, and believes it:
+    // the places seen empty join the one it knew, and it hopes nothing
+    // more of a search.
     let mind = &brains.minds[&id];
-    assert!(
-        brains.cost.explore_arrivals == before + 1 || mind.doing != Doing::Exploring(Why::Hunger),
-        "a thought at its limit"
+    assert!(mind.places.len() > 1, "the land seen empty kept");
+    assert_ne!(mind.doing, Doing::Exploring(Why::Hunger), "no search on");
+    run_hungry(&mut bare, &rules, &mut none, 4_000, &|b| {
+        b.minds[&id].doing == Doing::Exploring(Why::Hunger)
+    });
+    assert_ne!(
+        none.minds[&id].doing,
+        Doing::Exploring(Why::Hunger),
+        "nothing hoped: no search"
     );
 }
 
 #[test]
 fn a_find_on_its_search_wakes_its_thought() {
-    // A leg's end with nothing like food in sight: the next leg is a
-    // piece; the same stop with food lying in its sight: it thinks.
+    // A leg's end: it thinks, with nothing like food in sight as with
+    // food lying in its sight, and the food seen is what woke it.
     let (mut world, rules, mut brains, id) = hungry_on_bare_land();
-    let look = Going::Look.index();
+    hoping(&mut brains, &rules, id);
     run_hungry(&mut world, &rules, &mut brains, 40_000, &|b| {
-        b.cost.pieces[look] >= 1
+        b.minds[&id].going == Some(Going::Look)
     });
     let mind = brains.minds.get_mut(&id).unwrap();
     assert_eq!(mind.going, Some(Going::Look));
@@ -470,11 +492,8 @@ fn a_find_on_its_search_wakes_its_thought() {
     stop(&mut brains);
     let mut due = Vec::new();
     let pieces = brains.go_on(&world, &rules, &mut due);
-    assert!(due.is_empty(), "nothing like food: no thought");
-    assert!(
-        matches!(pieces.as_slice(), [(b, d)] if *b == id && d.why == Why::Explore),
-        "the next leg: {pieces:?}"
-    );
+    assert_eq!(pieces, [], "no next leg with no thought");
+    assert_eq!(due, [id], "its leg's end: it thinks");
     // The same stop, berries lying in its sight.
     world.spawn_item("berries", 2_000, Pos::new(to.x + 2, to.y));
     stop(&mut seen);
