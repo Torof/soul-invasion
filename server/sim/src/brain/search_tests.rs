@@ -870,6 +870,10 @@ fn a_grown_kin_who_misses_her_too_but_holds_a_goal_stops_nobody() {
         day: 0,
         load_kj: 0,
         tiles: 0,
+        from: CAMP,
+        per_day: 0,
+        caller: None,
+        leader: None,
     });
     brains.sit_among(&[(CAMP, vec![husband, stranger, child])]);
     brains.fire_absent(&world, &rules, &[(CAMP, vec![husband, stranger, child])]);

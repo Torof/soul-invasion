@@ -799,7 +799,6 @@ impl Step {
         match way {
             Way::SleepOut if after.sleep_out => Self::SleepOut,
             Way::SleepOut => Self::SleepHome,
-            Way::Home => Self::HomeMoved,
             Way::Hands => Self::Hands,
         }
     }
@@ -811,7 +810,6 @@ impl Step {
     pub const fn of_way(way: Way) -> Self {
         match way {
             Way::SleepOut => Self::SleepOut,
-            Way::Home => Self::HomeMoved,
             Way::Hands => Self::Hands,
         }
     }
@@ -1543,11 +1541,6 @@ impl WhyProbe {
                 &mut night.sleep_out
             } else if away.iter().any(|m| m.holds_goal()) {
                 &mut night.goal
-            } else if away
-                .iter()
-                .any(|m| m.trial().is_some_and(|t| t.way == sim::brain::Way::Home))
-            {
-                &mut night.home_trial
             } else {
                 &mut night.caught_out
             };
@@ -3279,7 +3272,6 @@ pub fn run_watched(
     let mut forgot_seen: BTreeMap<BodyId, (u64, u64)> = BTreeMap::new();
     // The homes under trial, (before, after), to tell where a given-up
     // home goes back to.
-    let mut home_trials: BTreeMap<BodyId, (Pos, Pos)> = BTreeMap::new();
     let first = held(&world, content, &people, &lying);
     for (tribe, &j) in first.iter().enumerate().take(tribes) {
         food.entry((u8::try_from(tribe).expect("two"), 1))
@@ -3970,35 +3962,6 @@ pub fn run_watched(
                     person.company.0 += 1;
                     person.company.1 += u32::from(*others == 0);
                 }
-                News::Trying {
-                    body,
-                    way: Way::Home,
-                    before,
-                    after,
-                    ..
-                } => {
-                    home_moves.push(home_move(*body, before.home, after.home, "trial"));
-                    home_trials.insert(*body, (before.home, after.home));
-                }
-                News::Tried {
-                    body,
-                    way: Way::Home,
-                    kept,
-                    ..
-                } => {
-                    // A home given up where it lived stays (amended 2
-                    // December 2026): reverted only when its home went
-                    // back, never lived at the new one.
-                    if let Some((before, after)) = home_trials.remove(body)
-                        && !kept
-                        && brains.mind(*body).is_some_and(|m| {
-                            let home = m.ways().home;
-                            tiles_apart(home, before) < tiles_apart(home, after)
-                        })
-                    {
-                        home_moves.push(home_move(*body, after, before, "reverted"));
-                    }
-                }
                 News::Untried { body, .. } => {
                     if let Some(t) = people.get_mut(body).and_then(|p| {
                         p.trials.iter_mut().rev().find(|t| {
@@ -4008,13 +3971,6 @@ pub fn run_watched(
                         t.untried = Some(day);
                     }
                 }
-                News::Copied {
-                    body,
-                    way: Way::Home,
-                    before,
-                    after,
-                    ..
-                } => home_moves.push(home_move(*body, before.home, after.home, "copy")),
                 News::MoveCalled {
                     caller,
                     camp,
@@ -4132,19 +4088,23 @@ pub fn run_watched(
                 }
                 News::GoalSet {
                     body,
+                    from,
                     to: GoalTo::Home(to),
                     tiles,
                     load_kj,
                     ..
-                } => goals.push(GoalRow {
-                    body: *body,
-                    tribe: tribe_of(&people, *body),
-                    day,
-                    to: *to,
-                    tiles: *tiles,
-                    load_kj: *load_kj,
-                    end: None,
-                }),
+                } => {
+                    home_moves.push(home_move(*body, *from, *to, "project"));
+                    goals.push(GoalRow {
+                        body: *body,
+                        tribe: tribe_of(&people, *body),
+                        day,
+                        to: *to,
+                        tiles: *tiles,
+                        load_kj: *load_kj,
+                        end: None,
+                    });
+                }
                 News::GoalEnded { body, end, .. } => {
                     if let Some(row) = goals
                         .iter_mut()
@@ -4930,7 +4890,6 @@ pub fn way_words(way: Way, ways: &Ways) -> String {
     match way {
         Way::SleepOut if ways.sleep_out => "sleeps out where night finds it".to_owned(),
         Way::SleepOut => "comes home to sleep".to_owned(),
-        Way::Home => format!("sets its home at ({}, {})", ways.home.x, ways.home.y),
         Way::Hands if ways.hands.is_empty() => "does nothing with its hands".to_owned(),
         Way::Hands => format!("knows {} deeds of its hands", ways.hands.len()),
     }
@@ -7177,17 +7136,17 @@ table{{border-collapse:collapse}}td,th{{padding:2px 10px;text-align:left;border-
                     .filter(|t| t.tribe == tribe && t.day > before && t.day <= end)
                 {
                     match t.told {
-                        Told::Trying => {
-                            y.trials += 1;
-                            y.homes_moved += u32::from(t.way == Way::Home);
-                        }
+                        Told::Trying => y.trials += 1,
                         Told::Tried(kept) => y.kept += u32::from(kept),
-                        Told::Copied => {
-                            y.copied += 1;
-                            y.homes_moved += u32::from(t.way == Way::Home);
-                        }
+                        Told::Copied => y.copied += 1,
                     }
                 }
+                // The homes moved: each project begun (decision lot 4).
+                y.homes_moved = self
+                    .home_moves
+                    .iter()
+                    .map(|m| u32::from(m.tribe == tribe && m.day > before && m.day <= end))
+                    .sum();
                 y.ways = self
                     .ways_in_use
                     .get(&(tribe, year))
@@ -8504,14 +8463,9 @@ mod tests {
         assert!(all(|y| y.kept) <= all(|y| y.trials));
         assert!(year.ways.minds > 0 && year.ways.camp.is_some());
         let homes = report
-            .trials
+            .home_moves
             .iter()
-            .filter(|t| {
-                t.way == Way::Home
-                    && t.day <= u64::from(settings.days)
-                    && t.told != Told::Tried(true)
-                    && t.told != Told::Tried(false)
-            })
+            .filter(|m| m.day <= u64::from(settings.days))
             .count();
         assert_eq!(usize::try_from(all(|y| y.homes_moved)).unwrap(), homes);
         let html = report.fixed();
@@ -9480,9 +9434,9 @@ mod tests {
             // patch's camps are four tiles apart, nearer than
             // [`HOME_TILES`].
             let lives = person.ways.unwrap().home;
-            // Unless it tried another home (a way, D50): the place
-            // (D70) changed who tries what in four days.
-            if person.trials.iter().any(|t| t.way == Way::Home) {
+            // Unless it set off to another home (a project, decision lot
+            // 4): the place (D70) changed who goes where in four days.
+            if report.home_moves.iter().any(|m| m.body == id) {
                 continue;
             }
             // Or it called or joined a move (pushed and better graded, the
@@ -9492,10 +9446,7 @@ mod tests {
             let moved = |b: BodyId| {
                 report.move_calls.iter().any(|c| {
                     c.caller == b || c.weighed.iter().any(|(w, _)| w.body == b && w.joined)
-                }) || report
-                    .people
-                    .get(&b)
-                    .is_some_and(|p| p.trials.iter().any(|t| t.way == Way::Home))
+                }) || report.goals.iter().any(|g| g.body == b)
             };
             let kin = [person.mother, person.father]
                 .into_iter()

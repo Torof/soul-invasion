@@ -207,6 +207,13 @@ impl Frame {
         (delta + self.attach).saturating_mul(self.stay) / 1000 + self.once
     }
 
+    /// What a journée sooner there is worth, the move weighed at `balance`
+    /// over its stay (decision lot 4, [`super::HeldGoal::per_day`]): the
+    /// balance spread over the journées it expects to stay.
+    pub(super) fn per_day(&self, balance: i64) -> i64 {
+        balance.saturating_mul(1000) / self.stay.max(1)
+    }
+
     /// What its ties weigh over its stay, `per_day` what they weigh a
     /// journée for going, already weighed account by account, a gain once
     /// and a lost tie by its fear of losing ([`super::worlds::ties`]; the groups held in

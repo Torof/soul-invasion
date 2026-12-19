@@ -296,16 +296,15 @@ impl WaterProbe {
                     self.calls += 1;
                     self.calls_no_surprise += u64::from(*surprise == 0);
                 }
-                News::Trying {
+                News::GoalSet {
                     body,
-                    way: Way::Home,
-                    before,
-                    after,
+                    from,
+                    to: sim::brain::GoalTo::Home(to),
                     ..
                 } => {
                     self.moves_all += 1;
                     if let (true, Some(mind)) = (self.moves.len() < ROWS, brains.mind(*body)) {
-                        let (from, to) = (before.home, after.home);
+                        let (from, to) = (*from, *to);
                         let mut metres = |home| {
                             *self
                                 .home_water

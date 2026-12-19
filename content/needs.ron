@@ -465,9 +465,10 @@
     //                    draws), counted in seasons and converted by the
     //                    calendar (a quarter of the year in whole days):
     //                    sleeping out or at the camp (sleep_out) over one
-    //                    season, sixteen days of the 64-day cycle; a home
-    //                    (24 November 2026) over one season too, judged by
-    //                    its grade there against the old home's. The
+    //                    season, sixteen days of the 64-day cycle (a home
+    //                    is no longer tried, decision lot 4, 21 December
+    //                    2026: a move is a project held by the weighing,
+    //                    no verdict after a season above a margin). The
     //                    stock (stock_kj) is no longer a way (O11, 3
     //                    December 2026): the reserve wanted is learnt.
     // (home_nights_by_will, gone with decision lot 5, 21 December 2026: a
@@ -507,7 +508,7 @@
         lesson_seasons: 4,
         lesson_floor: 10,
         lesson_heed_by_will: [(0, 100), (100, 30)],
-        horizon_seasons: [("sleep_out", 1), ("home", 1)],
+        horizon_seasons: [("sleep_out", 1)],
         // A deed heard is tried more readily than an invention (D57, the
         // project lead, 25 November 2026: "hearing makes one think of it
         // more often"; D30 placeholders). A body holding a heard deed of

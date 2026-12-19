@@ -102,7 +102,6 @@ impl Mind {
         inv.add("mind/book", self.book.len());
         inv.add("mind/corner_plants", self.corner_plants.len());
         inv.add("mind/joined_left", self.joined_left.len());
-        inv.add("mind/tried", self.tried.len());
         inv.add("mind/kin", self.kin.len());
         inv.add("mind/nurses", self.nurses.len());
         inv.add("mind/findings", self.findings.len());

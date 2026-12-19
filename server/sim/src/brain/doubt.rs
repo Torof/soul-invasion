@@ -97,8 +97,9 @@ pub enum Checked {
     Call,
     /// Its own memory of a place, gone to see before calling a move.
     Own,
-    /// A home trial lived after following a call (D56).
-    Trial,
+    /// A home lived after following a call (D56; decision lot 4: before,
+    /// a home trial judged).
+    Lived,
 }
 
 impl Mind {

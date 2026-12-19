@@ -109,6 +109,7 @@ impl Absences {
     }
 
     /// Whether it believes `who` dead by its own reading.
+    #[cfg(test)]
     pub(super) fn assumes(&self, who: BodyId) -> bool {
         self.assumed.iter().any(|a| a.who == who)
     }

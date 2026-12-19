@@ -502,8 +502,8 @@ impl Brains {
                     let nights = camp.filter(|&(k, _)| k == was).map_or(0, |(_, n)| n);
                     let own = call.is_some_and(|(.., to)| place_of(to, side) == home);
                     let followed = mind
-                        .trial
-                        .is_some_and(|t| t.caller.is_some_and(|c| callers.contains(&c)));
+                        .goal
+                        .is_some_and(|g| g.caller.is_some_and(|c| callers.contains(&c)));
                     said.push(LearnStep::Moved {
                         belief: own || followed,
                         nights,
@@ -1007,7 +1007,13 @@ mod tests {
             let mind = brains.minds.get_mut(&id).unwrap();
             mind.will = 90;
             mind.walk_kilotile = 100_000;
-            mind.lived = vec![lived(old, 820), lived(clean, 800)];
+            // Its home slept at, nothing gathered near it.
+            let slept = Lived {
+                place: home,
+                nights: 30_000,
+                ..Lived::default()
+            };
+            mind.lived = vec![slept, lived(old, 820), lived(clean, 800)];
         }
         let side = place_side(&rules);
         let best = |brains: &Brains| {

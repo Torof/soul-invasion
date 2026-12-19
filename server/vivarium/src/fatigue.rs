@@ -141,7 +141,6 @@ struct Period {
 fn way_name(way: Way) -> &'static str {
     match way {
         Way::SleepOut => "sleep_out",
-        Way::Home => "home",
         Way::Hands => "hands",
     }
 }

@@ -5636,7 +5636,7 @@ pub struct Trials {
 }
 
 /// The ways a trial may move, as the content names them (D50).
-pub const TRIAL_WAYS: [&str; 3] = ["sleep_out", "home", "hands"];
+pub const TRIAL_WAYS: [&str; 2] = ["sleep_out", "hands"];
 
 impl Default for Trials {
     /// Nobody tries anything nor copies anybody.
