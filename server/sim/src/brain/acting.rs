@@ -1016,6 +1016,7 @@ mod tests {
                 &rules,
                 (&brains.memory, 7),
                 (id, &brains.minds[&id]),
+                None,
             )
             .map(|c| place_of(c.at, side))
         };

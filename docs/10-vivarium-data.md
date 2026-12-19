@@ -452,6 +452,9 @@ clock, the only field no seed decides.
 | `moving.verified[].confirmed` | Found as told: a place as told (passing), its own day there making the move worth it to the body (call; before 3 December 2026, `doubt.found_percent` of the gain told), the call made to the same grove (own), the trial kept (trial) | bool |
 | `moving.verified[].trust_before` | Its own record of the teller at that activity before (−100 to 100; 0 for its own memory) | |
 | `moving.verified[].trust_after` | The same, after | |
+| `moving.recalled[]` | How many of its lived places came to mind at each nightfall weighing of a move of its own (decision lot 5: a place comes to mind at the price of a thought, `moving.recall_price`), as a histogram | list |
+| `moving.recalled[].count` | Places that came to mind | integer |
+| `moving.recalled[].weighings` | Weighings that recalled that many | integer |
 | `moving.own_doubt[]` | Each doubt of its own memory before calling a move (D67), when not nothing | list |
 | `moving.own_doubt[].day` | The day | |
 | `moving.own_doubt[].body` | Who | integer |

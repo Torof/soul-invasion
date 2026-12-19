@@ -470,17 +470,12 @@
     //                    its grade there against the old home's. The
     //                    stock (stock_kj) is no longer a way (O11, 3
     //                    December 2026): the reserve wanted is learnt.
-    // home_nights_by_will: a trial of the home sets it at the place or
-    //                    grove of its notebook where its own body would
-    //                    fare best (what it drank there, up to a day's
-    //                    worth, and gathered around, up to a day's need
-    //                    since 30 November 2026, less the hunger, thirst
-    //                    and cold its nights left and what walking cost,
-    //                    all in a day of each need, counted alike; the
-    //                    project lead, 23 November 2026: "ils
-    //                    doivent se souvenir des endroits où vivre et
-    //                    choisir eux-mêmes"), lived three days for the
-    //                    timid (will 0), one for the bold (will 70 and up);
+    // (home_nights_by_will, gone with decision lot 5, 21 December 2026: a
+    //                    place proposable after three nights for the
+    //                    timid, one for the bold, a number by trait; a
+    //                    place lived now comes to mind by the strength of
+    //                    its memory, at the price of a thought,
+    //                    moving.recall_price.)
     // lived_keep_permille: 950 — its notes of each place keep 95 % from one
     //                    day to the next: a night weighs half after two
     //                    weeks, so a place that stops doing it good loses
@@ -500,7 +495,6 @@
         trial_days: 5,
         try_percent_by_will: [(0, 0), (100, 30)],
         calm_try_permille_by_will: [(0, 0), (40, 0), (100, 20)],
-        home_nights_by_will: [(0, 3), (70, 1)],
         lived_keep_permille: 950,
         grove_tiles: 64,
         idle_day_permille: 1000,
@@ -1048,9 +1042,10 @@
     // it feels it is not going well here (the push; a huge surprise no
     // longer calls a move by itself since 4 December 2026, O28), and its
     // notes grade a place it lived
-    // in better than its home (amended 30 November 2026: any place lived on
-    // home_nights_by_will days, faded, whatever it did there; before, only
-    // a place of surprises or a bank). Every value is a D30 placeholder.
+    // in better than its home (amended 30 November 2026: any place lived,
+    // whatever it did there, since decision lot 5 as it comes to mind;
+    // before, only a place of surprises or a bank). Every value is a D30
+    // placeholder.
     // surprise_permille: 250 — a day at a place is a surprise when the food
     //                    gathered there passes by a quarter of a day of need
     //                    what the camp-mates who stayed near home gathered
@@ -1088,9 +1083,9 @@
     //                    times a day as the body really drinks at a bank
     //                    (its own drinks, faded as its notes), not once.
     //                    Nothing weighs water more: the same walk, the same
-    //                    price. (Until 30 November 2026 a bank drunk at on
-    //                    home_nights_by_will days could also be called a
-    //                    move to; now any place lived that long can be.)
+    //                    price. (Until 30 November 2026 only a bank drunk
+    //                    at could also be called a move to; now any place
+    //                    lived can be.)
     //                    false or absent: one round trip, as before.
     // The place weighed (lot D1 of the moves, 11 December 2026; the project
     // lead, 8 December: « je suis d'accord avec toutes tes suggestions…
@@ -1125,6 +1120,17 @@
     //                    since lot 1 of the moves, the first days of a
     //                    stay lived at its campement are its arrival, what
     //                    the push weighs its recent days against;
+    // recall_price:   20000 — RÉGLÉ (decision lot 5): the price of recalling
+    //                    one more place, the price of a thought: a place
+    //                    lived comes to mind whole, its memories in order
+    //                    of strength (the journées lived there, faded,
+    //                    times what a journée there gave over home), when
+    //                    what it could add to the best in mind over the
+    //                    stay, times the will and the journées lived there
+    //                    (a weak memory is slow to come back: ACT-R,
+    //                    Anderson and Lebiere 1998), reaches 20000 a
+    //                    journée; controlled by the 2 to 4 options people
+    //                    recall (Morris et al. 2021);
     // stay_keep_permille: 667 — one's usual stay keeps two thirds of the
     //                    stays before at each change of campement (a
     //                    founder expects a season).
@@ -1209,6 +1215,7 @@
         loss_percent: 200,
         place_attach_permille: 50,
         known_days: 4,
+        recall_price: 20000,
         stay_keep_permille: 667,
         circle_size: 40,
         circle_keep_permille: 958,
