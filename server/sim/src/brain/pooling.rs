@@ -245,6 +245,18 @@ fn heap_of(world: &World, rules: &Content, found: &crate::Item) -> Option<Heap> 
 /// Spoiled by its own reading of its food (a heap gone rotten is a state
 /// seen when seen; beyond its sight, as old as it believes it).
 fn own_heaps(world: &World, rules: &Content, here: Pos, mind: &Mind) -> Vec<Heap> {
+    own_heaps_read(world, rules, here, mind, true)
+}
+
+/// [`own_heaps`], those beyond its sight read from its memory only when
+/// `beyond`: without, only the heaps its eyes reach from `here`.
+fn own_heaps_read(
+    world: &World,
+    rules: &Content,
+    here: Pos,
+    mind: &Mind,
+    beyond: bool,
+) -> Vec<Heap> {
     let laid = &mind.handwork.laid;
     if !laid.iter().any(|l| l.food.is_some()) {
         return Vec::new();
@@ -257,6 +269,9 @@ fn own_heaps(world: &World, rules: &Content, here: Pos, mind: &Mind) -> Vec<Heap
                 let found = world.item(l.item)?;
                 (found.pos() == Some(l.at)).then_some(())?;
                 return heap_of(world, rules, found);
+            }
+            if !beyond {
+                return None;
             }
             let m = rules.materials.get(usize::from(material))?;
             let food = m.food.as_ref()?;
@@ -284,6 +299,24 @@ pub(super) fn laid_kj(world: &World, rules: &Content, here: Pos, mind: &Mind) ->
         return 0;
     }
     own_heaps(world, rules, here, mind)
+        .iter()
+        .filter_map(|h| Some(mind.stores.kj_of(h.material?, h.grams)))
+        .sum()
+}
+
+/// [`laid_kj`] of the heaps its eyes reach from `here` alone, as they lie
+/// now: its store as it is seen where it stands (21 December 2026, the
+/// project lead: « On calcule pas dans sa tête ce qu'il y a à la réserve
+/// au préalable quand on est en train de cueillir »). Out of sight of
+/// its camp, none: a trip ends on what it carries, its room, the light
+/// and the places against the walk (the central place, Orians and
+/// Pearson 1979); back at its camp, it sees its heaps and its want, and
+/// sets off again or not.
+pub(super) fn seen_laid_kj(world: &World, rules: &Content, here: Pos, mind: &Mind) -> u64 {
+    if !on(rules) {
+        return 0;
+    }
+    own_heaps_read(world, rules, here, mind, false)
         .iter()
         .filter_map(|h| Some(mind.stores.kj_of(h.material?, h.grams)))
         .sum()
@@ -1204,6 +1237,66 @@ mod tests {
             believed_first(&[fresher, older], &mind, per_day),
             Some(older)
         );
+    }
+
+    #[test]
+    fn the_store_is_read_where_it_is_seen_and_the_trip_reads_none_out_of_sight() {
+        // D58, amended 21 December 2026 (the project lead: « On calcule
+        // pas dans sa tête ce qu'il y a à la réserve au préalable quand on
+        // est en train de cueillir »): a gatherer lays an armful at her
+        // bed; out gathering beyond her sight of it, her store reads none
+        // of it (her trip ends on what she carries), while the meal she
+        // remembers at home still reads it as she last saw it; back at
+        // her bed, she sees it as it lies: taken while she was away, none.
+        let rules = laying();
+        let bed = Pos::new(5, 5);
+        let map = Map::filled(400, 16, Terrain::Grass).with_camp(5, 5);
+        let mut world = World::empty(Calendar::new(1, 7200).unwrap(), map);
+        let year = u64::from(world.calendar().days_per_age_year());
+        let (mother, other) = (world.spawn_body(bed), world.spawn_body(Pos::new(6, 5)));
+        for id in [mother, other] {
+            world.set_birth(id, 30 * year, Sex::Female);
+        }
+        world.step(&rules, &mut Vec::new());
+        let mut brains = Brains::new(7);
+        brains.adopt(&world, &rules, mother);
+        let item = world.spawn_item("berries", 1000, Pos::new(5, 6));
+        world.queue(Intention::PickUp { body: mother, item });
+        world.step(&rules, &mut Vec::new());
+        {
+            let mind = brains.minds.get_mut(&mother).unwrap();
+            mind.ways.home = bed;
+            mind.stores = super::super::Stores::wanting(50_000).knowing(&rules);
+            mind.doing = Doing::Home;
+        }
+        let decision = think(&world, &rules, &mut brains, mother).unwrap();
+        assert!(
+            matches!(decision.intention, Intention::Drop { item: i, .. } if i == item),
+            "{decision:?}"
+        );
+        world.queue(decision.intention);
+        let mut events = Vec::new();
+        world.step(&rules, &mut events);
+        brains.think(&world, &rules, &events);
+        let corner = Pos::new(390, 5);
+        assert!(super::super::sight_at(&world, &rules, corner) < 385);
+        let mind = &brains.minds[&mother];
+        let at_home = seen_laid_kj(&world, &rules, bed, mind);
+        assert!(at_home > 0, "at her bed she sees her heap");
+        assert_eq!(at_home, laid_kj(&world, &rules, bed, mind));
+        assert_eq!(
+            seen_laid_kj(&world, &rules, corner, mind),
+            0,
+            "out of sight"
+        );
+        assert_eq!(laid_kj(&world, &rules, corner, mind), at_home, "remembered");
+        // Taken while she is away (the world's own taking): from the
+        // corner she still believes it there; at her bed she sees it gone.
+        world.queue(Intention::PickUp { body: other, item });
+        world.step(&rules, &mut Vec::new());
+        let mind = &brains.minds[&mother];
+        assert_eq!(laid_kj(&world, &rules, corner, mind), at_home);
+        assert_eq!(seen_laid_kj(&world, &rules, bed, mind), 0, "seen gone");
     }
 
     #[test]

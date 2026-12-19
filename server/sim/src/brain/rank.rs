@@ -430,8 +430,12 @@ pub(super) fn decide_own(
     // carries and those heaps): the one weighing reads both (5 December
     // 2026; amended 18 December 2026: before, its share of its hearth's
     // reserve).
+    // What it still wants reads its heaps where it sees them (D58,
+    // amended 21 December 2026, [`pooling::seen_laid_kj`]); the meal home
+    // holds for it, as it remembers them.
     let home_seen = {
         let laid_kj = pooling::laid_kj(world, rules, here, mind);
+        let seen_kj = pooling::seen_laid_kj(world, rules, here, mind);
         let store = if mind.stores.need_how().is_none() {
             need_kj_per_day(rules, body)
         } else {
@@ -440,7 +444,7 @@ pub(super) fn decide_own(
         let carried = carried_believed(world, rules, id, mind);
         (
             laid_kj,
-            store.saturating_sub(carried.saturating_add(laid_kj)),
+            store.saturating_sub(carried.saturating_add(seen_kj)),
         )
     };
     mind.home_seen = home_seen;
@@ -1502,8 +1506,10 @@ fn hands(t: &mut Thought<'_>, mind: &mut Mind) -> Option<Offer> {
         None => Means::HandsKept,
     };
     // Its store counts what is laid at home (D58, amended 25 November
-    // 2026, then 18 December 2026): what it carries and what it laid that
-    // it believes still lies there.
+    // 2026, then 18 December 2026): what it carries and what it laid,
+    // read where it is seen (amended 21 December 2026,
+    // [`pooling::seen_laid_kj`]): out of sight of its camp, what it
+    // carries alone.
     // The reserve it wants, by what it believes (O11).
     store::refresh_store(world, rules, id, mind);
     // Knowing nothing yet of what it eats in a journée (no start kit, no
@@ -1517,7 +1523,7 @@ fn hands(t: &mut Thought<'_>, mind: &mut Mind) -> Option<Offer> {
     let carried = carried_believed(world, rules, id, mind);
     t.full = !t.can_carry
         || carried >= store
-        || carried + pooling::laid_kj(world, rules, here, mind) >= store;
+        || carried + pooling::seen_laid_kj(world, rules, here, mind) >= store;
     // At home by day, its fire in embers: a branch laid on it is weighed
     // with its hands' deeds, before it sets off (block 2, lot L3; by night,
     // at its lying down, [`lie_down`]).
