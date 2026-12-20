@@ -1087,8 +1087,10 @@ clock, the only field no seed decides.
 | `soi.moved.dark_fire` | Of the living, those whose belief `dark_fire` moved since their birth or the world's start | count |
 | `soi.moved.sleep_up` | Of the living, those whose belief `sleep_up` moved since their birth or the world's start | count |
 | `soi.moved.sleep_down` | Of the living, those whose belief `sleep_down` moved since their birth or the world's start | count |
-| `soi.moved.tires` | Of the living, those whose belief `tires` moved since their birth or the world's start | count |
-| `soi.moved.restores` | Of the living, those whose belief `restores` moved since their birth or the world's start | count |
+| `soi.moved.tires_short` | Of the living, those whose belief `tires_short` moved since their birth or the world's start | count |
+| `soi.moved.tires_deep` | Of the living, those whose belief `tires_deep` moved since their birth or the world's start | count |
+| `soi.moved.restores_short` | Of the living, those whose belief `restores_short` moved since their birth or the world's start | count |
+| `soi.moved.restores_deep` | Of the living, those whose belief `restores_deep` moved since their birth or the world's start | count |
 | `soi.error_permille.thirst_spring` | How far the living's belief `thirst_spring` is from their own body's law (its size, age and sex) at the end, the mean of the signed differences: over 0, they believe more | per mille |
 | `soi.error_permille.thirst_summer` | How far the living's belief `thirst_summer` is from their own body's law (its size, age and sex) at the end, the mean of the signed differences: over 0, they believe more | per mille |
 | `soi.error_permille.thirst_autumn` | How far the living's belief `thirst_autumn` is from their own body's law (its size, age and sex) at the end, the mean of the signed differences: over 0, they believe more | per mille |
@@ -1111,8 +1113,10 @@ clock, the only field no seed decides.
 | `soi.error_permille.dark_fire` | How far the living's belief `dark_fire` is from their own body's law (its size, age and sex) at the end, the mean of the signed differences: over 0, they believe more | per mille |
 | `soi.error_permille.sleep_up` | How far the living's belief `sleep_up` is from their own body's law (its size, age and sex) at the end, the mean of the signed differences: over 0, they believe more | per mille |
 | `soi.error_permille.sleep_down` | How far the living's belief `sleep_down` is from their own body's law (its size, age and sex) at the end, the mean of the signed differences: over 0, they believe more | per mille |
-| `soi.error_permille.tires` | How far the living's belief `tires` is from their own body's law (its size, age and sex) at the end, the mean of the signed differences: over 0, they believe more | per mille |
-| `soi.error_permille.restores` | How far the living's belief `restores` is from their own body's law (its size, age and sex) at the end, the mean of the signed differences: over 0, they believe more | per mille |
+| `soi.error_permille.tires_short` | How far the living's belief `tires_short` is from their own body's law (its size, age and sex) at the end, the mean of the signed differences: over 0, they believe more | per mille |
+| `soi.error_permille.tires_deep` | How far the living's belief `tires_deep` is from their own body's law (its size, age and sex) at the end, the mean of the signed differences: over 0, they believe more | per mille |
+| `soi.error_permille.restores_short` | How far the living's belief `restores_short` is from their own body's law (its size, age and sex) at the end, the mean of the signed differences: over 0, they believe more | per mille |
+| `soi.error_permille.restores_deep` | How far the living's belief `restores_deep` is from their own body's law (its size, age and sex) at the end, the mean of the signed differences: over 0, they believe more | per mille |
 | `water.on` | Water (D57, amended 29 November 2026), its own block, last; read by `tools/lab/journal.py RUN.json water`, several runs side by side. Whether water is a thing in this run: the content holds `hands.water` (`false` under `--no-water-held`). The trips, the drinks at a bank and the camps' distance to water are counted in every run; ratios are in thousandths and volumes in millilitres, whole numbers | boolean |
 | `water.bands[].band` | The age band: `under_4`, `4_to_7`, `8_to_15`, `adults` (16 to 54), `elders` (55 and more), by the age at the moment counted; an infant carried is in none | string |
 | `water.bands[].person_days` | The living of the band, counted each dawn, summed: its person-journées | body-days |

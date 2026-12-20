@@ -1092,12 +1092,8 @@ impl Condition {
         let gain = satiety_gain_ppm(left * 1_000_000 / reserve);
         // Its satiety in millionths: the stomach's fill and the intestine's
         // content against its steady one.
-        let steady = (needs.gut_j_per_hour() * u64::from(self.size_permille.min(1000)) / 1000
-            * INTESTINE_TAU_MINUTES
-            / 60)
-            .max(1);
         let stomach = fill * 1_000_000 / whole;
-        let intestine = self.intestine_j.min(steady) * 1_000_000 / steady;
+        let intestine = self.intestine_signal_ppm(needs);
         let satiety = (stomach * STOMACH_SATIETY_PERMILLE
             + intestine * (1000 - STOMACH_SATIETY_PERMILLE))
             / 1000;
@@ -1105,6 +1101,18 @@ impl Condition {
         let sated = u128::from(satiety) * u128::from(gain) / 1_000_000;
         let share = 1_000_000 - u64::try_from(sated.min(1_000_000)).unwrap_or(1_000_000);
         wanted.min(self.need_j_per_day(needs) * share / 1_000_000)
+    }
+
+    /// Its small intestine's signal of satiety, in millionths: what it
+    /// holds against what the gut's steady rate keeps there
+    /// ([`Condition::intestine_j`]: the CCK, GLP-1, PYY it feels).
+    #[must_use]
+    pub fn intestine_signal_ppm(&self, needs: &content::Needs) -> u64 {
+        let steady = (needs.gut_j_per_hour() * u64::from(self.size_permille.min(1000)) / 1000
+            * INTESTINE_TAU_MINUTES
+            / 60)
+            .max(1);
+        self.intestine_j.min(steady) * 1_000_000 / steady
     }
 
     /// The hunger it shows to one who would feed it: its

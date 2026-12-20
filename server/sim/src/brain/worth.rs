@@ -235,8 +235,12 @@ pub(super) fn walk_cost(
     if worth.walk_permille_per_hour == 0 && worth.tired_permille_per_hour == 0 {
         return 0;
     }
-    // The pressure for sleep rises as it believes it does (lot 2).
-    let sleep_up = soi.sleep_rates(rules).0 * minutes / 1_440;
+    // The pressure for sleep rises by its law (D34, amended 1 December
+    // 2026), at the pace it believes (lot 2).
+    let sleep_up = u64::from(
+        soi.sleep_after(rules, sleep, false, minutes)
+            .saturating_sub(sleep.min(100)),
+    );
     let tired_up = rules
         .needs
         .tiredness
@@ -251,7 +255,7 @@ pub(super) fn walk_cost(
             )
         })
         .map_or(0, |(_, deep)| {
-            deep * soi.tires_restores(rules).0 / 1000 * minutes / 60 / SPENT_POINT
+            deep * soi.tires_deep(rules) / 1000 * minutes / 60 / SPENT_POINT
         });
     let rise = |up: u64, from: u32| u32::try_from((u64::from(from) + up).min(100)).unwrap_or(100);
     let start = worth.felt(sleep, tired);

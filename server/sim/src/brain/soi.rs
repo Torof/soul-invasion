@@ -65,7 +65,7 @@ const KIT_SOI: u64 = 1 << 22;
 
 /// The beliefs, by index.
 const THIRST: usize = 0; // four, by season: thousandths of a point a journée
-const HUNGER: usize = 4; // well, sick: thousandths of a point a journée
+const HUNGER: usize = 4; // well, sick: per mille of the form's course
 const RESERVE: usize = 6; // its fat whole, per mille of journées of its need
 const STARVE: usize = 7; // fat spent to death, thousandths of a per mille of a journée
 const STOMACH: usize = 8; // well, sick: grams whole
@@ -73,12 +73,12 @@ const PASSES: usize = 10; // well, sick: joules an hour its stomach passes
 const COLD: usize = 12; // four, by season: thousandths of a point a day of night
 const RELIEF: usize = 16; // thousandths of a point a day of warmth
 const DARK: usize = 17; // open, woods, by a fire: per mille felt a minute of dark
-const SLEEP_UP: usize = 20; // thousandths of a point a day awake
-const SLEEP_DOWN: usize = 21; // thousandths of a point a day asleep
-const TIRES: usize = 22; // per mille of the species' form
-const RESTORES: usize = 23; // per mille of the species' form
+const SLEEP_UP: usize = 20; // per mille of the law's pace, awake
+const SLEEP_DOWN: usize = 21; // per mille of the law's pace, asleep
+const TIRES: usize = 22; // short, deep: per mille of the species' form
+const RESTORES: usize = 24; // short, deep: per mille of the species' form
 /// How many beliefs.
-pub const BELIEFS: usize = 24;
+pub const BELIEFS: usize = 26;
 /// Their names, for the measure.
 pub const NAMES: [&str; BELIEFS] = [
     "thirst_spring",
@@ -103,8 +103,10 @@ pub const NAMES: [&str; BELIEFS] = [
     "dark_fire",
     "sleep_up",
     "sleep_down",
-    "tires",
-    "restores",
+    "tires_short",
+    "tires_deep",
+    "restores_short",
+    "restores_deep",
 ];
 
 /// One counted belief of its body.
@@ -143,6 +145,129 @@ impl Known {
     }
 }
 
+/// Its gut as the head holds it (lot 2 follow-up): what it lacks, what
+/// its stomach holds, joules; its stomach's fill and its intestine's
+/// signal of satiety, millionths.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(super) struct Gut {
+    lack_j: i64,
+    held_j: i64,
+    fill: i64,
+    intestine: i64,
+}
+
+/// Its hunger's course as it believes it (lot 2 follow-up, 22 December
+/// 2026): the species' form of the law its gauge runs
+/// ([`crate::Condition::room_j`]), on what it believes of its stomach,
+/// times the factor it lived. What it lacks rises by its need; its stomach
+/// passes what it believes an hour into it, its grams with its joules; its
+/// intestine's signal follows what the stomach passes, absorbed with
+/// [`crate::INTESTINE_TAU_MINUTES`]; its hunger is the least of what it
+/// lacks beyond its gut and its need × (1 − gain × satiety), the satiety
+/// [`crate::STOMACH_SATIETY_PERMILLE`] of its fill and the rest of its
+/// intestine's signal, the gain its fat's ([`crate::satiety_gain_ppm`]).
+#[derive(Debug, Clone, Copy)]
+pub(super) struct HungerForm {
+    need_j: i64,
+    /// Its gauge's points a journée of its need (the gauge's unit).
+    points_a_day: i64,
+    passes_j_per_hour: i64,
+    gain: i64,
+    /// Per mille of the form's course.
+    factor: i64,
+    stomach: bool,
+    /// What it burns a day, joules, by what it does: its day's mean (its
+    /// need), at rest, walking at its pace, gathering, at handwork.
+    burn: [i64; 5],
+}
+
+/// e^(−minutes / τ) in millionths, a minute's step at a time.
+fn absorbed_left(minutes: i64) -> i64 {
+    let tau = i128::from(crate::INTESTINE_TAU_MINUTES.max(1));
+    let mut base = 1_000_000 - 1_000_000 / tau;
+    let mut left: i128 = 1_000_000;
+    let mut m = minutes.clamp(0, 10_000);
+    while m > 0 {
+        if m & 1 == 1 {
+            left = left * base / 1_000_000;
+        }
+        base = base * base / 1_000_000;
+        m >>= 1;
+    }
+    i64::try_from(left).unwrap_or(0)
+}
+
+impl HungerForm {
+    /// What it burns a day at `exertion`, joules (none: its day's mean).
+    pub(super) fn burn(&self, exertion: Option<Exertion>) -> i64 {
+        match exertion {
+            None => self.burn[0],
+            Some(Exertion::Rest { .. }) => self.burn[1],
+            Some(Exertion::Walk { .. }) => self.burn[2],
+            Some(Exertion::Gather) => self.burn[3],
+            Some(Exertion::Hands) => self.burn[4],
+        }
+    }
+
+    /// Its hunger at `g`, millionths of a point of its gauge.
+    pub(super) fn level(&self, g: &Gut) -> i64 {
+        let wanted = i128::from(g.lack_j - g.held_j);
+        let need = i128::from(self.need_j.max(1));
+        let j = if self.stomach {
+            let stomach = i128::from(crate::STOMACH_SATIETY_PERMILLE);
+            let satiety = (i128::from(g.fill.clamp(0, 1_000_000)) * stomach
+                + i128::from(g.intestine.clamp(0, 1_000_000)) * (1000 - stomach))
+                / 1000;
+            let sated = (satiety * i128::from(self.gain) / 1_000_000).min(1_000_000);
+            wanted.min(need * (1_000_000 - sated) / 1_000_000)
+        } else {
+            wanted
+        };
+        let level = j.clamp(0, need) * i128::from(self.points_a_day) * 1_000_000 / need;
+        i64::try_from(level).unwrap_or(i64::MAX)
+    }
+
+    /// Its gut `g` after `minutes` with nothing eaten, burning `burn`
+    /// joules a day.
+    pub(super) fn after(&self, g: &Gut, minutes: u64, burn: i64) -> Gut {
+        let mut g = *g;
+        let m = i64::try_from(minutes).unwrap_or(i64::MAX);
+        let mut flow = 0;
+        if g.held_j > 0 && self.passes_j_per_hour > 0 {
+            let rate = i128::from(self.passes_j_per_hour);
+            let empty = (i128::from(g.held_j) * 60 + rate - 1) / rate;
+            let empty = i64::try_from(empty).unwrap_or(i64::MAX);
+            flow = empty.min(m);
+            let passed = if empty <= m {
+                i128::from(g.held_j)
+            } else {
+                (i128::from(self.passes_j_per_hour) * i128::from(m) / 60).min(i128::from(g.held_j))
+            };
+            let left = i128::from(g.held_j) - passed;
+            g.fill = i64::try_from(i128::from(g.fill) * left / i128::from(g.held_j)).unwrap_or(0);
+            g.held_j = i64::try_from(left).unwrap_or(0);
+            g.lack_j -= i64::try_from(passed).unwrap_or(0);
+            // Its intestine fills towards its steady signal while the
+            // stomach passes.
+            g.intestine = 1_000_000 - (1_000_000 - g.intestine) * absorbed_left(flow) / 1_000_000;
+        }
+        g.intestine = g.intestine * absorbed_left(m - flow) / 1_000_000;
+        g.lack_j += i64::try_from(i128::from(burn) * i128::from(m) / 1_440).unwrap_or(i64::MAX);
+        g
+    }
+
+    /// Its hunger's change from `g` over `minutes` burning `burn` a day,
+    /// as it believes it
+    /// (the form's change at its factor), in thousandths of a point; and
+    /// its gut then.
+    pub(super) fn rise(&self, g: &Gut, minutes: u64, burn: i64) -> (i64, Gut) {
+        let then = self.after(g, minutes, burn);
+        let moved =
+            i128::from(self.level(&then) - self.level(g)) * i128::from(self.factor) / 1_000_000;
+        (i64::try_from(moved).unwrap_or(0), then)
+    }
+}
+
 /// Its body felt at a game minute.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 struct Look {
@@ -154,6 +279,8 @@ struct Look {
     fat: u64,
     gut_g: u64,
     stomach_g: u64,
+    /// Its intestine's signal of satiety, millionths.
+    intestine: u64,
     spent: Spent,
     asleep: bool,
     sick: bool,
@@ -193,8 +320,9 @@ fn species(rules: &Content, calendar: Option<&crate::time::Calendar>) -> [i64; B
         v[THIRST + i] = i64::from(n.thirst_per_day) * i64::from(n.thirst_heat_percent.get(*s)) * 10;
         v[COLD + i] = i64::from(crate::night_cold(n, *s)) * 1000;
     }
-    v[HUNGER] = i64::from(n.hunger_per_day) * 1000;
-    v[HUNGER + 1] = v[HUNGER];
+    // Factors on the forms, whole until lived otherwise.
+    v[HUNGER] = 1000;
+    v[HUNGER + 1] = 1000;
     let scale = calendar.map_or(1_000_000, |c| n.reserve_scale_ppm(c));
     v[RESERVE] =
         i64::try_from(n.reserve_j() * scale / 1_000_000 / (n.need_j_per_day() / 1000).max(1))
@@ -207,10 +335,9 @@ fn species(rules: &Content, calendar: Option<&crate::time::Calendar>) -> [i64; B
     v[RELIEF] = i64::from(n.cold_relief_per_day) * 1000;
     // The dark is feared whole until lived otherwise (the scale's top).
     v[DARK..DARK + 3].fill(1000);
-    v[SLEEP_UP] = i64::from(n.fatigue_per_day_awake) * 1000;
-    v[SLEEP_DOWN] = i64::from(n.rest_per_day_asleep) * 1000;
-    v[TIRES] = 1000;
-    v[RESTORES] = 1000;
+    v[SLEEP_UP] = 1000;
+    v[SLEEP_DOWN] = 1000;
+    v[TIRES..BELIEFS].fill(1000);
     v
 }
 
@@ -246,7 +373,8 @@ fn own(world: &World, rules: &Content, body: &Body) -> [i64; BELIEFS] {
     let reserve_j = n.reserve_j()
         * u64::from(crate::reserve_ppm(n, world.calendar(), age, body.sex))
         / 1_000_000;
-    v[HUNGER] = i64::try_from(burn_j / u64::from(n.kj_per_hunger_point.max(1))).unwrap_or(0);
+    // Its gauge runs the form (its need's course with its stomach); the
+    // fever burns a share of its need more.
     let fever = n.illness.as_ref().map_or(0, |i| i64::from(i.fever_percent));
     v[HUNGER + 1] = v[HUNGER] * (100 + fever) / 100;
     v[RESERVE] = i64::try_from(reserve_j / day_kj).unwrap_or(0);
@@ -293,7 +421,11 @@ impl Soi {
     }
 
     /// A founder's start kit: its own body as it lived it, each belief off
-    /// the truth by its own draw, counted as the journées it lived.
+    /// the truth by its own draw, counted as the journées it lived. Its
+    /// error is an estimate's from its count: the kit's spread
+    /// (`learning.starting_spread_permille`) at one journée, falling as
+    /// one over the root of the occasions it rests on (the standard error
+    /// of a mean).
     pub(super) fn kit(world: &World, rules: &Content, seed: u64, body: &Body) -> Self {
         let v = own(world, rules, body);
         let season = season_days(world);
@@ -301,12 +433,14 @@ impl Soi {
         let count = lived_count(world.age_milli(body) * per_year / 1000, season);
         let id = body.id();
         let known = std::array::from_fn(|i| {
-            let drawn = i128::from(v[i])
-                * i128::from(starting_permille(rules, seed, id, KIT_SOI + i as u64))
-                / 1000;
+            let count = if sick_half(i) { INNATE_COUNT } else { count };
+            // √(occasions), in thousandths.
+            let root = i128::from((count * ONE).isqrt().max(ONE));
+            let off = i128::from(starting_permille(rules, seed, id, KIT_SOI + i as u64)) - 1000;
+            let drawn = i128::from(v[i]) * (1000 + off * 1000 / root) / 1000;
             Known {
                 value: i64::try_from(drawn).unwrap_or(v[i]),
-                count: if sick_half(i) { INNATE_COUNT } else { count },
+                count,
                 last: 0,
                 lived: 0,
             }
@@ -339,9 +473,86 @@ impl Soi {
         self.v(rules, THIRST + world.time().season as usize)
     }
 
-    /// Its hunger gauge's rise a journée, in thousandths of a point.
-    pub(super) fn hunger_day(&self, rules: &Content, body: &Body) -> i64 {
-        self.half(rules, HUNGER, body)
+    /// Its hunger's course as it believes it (the form, [`HungerForm`]):
+    /// its need's, its stomach's and its fat felt, at the factor it lived.
+    pub(super) fn hunger_form(&self, world: &World, rules: &Content, body: &Body) -> HungerForm {
+        let n = &rules.needs;
+        let felt = body.condition().exhaustion_felt(n).min(100_000);
+        let need_j = i64::try_from(super::need_kj_per_day(rules, body) * 1000)
+            .unwrap_or(i64::MAX)
+            .max(1);
+        // The species' burn ([`crate::Condition::burn_j_per_day`], the walk
+        // by the metre at its pace), at its size.
+        let size = i64::from(body.condition().size_permille.min(1000));
+        let rest = need_j * i64::from(n.rest_burn_percent) / 100;
+        let by_hour = |kj: u32| rest + i64::from(kj) * 24_000 * size / 1000;
+        let pace = i64::from(super::worth::m_per_hour(world, rules));
+        let walk = rest + i64::from(n.walk_j_per_m) * pace * 24 * size / 1000;
+        HungerForm {
+            need_j,
+            burn: [
+                need_j,
+                rest,
+                walk,
+                by_hour(n.gather_kj_per_hour),
+                by_hour(n.hands_kj_per_hour),
+            ],
+            points_a_day: i64::from(n.hunger_per_day.max(1)),
+            passes_j_per_hour: self.half(rules, PASSES, body).max(0),
+            gain: i64::try_from(crate::satiety_gain_ppm((100_000 - felt) * 10)).unwrap_or(0),
+            factor: self.half(rules, HUNGER, body).max(0),
+            stomach: n.stomach_g > 0,
+        }
+    }
+
+    /// Its gut as it feels it now ([`Gut`]): what it lacks, its fat
+    /// spent felt of the reserve it believes; its stomach's fill felt, and
+    /// what it holds at what its last meal gave a kilogram, of the stomach
+    /// it believes; its intestine's satiety felt.
+    pub(super) fn gut_felt(&self, rules: &Content, body: &Body) -> Gut {
+        let n = &rules.needs;
+        let c = body.condition();
+        let need_j = super::need_kj_per_day(rules, body) * 1000;
+        let fill = c.gut_g.min(c.stomach_g(n)) * 1_000_000 / c.stomach_g(n).max(1);
+        self.gut_of(
+            (rules, body),
+            u64::try_from(self.lean(rules, body).max(0)).unwrap_or(0) * need_j / 1000,
+            fill,
+            c.intestine_signal_ppm(n),
+        )
+    }
+
+    /// Its gut from what it feels: lacking `lack_j`, its stomach `fill`
+    /// full and its intestine's signal at `intestine`, millionths.
+    fn gut_of(
+        &self,
+        (rules, body): (&Content, &Body),
+        lack_j: u64,
+        fill: u64,
+        intestine: u64,
+    ) -> Gut {
+        let whole = u64::try_from(self.half(rules, STOMACH, body).max(0)).unwrap_or(0);
+        // Grams × kilojoules a kilogram: joules.
+        let gut_j = whole * fill / 1_000_000 * self.meal_kj_per_kg;
+        Gut {
+            lack_j: i64::try_from(lack_j).unwrap_or(i64::MAX),
+            held_j: i64::try_from(gut_j).unwrap_or(i64::MAX),
+            fill: i64::try_from(fill.min(1_000_000)).unwrap_or(0),
+            intestine: i64::try_from(intestine.min(1_000_000)).unwrap_or(0),
+        }
+    }
+
+    /// A meal of `kj` in its gut `g`: its stomach fuller by its grams at
+    /// what its last meal gave a kilogram, of the stomach it believes.
+    pub(super) fn gut_ate(&self, rules: &Content, body: &Body, g: &mut Gut, kj: u64) {
+        g.held_j = g
+            .held_j
+            .saturating_add(i64::try_from(kj * 1000).unwrap_or(i64::MAX));
+        let whole = u64::try_from(self.half(rules, STOMACH, body).max(1)).unwrap_or(1);
+        if let Some(grams) = (kj * 1000).checked_div(self.meal_kj_per_kg) {
+            let fill = i64::try_from(grams * 1_000_000 / whole).unwrap_or(i64::MAX);
+            g.fill = g.fill.saturating_add(fill).min(1_000_000);
+        }
     }
 
     /// What its fever burns more a journée while it shows, in per mille of
@@ -448,17 +659,77 @@ impl Soi {
         ticks / per_minute * u64::try_from(self.v(rules, DARK + kind).max(0)).unwrap_or(0)
     }
 
-    /// Its sleep need's rise awake and fall asleep, points a day.
-    pub(super) fn sleep_rates(&self, rules: &Content) -> (u64, u64) {
-        let point = |i: usize| u64::try_from(self.v(rules, i).max(0) / 1000).unwrap_or(0);
-        (point(SLEEP_UP), point(SLEEP_DOWN))
+    /// Its sleep need at `points` after `minutes` awake or asleep, as it
+    /// believes: the two-process law's pressure ([`crate::content::Sleep`])
+    /// at the pace it lived, awake or asleep; without the law, the
+    /// content's rates a day.
+    pub(super) fn sleep_after(
+        &self,
+        rules: &Content,
+        points: u32,
+        asleep: bool,
+        minutes: u64,
+    ) -> u32 {
+        let pace = u64::try_from(
+            self.v(rules, if asleep { SLEEP_DOWN } else { SLEEP_UP })
+                .max(0),
+        )
+        .unwrap_or(0);
+        let minutes = minutes * pace / 1000;
+        let n = &rules.needs;
+        let points = u64::from(points.min(100));
+        let after = match &n.sleep {
+            Some(law) => law.pressure(points * 1_440, 100 * 1_440, asleep, minutes, 1_440) / 1_440,
+            None if asleep => {
+                points.saturating_sub(u64::from(n.rest_per_day_asleep) * minutes / 1_440)
+            }
+            None => points + u64::from(n.fatigue_per_day_awake) * minutes / 1_440,
+        };
+        u32::try_from(after.min(100)).unwrap_or(100)
     }
 
-    /// How fast effort tires it and rest restores it, per mille of the
-    /// species' form.
-    pub(super) fn tires_restores(&self, rules: &Content) -> (u64, u64) {
-        let f = |i: usize| u64::try_from(self.v(rules, i).max(0)).unwrap_or(0);
-        (f(TIRES), f(RESTORES))
+    /// `minutes` of `exertion` on `spent`, as it believes: the law's form
+    /// ([`crate::content::Tiredness::spend`]), its short and its deep
+    /// fatigue each at the pace it lived them.
+    pub(super) fn spend(
+        &self,
+        rules: &Content,
+        spent: &mut Spent,
+        exertion: Exertion,
+        minutes: u64,
+    ) {
+        let Some(law) = &rules.needs.tiredness else {
+            return;
+        };
+        let at = if matches!(exertion, Exertion::Rest { .. }) {
+            RESTORES
+        } else {
+            TIRES
+        };
+        let pace = |i: usize| u64::try_from(self.v(rules, i).max(0)).unwrap_or(0);
+        let (mut short, mut deep) = (*spent, *spent);
+        law.spend(
+            &rules.needs,
+            &mut short,
+            exertion,
+            minutes * pace(at) / 1000,
+            1_440,
+        );
+        law.spend(
+            &rules.needs,
+            &mut deep,
+            exertion,
+            minutes * pace(at + 1) / 1000,
+            1_440,
+        );
+        spent.short = short.short;
+        spent.deep = deep.deep;
+    }
+
+    /// How fast effort tires its deep fatigue, per mille of the species'
+    /// form.
+    pub(super) fn tires_deep(&self, rules: &Content) -> u64 {
+        u64::try_from(self.v(rules, TIRES + 1).max(0)).unwrap_or(0)
     }
 
     /// It ate `grams` giving `kj` (an event of the tick).
@@ -486,6 +757,7 @@ impl Soi {
             fat: c.exhaustion_felt(n),
             gut_g: c.gut_g,
             stomach_g: c.stomach_g(n),
+            intestine: c.intestine_signal_ppm(n),
             spent: c.felt_spent(n),
             asleep: c.asleep,
             sick: c.showing().is_some(),
@@ -498,6 +770,42 @@ impl Soi {
         let mut moved = 0;
         let top = u64::from(crate::GAUGE_MAX) * 1_000_000;
         let season = world.time().season as usize;
+        // Its hunger's course the form expected over the minute, from its
+        // gut as it felt it then, in millionths of a point.
+        let (walk, gather, hands) = (
+            u64::from(now.toil.0.saturating_sub(was.toil.0)),
+            u64::from(now.toil.1.saturating_sub(was.toil.1)),
+            u64::from(now.toil.2.saturating_sub(was.toil.2)),
+        );
+        let ticks = (world.calendar().ticks_per_day() / 1_440).max(1);
+        let hunger_expected = {
+            let form = self.hunger_form(world, rules, body);
+            let pace = super::worth::m_per_hour(world, rules);
+            let walking = Exertion::Walk {
+                load_permille: 0,
+                m_per_hour: pace,
+            };
+            let rest = Exertion::Rest {
+                asleep: now.asleep,
+                fed: false,
+            };
+            let burn = (form.burn(Some(walking)) * i64::try_from(walk).unwrap_or(0)
+                + form.burn(Some(Exertion::Gather)) * i64::try_from(gather).unwrap_or(0)
+                + form.burn(Some(Exertion::Hands)) * i64::try_from(hands).unwrap_or(0)
+                + form.burn(Some(rest))
+                    * i64::try_from(ticks.saturating_sub(walk + gather + hands)).unwrap_or(0))
+                / i64::try_from(ticks).unwrap_or(1);
+            let lack = was.fat * u64::try_from(self.reserve(rules, body)).unwrap_or(0) / 100_000
+                * super::need_kj_per_day(rules, body);
+            let fill = was.gut_g.min(was.stomach_g) * 1_000_000 / was.stomach_g.max(1);
+            let g = self.gut_of((rules, body), lack, fill, was.intestine);
+            // What its stomach holds it cannot weigh before a meal lived.
+            if was.gut_g > 0 && self.meal_kj_per_kg == 0 {
+                0
+            } else {
+                i128::from(form.level(&form.after(&g, 1, burn)) - form.level(&g))
+            }
+        };
         let t = &mut self.tally;
         let per_minute = i128::from((world.calendar().ticks_per_day() / 1_440).max(1));
         let mut add = |i: usize, sum: i128, of: i128| {
@@ -514,9 +822,12 @@ impl Soi {
                 per_minute,
             );
         }
-        if now.hunger >= was.hunger && was.hunger < top && ate.0 == 0 {
+        // Its hunger's course felt over the form's, a meal set aside.
+        // At the breast, it is fed as it burns: a meal, set aside.
+        if hunger_expected > 0 && was.hunger < top && ate.0 == 0 && body.carried_by().is_none() {
             let i = HUNGER + usize::from(now.sick);
-            add(i, i128::from(now.hunger - was.hunger), per_minute);
+            let felt = i128::from(now.hunger) - i128::from(was.hunger);
+            add(i, felt, hunger_expected);
         }
         // Thinner: its deficit grown, its fat felt.
         if now.deficit > was.deficit && now.fat > was.fat {
@@ -557,12 +868,29 @@ impl Soi {
                 add(PASSES + usize::from(now.sick), joules, per_minute);
             }
         }
-        // Its sleep need, awake and asleep.
-        if !was.asleep && !now.asleep && now.sleep >= was.sleep && was.sleep < top {
-            add(SLEEP_UP, i128::from(now.sleep - was.sleep), per_minute);
-        }
-        if was.asleep && now.asleep && now.sleep <= was.sleep && was.sleep > 0 {
-            add(SLEEP_DOWN, i128::from(was.sleep - now.sleep), per_minute);
+        // Its sleep need, awake and asleep, felt over the law's (the
+        // two-process pressure; without it, the content's rates).
+        if was.asleep == now.asleep {
+            let ticks = u64::try_from(per_minute).unwrap_or(1);
+            let per_day = world.calendar().ticks_per_day().max(1);
+            let law = match &n.sleep {
+                Some(law) => law.pressure(was.sleep, top, now.asleep, ticks, per_day),
+                None if now.asleep => was
+                    .sleep
+                    .saturating_sub(u64::from(n.rest_per_day_asleep) * 1_000_000 * ticks / per_day),
+                None => (was.sleep
+                    + u64::from(n.fatigue_per_day_awake) * 1_000_000 * ticks / per_day)
+                    .min(top),
+            };
+            let (felt, expected) = (
+                i128::from(now.sleep) - i128::from(was.sleep),
+                i128::from(law) - i128::from(was.sleep),
+            );
+            if now.asleep && expected < 0 {
+                add(SLEEP_DOWN, -felt, -expected);
+            } else if !now.asleep && expected > 0 {
+                add(SLEEP_UP, felt, expected);
+            }
         }
         // The cold: a night out, by the warmth it feels; warmth by day.
         let night = world.is_night(rules);
@@ -588,48 +916,63 @@ impl Soi {
             };
             add(DARK + kind, i128::from(fear), 1);
         }
-        // Its fatigue felt against the form's, by what it did.
+        // Its fatigues felt against the form's over the same ticks: its
+        // toil's by what it did, the minute's other ticks at rest; each of
+        // its short and deep fatigue apart, as felt (a hungry body feels
+        // more spent: its hunger's weakness is taken for its effort's, as
+        // people mistake it).
         if let Some(law) = &n.tiredness {
             let per_day = world.calendar().ticks_per_day();
-            let walk = u64::from(now.toil.0.saturating_sub(was.toil.0));
-            let gather = u64::from(now.toil.1.saturating_sub(was.toil.1));
-            let hands = u64::from(now.toil.2.saturating_sub(was.toil.2));
             let toil = walk + gather + hands;
-            // The quick fatigue, the one effort and rest alone move (the
-            // deep one holds the liver's lack too, the hunger's).
-            let total = |s: Spent| i128::from(s.short);
-            let felt = total(now.spent) - total(was.spent);
-            let mut form = was.spent;
-            let i = if toil > 0 {
-                let pace = super::worth::m_per_hour(world, rules);
-                for (ticks, exertion) in [
-                    (
-                        walk,
-                        Exertion::Walk {
-                            load_permille: 0,
-                            m_per_hour: pace,
-                        },
-                    ),
-                    (gather, Exertion::Gather),
-                    (hands, Exertion::Hands),
-                ] {
-                    if ticks > 0 {
-                        law.spend(n, &mut form, exertion, ticks, per_day);
-                    }
+            let rest_ticks = ticks.saturating_sub(toil);
+            let mut toiled = was.spent;
+            let pace = super::worth::m_per_hour(world, rules);
+            for (ticks, exertion) in [
+                (
+                    walk,
+                    Exertion::Walk {
+                        load_permille: 0,
+                        m_per_hour: pace,
+                    },
+                ),
+                (gather, Exertion::Gather),
+                (hands, Exertion::Hands),
+            ] {
+                if ticks > 0 {
+                    law.spend(n, &mut toiled, exertion, ticks, per_day);
                 }
-                TIRES
-            } else {
+            }
+            let mut rested = was.spent;
+            if rest_ticks > 0 {
                 let rest = Exertion::Rest {
                     asleep: now.asleep,
                     fed: n.fed(c.gut_j),
                 };
-                let ticks = u64::try_from(per_minute).unwrap_or(1);
-                law.spend(n, &mut form, rest, ticks, per_day);
-                RESTORES
-            };
-            let expected = total(form) - total(was.spent);
-            if expected != 0 && (expected > 0) == (i == TIRES) {
-                add(i, felt, expected);
+                law.spend(n, &mut rested, rest, rest_ticks, per_day);
+            }
+            let parts = |s: Spent| [i128::from(s.short), i128::from(s.deep)];
+            let (now_s, was_s, toil_s, rest_s) = (
+                parts(now.spent),
+                parts(was.spent),
+                parts(toiled),
+                parts(rested),
+            );
+            let restores = self
+                .known
+                .as_ref()
+                .map_or([1000, 1000], |k| [k[RESTORES].value, k[RESTORES + 1].value]);
+            for part in 0..2 {
+                let felt = now_s[part] - was_s[part];
+                let by_toil = toil_s[part] - was_s[part];
+                let by_rest = rest_s[part] - was_s[part];
+                if toil > 0 && by_toil > 0 {
+                    // Its toil's share: what it felt less the rest it
+                    // believes its other ticks gave.
+                    let rest = by_rest * i128::from(restores[part]) / 1000;
+                    add(TIRES + part, felt - rest, by_toil);
+                } else if toil == 0 && by_rest < 0 {
+                    add(RESTORES + part, -felt, -by_rest);
+                }
             }
         }
         moved
@@ -662,8 +1005,15 @@ impl Soi {
                 }
                 // The fear felt, a mean a minute of dark.
                 i if (DARK..DARK + 3).contains(&i) => (sum / of, share),
-                // Its fatigue felt over the form's.
-                TIRES | RESTORES => ((sum * 1000 / of).max(0), share),
+                // Felt over the form's: a factor, per mille.
+                i if i == HUNGER
+                    || i == HUNGER + 1
+                    || i == SLEEP_UP
+                    || i == SLEEP_DOWN
+                    || i >= TIRES =>
+                {
+                    ((sum * 1000 / of).max(0), share)
+                }
                 // Joules passed over its ticks, an hour.
                 i if i == PASSES || i == PASSES + 1 => (sum * per_day / 24 / of, share),
                 // A rise or fall a day: millionths of a point summed over
