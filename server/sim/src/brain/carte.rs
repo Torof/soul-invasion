@@ -67,7 +67,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::cmp::Reverse;
-use std::collections::{BinaryHeap, HashSet};
+use std::collections::{BinaryHeap, HashMap, HashSet};
 use std::hash::{BuildHasherDefault, Hasher};
 use std::sync::Arc;
 use std::time::Instant;
@@ -593,6 +593,8 @@ pub struct Carte {
     watched: Vec<Watched>,
     /// The next label of « one water » ([`Landmark::water`]).
     next_water: u32,
+    /// Where its landmarks saw what they lie on ([`Seeds`]).
+    seeds: Seeds,
     /// What its room and its shortest ways cost (a measure, [`MapCost`]).
     pub(super) cost: MapCost,
 }
@@ -757,6 +759,41 @@ type FromMarkKept = (Option<FromLandmark>, Option<u64>, Option<Option<u64>>);
 
 /// The tiles from one landmark (its index) to every other.
 type FromLandmark = (usize, Arc<Vec<u64>>);
+
+/// Where a landmark saw what it lies on ([`seed`]), by what that is
+/// (water or not), its spot and its reach (the lightening pass, 22
+/// December 2026: found anew at each arrival, a twelfth of a run): the
+/// land's water and rock never change, the answer holds. Two maps are the
+/// same whatever they keep here.
+#[derive(Debug, Clone, Default)]
+struct Seeds(HashMap<(bool, Pos, i32), Option<Pos>, BuildHasherDefault<TileHash>>);
+
+/// The answers [`Seeds`] keeps before it is emptied.
+const SEEDS_KEPT: usize = 4_096;
+
+impl PartialEq for Seeds {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+impl Eq for Seeds {}
+
+impl Seeds {
+    /// [`seed`] of `thing` around `at` within `sight`, kept.
+    fn of(&mut self, map: &Map, thing: Blockage, at: Pos, sight: i32) -> Option<Pos> {
+        let key = (thing == Blockage::Water, at, sight);
+        if let Some(&found) = self.0.get(&key) {
+            return found;
+        }
+        let found = seed(map, thing, at, sight);
+        if self.0.len() >= SEEDS_KEPT {
+            self.0.clear();
+        }
+        self.0.insert(key, found);
+        found
+    }
+}
 
 impl PartialEq for FromMark {
     fn eq(&self, _: &Self) -> bool {
@@ -2630,6 +2667,12 @@ impl Carte {
     /// joined while any of it is kept).
     fn join(&mut self, map: &Map, from: &[usize], eyes: &[(Pos, i32)]) {
         let mut joined_any = false;
+        let seeds = &mut self.seeds;
+        let mut seed_of = |marks: &[Landmark], thing: Blockage, k: usize| {
+            let m = &marks[k];
+            let reach = m.looks().iter().map(|l| l.1).max().unwrap_or(0);
+            seeds.of(map, thing, m.at, reach)
+        };
         for &i in from {
             let Some(start) = self.marks.get(i).copied() else {
                 continue;
@@ -2653,8 +2696,7 @@ impl Carte {
             {
                 continue;
             }
-            let reach = |m: &Landmark| m.looks().iter().map(|l| l.1).max().unwrap_or(0);
-            let Some(from_tile) = seed(map, thing, start.at, reach(&start)) else {
+            let Some(from_tile) = seed_of(&self.marks, thing, i) else {
                 continue;
             };
             for &k in &others {
@@ -2664,8 +2706,7 @@ impl Carte {
             let mut one: Vec<usize> = others
                 .into_iter()
                 .filter(|&k| {
-                    let m = &self.marks[k];
-                    seed(map, thing, m.at, reach(m)).is_some_and(|p| run.contains(&(p.x, p.y)))
+                    seed_of(&self.marks, thing, k).is_some_and(|p| run.contains(&(p.x, p.y)))
                 })
                 .collect();
             if one.is_empty() {
