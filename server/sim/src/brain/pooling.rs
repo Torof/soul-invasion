@@ -548,7 +548,9 @@ pub(super) fn feed_young(
     // Starving, it eats first and gives nothing, even to its own (the
     // project lead, 26 November 2026: his hunger bar kept, its floor at
     // `giver_starving_fat_percent` for the giver).
-    if short && fat_left_percent(rules, body) < u64::from(pooling.giver_starving_fat_percent) {
+    if short
+        && mind.soi.fat_left_percent(rules, body) < u64::from(pooling.giver_starving_fat_percent)
+    {
         return None;
     }
     let gives = |young: &Body| !short || cares_enough(rules, (body, mind), young);
@@ -624,7 +626,8 @@ pub(super) fn feed_young(
 /// its fat reserve left.
 fn short_giver(world: &World, rules: &Content, body: &Body, mind: &Mind) -> bool {
     super::feels_hungry(world, rules, body, Some(mind))
-        || fat_left_percent(rules, body) < u64::from(rules.needs.pooling.giver_short_fat_percent)
+        || mind.soi.fat_left_percent(rules, body)
+            < u64::from(rules.needs.pooling.giver_short_fat_percent)
 }
 
 /// Whether `young` is its own to go without for, as `mind` knows it (H6,
@@ -654,7 +657,7 @@ fn own_young(mind: &Mind, young: &Body) -> bool {
 fn cares_enough(rules: &Content, (body, mind): (&Body, &Mind), young: &Body) -> bool {
     let pooling = &rules.needs.pooling;
     let own = own_young(mind, young);
-    let left = fat_left_percent(rules, body);
+    let left = mind.soi.fat_left_percent(rules, body);
     if !own && left < u64::from(pooling.giver_kin_only_fat_percent) {
         return false;
     }
@@ -955,7 +958,7 @@ pub(super) fn gives_way(
     if !on(rules) || fed_by_own_count(world, rules, body, mind) {
         return None;
     }
-    let left = fat_left_percent(rules, body);
+    let left = mind.soi.fat_left_percent(rules, body);
     match pooling.tier(left) {
         HungerTier::Hungry => None,
         HungerTier::Starving => Some(HungerTier::Starving),

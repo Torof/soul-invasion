@@ -279,14 +279,14 @@ fn to_nightfall(world: &World, mind: &Mind, night: bool) -> (u64, u64) {
 }
 
 /// The night's cold of the season, in thousandths of a point a minute.
-fn cold_per_minute(world: &World, rules: &Content) -> u64 {
-    u64::from(crate::night_cold(&rules.needs, world.time().season)) * 1000 / 1_440
+fn cold_per_minute(world: &World, rules: &Content, mind: &Mind) -> u64 {
+    u64::from(mind.soi.night_cold(rules, world.time().season)) * 1000 / 1_440
 }
 
 /// Thousandths of points of cold priced in per mille of a day of need: a
 /// point is `1,000 / cold_relief_per_day`.
-fn priced(rules: &Content, milli_points: u64) -> i64 {
-    let relief = u64::from(rules.needs.cold_relief_per_day.max(1));
+fn priced(rules: &Content, mind: &Mind, milli_points: u64) -> i64 {
+    let relief = u64::from(mind.soi.cold_relief(rules).max(1));
     i64::try_from(milli_points / relief).unwrap_or(i64::MAX)
 }
 
@@ -319,12 +319,12 @@ fn branch_worth(
     }
     let (flames, embers, bed) = branch_minutes(rules, seed, id);
     let felt = u64::from(mind.fire.felt.unwrap_or(1000));
-    let cold = cold_per_minute(world, rules);
+    let cold = cold_per_minute(world, rules, mind);
     let (to_dusk, night_left) = to_nightfall(world, mind, night);
     // By night, the flames it brings back keep the cold off for as long as
     // they burn, at most the night left.
     let now = if night && !fire.flames {
-        priced(rules, cold * night_left.min(flames) * felt / 1000)
+        priced(rules, mind, cold * night_left.min(flames) * felt / 1000)
     } else {
         0
     };
@@ -352,7 +352,11 @@ fn branch_worth(
 /// (block 7). In per mille of a day of need.
 fn nights_worth(world: &World, rules: &Content, mind: &Mind, flames: u64) -> i64 {
     let felt = u64::from(mind.fire.felt.unwrap_or(1000));
-    let a_night = priced(rules, cold_per_minute(world, rules) * flames * felt / 1000);
+    let a_night = priced(
+        rules,
+        mind,
+        cold_per_minute(world, rules, mind) * flames * felt / 1000,
+    );
     let season = (world.calendar().days_per_cycle() / 4).max(1);
     let stay = mind.stay.expected(super::today_u32(world), season);
     let nights = super::place::discounted(stay, mind.half_days(rules, season));
@@ -388,10 +392,10 @@ pub(super) fn left_at(
 }
 
 /// The cost of `minutes` of walk and work, in per mille of its day.
-fn cost(world: &World, rules: &Content, body: &Body, minutes: u64) -> i64 {
+fn cost(world: &World, rules: &Content, (body, mind): (&Body, &Mind), minutes: u64) -> i64 {
     let c = body.condition();
     super::worth::walk_cost(
-        rules,
+        (rules, &mind.soi),
         (c.fatigue.points(), c.deep_points(&rules.needs)),
         minutes,
         super::worth::m_per_hour(world, rules),
@@ -514,14 +518,15 @@ pub(super) fn tend(
     });
     let walk_min = walk(world, rules, body, tiles);
     let gesture = u64::from(rules.needs.hands.gesture_minutes);
-    let mut price = cost(world, rules, body, walk_min + gesture);
+    let mut price = cost(world, rules, (body, mind), walk_min + gesture);
     if night && body.is_lying() {
         // Its bed's warmth left while it is up: a small stake, not a thing
         // held, counted as it is (decision lot 2; before, a loss).
         let felt = u64::from(world.warmth_permille(id));
         price += priced(
             rules,
-            cold_per_minute(world, rules) * (walk_min + gesture) * felt / 1000,
+            mind,
+            cold_per_minute(world, rules, mind) * (walk_min + gesture) * felt / 1000,
         );
     }
     if worth <= price {
@@ -659,7 +664,14 @@ pub(super) fn gather(
         .find(|(item, _, g)| *g <= room && !handwork::too_heavy_for(world, mind, *item))
     {
         let detour = far(here, p).isqrt() + far(p, camp).isqrt() - home;
-        if worth > cost(world, rules, body, walk(world, rules, body, detour.max(0))) {
+        if worth
+            > cost(
+                world,
+                rules,
+                (body, mind),
+                walk(world, rules, body, detour.max(0)),
+            )
+        {
             mind.fire.wood.push(item);
             mind.fire.taken.push((item, p));
             news.push(News::Fire {
@@ -704,7 +716,14 @@ pub(super) fn gather(
         })
         .min_by_key(|&(detour, key)| (detour, key))?;
     let (detour, key): (i64, PlaceKey) = best;
-    if worth <= cost(world, rules, body, walk(world, rules, body, detour.max(0))) {
+    if worth
+        <= cost(
+            world,
+            rules,
+            (body, mind),
+            walk(world, rules, body, detour.max(0)),
+        )
+    {
         return None;
     }
     mind.fire.detoured = Some(day);
@@ -737,7 +756,8 @@ fn night_worth(
     let felt = u64::from(mind.fire.felt.unwrap_or(1000));
     priced(
         rules,
-        cold_per_minute(world, rules) * night_left.saturating_sub(covered).min(flames) * felt
+        mind,
+        cold_per_minute(world, rules, mind) * night_left.saturating_sub(covered).min(flames) * felt
             / 1000,
     ) * effect
         / 1000

@@ -127,7 +127,9 @@ fn far_from_home_the_tired_sleep_where_they_are_and_the_rested_walk_home() {
 #[test]
 fn a_walk_costs_its_fatigue_felt_and_nothing_with_no_weight() {
     let mut rules = rules(Worth::placeholders());
-    let cost = |rules: &Content, state| worth::walk_cost(rules, state, 120, 1_450);
+    let cost = |rules: &Content, state| {
+        worth::walk_cost((rules, &super::soi::Soi::default()), state, 120, 1_450)
+    };
     assert!(cost(&rules, (0, 0)) < cost(&rules, (0, 50)));
     assert!(cost(&rules, (0, 50)) < cost(&rules, (0, 90)));
     // The need for sleep weighs only past `drowsy_from`.

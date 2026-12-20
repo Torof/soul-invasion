@@ -160,6 +160,7 @@ mod search;
 mod search_tests;
 mod seeing;
 mod shadow;
+mod soi;
 mod store;
 pub mod trusted;
 #[cfg(test)]
@@ -269,8 +270,11 @@ pub fn hungry_by(
     let loss = mind.map_or(i64::from(n.temperament.loss_median_percent), |m| {
         m.loss_percent(rules)
     });
-    day + i128::from(shadow::FoodLaw::of(world, rules, judge, loss).felt_per_minute(felt.fat))
-        >= minute
+    let species = soi::Soi::default();
+    let soi = mind.map_or(&species, |m| &m.soi);
+    day + i128::from(
+        shadow::FoodLaw::of(world, rules, (judge, soi), loss).felt_per_minute(felt.fat),
+    ) >= minute
 }
 
 impl Brains {
@@ -3969,6 +3973,8 @@ pub struct Mind {
     /// What it believes its effort costs: innate, rough, then learnt by
     /// the hunger that follows (K13).
     effort: effort::Effort,
+    /// What it believes of its own body (lot 2, [`soi::Soi`]).
+    soi: soi::Soi,
     /// The grams of food its arms and containers could still take at its
     /// last thought: the load of its next trip ([`load`]).
     room_g: u32,
@@ -4464,6 +4470,7 @@ impl Mind {
             tile_umin: REFERENCE_TILE_UMIN,
             effort_j: (0, 0),
             effort: effort::Effort::default(),
+            soi: soi::Soi::default(),
             room_g: 0,
             home_seen: (0, 0),
             weighed: None,
@@ -13751,7 +13758,7 @@ fn glanced(
         && mind
             .need_glance
             .wakes([c.thirst.points(), c.hunger.points()], |p| {
-                shadow::thirst_relief(world, rules, p, mind.loss_percent(rules))
+                shadow::thirst_relief(world, rules, (&mind.soi, p), mind.loss_percent(rules))
             })
     {
         mind.need_glance = shadow::Glance::default();
@@ -15214,11 +15221,11 @@ impl DarkFear {
 fn dark_kj(
     world: &World,
     rules: &Content,
-    fear: Option<&DarkFear>,
+    (fear, soi): (Option<&DarkFear>, &soi::Soi),
     (to, there, home, gathered_umin): (Pos, u64, u64, u64),
     trip: Trip,
 ) -> u64 {
-    let innate = innate_dark_kj(world, rules, (to, there, home, gathered_umin), trip);
+    let innate = innate_dark_kj((world, rules, soi), (to, there, home, gathered_umin), trip);
     let Some(fear) = fear else {
         return innate;
     };
@@ -15256,8 +15263,7 @@ fn dark_kj(
 /// evening's plans ([`weigh::plans`]); 0 for a trip in a whole day's light
 /// or near its camp.
 fn innate_dark_kj(
-    world: &World,
-    rules: &Content,
+    (world, rules, soi): (&World, &Content, &soi::Soi),
     (to, there, home, gathered_umin): (Pos, u64, u64, u64),
     trip: Trip,
 ) -> u64 {
@@ -15278,9 +15284,9 @@ fn innate_dark_kj(
         .saturating_add(past.saturating_mul(1000) / pace);
     let tick = |umin: u64| umin / 1_000_000 * per_minute;
     let half = leaves + (end - leaves) / 2;
-    let out = world.dark_fear_ahead(to, rules, (0, tick(half)), false)
-        + world.dark_fear_ahead(trip.home, rules, (tick(half), tick(end)), false);
-    let rest = world.dark_fear_ahead(trip.rest.0, rules, (0, tick(end)), trip.rest.1);
+    let out = soi.dark_ahead(world, rules, to, (0, tick(half)), false)
+        + soi.dark_ahead(world, rules, trip.home, (tick(half), tick(end)), false);
+    let rest = soi.dark_ahead(world, rules, trip.rest.0, (0, tick(end)), trip.rest.1);
     out.saturating_sub(rest).saturating_mul(trip.dread) / 10_000_000_000
 }
 
@@ -15325,7 +15331,13 @@ fn food_to_go_for(
     let fear = mind.dark_fear.as_ref();
     let bar = hearth.map_or(0, |kj| {
         let trip = mind.trip_now();
-        let dark_kj = dark_kj(world, rules, fear, (trip.home, way_home, 0, 0), trip);
+        let dark_kj = dark_kj(
+            world,
+            rules,
+            (fear, &mind.soi),
+            (trip.home, way_home, 0, 0),
+            trip,
+        );
         worth_by((kj, 0), (way_home, 0), Trip { dark_kj, ..trip }).max(0)
     });
     let tiles = |d: i64| u64::try_from(d.isqrt()).unwrap_or(u64::MAX);
@@ -15374,7 +15386,7 @@ fn food_to_go_for(
         if !open(pos) {
             continue;
         }
-        let dark_kj = dark_kj(world, rules, fear, (pos, there, home, 0), trip);
+        let dark_kj = dark_kj(world, rules, (fear, &mind.soi), (pos, there, home, 0), trip);
         let worth = worth_by((kj, 0), (there, home), Trip { dark_kj, ..trip });
         if worth > bar && best.is_none_or(|(w, n, _)| (worth, near) > (w, n)) {
             best = Some((worth, near, pos));
@@ -15430,7 +15442,13 @@ fn worth_now(
         ..mind.trip_now()
     };
     let fear = mind.dark_fear.as_ref();
-    let dark_kj = dark_kj(world, rules, fear, (to, there, home, load.1), trip);
+    let dark_kj = dark_kj(
+        world,
+        rules,
+        (fear, &mind.soi),
+        (to, there, home, load.1),
+        trip,
+    );
     worth_by(load, (there, home), Trip { dark_kj, ..trip })
 }
 
@@ -16085,12 +16103,12 @@ fn search_kj(
     let c = body.condition();
     let speed = worth::m_per_hour(world, rules);
     let now = worth::walk_cost(
-        rules,
+        (rules, &mind.soi),
         (c.fatigue.points(), c.deep_points(&rules.needs)),
         walk_min,
         speed,
     );
-    let rested = worth::walk_cost(rules, (0, 0), minutes, speed);
+    let rested = worth::walk_cost((rules, &mind.soi), (0, 0), minutes, speed);
     let need = i64::try_from(need_kj_per_day(rules, body)).unwrap_or(0);
     let fatigue_kj = |permille: i64| u64::try_from(permille * need / 1000).unwrap_or(0);
     let risk_kj = mind.dark_fear.as_ref().map_or(0, |fear| {
@@ -16268,7 +16286,7 @@ fn heeded(
 ) -> Decision {
     if let Intention::MoveTo { heed, .. } = &mut decision.intention {
         let learnt = fears::underfoot_cost(world, rules, (mind, memory), false);
-        *heed = fears::heed(world, rules, body, learnt);
+        *heed = fears::heed(world, rules, (body, &mind.soi), learnt);
     }
     decision
 }
@@ -19889,7 +19907,7 @@ fn ahead<'a>(
     let light =
         (1_440 * u64::from(rules.needs.night_from_percent.get(world.time().season)) / 100).max(1);
     let minute = i64::try_from((day_worth * 1000 / light).max(1)).unwrap_or(1);
-    let thirst_price = shadow::ThirstLaw::of(world, rules, minute, loss)
+    let thirst_price = shadow::ThirstLaw::of(world, rules, (None, minute), loss)
         .per_minute(i64::try_from(c.thirst.0 / 1000).unwrap_or(i64::MAX));
     let thirst = u64::try_from(thirst_price.max(0) * 100 / minute).unwrap_or(0);
     Some(worth::Ahead {
@@ -21704,13 +21722,10 @@ fn own_best(
 /// burns more each day, felt in its own body as its hunger is (amended the
 /// afternoon of 3 December 2026, the project lead: yes). A wrong turn
 /// weighs more on one already short, or sick.
-fn urgency(world: &World, rules: &Content, id: BodyId) -> i64 {
-    world.body(id).map_or(0, |body| urgency_of(rules, body))
-}
-
-/// [`urgency`] of a body already found.
-fn urgency_of(rules: &Content, body: &Body) -> i64 {
-    lean_of(rules, body).saturating_add(fever_of(rules, body))
+fn urgency(world: &World, rules: &Content, (id, soi): (BodyId, &soi::Soi)) -> i64 {
+    world.body(id).map_or(0, |body| {
+        soi.lean(rules, body).saturating_add(soi.fever(rules, body))
+    })
 }
 
 /// The fat its body lacks, as per mille of days of its need (N9's
@@ -21786,7 +21801,7 @@ fn own_memory_weighed(
         (
             doubt,
             mind.knowing(rules, (today, season)),
-            urgency(world, rules, id),
+            urgency(world, rules, (id, &mind.soi)),
             check,
         ),
         c.frame.worth(c.gain) > 0,
@@ -22365,7 +22380,7 @@ fn place_delta(
         missing_near(rules, mind, to),
     );
     let d = there - stay;
-    let raise = 1000 + urgency(world, rules, body.id());
+    let raise = 1000 + urgency(world, rules, (body.id(), &mind.soi));
     let care = i64::try_from(ties.care_going).unwrap_or(0);
     (told.rest + d * raise / 1000 + d * care / 1000, there, stay)
 }
@@ -22674,7 +22689,7 @@ fn weigh_move(
                 (
                     doubt,
                     mind.knowing(rules, (today, season)),
-                    urgency(world, rules, id),
+                    urgency(world, rules, (id, &mind.soi)),
                     check,
                 ),
                 worth > 0,

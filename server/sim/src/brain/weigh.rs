@@ -488,7 +488,7 @@ pub(super) fn plans(
     let thirst_kpm = (body.condition().thirst.points() > 0
         && world.water_carried(id, rules).is_empty())
     .then(|| {
-        super::shadow::ThirstLaw::of(world, rules, 0, mind.loss_percent(rules))
+        super::shadow::ThirstLaw::of(world, rules, (Some(&mind.soi), 0), mind.loss_percent(rules))
             .per_minute(i64::from(body.condition().thirst.points()) * 1000)
     })
     .filter(|&k| k > 0);
@@ -755,14 +755,13 @@ fn dark_walk_cost(
 /// takes (a point of the gauge is `1,000 / cold_relief_per_day` per mille
 /// of a day). 0 without a cold of the night or its relief.
 pub(super) fn night_cold_ahead(world: &World, rules: &Content, mind: &Mind) -> i64 {
-    let needs = &rules.needs;
-    let relief = i64::from(needs.cold_relief_per_day);
+    let relief = i64::from(mind.soi.cold_relief(rules));
     if relief == 0 {
         return 0;
     }
     let (left, whole) = night_ahead(world, mind);
     let per_day = world.calendar().ticks_per_day().max(1);
-    let rise = u64::from(crate::night_cold(needs, world.time().season));
+    let rise = u64::from(mind.soi.night_cold(rules, world.time().season));
     let points = (rise * left.min(whole) / per_day).min(100);
     i64::try_from(points).unwrap_or(100) * 1000 / relief
 }
