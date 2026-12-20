@@ -1536,10 +1536,23 @@ impl FoodLaw {
     /// What a minute of light at `lean` costs, in thousandths of a per
     /// mille of a day of need.
     pub(super) fn per_minute(&self, lean: i64) -> i64 {
+        self.per_minute_at(self.share(lean))
+    }
+
+    /// What a minute of light costs with its fat spent felt at `fat`
+    /// thousandths of a point ([`crate::FeltHunger::fat`], lot 1a): the
+    /// same pain, read on the feeling rather than on its fat.
+    pub(super) fn felt_per_minute(&self, fat: u64) -> i64 {
+        let share = super::fears::power_millionths(fat.min(100_000) * 10, self.power);
+        self.per_minute_at(i64::try_from(share).unwrap_or(i64::MAX))
+    }
+
+    /// What a minute of light costs at its exhaustion's `share`.
+    fn per_minute_at(&self, share: i64) -> i64 {
         if !self.priced() {
             return 0;
         }
-        let w = i128::from(self.death) * i128::from(self.rise) * i128::from(self.share(lean))
+        let w = i128::from(self.death) * i128::from(self.rise) * i128::from(share)
             / i128::from(self.road)
             / 1_000_000;
         i64::try_from(w).unwrap_or(i64::MAX)
@@ -1840,7 +1853,7 @@ pub(super) fn weigh(
     // Frozen: enduring wins over a rival that answers a need it feels.
     let answers = |p: &Piece| match p.key.kind {
         Kind::Drink => c.thirst.points() > 0,
-        Kind::Eat | Kind::EatCarried | Kind::EatHearth => c.hunger.points() > 0,
+        Kind::Eat | Kind::EatCarried | Kind::EatHearth => c.felt_hunger(&rules.needs).felt(),
         _ => false,
     };
     let frozen =
@@ -2167,17 +2180,20 @@ mod tests {
             c.hunger = Gauge::at(room);
             c.ketosis = ketosis;
             c.deficit_j = reserve * spent_percent / 100;
-            super::super::hungry(&world, &rules, &world.bodies[0], brains.mind(id))
+            super::super::feels_hungry(&world, &rules, &world.bodies[0], brains.mind(id))
         };
         assert!(!at(0, 0, 0), "fed");
         assert!(!at(60, 0, 0), "60 points: 60 % of a minute");
         assert!(at(100, 0, 0), "a day's room: a minute");
         assert!(!at(100, 500_000, 0), "half stilled by its ketosis");
-        assert!(!at(0, 0, 10), "a tenth of its fat spent: little");
+        assert!(!at(1, 0, 10), "a tenth of its fat spent: little");
         assert!(
-            at(0, 1_000_000, 40),
+            at(1, 1_000_000, 40),
             "two fifths spent, whatever its ketosis"
         );
+        // Lot 1a (21 December 2026): its head reads only what it feels;
+        // full (no room left today), it feels no hunger, whatever its fat.
+        assert!(!at(0, 0, 40), "full: two fifths spent, nothing felt");
     }
 
     #[test]

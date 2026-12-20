@@ -18,7 +18,7 @@
 //!    drinking place it knows, and drinks there; knowing none, it goes
 //!    looking (`explore`).
 //! 2. **Hungry** (a minute of its hunger costs a minute of its work,
-//!    [`hungry`]; lot S2, 16 December 2026: before, the line `HUNGRY` and
+//!    [`feels_hungry`]; lot S2, 16 December 2026: before, the line `HUNGRY` and
 //!    `thought.fed_under`): it eats what it carries
 //!    (what spoils first, first); else, by day or while its reserve is
 //!    weak, the nearest food it saw lying; else it goes to the **place**
@@ -215,51 +215,70 @@ pub use store::{How as KeepHow, Keep, Stores, StoresLearnt, StoresMeasure};
 /// stays up; at or over it, the world lays it down again at once, and the
 /// same flicker came back between that threshold and this one.
 pub const COLLAPSED: u32 = 90;
-/// A hunger that costs a minute of work in the tests ([`hungry`]): its
-/// stomach empty to a day's room, no ketosis, no thirst.
+/// A hunger that costs a minute of work in the tests ([`feels_hungry`]):
+/// its stomach empty to a day's room, no ketosis, no thirst.
 #[cfg(test)]
 pub(crate) const TEST_HUNGER: u32 = 100;
 
 /// Hungry: a minute of its hunger costs it no less than a minute of its
-/// work, as its weighing prices them (lot S2, 16 December 2026; D61): its
-/// day's hunger felt ([`crate::Condition::hunger_felt`], stilled by its
-/// ketosis and its thirst) at its felt level × `worth.need_percent` of a
-/// minute's worth, and its exhaustion, its fat spent, as a pain of that
-/// level (the shadow weighing's `FoodLaw`), against what a minute of its
-/// light brings (its usual day's worth over the light, the weighing's
-/// `minute`). The
-/// minute of the one whose hunger is read: its own mind's, or, its mind
-/// not at hand, an idle body's (`trials.idle_day_permille`). Before, the
-/// line `HUNGRY` (50) and, once hungry, until its hunger fell under the
-/// content's `thought.fed_under` (30): lines written, never felt; and,
-/// in the first trial of lot S2, any hunger felt, which with exhaustion
-/// felt from its first joule held almost everyone hungry always.
+/// work, as its weighing prices them (lot S2, 16 December 2026; D61). Its
+/// head knows its hunger only by what it feels (lot 1a, 21 December
+/// 2026: [`crate::Condition::felt_hunger`], still once it is full): its
+/// day's hunger at its felt level × `worth.need_percent` of a minute's
+/// worth, and its fat spent as felt, as a pain of that level (the shadow
+/// weighing's `FoodLaw`), against what a minute of its light brings (its
+/// usual day's worth over the light, the weighing's `minute`), by its own
+/// `mind`, or, its mind not at hand, an idle body's
+/// (`trials.idle_day_permille`). Before lot 1a, the head read its fat
+/// spent on its body (`lean_of`), which no meal of a full day stilled:
+/// one fed to the day's ceiling but thin went to food it could not eat,
+/// again and again (Delan, 27 trips in a journée).
 #[must_use]
-pub fn hungry(world: &World, rules: &Content, body: &Body, mind: Option<&Mind>) -> bool {
+pub fn feels_hungry(world: &World, rules: &Content, body: &Body, mind: Option<&Mind>) -> bool {
+    hungry_by(
+        world,
+        rules,
+        body.condition().felt_hunger(&rules.needs),
+        (body, mind),
+    )
+}
+
+/// Whether a hunger `felt` (its own, or one a young one shows it) is
+/// hunger as `judge` prices it with its own `mind` ([`feels_hungry`]): a
+/// parent judges a child's hunger from its own body (lot 1a).
+#[must_use]
+pub fn hungry_by(
+    world: &World,
+    rules: &Content,
+    felt: crate::FeltHunger,
+    (judge, mind): (&Body, Option<&Mind>),
+) -> bool {
+    if !felt.felt() {
+        return false;
+    }
     let n = &rules.needs;
     let day_worth = mind.map_or(u64::from(n.trials.idle_day_permille), |m| {
         m.walk(rules).day_worth
     });
     let light = (1_440 * u64::from(n.night_from_percent.get(world.time().season)) / 100).max(1);
     let minute = i128::from(day_worth * 1000 / light);
-    let c = body.condition();
-    let day = minute * i128::from(n.worth.need_percent) * i128::from(c.hunger_felt(n)) / 10_000_000;
+    let day = minute * i128::from(n.worth.need_percent) * i128::from(felt.day) / 10_000_000;
     if day >= minute {
         return true;
     }
-    let lean = lean_of(rules, body).saturating_mul(1000);
     let loss = mind.map_or(i64::from(n.temperament.loss_median_percent), |m| {
         m.loss_percent(rules)
     });
-    day + i128::from(shadow::FoodLaw::of(world, rules, body, loss).per_minute(lean)) >= minute
+    day + i128::from(shadow::FoodLaw::of(world, rules, judge, loss).felt_per_minute(felt.fat))
+        >= minute
 }
 
 impl Brains {
-    /// Whether `body` is [`hungry`], by its own mind when the brain
+    /// Whether `body` [`feels_hungry`], by its own mind when the brain
     /// pilots it.
     #[must_use]
-    pub fn hungry(&self, world: &World, rules: &Content, body: &Body) -> bool {
-        hungry(world, rules, body, self.minds.get(&body.id()))
+    pub fn feels_hungry(&self, world: &World, rules: &Content, body: &Body) -> bool {
+        feels_hungry(world, rules, body, self.minds.get(&body.id()))
     }
 }
 /// How near the camp a body counts as home, in tiles (a little more than
@@ -1577,7 +1596,7 @@ struct Day {
     thirsty: bool,
     /// Cold the night before: its cold was full, its vitality drained.
     cold: bool,
-    /// Hungry at nightfall ([`hungry`]).
+    /// Hungry at nightfall ([`feels_hungry`]).
     hungry: bool,
     /// What its company and its family lacked it the night before, in
     /// per mille of a day of need ([`worth::night_ties`], D61).
@@ -10105,7 +10124,7 @@ impl Brains {
             }
             let c = body.condition();
             let (hungry, thirsty) = (
-                hungry(world, rules, body, Some(&*mind)),
+                feels_hungry(world, rules, body, Some(&*mind)),
                 c.thirst_felt(&rules.needs) > 0,
             );
             let cold = std::mem::take(&mut mind.cold_night);
@@ -13655,8 +13674,19 @@ impl Brains {
                         keep_obstacle(world, rules, (body, line, *reason), mind, &mut self.news);
                     }
                 }
-                if let Event::BodyAte { item, .. } | Event::ActRefused { item, .. } = event {
-                    // Eaten whole, refused or gone: looked at again when seen.
+                if let Event::BodyAte { item, .. } | Event::ActRefused { item, .. } = event
+                    && !matches!(
+                        event,
+                        Event::ActRefused {
+                            reason: crate::Refusal::Sated,
+                            ..
+                        }
+                    )
+                {
+                    // Eaten whole, refused or gone: looked at again when
+                    // seen. Refused because it was full (lot 1a), the food
+                    // is still there and still good: kept in mind; the
+                    // refusal is felt as its fullness, nothing more.
                     mind.food.remove(item);
                 }
                 if let Event::DrinkRefused { at, .. } = event {
@@ -13736,7 +13766,7 @@ fn glanced(
 /// down again if it rose ([`World::sleep_holds`]); without the law, its
 /// fatigue at [`COLLAPSED`] or more. It thinks again when it has slept
 /// under it.
-/// Hungry: [`hungry`], by its own `mind` (an idle body's without).
+/// Hungry: [`feels_hungry`], by its own `mind` (an idle body's without).
 fn pasts(
     world: &World,
     rules: &Content,
@@ -13758,7 +13788,7 @@ fn pasts_of(
     let c = body.condition();
     (
         c.thirst_felt(&rules.needs) > 0,
-        hungry(world, rules, body, mind),
+        feels_hungry(world, rules, body, mind),
         c.asleep,
         c.asleep
             && world
@@ -14629,7 +14659,7 @@ fn settle_objective(
     let c = body.condition();
     let felt = objective::Felt {
         thirst: c.thirst.points() > 0,
-        hunger: c.hunger.points() > 0,
+        hunger: c.felt_hunger(&rules.needs).felt(),
         thirsty: mind.past.0,
         hungry: mind.past.1,
         asleep: c.asleep,
@@ -14698,7 +14728,8 @@ fn decide(
 fn nothing_home(world: &World, rules: &Content, id: BodyId, mind: &Mind) -> bool {
     carried_kj(world, rules, id) > 0
         || world.body(id).is_some_and(|b| {
-            b.condition().hunger.points() > 0 && pooling::laid_kj(world, rules, b.pos(), mind) > 0
+            b.condition().felt_hunger(&rules.needs).felt()
+                && pooling::laid_kj(world, rules, b.pos(), mind) > 0
         })
 }
 
@@ -17216,7 +17247,11 @@ fn temper_today(
 /// dependence count, under `follows_mother_years`) of each parent are
 /// fed at nightfall (D56): none of them hungry. Parents without such a
 /// child are not in it. With `temperance.kin_seen` (the audit of wakes,
-/// step 6), only the children it sees: both at its camp at nightfall.
+/// step 6), only the children it sees: both at its camp at nightfall (a
+/// written moment, kept until care at every hour by sight or hearing,
+/// lot 4a). A child's hunger is the one it shows, judged by the parent
+/// from its own body (lot 1a, 21 December 2026: before, its parent read
+/// it in the child's own head).
 fn kin_fed(
     world: &World,
     rules: &Content,
@@ -17242,11 +17277,17 @@ fn kin_fed(
         {
             continue;
         }
-        let ok = !hungry(world, rules, child, minds.get(&child.id()));
+        // The hunger it shows (a cry, a word), not the one in its head:
+        // its parent judges it from its own body (lot 1a).
+        let shown = child.condition().felt_hunger(&rules.needs);
         for parent in [child.mother(), child.father()].into_iter().flatten() {
             if seen_only && !sees(parent, child) {
                 continue;
             }
+            let Some(judge) = world.body(parent) else {
+                continue;
+            };
+            let ok = !hungry_by(world, rules, shown, (judge, minds.get(&parent)));
             let entry = fed.entry(parent).or_insert(true);
             *entry = *entry && ok;
         }

@@ -432,13 +432,15 @@ pub(super) fn camp_reach<'a>(
 /// step 5: the project lead, "the young are seen, not their stomach"):
 /// one fed by others past infancy ([`fed_by_others`]: by its dependence
 /// count, D69), not an infant (nursed), within six tiles, its hunger
-/// showing, one it `gives` to; the nearest. Of any hearth (amended 18
+/// showing (the hunger it feels, judged by the one who sees it from its own
+/// body, lot 1a: before, by an idle body's), one it `gives` to; the
+/// nearest. Of any hearth (amended 18
 /// December 2026: before, only the young its circle saw at dawn).
 fn hungry_young_seen(
     world: &World,
     rules: &Content,
     ties: &Ties,
-    (id, here): (BodyId, Pos),
+    (id, here, (judge, mind)): (BodyId, Pos, (&Body, &Mind)),
     gives: impl Fn(&Body) -> bool,
 ) -> Option<(BodyId, Pos)> {
     let seen = |y: &&Body| {
@@ -449,7 +451,12 @@ fn hungry_young_seen(
             && (y.pos().x - here.x).abs() <= HOME_TILES
             && (y.pos().y - here.y).abs() <= HOME_TILES
             && fed_by_others(world, rules, ties, y)
-            && super::hungry(world, rules, y, None)
+            && super::hungry_by(
+                world,
+                rules,
+                c.felt_hunger(&rules.needs),
+                (judge, Some(mind)),
+            )
             && gives(y)
     };
     let pick = |y: &Body| (super::far(y.pos(), here), y.id());
@@ -499,7 +506,7 @@ pub(super) fn may_feed(
     {
         return false;
     }
-    hungry_young_seen(world, rules, ties, (id, here), |_| true).is_some()
+    hungry_young_seen(world, rules, ties, (id, here, (body, mind)), |_| true).is_some()
 }
 
 /// **Feeding the young** (D58, the audit of wakes, step 5, the project
@@ -532,7 +539,7 @@ pub(super) fn feed_young(
     // The hunger bar holds for the giver too (D58, amended 25 November
     // 2026): hungry, and its hunger giving way, it eats; it gives nothing.
     if !pooling.giver_care
-        && super::hungry(world, rules, body, Some(mind))
+        && super::feels_hungry(world, rules, body, Some(mind))
         && gives_way(world, rules, body, mind).is_some()
     {
         return None;
@@ -545,7 +552,9 @@ pub(super) fn feed_young(
         return None;
     }
     let gives = |young: &Body| !short || cares_enough(rules, (body, mind), young);
-    let Some((young, at)) = hungry_young_seen(world, rules, ties, (id, here), gives) else {
+    let Some((young, at)) =
+        hungry_young_seen(world, rules, ties, (id, here, (body, &*mind)), gives)
+    else {
         if matches!(mind.doing, Doing::ToFeed(_)) {
             mind.doing = Doing::Nothing;
         }
@@ -614,7 +623,7 @@ pub(super) fn feed_young(
 /// `pooling.giver_care`): hungry, or under `giver_short_fat_percent` of
 /// its fat reserve left.
 fn short_giver(world: &World, rules: &Content, body: &Body, mind: &Mind) -> bool {
-    super::hungry(world, rules, body, Some(mind))
+    super::feels_hungry(world, rules, body, Some(mind))
         || fat_left_percent(rules, body) < u64::from(rules.needs.pooling.giver_short_fat_percent)
 }
 

@@ -3140,7 +3140,7 @@ fn laid_wanted(
     let Some(body) = world.body(id) else {
         return wanted;
     };
-    let hungry = super::hungry(world, rules, body, Some(mind));
+    let hungry = super::feels_hungry(world, rules, body, Some(mind));
     let is_food = |i: &crate::Item| {
         rules
             .material(i.material())

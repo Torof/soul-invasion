@@ -551,3 +551,74 @@ fn an_edge_of_the_land_it_saw_is_never_aimed_beyond() {
         "the edge kept"
     );
 }
+
+/// Runs the world and the brain `ticks` ticks, its body neither thirsty
+/// nor tired, its hunger as its body makes it; the world's events.
+fn run_fed_by_its_body(
+    world: &mut World,
+    rules: &Content,
+    brains: &mut Brains,
+    ticks: u64,
+) -> Vec<Event> {
+    let mut events = Vec::new();
+    let mut seen = Vec::new();
+    for _ in 0..ticks {
+        events.clear();
+        world.step(rules, &mut events);
+        for body in &mut world.bodies {
+            body.condition.thirst = Gauge::at(0);
+            body.condition.fatigue = Gauge::at(0);
+        }
+        seen.extend(events.iter().cloned());
+        for (_, decision) in brains.think(world, rules, &events) {
+            world.queue(decision.intention);
+        }
+    }
+    seen
+}
+
+#[test]
+fn full_it_feels_no_hunger_and_goes_to_no_food_whatever_its_fat() {
+    // Lot 1a (21 December 2026): its head knows its hunger only by what
+    // it feels, and a body that has eaten all it can hold today feels
+    // full, whatever the fat it still lacks. Thin, berries in sight: fed
+    // to its day's ceiling it neither goes to them nor is refused them
+    // (Delan, 27 trips to food she could not eat); with room left, it
+    // eats them.
+    let refused = |e: &Event| {
+        matches!(
+            e,
+            Event::ActRefused {
+                reason: crate::Refusal::Sated,
+                ..
+            }
+        )
+    };
+    let ate = |e: &Event| matches!(e, Event::BodyAte { .. });
+    for full in [true, false] {
+        let (mut world, rules, mut brains, id) = hungry_on_bare_land();
+        world.spawn_item("berries", 400, Pos::new(310, 300));
+        let needs = &rules.needs;
+        let body = &mut world.bodies[0];
+        body.condition.deficit_j = body.condition.reserve_j(needs) * 2 / 5;
+        if full {
+            body.condition.eaten_today_j = body.condition.need_j_per_day(needs)
+                * u64::from(needs.intake_ceiling_percent)
+                / 100;
+        }
+        let events = run_fed_by_its_body(&mut world, &rules, &mut brains, 600);
+        let c = &world.bodies[0].condition;
+        if full {
+            assert_eq!(c.felt_hunger(needs), crate::FeltHunger::default());
+            assert!(!super::feels_hungry(
+                &world,
+                &rules,
+                &world.bodies[0],
+                brains.mind(id)
+            ));
+            assert!(!events.iter().any(|e| refused(e) || ate(e)), "{events:?}");
+        } else {
+            assert!(events.iter().any(ate), "room left: it eats");
+        }
+    }
+}

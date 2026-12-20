@@ -453,7 +453,7 @@ pub(super) fn plans(
     };
     let hunger_k = i128::from(minute_worth(world, rules, mind))
         * i128::from(rules.needs.worth.need_percent)
-        * i128::from(body.condition().hunger_felt(&rules.needs))
+        * i128::from(body.condition().felt_hunger(&rules.needs).day)
         / 10_000_000;
     let night_min = night_left / per_minute;
     // Its hunger felt until it eats: `fills`, the food each source gives

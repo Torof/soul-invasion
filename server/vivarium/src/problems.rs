@@ -27,7 +27,7 @@ use crate::hands::{HandsProbe, carries_container, deed_name};
 pub struct KindCount {
     /// Times lived.
     pub lived: u64,
-    /// Of them, lived feeling its day's hunger ([`hungry`](sim::brain::hungry)).
+    /// Of them, lived feeling its day's hunger ([`hungry`](sim::brain::feels_hungry)).
     pub lived_hungry: u64,
     /// Times a body whose will made it try could not begin (not free, or
     /// nothing new around): the problem waits on its list.
@@ -947,7 +947,7 @@ impl ProblemsProbe {
                     k.lived += 1;
                     let hungry = world
                         .body(*body)
-                        .is_some_and(|b| brains.hungry(world, content, b));
+                        .is_some_and(|b| brains.feels_hungry(world, content, b));
                     k.lived_hungry += u64::from(hungry);
                 }
                 ProblemStep::Waited => k.waited += 1,
