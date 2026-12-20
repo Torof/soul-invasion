@@ -67,7 +67,8 @@
 
 use std::cell::{Cell, RefCell};
 use std::cmp::Reverse;
-use std::collections::{BTreeSet, BinaryHeap};
+use std::collections::{BinaryHeap, HashSet};
+use std::hash::{BuildHasherDefault, Hasher};
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -2343,12 +2344,15 @@ fn seed(map: &Map, thing: Blockage, at: Pos, sight: i32) -> Option<Pos> {
 
 /// The tiles of `thing` joined to `from` by tiles of it, each within one
 /// of `eyes`' sight: what the body saw run on from there (lot C).
-fn seen_run(map: &Map, thing: Blockage, from: Pos, eyes: &[(Pos, i32)]) -> BTreeSet<(i32, i32)> {
+/// Its tiles are found by a hash (the lightening pass, 22 December 2026:
+/// in an ordered set, its search was a fifth of a run); their order is
+/// never read.
+fn seen_run(map: &Map, thing: Blockage, from: Pos, eyes: &[(Pos, i32)]) -> Tiles {
     let seen = |p: Pos| {
         eyes.iter()
             .any(|&(e, s)| (p.x - e.x).abs() <= s && (p.y - e.y).abs() <= s)
     };
-    let mut filled = BTreeSet::new();
+    let mut filled = Tiles::default();
     let mut ahead = vec![from];
     filled.insert((from.x, from.y));
     while let Some(p) = ahead.pop() {
@@ -2364,6 +2368,34 @@ fn seen_run(map: &Map, thing: Blockage, from: Pos, eyes: &[(Pos, i32)]) -> BTree
         }
     }
     filled
+}
+
+/// A set of tiles found by a hash ([`seen_run`]).
+type Tiles = HashSet<(i32, i32), BuildHasherDefault<TileHash>>;
+
+/// A tile's hash: its two coordinates multiplied and folded in; the
+/// order of a set of tiles is never read, so any spread will do.
+#[derive(Default)]
+struct TileHash(u64);
+
+impl Hasher for TileHash {
+    fn finish(&self) -> u64 {
+        self.0 ^ (self.0 >> 29)
+    }
+
+    fn write(&mut self, bytes: &[u8]) {
+        for &b in bytes {
+            self.write_u64(u64::from(b));
+        }
+    }
+
+    fn write_i32(&mut self, n: i32) {
+        self.write_u64(u64::from(n.cast_unsigned()));
+    }
+
+    fn write_u64(&mut self, n: u64) {
+        self.0 = (self.0.rotate_left(26) ^ n).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+    }
 }
 
 /// The walks of others seen (lot C, 21 December 2026): what a body sees
