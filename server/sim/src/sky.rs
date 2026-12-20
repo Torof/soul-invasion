@@ -54,6 +54,11 @@ struct Memo {
     /// A day's fear of the falling light minute by minute
     /// ([`fear_day`]), by (day, ticks a day, dusk, under a canopy).
     fear: BTreeMap<(u64, u64, u64, bool), std::rc::Rc<FearDay>>,
+    /// A whole day's fear of the falling light ([`fear_day_total`]), by
+    /// the same key: a walk read days ahead asks each day it spans, more
+    /// than [`fear_day`]'s tables hold (22 December 2026, the lightening
+    /// pass: up to 1,221 journées in one weighing, each table made anew).
+    fear_total: BTreeMap<(u64, u64, u64, bool), u64>,
 }
 
 /// The fear of the falling light over a day, minute by minute
@@ -341,8 +346,7 @@ pub fn fear_day(
     let mut sum = Vec::with_capacity(1441);
     sum.push(0_u64);
     for &lux in &sky {
-        let fear = fear_permille(light, through_canopy(light, lux, forest));
-        sum.push(sum.last().copied().unwrap_or(0) + u64::from(fear));
+        sum.push(sum.last().copied().unwrap_or(0) + u64::from(minute_fear(light, lux, forest)));
     }
     let f = std::rc::Rc::new(FearDay { sky, sum });
     memo(light, |m| {
@@ -352,6 +356,38 @@ pub fn fear_day(
         m.fear.insert(key, std::rc::Rc::clone(&f));
     });
     f
+}
+
+/// The fear of the falling light over the whole day `day`, as
+/// [`fear_day`] sums it to its end: the same minutes, summed the same way,
+/// kept apart from its tables (the lightening pass, 22 December 2026).
+#[must_use]
+pub fn fear_day_total(light: &Light, day: u64, per_day: u64, dusk_tick: u64, forest: bool) -> u64 {
+    let key = (day, per_day, dusk_tick, forest);
+    if let Some(total) = memo(light, |m| m.fear_total.get(&key).copied()) {
+        return total;
+    }
+    let per_day = per_day.max(1);
+    let total = (0..1440_u64)
+        .map(|m| sky_lux_weighed(light, day, m * per_day / 1440, per_day, dusk_tick))
+        .fold(0_u64, |sum, lux| {
+            sum + u64::from(minute_fear(light, lux, forest))
+        });
+    memo(light, |m| {
+        if m.fear_total.len() >= FEAR_TOTALS_KEPT {
+            m.fear_total.clear();
+        }
+        m.fear_total.insert(key, total);
+    });
+    total
+}
+
+/// The whole days' fears [`fear_day_total`] keeps before it is cleared.
+const FEAR_TOTALS_KEPT: usize = 65_536;
+
+/// The fear of a minute under `lux` of open sky ([`fear_day`]).
+fn minute_fear(light: &Light, lux: f64, forest: bool) -> u32 {
+    fear_permille(light, through_canopy(light, lux, forest))
 }
 
 /// The sun's light on open ground at `altitude` degrees, in lux.
