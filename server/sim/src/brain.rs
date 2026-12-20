@@ -173,7 +173,8 @@ mod worth;
 mod worth_tests;
 pub use carry::CarryStep;
 pub use carte::{
-    Barred as ObstacleBarred, Carte, Fade, Kind as LandmarkKind, Learnt, Size as CarteSize,
+    Barred as ObstacleBarred, Carte, Fade, Kind as LandmarkKind, Learnt, Seen as MapSeen,
+    Size as CarteSize,
 };
 pub use causes::{Cause, CountStep, Counted, Counts, Felt, Tally};
 pub use circle::{CirclesHeld, OwnHeld};
@@ -766,6 +767,11 @@ fn map_news(body: BodyId, carte: &mut Carte, now: u64) -> impl Iterator<Item = N
         carte::MapNews::Forgot { turns } => News::RouteForgotten {
             body,
             turns,
+            at: now,
+        },
+        carte::MapNews::Seen(what) => News::MapSeen {
+            body,
+            what,
             at: now,
         },
     });
@@ -2926,6 +2932,16 @@ pub enum News {
     ObstacleCrossed {
         /// Who.
         body: BodyId,
+        /// When.
+        at: u64,
+    },
+    /// `body`'s map learnt by sight, walked what it knew by sight, or
+    /// knew two waters as one (lot C, 21 December 2026). A measure.
+    MapSeen {
+        /// Who.
+        body: BodyId,
+        /// What.
+        what: carte::Seen,
         /// When.
         at: u64,
     },
@@ -9240,6 +9256,7 @@ impl Brains {
         self.count_effort(events, world.tick().0, rules);
         self.stores_events(events, world, rules);
         self.see_done(world, rules);
+        self.see_walks(world, rules, events);
         self.live_problems(events, world, rules);
         self.learn_events(events, world, rules);
         self.search_events(events, rules);
@@ -27633,7 +27650,10 @@ mod tests {
             .keep_obstacle(&world, &rules, (near, far_side), Blockage::NoWay)
             .expect("the water seen");
         assert_eq!(kept.cause, Blockage::Water);
-        assert!(mind.bars(&world, (near, far_side)));
+        // The same river it knows a way past (lot C, one water): known
+        // water, not out of reach.
+        assert!(!mind.bars(&world, (near, far_side)));
+        assert!(mind.knows_water(&world, (near, far_side)));
         assert!(!mind.bars(&world, (near, Pos::new(30, 150))));
     }
 
