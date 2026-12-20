@@ -105,6 +105,8 @@ fn far_from_home_the_tired_sleep_where_they_are_and_the_rested_walk_home() {
     rules.needs.gut_kj_per_hour = 500;
     let mut world = far_out(&rules, 400);
     world.bodies[0].condition.gut_j = 4_000_000;
+    // Its liver full of that meal (lot 1d: its lack is deep fatigue too).
+    world.bodies[0].condition.sugar_lack_j = 0;
     let (rested_choice, _, rested) = turned(&mut world, &rules, (40, 0), 1);
     let (tired_choice, _, tired) = turned(&mut world, &rules, (40, 90), 1);
     let (drowsy_choice, _, drowsy) = turned(&mut world, &rules, (98, 0), 1);

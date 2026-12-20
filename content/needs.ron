@@ -87,19 +87,22 @@
 //                          times the resting 272 kJ an hour of 65 kg.
 // hands_kj_per_hour:       400 — an hour of work with the hands adds: cutting,
 //                          knapping, folding some 2.5 METs.
-// gut_kj_per_hour:         680 — what the gut passes on from a full
-//                          stomach, the rate rising as the square root of
-//                          what it holds (Hopkins 1966; Moore et al. 1981:
-//                          a 900 g meal passes 3.1 g a minute, a 300 g one
-//                          1.9; lot 1d follow-up, 22 December 2026). The
-//                          full stomach's rate is the gut's ceiling, 2.5
-//                          times the basal rate (Thurber et al. 2019:
-//                          sustained intake 2.36 ± 0.59 times basal; the
-//                          basal 6,500 kJ a day below) over 24 hours: 16.3
-//                          MJ a day at most, 163 % of a man's need (Keys
-//                          et al. 1950: some 5,200 kcal a day refed). At
-//                          half full it passes 480, Hunt and Stubbs's (1975)
-//                          2 kcal a minute of a test meal. The meal's energy
+// gut_kj_per_hour:         680 — what the gut passes on, a steady rate
+//                          till the stomach is empty: the duodenum meters
+//                          the meal's energy (Hunt and Stubbs 1975: 2 to 3
+//                          kcal a minute; Brener et al. 1983), a solid
+//                          meal leaving in a straight line (Siegel et al.
+//                          1988): 1.5 kg of berries in some 5.5 hours, a
+//                          real large meal's 5 to 7 (lot 1d, last round, 22
+//                          December 2026; before, the square root of the
+//                          fill, Hopkins 1966, and 11 hours). The rate is
+//                          the gut's ceiling, 2.5 times the basal rate
+//                          (Thurber et al. 2019: sustained intake 2.36 ±
+//                          0.59 times basal; the basal 6,500 kJ a day
+//                          below) over 24 hours: 16.3 MJ a day at most,
+//                          163 % of a man's need (Keys et al. 1950: some
+//                          5,200 kcal a day refed), 2.7 kcal a minute,
+//                          within Hunt and Stubbs's. The meal's energy
 //                          enters the body as it passes: a body is fed
 //                          while food is still passing, and its store of
 //                          sugar refills fast only then (tiredness below).
@@ -167,8 +170,8 @@
 //                          shorter than a real body's days, named. A lean
 //                          season short a tenth of the need takes 30 % of
 //                          it, as in life (2 to 5 kg of 10 to 20 in a
-//                          forager's lean season). The stomach empties by
-//                          what it holds (gut_kj_per_hour): a woman a third
+//                          forager's lean season). The stomach empties at
+//                          its steady rate (gut_kj_per_hour): a woman a third
 //                          full, her stomach kept full, refills it to 80 %
 //                          in some 7 journées (some 6 real weeks at the
 //                          gut's ceiling, as a real body would); found

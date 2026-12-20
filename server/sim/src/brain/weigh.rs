@@ -731,7 +731,8 @@ fn dark_walk_cost(
     let c = body.condition();
     let left_min = left / per_minute;
     let walk = (dark_min).min(left_min);
-    let deep = u32::try_from(c.spent().deep / crate::content::SPENT_POINT).unwrap_or(100);
+    let deep =
+        u32::try_from(c.felt_spent(&rules.needs).deep / crate::content::SPENT_POINT).unwrap_or(100);
     let sleep = u64::from(c.fatigue.points());
     let down = u64::from(n.rest_per_day_asleep);
     let up = u64::from(n.fatigue_per_day_awake);

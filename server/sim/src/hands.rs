@@ -355,7 +355,7 @@ impl World {
         // Slower tired (D61, amended 1 December 2026): its tiredness as
         // it begins sets the gesture's length.
         let pace = rules.needs.tiredness.as_ref().map_or(100, |t| {
-            u64::from(t.percent(self.bodies[index].condition.spent())).max(1)
+            u64::from(t.percent(self.bodies[index].condition.felt_spent(&rules.needs))).max(1)
         });
         (self.calendar.ticks_per_day() * u64::from(rules.needs.hands.gesture_minutes) * 100
             / (24 * 60 * pace))

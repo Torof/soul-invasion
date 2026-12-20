@@ -9353,9 +9353,11 @@ mod tests {
                 id.0
             );
             // A child born in the run (6 game days of pregnancy since
-            // the calendar v1) drinks its mother's milk.
+            // the calendar v1) drinks its mother's milk. One starved
+            // before the tenth day (the fat on the season's clock, lot 1d:
+            // some 6 journées of a man's need) drank while it lived.
             assert!(
-                person.born_in_run || person.drinks >= 10,
+                person.born_in_run || person.death.is_some() || person.drinks >= 10,
                 "person {} drank {} times in ten days",
                 id.0,
                 person.drinks

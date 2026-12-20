@@ -284,7 +284,7 @@ pub(super) fn rested(world: &World, rules: &Content, body: &Body, night_ticks: u
     };
     let per_day = world.calendar().ticks_per_day();
     let step = per_day / 144;
-    let mut spent = body.condition().spent();
+    let mut spent = body.condition().felt_spent(&rules.needs);
     let mut gut = body.condition().gut_j;
     let passed = rules.needs.gut_j_per_hour() / 6
         * u64::from(body.condition().size_permille.min(1000))
@@ -331,7 +331,7 @@ pub(super) fn trip_worth(
     (home_tiles, food_kj): (u64, Option<u64>),
 ) -> TripWorth {
     let c = body.condition();
-    let (sleep, tired) = (c.fatigue.points(), c.weariness.points());
+    let (sleep, tired) = (c.fatigue.points(), c.deep_points(&rules.needs));
     let minutes = walk_minutes(world, rules, body, home_tiles);
     let mut trip = TripWorth {
         felt: rules.needs.worth.felt(sleep, tired),
@@ -375,7 +375,7 @@ pub(super) fn walk_now_cost(
     let minutes_now = minutes.saturating_add(dark.saturating_mul(1000 - pace) / pace);
     walk_cost(
         rules,
-        (c.fatigue.points(), c.weariness.points()),
+        (c.fatigue.points(), c.deep_points(&rules.needs)),
         minutes_now,
         m_per_hour(world, rules),
     )

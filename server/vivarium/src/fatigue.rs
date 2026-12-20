@@ -57,12 +57,12 @@ impl Gauges {
             self.bodies += 1;
             self.sleep += u64::from(c.fatigue.points());
             self.short += u64::from(c.tiredness.points());
-            self.deep += u64::from(c.weariness.points());
+            self.deep += u64::from(c.deep_points(&content.needs));
             let percent = content
                 .needs
                 .tiredness
                 .as_ref()
-                .map_or(100, |t| t.percent(c.spent()));
+                .map_or(100, |t| t.percent(c.felt_spent(&content.needs)));
             self.productivity += u64::from(percent);
             self.worn += u64::from(percent < 80);
         }

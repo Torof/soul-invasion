@@ -392,7 +392,7 @@ fn cost(world: &World, rules: &Content, body: &Body, minutes: u64) -> i64 {
     let c = body.condition();
     super::worth::walk_cost(
         rules,
-        (c.fatigue.points(), c.weariness.points()),
+        (c.fatigue.points(), c.deep_points(&rules.needs)),
         minutes,
         super::worth::m_per_hour(world, rules),
     )

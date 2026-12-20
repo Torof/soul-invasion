@@ -16086,7 +16086,7 @@ fn search_kj(
     let speed = worth::m_per_hour(world, rules);
     let now = worth::walk_cost(
         rules,
-        (c.fatigue.points(), c.weariness.points()),
+        (c.fatigue.points(), c.deep_points(&rules.needs)),
         walk_min,
         speed,
     );
@@ -19835,7 +19835,9 @@ fn still_resting(
             sat.exertion,
             sat.full,
         )
-        .is_some_and(|ahead| worth::sits_on(body.condition().spent(), &ahead, left));
+        .is_some_and(|ahead| {
+            worth::sits_on(body.condition().felt_spent(&rules.needs), &ahead, left)
+        });
     if on {
         sat.weigh_at = now + worth::STEP_MINUTES * per_minute;
         let until = sat.until;
@@ -20003,7 +20005,7 @@ fn rest_or_walk(
     let now = world.tick().0;
     let per_minute = (world.calendar().ticks_per_day() / 1_440).max(1);
     let c = body.condition();
-    match worth::pause_or_walk(c.spent(), &ahead) {
+    match worth::pause_or_walk(c.felt_spent(&rules.needs), &ahead) {
         worth::Pause::Rest { minutes } => {
             mind.rest_due = None;
             let until = now + minutes * per_minute;
@@ -20022,7 +20024,7 @@ fn rest_or_walk(
                 body: id,
                 minutes: u32::try_from(minutes).unwrap_or(u32::MAX),
                 short: c.tiredness.points(),
-                deep: c.weariness.points(),
+                deep: c.deep_points(&rules.needs),
                 gathering: exertion == crate::content::Exertion::Gather,
                 walk_minutes: u32::try_from(full).unwrap_or(u32::MAX),
                 home_tiles: u32::try_from(far(here, mind.ways.home).isqrt()).unwrap_or(u32::MAX),
@@ -27947,6 +27949,8 @@ mod tests {
             for body in &mut world.bodies {
                 body.condition.thirst = Gauge::at(0);
                 body.condition.hunger = Gauge::at(0);
+                // Fed, its liver full (lot 1d: its lack is deep fatigue).
+                body.condition.sugar_lack_j = 0;
             }
             for (_, decision) in brains.think(world, rules, &events) {
                 world.queue(decision.intention);

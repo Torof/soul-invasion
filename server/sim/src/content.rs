@@ -840,10 +840,10 @@ pub struct Needs {
     #[serde(default)]
     pub thirst_by_burn: bool,
     /// What the gut passes on of what was eaten, in kilojoules a game hour
-    /// (D61, amended 1 December 2026), at a full stomach (lot 1d
-    /// follow-up, 22 December 2026: the rate rises as the square root of
-    /// what the stomach holds, [`crate::Condition::gut_passes_j`]; the
-    /// energy enters the body as it passes), so a body holds food in its
+    /// (D61, amended 1 December 2026), a steady rate till the stomach is
+    /// empty (lot 1d, last round, 22 December 2026,
+    /// [`crate::Condition::gut_passes_j`]; the energy enters the body as
+    /// it passes), so a body holds food in its
     /// gut for a time after a meal,
     /// and its store of sugar is made again fast only then
     /// ([`Tiredness::refill_fed_kj_per_hour`]). 0 when absent: no gut kept,
@@ -852,7 +852,7 @@ pub struct Needs {
     pub gut_kj_per_hour: u32,
     /// What a grown body's stomach holds full, in grams, to its size (lot
     /// 1b, 22 December 2026): a meal ends when it is full, and it empties
-    /// by what it holds (lot 1d follow-up). 0 when absent: no stomach kept, a meal bounded by
+    /// at the gut's steady rate (lot 1d). 0 when absent: no stomach kept, a meal bounded by
     /// what the reserve misses alone.
     #[serde(default)]
     pub stomach_g: u32,
@@ -6532,10 +6532,10 @@ impl Needs {
         self.gut_kj_per_hour == 0 || gut_j > 0
     }
 
-    /// What the gut passes on of a grown body's full stomach, in joules a
-    /// game hour: its real rate (`gut_kj_per_hour`; lot 1d, 22 December
-    /// 2026: the stomach at its real speed, the fat on the season's
-    /// clock), less as it empties ([`crate::Condition::gut_passes_j`]).
+    /// What the gut passes on of a grown body's stomach, in joules a game
+    /// hour: its real rate (`gut_kj_per_hour`; lot 1d, 22 December 2026:
+    /// the stomach at its real speed, the fat on the season's clock),
+    /// steady till it is empty ([`crate::Condition::gut_passes_j`]).
     #[must_use]
     pub fn gut_j_per_hour(&self) -> u64 {
         u64::from(self.gut_kj_per_hour) * 1000
