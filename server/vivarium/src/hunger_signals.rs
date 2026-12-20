@@ -5,7 +5,9 @@
 //! liver's sugar spent (0 %) to the first sample with some back, with its
 //! length, the peak of its day's hunger felt and its ketosis at its end. A
 //! spell still open at a death or the run's end is counted, its figures
-//! kept. Grown bodies (16 and over at the sample) apart from the young.
+//! kept. The hours it felt full (lot 1a: all it can hold eaten today),
+//! and of them those with its fat spent felt. Grown bodies (16 and over
+//! at the sample) apart from the young.
 //! Display only, never simulation.
 
 use serde_json::{Value, json};
@@ -20,17 +22,20 @@ impl crate::Report {
         let mut day = [[0_u64; 11]; 2];
         let mut exhausted = [[0_u64; 11]; 2];
         let mut ketotic = [0_u64; 2];
+        let mut full = [[0_u64; 2]; 2];
         let mut fasts: [Vec<(u64, u32, u32)>; 2] = [Vec::new(), Vec::new()];
         // The fasts of a journée or more, one by one: (person, start, end).
         let mut long: Vec<(u32, u64, u64)> = Vec::new();
         for (id, person) in &self.people {
             let mut open: Option<(u64, u32, u32, usize)> = None;
-            for &(tick, felt, exh, ketosis, liver) in &person.hunger_signals {
+            for &(tick, felt, exh, ketosis, liver, sated) in &person.hunger_signals {
                 let d = i64::try_from(tick / per_day).unwrap_or(0);
                 let band = usize::from(self.age_milli(person, d) < 16_000);
                 day[band][(felt / 10).min(10) as usize] += 1;
                 exhausted[band][(exh / 10).min(10) as usize] += 1;
                 ketotic[band] += u64::from(ketosis >= 50);
+                full[band][0] += u64::from(sated);
+                full[band][1] += u64::from(sated && exh > 0);
                 match (&mut open, liver == 0) {
                     (None, true) => open = Some((tick, felt, ketosis, band)),
                     (Some(o), true) => {
@@ -67,6 +72,8 @@ impl crate::Report {
                 "hours_by_day_hunger_tenths": day[b].to_vec(),
                 "hours_by_exhaustion_tenths": exhausted[b].to_vec(),
                 "hours_in_ketosis": ketotic[b],
+                "hours_full": full[b][0],
+                "hours_full_fat_spent": full[b][1],
                 "fasts": {
                     "n": list.len(),
                     "over_a_journee": hours.iter().filter(|&&h| h >= 24).count(),

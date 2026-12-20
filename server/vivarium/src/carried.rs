@@ -19,7 +19,7 @@
 //! - **Hunger while carrying for the hearth**: at each thought of a body
 //!   holding food for its hearth, its hunger in tenths of the gauge (as
 //!   the gauge, its room to eat), when it feels its day's hunger
-//!   ([`sim::brain::hungry`]), by what it did;
+//!   ([`sim::brain::feels_hungry`]), by what it did;
 //!   and once a game hour, every body holding some.
 //!
 //! It only reads the world, the brains and their news: a run gives the
@@ -29,7 +29,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use serde_json::{Value, json};
-use sim::brain::{Brains, Decision, News, carried_kj, hungry};
+use sim::brain::{Brains, Decision, News, carried_kj, feels_hungry};
 use sim::content::Content;
 use sim::crops::Source;
 use sim::map::{ChunkPos, FinePos, Pos};
@@ -319,7 +319,7 @@ pub struct Carrying {
     pub ate_hearth: Hist,
     /// A thought to eat food lying about, holding some.
     pub ate_lying: Hist,
-    /// A thought, hungry ([`hungry`]), holding some, to put it
+    /// A thought, hungry ([`feels_hungry`]), holding some, to put it
     /// down at its hearth.
     pub hungry_putting_down: Hist,
     /// Any other thought, hungry, holding some, all it carries its
@@ -686,7 +686,7 @@ impl CarryProbe {
             };
             // A body not hungry and not eating is not counted, whatever
             // it carries: what it carries is not weighed then.
-            let felt = hungry(world, content, b, Some(mind));
+            let felt = feels_hungry(world, content, b, Some(mind));
             if !felt && !matches!(decision.intention, Intention::Eat { .. }) {
                 continue;
             }

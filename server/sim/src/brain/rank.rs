@@ -944,7 +944,7 @@ fn answers(t: &Thought<'_>, mind: &Mind, life: Pos) -> Vec<Piece> {
             out.push(Piece::at(SKind::Drink, at, 0));
         }
     }
-    if t.c.hunger.points() > 0 {
+    if t.c.felt_hunger(&rules.needs).felt() {
         if carried_food(world, rules, id).is_some() {
             let carried = carried_kj(world, rules, id);
             out.push(Piece::at(SKind::EatCarried, life, carried));
@@ -1015,7 +1015,7 @@ fn rivals(t: &mut Thought<'_>, mind: &mut Mind) -> (Vec<(i64, Rival)>, Option<i6
         offer(&mut out, mind, Step::Thirst, piece);
         Some(b)
     };
-    if c.hunger.points() > 0 {
+    if c.felt_hunger(&rules.needs).felt() {
         if carried_food(world, rules, id).is_some() {
             offer(
                 &mut out,

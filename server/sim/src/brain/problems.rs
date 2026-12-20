@@ -702,13 +702,13 @@ fn is_thirst(rules: &Content, kind: u8) -> bool {
 }
 
 /// Free of an urgent need (D50, amended 26 November 2026): not hungry
-/// ([`crate::brain::hungry`]: a minute of its hunger costs less than a
+/// ([`crate::brain::feels_hungry`]: a minute of its hunger costs less than a
 /// minute of its work; lot S2, 16 December 2026: before, under the line
 /// `HUNGRY`), its thirst not felt (lot S1, 15 December 2026: before, under the line
 /// `THIRSTY`).
 fn free(world: &World, rules: &Content, body: &Body, mind: &Mind) -> bool {
     let c = body.condition();
-    !crate::brain::hungry(world, rules, body, Some(mind)) && c.thirst_felt(&rules.needs) == 0
+    !crate::brain::feels_hungry(world, rules, body, Some(mind)) && c.thirst_felt(&rules.needs) == 0
 }
 
 /// Whether a trial from the problem `kind` may begin now: a kind the

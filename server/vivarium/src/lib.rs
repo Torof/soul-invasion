@@ -707,8 +707,8 @@ pub struct Person {
     pub gauges: Vec<Gauges>,
     /// Its hunger's two signals 24 times a day (lot S2): (tick, day's
     /// hunger felt, exhaustion felt, ketosis in per cent, liver's sugar
-    /// left in per cent).
-    pub hunger_signals: Vec<(u64, u32, u32, u32, u32)>,
+    /// left in per cent, felt full: lot 1a).
+    pub hunger_signals: Vec<(u64, u32, u32, u32, u32, bool)>,
 }
 
 impl Person {
@@ -3558,7 +3558,7 @@ pub fn run_watched(
                             continue;
                         }
                         moving.alive.entry(b.id()).or_default().insert(day);
-                        if brains.hungry(&world, content, b) {
+                        if brains.feels_hungry(&world, content, b) {
                             moving.hungry.entry(b.id()).or_default().insert(day);
                         }
                     }
@@ -6298,6 +6298,7 @@ fn sample(world: &World, content: &Content, people: &mut BTreeMap<BodyId, Person
             u32::try_from(condition.exhaustion_felt(needs) / 1000).unwrap_or(100),
             condition.ketosis / 10_000,
             u32::try_from(liver.saturating_sub(condition.sugar_lack_j) * 100 / liver).unwrap_or(0),
+            condition.full(),
         ));
         people.entry(body.id()).or_default().gauges.push((
             tick,

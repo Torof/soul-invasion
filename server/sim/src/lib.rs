@@ -237,6 +237,32 @@ pub enum Death {
     Beast,
 }
 
+/// The one hunger a body feels (lot 1a, 21 December 2026; D61): what
+/// its head knows of its food, and all it knows of it. The body makes it
+/// of its own signals, as a real body mixes an empty gut, its blood sugar
+/// and the fat signal (leptin; Ahima et al. 1996): two strengths of one
+/// feeling, both in thousandths of a point (0 to 100,000), both still
+/// once it has eaten all it can hold today (it feels full: satiety
+/// stills hunger whatever its fat, Gibbs et al. 1973, Cummings et al.
+/// 2001). Two parts, not one level: one level priced as one pain (the
+/// shape of thirst) waits for the self-model and the weighing (lots 2
+/// and 3), as it would change the price of every food.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct FeltHunger {
+    /// The day's hunger ([`Condition::hunger_felt`]).
+    pub day: u64,
+    /// Its fat spent as felt ([`Condition::exhaustion_felt`]).
+    pub fat: u64,
+}
+
+impl FeltHunger {
+    /// Whether it feels any hunger at all.
+    #[must_use]
+    pub fn felt(self) -> bool {
+        self.day > 0 || self.fat > 0
+    }
+}
+
 /// The state of a body: what hurts and what kills (D34).
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Condition {
@@ -842,6 +868,29 @@ impl Condition {
     pub fn exhaustion_felt(&self, needs: &content::Needs) -> u64 {
         let reserve = self.reserve_j(needs).max(1);
         100_000 * self.deficit_j.min(reserve) / reserve
+    }
+
+    /// Whether it has eaten all it can hold today (lot 1a): what it can
+    /// still eat ([`Condition::room_j`]) under one point of its hunger
+    /// gauge, the gauge's own step. The world refuses it more food about
+    /// then (`Refusal::Sated`, at under a gram).
+    #[must_use]
+    pub fn full(&self) -> bool {
+        self.hunger.points() == 0
+    }
+
+    /// The one hunger it feels ([`FeltHunger`], lot 1a): its day's hunger
+    /// and its fat spent as felt, both still once it is
+    /// [`full`](Self::full).
+    #[must_use]
+    pub fn felt_hunger(&self, needs: &content::Needs) -> FeltHunger {
+        if self.full() {
+            return FeltHunger::default();
+        }
+        FeltHunger {
+            day: self.hunger_felt(needs),
+            fat: self.exhaustion_felt(needs),
+        }
     }
 
     /// What the water it lost leaves of its pace, in percent (lot S1, 15
