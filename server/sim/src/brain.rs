@@ -201,6 +201,7 @@ pub use pooling::FireMoves;
 pub use problems::{Problem, ProblemAim, ProblemStep};
 pub use search::{Quiet, SearchStep, Stayed, Tie};
 pub use shadow::{Idea, Key as ShadowKey, Kind as ShadowKind, Moment, Shade, Shadowed};
+pub use soi::{NAMES as SOI_NAMES, SoiMeasure};
 pub use store::{How as KeepHow, Keep, Stores, StoresLearnt, StoresMeasure};
 
 /// Without the content's law of sleep, the fatigue at or above which a
@@ -270,7 +271,7 @@ pub fn hungry_by(
     let loss = mind.map_or(i64::from(n.temperament.loss_median_percent), |m| {
         m.loss_percent(rules)
     });
-    let species = soi::Soi::default();
+    let species = soi::Soi::innate(world, rules);
     let soi = mind.map_or(&species, |m| &m.soi);
     day + i128::from(
         shadow::FoodLaw::of(world, rules, (judge, soi), loss).felt_per_minute(felt.fat),
@@ -7429,6 +7430,10 @@ pub struct Brains {
     seed: u64,
     /// What the bodies learnt of food's keep, counted (O11).
     stores_learnt: store::StoresLearnt,
+    /// Beliefs of their bodies the minds moved by living, and took in part
+    /// from a tale (lot 2): a measure.
+    soi_lived: u64,
+    soi_told: u64,
     /// The journées a body learnt what its effort costs from (K13).
     effort_learnt: u64,
     /// The drinking places around each camp, found once (O66, 3 December
@@ -8631,6 +8636,8 @@ impl Brains {
             minds: crate::table::InOrder::new(),
             seed,
             stores_learnt: store::StoresLearnt::default(),
+            soi_lived: 0,
+            soi_told: 0,
             effort_learnt: 0,
             camp_waters: BTreeMap::new(),
             heard_going: Vec::new(),
@@ -8791,6 +8798,13 @@ impl Brains {
                 mind.tile_umin = tile_umin(world, paced_cm(rules, b, reference));
                 // What its effort costs, as it believes it at birth (K13).
                 mind.effort = effort::Effort::innate(run_seed, u64::from(body.0));
+                // What it believes of its body (lot 2): a founder's own,
+                // remembered; a newborn's, the species' form.
+                mind.soi = if given {
+                    soi::Soi::kit(world, rules, run_seed, b)
+                } else {
+                    soi::Soi::innate(world, rules)
+                };
                 mind.effort_j = effort_j(world, rules, b, &mind.effort);
             }
             // Its sociability (D53, amended 24 November 2026): even from
@@ -9281,6 +9295,7 @@ impl Brains {
         self.count_gathers(events, world, rules);
         self.count_effort(events, world.tick().0, rules);
         self.stores_events(events, world, rules);
+        self.soi_events(events, world, rules);
         self.see_done(world, rules);
         self.see_walks(world, rules, events);
         self.live_problems(events, world, rules);
@@ -11404,6 +11419,7 @@ impl Brains {
             self.fire_decide(world, rules, (camp, day, now), &present, full_told);
             self.copies_told(world, rules, &present);
             self.stores_told(&present);
+            self.soi_told(world, rules, &present);
             self.deaths_told(world, rules, &present);
             for &id in &present {
                 self.imitate(world, rules, id, &present);
@@ -15221,11 +15237,15 @@ impl DarkFear {
 fn dark_kj(
     world: &World,
     rules: &Content,
-    (fear, soi): (Option<&DarkFear>, &soi::Soi),
+    (fear, soi, dark): (Option<&DarkFear>, &soi::Soi, (u64, u64)),
     (to, there, home, gathered_umin): (Pos, u64, u64, u64),
     trip: Trip,
 ) -> u64 {
-    let innate = innate_dark_kj((world, rules, soi), (to, there, home, gathered_umin), trip);
+    let innate = innate_dark_kj(
+        (world, rules, soi, dark),
+        (to, there, home, gathered_umin),
+        trip,
+    );
     let Some(fear) = fear else {
         return innate;
     };
@@ -15263,7 +15283,7 @@ fn dark_kj(
 /// evening's plans ([`weigh::plans`]); 0 for a trip in a whole day's light
 /// or near its camp.
 fn innate_dark_kj(
-    (world, rules, soi): (&World, &Content, &soi::Soi),
+    (world, rules, soi, dark): (&World, &Content, &soi::Soi, (u64, u64)),
     (to, there, home, gathered_umin): (Pos, u64, u64, u64),
     trip: Trip,
 ) -> u64 {
@@ -15284,9 +15304,15 @@ fn innate_dark_kj(
         .saturating_add(past.saturating_mul(1000) / pace);
     let tick = |umin: u64| umin / 1_000_000 * per_minute;
     let half = leaves + (end - leaves) / 2;
-    let out = soi.dark_ahead(world, rules, to, (0, tick(half)), false)
-        + soi.dark_ahead(world, rules, trip.home, (tick(half), tick(end)), false);
-    let rest = soi.dark_ahead(world, rules, trip.rest.0, (0, tick(end)), trip.rest.1);
+    let out = soi.dark_ahead(world, rules, (to, false), (0, tick(half)), dark)
+        + soi.dark_ahead(
+            world,
+            rules,
+            (trip.home, false),
+            (tick(half), tick(end)),
+            dark,
+        );
+    let rest = soi.dark_ahead(world, rules, trip.rest, (0, tick(end)), dark);
     out.saturating_sub(rest).saturating_mul(trip.dread) / 10_000_000_000
 }
 
@@ -15334,7 +15360,7 @@ fn food_to_go_for(
         let dark_kj = dark_kj(
             world,
             rules,
-            (fear, &mind.soi),
+            (fear, &mind.soi, soi::dark_span(world, mind)),
             (trip.home, way_home, 0, 0),
             trip,
         );
@@ -15386,7 +15412,13 @@ fn food_to_go_for(
         if !open(pos) {
             continue;
         }
-        let dark_kj = dark_kj(world, rules, (fear, &mind.soi), (pos, there, home, 0), trip);
+        let dark_kj = dark_kj(
+            world,
+            rules,
+            (fear, &mind.soi, soi::dark_span(world, mind)),
+            (pos, there, home, 0),
+            trip,
+        );
         let worth = worth_by((kj, 0), (there, home), Trip { dark_kj, ..trip });
         if worth > bar && best.is_none_or(|(w, n, _)| (worth, near) > (w, n)) {
             best = Some((worth, near, pos));
@@ -15445,7 +15477,7 @@ fn worth_now(
     let dark_kj = dark_kj(
         world,
         rules,
-        (fear, &mind.soi),
+        (fear, &mind.soi, soi::dark_span(world, mind)),
         (to, there, home, load.1),
         trip,
     );
@@ -21728,13 +21760,6 @@ fn urgency(world: &World, rules: &Content, (id, soi): (BodyId, &soi::Soi)) -> i6
     })
 }
 
-/// The fat its body lacks, as per mille of days of its need (N9's
-/// thinness).
-fn lean_of(rules: &Content, body: &Body) -> i64 {
-    let need = need_kj_per_day(rules, body).max(1);
-    i64::try_from(body.condition().deficit_j / need).unwrap_or(i64::MAX)
-}
-
 /// What its fever burns more each day while its illness shows (D68), in
 /// per mille of a day of its need, felt in its own body (none while it
 /// incubates).
@@ -27252,20 +27277,25 @@ mod tests {
     #[test]
     fn a_sick_body_weighs_a_blind_error_more_by_its_fever() {
         // N9 (amended the afternoon of 3 December 2026): its fever, felt,
-        // adds to the urgency; nothing while it incubates.
-        let (rules, mut world, _brains, ids) = learning::tests::valley(1);
+        // adds to the urgency; nothing while it incubates. Lot 2: the
+        // fever it believes, its hunger's rise as it remembers it sick (a
+        // founder's kit).
+        let (rules, mut world, brains, ids) = learning::tests::valley(1);
         let id = ids[0];
-        let healthy = urgency(&world, &rules, id);
+        let soi = &brains.minds[&id].soi;
+        let healthy = urgency(&world, &rules, (id, soi));
         let at = world.index_of(id).unwrap();
-        let fever = i64::from(rules.needs.illness.as_ref().unwrap().fever_percent) * 10;
         world.bodies[at].condition.sick = Some(crate::Sickness {
             showing: false,
             ..crate::Sickness::showing(crate::Ailment::Chest, 9)
         });
-        assert_eq!(urgency(&world, &rules, id), healthy, "incubating: unfelt");
+        assert_eq!(
+            urgency(&world, &rules, (id, soi)),
+            healthy,
+            "incubating: unfelt"
+        );
         world.bodies[at].condition.sick = Some(crate::Sickness::showing(crate::Ailment::Chest, 9));
-        assert!(fever > 0);
-        assert_eq!(urgency(&world, &rules, id), healthy + fever);
+        assert!(urgency(&world, &rules, (id, soi)) > healthy);
     }
 
     #[test]

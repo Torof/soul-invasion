@@ -1689,10 +1689,11 @@ mod tests {
             News::Count { body, step: CountStep::Fell { heard: false, cost_minutes, .. }, .. }
                 if *body == a && *cost_minutes >= 20
         )));
-        // What the cold costs it, as it felt it: 80 points undone at 600
-        // a day, 192 minutes.
+        // What the cold costs it, as it felt it: 80 points undone at the
+        // relief it believes a day (lot 2; the law's 600: 192 minutes).
         let cold = rules.needs.problems.kind_of("cold").unwrap();
-        assert_eq!(mind.counts.felt_minutes(cold), 192);
+        let relief = mind.soi.cold_relief(&rules);
+        assert_eq!(mind.counts.felt_minutes(cold), 80 * 1_440 / relief);
     }
 
     #[test]

@@ -920,19 +920,6 @@ pub(super) fn store_short(
             < mind.stores.wanted()
 }
 
-/// The share of its fat reserve `body` has left, in per cent: what is
-/// left of it (`Condition::reserve_left_j`) against its whole reserve
-/// (`Condition::reserve_j`, the content's to its size). 100 with no
-/// reserve at all.
-pub(super) fn fat_left_percent(rules: &Content, body: &Body) -> u64 {
-    let c = body.condition();
-    let full = c.reserve_j(&rules.needs);
-    if full == 0 {
-        return 100;
-    }
-    c.reserve_left_j(&rules.needs) * 100 / full
-}
-
 /// The hunger bar (D58, amended 25 November 2026; the project lead:
 /// "quelqu'un qui n'a pas de volonté va manger cette nourriture,
 /// quelqu'un qui a beaucoup de volonté va la ramener. Par contre, avoir
