@@ -737,6 +737,7 @@ mod tests {
             count_well: false,
             count_trust: false,
             shadow: false,
+            pesee: false,
         }
     }
 

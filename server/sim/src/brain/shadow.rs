@@ -1206,6 +1206,17 @@ impl<'a> Laws<'a> {
         s.value += day * self.minute;
     }
 
+    /// It rests where it stands until `until` (lot 3.0): its needs rise,
+    /// its body rests, its minutes of night are slept at the warmth it
+    /// believes there; nothing earned.
+    fn rest_to(&self, s: &mut State, until: u64) {
+        if until <= s.min {
+            return;
+        }
+        s.value -= self.cold(self.night_minutes(s.min, until), self.warmth_at(s.pos));
+        self.pass(s, until - s.min, Spend::Rest);
+    }
+
     /// The minutes from `from` to `to` that its light still holds: a
     /// minute of night brings its sleep, not the day's usual (P1).
     fn day_minutes(&self, from: u64, to: u64) -> i64 {
@@ -1997,6 +2008,237 @@ pub(super) fn weigh(
         plan,
         served,
     })
+}
+
+/// What a choice does first, in the classes the open weighing and the
+/// rank are compared by (lot 3.0, the one weighing in shadow, 22 December
+/// 2026).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Act {
+    /// Drink.
+    Drink,
+    /// Eat: what it carries, at its hearth, food lying, gathering to eat.
+    Eat,
+    /// Gather for its store.
+    Store,
+    /// Its hands: a gesture, a way of doing, a look.
+    Hands,
+    /// Walk home now.
+    Home,
+    /// Stay where it stands.
+    Stay,
+    /// What the open weighing does not propose yet (explore, a group, its
+    /// kin, its carer, feeding a young one, laying down, its fire, its
+    /// project).
+    Other,
+}
+
+impl Act {
+    /// Every class, in order: the index of [`Open::values`].
+    pub const ALL: [Act; 7] = [
+        Act::Drink,
+        Act::Eat,
+        Act::Store,
+        Act::Hands,
+        Act::Home,
+        Act::Stay,
+        Act::Other,
+    ];
+
+    /// Its name in the report.
+    #[must_use]
+    pub fn name(self) -> &'static str {
+        match self {
+            Act::Drink => "drink",
+            Act::Eat => "eat",
+            Act::Store => "store",
+            Act::Hands => "hands",
+            Act::Home => "home",
+            Act::Stay => "stay",
+            Act::Other => "other",
+        }
+    }
+
+    /// The class of a piece's kind.
+    pub(super) fn of(kind: Kind) -> Self {
+        match kind {
+            Kind::Drink => Act::Drink,
+            Kind::EatCarried | Kind::EatHearth | Kind::Eat => Act::Eat,
+            Kind::Store => Act::Store,
+            Kind::Gesture | Kind::Way => Act::Hands,
+            Kind::Project => Act::Other,
+            Kind::Endure => Act::Stay,
+        }
+    }
+}
+
+/// What the open weighing chose at a thought (lot 3.0): the class of its
+/// winner, and the best course of each class it weighed, in thousandths
+/// of a per mille of a day of need (`None`: not proposed).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Open {
+    /// What its winner does first.
+    pub chose: Act,
+    /// The best course of each class ([`Act::ALL`]'s order).
+    pub values: [Option<i64>; 7],
+    /// Courses projected.
+    pub courses: u8,
+}
+
+/// The one weighing, in shadow (lot 3.0, 22 December 2026; the plan's
+/// piece 4, « imaginer et peser »): the proposers bring options from what
+/// it perceives and remembers (what it holds, the group's rivals, staying
+/// where it stands, its home), and one weighing imagines each option's
+/// course up to tonight's bed, read in one currency: what it fills of its
+/// felt lacks as its head believes its body ([`Laws`], [`super::soi`]).
+///
+/// A course: the option's act; then it rests where the act leaves it until
+/// it sets off for tonight's bed; the walk there; the night there till
+/// dawn; what it still lacks answered from there at dawn
+/// ([`Laws::after`]). When it sets off is no hour written: the cheapest of
+/// a few departures in closed form (right after the act, the last minute
+/// that reaches the bed in the light, the fall of the dark), the dark
+/// entering only by its price: its fears of a walk in the dark, the cold
+/// walked in it, and the night's cold where it rests. Every course ends at
+/// one horizon, so a minute earns nothing by itself: no usual life
+/// credited, no walk back to where it stands. To change what it holds, a
+/// course must beat it by more than the doubt of the two (D66).
+///
+/// It decides nothing: it writes neither the mind, the world nor the
+/// memory, and searches no way.
+#[allow(
+    clippy::too_many_lines,
+    reason = "the options formed, each course projected and compared, top to bottom"
+)]
+pub(super) fn open(
+    world: &World,
+    rules: &Content,
+    (id, body): (BodyId, &Body),
+    mind: &Mind,
+    (hold, rivals, home): (Option<Piece>, &[(i64, Rival)], Option<Pos>),
+    (answers, dark_of, night): (&[Piece], &dyn Fn() -> (i64, i64), Night),
+) -> Open {
+    let here = body.pos();
+    // The options: what it holds, every rival offered, its home (walked to
+    // now, its own heaps eaten there as it remembers them when hungry),
+    // and staying here.
+    let mut options: Vec<(Act, [Option<Piece>; 2], u8)> = Vec::with_capacity(rivals.len() + 3);
+    if let Some(h) = hold {
+        options.push((Act::of(h.key.kind), [Some(h), None], h.doubt));
+    }
+    for (_, r) in rivals {
+        if hold.is_some_and(|h| h.key == r.piece.key) {
+            continue;
+        }
+        options.push((
+            Act::of(r.piece.key.kind),
+            [Some(r.piece), None],
+            r.piece.doubt,
+        ));
+    }
+    let c = body.condition();
+    let hungry = c.felt_hunger(&rules.needs).felt() && !c.full(&rules.needs);
+    if let Some(home) = home {
+        let meal = (hungry && mind.home_seen.0 > 0)
+            .then(|| Piece::at(Kind::EatHearth, home, mind.home_seen.0));
+        options.push((Act::Home, [Some(Piece::at(Kind::Endure, home, 0)), meal], 0));
+    }
+    options.push((Act::Stay, [None, None], 0));
+    let offered = options
+        .iter()
+        .filter_map(|(_, p, _)| p[0])
+        .filter(|p| {
+            matches!(p.key.kind, Kind::Store)
+                || (p.key.kind == Kind::Eat && p.kj != u64::MAX && p.minutes > 0)
+        })
+        .map(|p| p.kj)
+        .max();
+    let laws = Laws::of(world, rules, body, mind, offered, (dark_of, night));
+    let start = State {
+        min: 0,
+        pos: here,
+        thirst: i64::from(c.thirst.points()) * 1000,
+        hunger: i64::from(c.hunger.points()) * 1000,
+        gut: mind.soi.gut_felt(rules, body),
+        urgency: mind.soi.lean(rules, body) * 1000,
+        fat_owed: mind.soi.lean(rules, body) * 1000,
+        carried: carried_kj(world, rules, id),
+        share: mind.home_seen.0,
+        store_left: mind.home_seen.1,
+        thirst_owed: i64::from(c.thirst.points()) * 1000,
+        hunger_owed: u64::from(c.hunger.points()) * u64::from(rules.needs.kj_per_hunger_point),
+        spent: c.felt_spent(&rules.needs),
+        sleep: c.fatigue.points(),
+        fed: rules.needs.fed(c.gut_j),
+        ate_kj: 0,
+        value: 0,
+    };
+    let ctx = (world, rules, body);
+    let bed = laws.night.bed;
+    // Each option's act, then each departure for its bed.
+    let mut courses: Vec<(usize, State)> = Vec::with_capacity(options.len() * 3);
+    for (i, (_, pieces, _)) in options.iter().enumerate() {
+        let mut s = start;
+        for p in pieces.iter().flatten() {
+            laws.piece(ctx, &mut s, p, Part::Whole);
+        }
+        if s.pos == bed {
+            courses.push((i, s));
+            continue;
+        }
+        let walk = worth::walk_minutes(world, rules, body, laws.tiles(s.pos, bed));
+        let mut leaves = vec![s.min];
+        for at in [laws.light_min.saturating_sub(walk), laws.light_min] {
+            if at > s.min && !leaves.contains(&at) {
+                leaves.push(at);
+            }
+        }
+        for at in leaves {
+            let mut t = s;
+            laws.rest_to(&mut t, at);
+            laws.walk(world, rules, body, &mut t, bed);
+            courses.push((i, t));
+        }
+    }
+    // One horizon: tonight's bed, the night falling.
+    let horizon = courses
+        .iter()
+        .map(|(_, s)| s.min)
+        .max()
+        .unwrap_or(0)
+        .max(laws.light_min)
+        .max(1);
+    let mut best: Vec<Option<i64>> = vec![None; options.len()];
+    for (i, s) in &mut courses {
+        laws.rest_to(s, horizon);
+        laws.end(s, horizon);
+        laws.after(ctx, s, answers);
+        best[*i] = Some(best[*i].map_or(s.value, |b| b.max(s.value)));
+    }
+    let value = |i: usize| best[i].unwrap_or(i64::MIN);
+    let mut win = (0..options.len())
+        .max_by_key(|&i| (value(i), usize::MAX - i))
+        .unwrap_or(0);
+    // What it holds is the first option: to change, beat it by more than
+    // the doubt of the two (D66).
+    if hold.is_some() && win != 0 {
+        let (on, b) = (value(0), value(win));
+        let margin =
+            (on.abs() * i64::from(options[0].2) + b.abs() * i64::from(options[win].2)) / 200;
+        if b - on <= margin {
+            win = 0;
+        }
+    }
+    let mut values = [None; 7];
+    for (i, (act, _, _)) in options.iter().enumerate() {
+        let k = Act::ALL.iter().position(|a| a == act).unwrap_or(6);
+        values[k] = Some(values[k].map_or(value(i), |v: i64| v.max(value(i))));
+    }
+    Open {
+        chose: options[win].0,
+        values,
+        courses: u8::try_from(courses.len()).unwrap_or(u8::MAX),
+    }
 }
 
 /// The point `part.0` of `part.1` parts of the straight line from `from`
