@@ -5581,9 +5581,17 @@ impl World {
             // fat (the energy enters as it passes, not at swallowing) and
             // its liver's store of sugar, till it is full (lot S2); the
             // meal's grams leave with its joules, the duodenum metering
-            // energy (Hunt and Stubbs 1975).
+            // energy (Hunt and Stubbs 1975): the grams a day at what its gut
+            // holds a joule, the remainders carried over the day as the
+            // burn's (a gram a tick is more than it passes).
             let moved = c.gut_passes_j(passed);
-            if let Some(gone_g) = (c.gut_g * moved).checked_div(c.gut_j) {
+            if c.gut_j > 0 {
+                let day_j =
+                    needs.gut_j_per_hour() * 24 * u64::from(c.size_permille.min(1000)) / 1000;
+                let day_g =
+                    u64::try_from(u128::from(c.gut_g) * u128::from(day_j) / u128::from(c.gut_j))
+                        .unwrap_or(u64::MAX);
+                let gone_g = day_g * tick / per_day - day_g * tick.saturating_sub(1) / per_day;
                 c.gut_g = c.gut_g.saturating_sub(gone_g);
                 c.gut_j -= moved;
                 if c.gut_j == 0 {
@@ -5595,10 +5603,10 @@ impl World {
             }
             // The small intestine absorbs what it holds, falling by e each
             // [`INTESTINE_TAU_MINUTES`] (lot 1d, last round); under a
-            // kilojoule, all of it.
+            // kilojoule with nothing flowing in from the stomach, all of it.
             let absorbed = (c.intestine_j * 1_440).div_ceil(INTESTINE_TAU_MINUTES * per_day);
             c.intestine_j = c.intestine_j.saturating_sub(absorbed);
-            if c.intestine_j < 1_000 {
+            if c.intestine_j < 1_000 && c.gut_j == 0 {
                 c.intestine_j = 0;
             }
             let burn = rate * tick / per_day - rate * tick.saturating_sub(1) / per_day;
