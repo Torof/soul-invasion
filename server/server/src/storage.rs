@@ -2684,6 +2684,18 @@ mod tests {
                 (0, 0),
                 "the meal counted once, at the bite"
             );
+            let mut fed: serde_json::Value = serde_json::to_value(&back).unwrap();
+            for body in fed["bodies"].as_array_mut().unwrap() {
+                body["condition"]["intestine_j"] = serde_json::json!(1_500_000);
+            }
+            let fed: World = serde_json::from_value(fed).unwrap();
+            storage.save_world(&fed).unwrap();
+            let again = storage.latest_world().unwrap().unwrap();
+            assert_eq!(
+                again.body(id).unwrap().condition().intestine_j,
+                1_500_000,
+                "the meal in the small intestine round-trips"
+            );
         }
     }
 
@@ -2707,8 +2719,8 @@ mod tests {
         let c = back.body(id).unwrap().condition();
         assert_eq!(
             (c.gut_j, c.gut_g),
-            (3_000_000, 0),
-            "no bulk, joules passing"
+            (0, 0),
+            "on to v31 (lot 1d): the meal was counted at the bite, the stomach loads empty"
         );
         assert!(
             !serde_json::to_string(&back)
