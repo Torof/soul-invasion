@@ -47,8 +47,15 @@
 //!   by its age doubted as D67 doubts one's own memory (a season unlived,
 //!   fully doubted: it knows nothing of it now). No duration is written.
 //!
-//! Nothing here is told at the fire nor given: everything is lived (lot 4
-//! tells routes and obstacles). The capacity (`carte.landmarks`, `carte.routes`) is an
+//! - **Seen** (lot C, 21 December 2026): a way it sees another walk, from
+//!   a place it knows to a place it knows or a ford it sees it wade, all
+//!   in its sight, is a way it knows, by sight only until it walks it, a
+//!   use more once a journée it sees it walked; what it sees run on as one
+//!   water or one rock is one thing on its map ([`Carte::watch`],
+//!   [`Carte::join`]).
+//!
+//! Nothing here is told at the fire nor given: everything is lived or
+//! seen (lot 4 tells routes and obstacles). The capacity (`carte.landmarks`, `carte.routes`) is an
 //! innate limit of the memory, a D30 placeholder; past it the landmark or
 //! route used least goes first, the one lived longest ago among equals
 //! (the project lead, 6 December 2026: « plus un chemin est utilisé, et
@@ -60,13 +67,13 @@
 
 use std::cell::{Cell, RefCell};
 use std::cmp::Reverse;
-use std::collections::BinaryHeap;
+use std::collections::{BTreeSet, BinaryHeap};
 use std::sync::Arc;
 use std::time::Instant;
 
 use super::{PlaceKey, clear_line, far, seen_clear};
 use crate::Blockage;
-use crate::map::{Map, Pos};
+use crate::map::{Map, Pos, Terrain};
 
 /// The way a body came (D53, amended 25 November 2026, the project lead:
 /// "the way home is the way it came"): a point of its walk kept each time
@@ -157,6 +164,21 @@ pub(super) struct Landmark {
     /// An obstacle's: it walked a route past it since it was last barred
     /// there, a way past it it knows ([`Carte::passed`]).
     pub over: bool,
+    /// Known by sight only (lot C, 21 December 2026): a ford it saw
+    /// another wade, never stood on itself ([`Carte::watch`]).
+    pub seen: bool,
+    /// A ford's or a water's: where it saw that water from there, and how
+    /// far (lot C): its eye for « one water » ([`Carte::join`]).
+    pub looked: Option<(Pos, i32)>,
+    /// The one water or rock it lies on, as it saw it run (lot C): a
+    /// label shared by the landmarks whose water or rock it saw joined
+    /// within its eyes' sight ([`Carte::join`]); 0, none yet. Labels are
+    /// merged, never split.
+    pub water: u32,
+    /// An obstacle's: barred there again while a way past it or past its
+    /// water was known (lot C): it bars, whatever its water's passages,
+    /// until a route of it goes past it ([`Landmark::crossed`]).
+    pub again: bool,
 }
 
 impl Landmark {
@@ -185,6 +207,34 @@ impl Landmark {
         self.eyes().any(|(at, sight, _)| {
             near_box(at, sight, (a, b)) && !seen_clear(map, &[(at, sight)], (a, b))
         })
+    }
+
+    /// Whether this obstacle is crossed (lot C): a route of its went
+    /// past it since it was last barred there (6 December 2026), or it
+    /// knows a way past the one water or rock it lies on (`passed`,
+    /// [`Carte::passed_waters`]) and was not barred there again since.
+    fn crossed(&self, passed: &[u32]) -> bool {
+        self.over || (self.water != 0 && !self.again && passed.binary_search(&self.water).is_ok())
+    }
+
+    /// What it lies on, for « one water » (lot C): a ford or a water it
+    /// drank at lies on water; an obstacle on what barred it, water or
+    /// rock; another landmark on nothing.
+    fn thing(&self) -> Option<Blockage> {
+        match (self.kind, self.barred) {
+            (Kind::Ford | Kind::Water, _) => Some(Blockage::Water),
+            (Kind::Obstacle, Some((cause @ (Blockage::Water | Blockage::Rock), _))) => Some(cause),
+            _ => None,
+        }
+    }
+
+    /// Where it saw what it lies on from, each with how far (lot C): an
+    /// obstacle's eyes, a ford's or a water's look.
+    fn looks(&self) -> Vec<(Pos, i32)> {
+        if self.barred.is_some() {
+            return self.eyes().map(|(at, sight, _)| (at, sight)).collect();
+        }
+        self.looked.into_iter().collect()
     }
 }
 
@@ -277,6 +327,51 @@ pub enum MapNews {
         /// The turns it kept.
         turns: u32,
     },
+    /// What it learnt by seeing others walk, or walked of it (lot C).
+    Seen(Seen),
+}
+
+/// What a map learnt by sight (lot C, 21 December 2026), for the
+/// measures.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Seen {
+    /// A route it saw another walk, new to its map.
+    RouteNew,
+    /// A route it knew, seen walked again on a journée it had not.
+    RouteAgain,
+    /// A ford it saw another wade, new to its map.
+    FordNew,
+    /// A ford it knew, seen waded again on a journée it had not.
+    FordAgain,
+    /// A route or a ford it knew by sight only, walked or stood on.
+    Walked,
+    /// Two of its waters or rocks known as one.
+    Joined,
+}
+
+impl Seen {
+    /// Every kind, in the order of the measures.
+    pub const ALL: [Self; 6] = [
+        Self::RouteNew,
+        Self::RouteAgain,
+        Self::FordNew,
+        Self::FordAgain,
+        Self::Walked,
+        Self::Joined,
+    ];
+
+    /// Its name in the measures.
+    #[must_use]
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::RouteNew => "route_new",
+            Self::RouteAgain => "route_again",
+            Self::FordNew => "ford_new",
+            Self::FordAgain => "ford_again",
+            Self::Walked => "walked",
+            Self::Joined => "joined",
+        }
+    }
 }
 
 /// What a map keeps within: at most so many landmarks and routes, its
@@ -312,6 +407,10 @@ pub(super) struct Route {
     pub times: u32,
     /// The last journée it did.
     pub day: u32,
+    /// Known by sight only (lot C, 21 December 2026): a way it saw
+    /// another walk, never walked itself; its uses counted once a
+    /// journée it saw it walked ([`Carte::watch`]).
+    pub seen: bool,
 }
 
 /// Where a walk by the map goes.
@@ -403,6 +502,24 @@ pub struct Size {
     pub bytes: u64,
 }
 
+/// A walk of another it watches (lot C, 21 December 2026): from the
+/// last landmark of its own map it saw that body arrive at, the points
+/// it saw it walk since, a point each [`TRAIL_STEP_TILES`], and the time
+/// it saw it walk, as [`Route::lived`] counts it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Watched {
+    /// Whom it watches.
+    who: u32,
+    /// The landmark it saw it arrive at last, if any.
+    from: Option<u32>,
+    /// The points it saw it walk since.
+    points: Vec<Pos>,
+    /// The time it saw it walk since.
+    walked: u64,
+    /// The tick it last saw it step, while it walks.
+    last: Option<u64>,
+}
+
 /// The map of one mind.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Carte {
@@ -471,6 +588,10 @@ pub struct Carte {
     neighbours: Neighbours,
     /// The edges of the land it saw ([`Carte::see_edges`]), a bit a side.
     edges: u8,
+    /// The walks of others it watches now (lot C, [`Carte::watch`]).
+    watched: Vec<Watched>,
+    /// The next label of « one water » ([`Landmark::water`]).
+    next_water: u32,
     /// What its room and its shortest ways cost (a measure, [`MapCost`]).
     pub(super) cost: MapCost,
 }
@@ -1045,6 +1166,10 @@ impl Carte {
             bank: [None; BANK_EYES],
             passage: None,
             over: false,
+            seen: false,
+            looked: None,
+            water: 0,
+            again: false,
         });
         id
     }
@@ -1245,7 +1370,12 @@ impl Carte {
             .map(|m| m.id);
         let new = found.is_none();
         let id = found.unwrap_or_else(|| self.add(Kind::Obstacle, at, key, day));
+        // Barred again where it knew a way past, its own or its water's:
+        // that way did not lead from here (lot C).
+        let passed = self.passed_waters();
+        let was = self.mark(id).is_some_and(|m| !new && m.crossed(&passed));
         if let Some(m) = self.marks.iter_mut().find(|m| m.id == id) {
+            m.again = was;
             let before: Vec<(Pos, i32)> = m.eyes().map(|(p, s, _)| (p, s)).collect();
             let sight = sight.max(1);
             let mut kept = vec![(at, sight)];
@@ -1268,6 +1398,9 @@ impl Carte {
             }
         }
         self.lived = self.lived.wrapping_add(1);
+        if let Some(i) = self.index(id) {
+            self.join(map, &[i], &[]);
+        }
         self.make_room(map, keep, day);
         Barred { cause, new }
     }
@@ -1289,10 +1422,11 @@ impl Carte {
         if let Some(bars) = self.memo.get(line, when, self.lived) {
             return bars;
         }
+        let passed = self.passed_waters();
         let barring = self
             .marks
             .iter()
-            .filter(|m| !m.over)
+            .filter(|m| !m.crossed(&passed))
             .flat_map(Landmark::eyes);
         let (bars, until) = bars_until(barring, map, line, when);
         self.memo.put(Answer {
@@ -1309,27 +1443,47 @@ impl Carte {
     /// The passages it knows past what bars the line from `here` to `to`
     /// (6 December 2026): the landmarks at the ends of the routes it
     /// walked past the obstacles whose sight reaches that line (not fully
-    /// doubted by `when`), from which the line to `to` is barred by
-    /// nothing it keeps. The water is known, and so is the way past it.
+    /// doubted by `when`), from which the line to `to` crosses nothing it
+    /// keeps, barring or known. The water is known, and so is the way
+    /// past it.
     pub(super) fn passages(&self, map: &Map, (here, to): (Pos, Pos), when: (u32, u32)) -> Vec<u32> {
         let (today, season_days) = when;
-        let mut ends: Vec<u32> = self
+        let passed = self.passed_waters();
+        let mut ends: Vec<u32> = Vec::new();
+        for m in self
             .marks
             .iter()
             .filter(|m| today.saturating_sub(m.day) < season_days.max(1))
-            .filter_map(|m| {
-                let passage = m.passage?;
+            .filter(|m| {
                 m.eyes()
                     .any(|(at, sight, _)| near_box(at, sight, (here, to)))
-                    .then_some([passage.0, passage.1])
             })
-            .flatten()
-            .collect();
+        {
+            if let Some(passage) = m.passage {
+                ends.extend([passage.0, passage.1]);
+            }
+            // The ways past its water, wherever it knows one (lot C):
+            // the passages of what it saw as that one water, its fords.
+            if m.water != 0 && !m.again && passed.binary_search(&m.water).is_ok() {
+                for k in self.marks.iter().filter(|k| k.water == m.water) {
+                    if k.kind == Kind::Ford {
+                        ends.push(k.id);
+                    } else if let Some(passage) = k.passage.filter(|_| k.over) {
+                        ends.extend([passage.0, passage.1]);
+                    }
+                }
+            }
+        }
         ends.sort_unstable();
         ends.dedup();
+        // An end on the goal's side: from it, the line to the goal crosses
+        // nothing it keeps, barring or known (lot C: a water known as one
+        // and crossed bars no line, so the water it knows must tell the
+        // side too).
         ends.retain(|&e| {
-            self.mark(e)
-                .is_some_and(|m| !self.bars(map, (m.at, to), when))
+            self.mark(e).is_some_and(|m| {
+                !self.bars(map, (m.at, to), when) && !self.knows_water(map, (m.at, to), when)
+            })
         });
         ends
     }
@@ -1348,10 +1502,11 @@ impl Carte {
         // Each obstacle alone: the answer holds until the first that sees
         // the line is fully doubted, as [`Carte::bars`]'s.
         let mut until = u32::MAX;
+        let passed = self.passed_waters();
         let by = self
             .marks
             .iter()
-            .filter(|m| m.barred.is_some() && !m.over)
+            .filter(|m| m.barred.is_some() && !m.crossed(&passed))
             .filter(|m| {
                 let (bars, by_then) = bars_until(m.eyes(), map, line, when);
                 until = until.min(by_then);
@@ -1373,13 +1528,14 @@ impl Carte {
     /// Its obstacles, apart from the map (to ask [`Obstacles::bars`] while
     /// the map changes).
     pub(super) fn obstacles(&self) -> Obstacles {
-        Obstacles(
+        Obstacles({
+            let passed = self.passed_waters();
             self.marks
                 .iter()
-                .filter(|m| !m.over)
+                .filter(|m| !m.crossed(&passed))
                 .flat_map(Landmark::eyes)
-                .collect(),
-        )
+                .collect()
+        })
     }
 
     /// Whether the line from `here` to `to` crosses water or rock within
@@ -1391,10 +1547,11 @@ impl Carte {
         if let Some(knows) = self.memo_water.get(line, when, self.lived) {
             return knows;
         }
+        let passed = self.passed_waters();
         let crossed = self
             .marks
             .iter()
-            .filter(|m| m.over)
+            .filter(|m| m.crossed(&passed))
             .flat_map(Landmark::eyes);
         let (knows, until) = bars_until(crossed, map, line, when);
         self.memo_water.put(Answer {
@@ -1465,6 +1622,32 @@ impl Carte {
                 self.changed();
             }
         }
+        // Known by sight, now lived (lot C); a ford or a water keeps where
+        // it saw that water from, for « one water ».
+        let mut walked_seen = false;
+        if let Some(m) = self.marks.iter_mut().find(|m| m.id == id) {
+            walked_seen = std::mem::take(&mut m.seen);
+            if matches!(kind, Kind::Ford | Kind::Water) && m.looked.is_none() {
+                m.looked = Some((at, sight(at).max(1)));
+            }
+        }
+        if walked_seen {
+            self.map_news.push(MapNews::Seen(Seen::Walked));
+        }
+        let start_at = self.from.and_then(|f| self.mark(f).map(|m| m.at));
+        // The water or rock it saw along its way, from the points it
+        // walked, each with its sight by day (as its way is kept,
+        // [`coarse`]): what it followed is one thing (lot C).
+        let eyes: Vec<(Pos, i32)> = start_at
+            .into_iter()
+            .chain(self.thread.iter().copied())
+            .chain(std::iter::once(at))
+            .map(|p| (p, sight(p).max(1)))
+            .collect();
+        let things = self.things_seen_from(&eyes);
+        if !things.is_empty() {
+            self.join(map, &things, &eyes);
+        }
         let route = match self.from.and_then(|f| self.mark(f).map(|m| (f, m.at))) {
             Some((from, start)) if from != id => {
                 let mut way = Vec::with_capacity(self.thread.len() + 2);
@@ -1515,6 +1698,7 @@ impl Carte {
                 m.day = m.day.max(day);
                 crossed += usize::from(!m.over);
                 m.over = true;
+                m.again = false;
                 touched = true;
             }
         }
@@ -1540,6 +1724,9 @@ impl Carte {
         if let Some(route) = known {
             route.times = route.times.saturating_add(1);
             route.day = day;
+            if std::mem::take(&mut route.seen) {
+                self.map_news.push(MapNews::Seen(Seen::Walked));
+            }
             if tiles <= route.tiles && route.lived != lived {
                 route.lived = lived;
                 // Its ways by time between landmarks change with it.
@@ -1562,6 +1749,7 @@ impl Carte {
             lived,
             times: 1,
             day,
+            seen: false,
         });
         self.news = self.news.wrapping_add(1);
         false
@@ -1631,6 +1819,8 @@ impl Carte {
             evicted += 1;
             if gone.barred.is_some() {
                 self.faded.push(Fade::Room);
+            }
+            if gone.barred.is_some() || gone.water != 0 || gone.kind == Kind::Ford {
                 self.lived = self.lived.wrapping_add(1);
             }
             let (lost, kept): (Vec<Route>, Vec<Route>) = std::mem::take(&mut self.routes)
@@ -2097,6 +2287,404 @@ impl Carte {
     /// The times each route was walked, for the measures.
     pub fn route_times(&self) -> impl Iterator<Item = u32> + '_ {
         self.routes.iter().map(|r| r.times)
+    }
+}
+
+/// The landmarks a watcher may see another arrive at (lot C): a place it
+/// knows, its home within a step on a clear line, a water, a place
+/// gathered at or a ford within the reach of an elbow.
+fn arrived_at(map: &Map, m: &Landmark, to: Pos, elbow: i32) -> bool {
+    match m.kind {
+        Kind::Home => {
+            within_sight(
+                m.at,
+                to,
+                i32::try_from(TRAIL_STEP_TILES).unwrap_or(i32::MAX),
+            ) && clear_line(map, to, m.at)
+        }
+        Kind::Water | Kind::Gathered | Kind::Ford => within_sight(m.at, to, elbow),
+        Kind::Obstacle | Kind::Turn => false,
+    }
+}
+
+/// Whether the sights `(p, s)` and `(q, t)` see a tile in common.
+fn boxes_meet((p, s): (Pos, i32), (q, t): (Pos, i32)) -> bool {
+    (p.x - q.x).abs() <= s + t && (p.y - q.y).abs() <= s + t
+}
+
+/// Whether the tile `p` is of the thing `thing`: water (the river and
+/// its fords) or rock.
+fn of_thing(map: &Map, thing: Blockage, p: Pos) -> bool {
+    matches!(
+        (thing, map.get(p)),
+        (Blockage::Water, Some(Terrain::Water | Terrain::Ford))
+            | (Blockage::Rock, Some(Terrain::Rock))
+    )
+}
+
+/// The tile of `thing` nearest `at` within `sight`, ring by ring: what a
+/// landmark saw of what it lies on.
+fn seed(map: &Map, thing: Blockage, at: Pos, sight: i32) -> Option<Pos> {
+    for r in 0..=sight.max(0) {
+        for dy in -r..=r {
+            let edge = dy.abs() == r;
+            let mut dx = -r;
+            while dx <= r {
+                let p = Pos::new(at.x + dx, at.y + dy);
+                if of_thing(map, thing, p) {
+                    return Some(p);
+                }
+                dx += if edge { 1 } else { 2 * r.max(1) };
+            }
+        }
+    }
+    None
+}
+
+/// The tiles of `thing` joined to `from` by tiles of it, each within one
+/// of `eyes`' sight: what the body saw run on from there (lot C).
+fn seen_run(map: &Map, thing: Blockage, from: Pos, eyes: &[(Pos, i32)]) -> BTreeSet<(i32, i32)> {
+    let seen = |p: Pos| {
+        eyes.iter()
+            .any(|&(e, s)| (p.x - e.x).abs() <= s && (p.y - e.y).abs() <= s)
+    };
+    let mut filled = BTreeSet::new();
+    let mut ahead = vec![from];
+    filled.insert((from.x, from.y));
+    while let Some(p) = ahead.pop() {
+        for dy in -1..=1 {
+            for dx in -1..=1 {
+                let q = Pos::new(p.x + dx, p.y + dy);
+                if filled.contains(&(q.x, q.y)) || !of_thing(map, thing, q) || !seen(q) {
+                    continue;
+                }
+                filled.insert((q.x, q.y));
+                ahead.push(q);
+            }
+        }
+    }
+    filled
+}
+
+/// The walks of others seen (lot C, 21 December 2026): what a body sees
+/// another do lives in its memory as lived, on its seen side (Bandura
+/// 1977; the law of « seeing is learning », [`super::seeing`]). A way it
+/// sees another take, from a place it knows to a place it knows or a
+/// ford it sees it wade, all in its sight, is a way it knows; and what
+/// it sees as one water or one rock is one thing on its map.
+impl Carte {
+    /// It sees `who` step onto `to` at the tick `now` (lot C), standing
+    /// at `here` and seeing `sight` tiles, on `day`: `per_tick` the
+    /// thousandths of a tile a rested body walks in a tick on the
+    /// reference ground. Seen arrive at a place it knows, or wade a ford,
+    /// the way it saw it walk there from the last such place, all in its
+    /// sight, is a way it knows ([`Carte::seen_route`]); a ford it saw
+    /// waded is a ford it knows ([`Carte::seen_ford`]). `elbow`, the
+    /// reach of an arrival at a place; `by_day`, the sight by day a way
+    /// is kept by ([`coarse`]). Within `keep` ([`Keep`]).
+    pub(super) fn watch(
+        &mut self,
+        map: &Map,
+        by_day: &dyn Fn(Pos) -> i32,
+        (who, to, now, per_tick): (u32, Pos, u64, u64),
+        (here, sight, day, elbow): (Pos, i32, u32, i32),
+        keep: Keep,
+    ) {
+        let i = if let Some(i) = self.watched.iter().position(|w| w.who == who) {
+            i
+        } else {
+            self.watched.push(Watched {
+                who,
+                from: None,
+                points: Vec::new(),
+                walked: 0,
+                last: None,
+            });
+            self.watched.len() - 1
+        };
+        {
+            let w = &mut self.watched[i];
+            if let Some(t) = w.last {
+                w.walked = w
+                    .walked
+                    .saturating_add(now.saturating_sub(t).saturating_mul(per_tick));
+            }
+            w.last = Some(now);
+        }
+        let key = super::place_of(to, keep.2);
+        let arrived = if map.get(to) == Some(Terrain::Ford) {
+            Some(self.seen_ford(map, (to, key, day), (here, sight), keep))
+        } else {
+            self.lived_in(key)
+                .filter(|&id| self.mark(id).is_some_and(|m| arrived_at(map, m, to, elbow)))
+        };
+        let from_at = self.watched[i]
+            .from
+            .and_then(|f| self.mark(f))
+            .map(|m| m.at);
+        let Some(w) = self.watched.get_mut(i).filter(|w| w.who == who) else {
+            return;
+        };
+        if let Some(x) = arrived {
+            let from = w.from.replace(x);
+            let points = std::mem::take(&mut w.points);
+            let walked = std::mem::take(&mut w.walked);
+            if let Some(a) = from.filter(|&a| a != x) {
+                self.seen_route(map, by_day, ((a, x), &points, walked), day, keep);
+            }
+            return;
+        }
+        let Some(start) = from_at else {
+            return;
+        };
+        let last = w.points.last().copied().unwrap_or(start);
+        if far(last, to) >= TRAIL_STEP_TILES * TRAIL_STEP_TILES {
+            w.points.push(to);
+            if w.points.len() > TRAIL_MAX {
+                (w.from, w.walked) = (None, 0);
+                w.points.clear();
+            }
+        }
+    }
+
+    /// `who` stopped walking in its sight (lot C): the time it stands is
+    /// not a time it walked.
+    pub(super) fn watch_stopped(&mut self, who: u32) {
+        if let Some(w) = self.watched.iter_mut().find(|w| w.who == who) {
+            w.last = None;
+        }
+    }
+
+    /// The walks it watches, only those of the bodies `sees` still sees
+    /// (lot C): one gone out of its sight, what it walked there is not
+    /// seen.
+    pub(super) fn watching(&mut self, sees: impl Fn(u32) -> bool) {
+        self.watched.retain(|w| sees(w.who));
+    }
+
+    /// The ford at `at`, in the square `key`, it saw another wade on
+    /// `day` from `here`, seeing `sight` tiles (lot C): a ford it knows,
+    /// by sight only if it never stood on it, a use more once a journée
+    /// it sees it waded. Its number.
+    fn seen_ford(
+        &mut self,
+        map: &Map,
+        (at, key, day): (Pos, PlaceKey, u32),
+        (here, sight): (Pos, i32),
+        keep: Keep,
+    ) -> u32 {
+        if let Some(m) = self
+            .marks
+            .iter_mut()
+            .find(|m| m.kind == Kind::Ford && m.key == key)
+        {
+            let id = m.id;
+            if m.looked.is_none() {
+                m.looked = Some((here, sight.max(1)));
+            }
+            if m.day != day {
+                m.times = m.times.saturating_add(1);
+                m.day = day;
+                self.map_news.push(MapNews::Seen(Seen::FordAgain));
+            }
+            return id;
+        }
+        let id = self.add(Kind::Ford, at, key, day);
+        if let Some(i) = self.index(id) {
+            let m = &mut self.marks[i];
+            m.seen = true;
+            m.times = 1;
+            m.looked = Some((here, sight.max(1)));
+            self.join(map, &[i], &[]);
+        }
+        // A ford is a way past its water: what bars may change.
+        self.lived = self.lived.wrapping_add(1);
+        self.map_news.push(MapNews::Seen(Seen::FordNew));
+        self.make_room(map, keep, day);
+        id
+    }
+
+    /// The way `ends` it saw another walk along `points` in the time
+    /// `walked` on `day` (lot C): a route it knows, by sight only if new,
+    /// a use more once a journée it sees it walked. Its time: what it saw
+    /// it take, never less than a rested body takes on the reference
+    /// ground along it (its first step after a stop is not seen walked).
+    /// An obstacle it goes past keeps it as its passage, as a route
+    /// walked ([`Carte::passed`]).
+    fn seen_route(
+        &mut self,
+        map: &Map,
+        by_day: &dyn Fn(Pos) -> i32,
+        (ends, points, walked): ((u32, u32), &[Pos], u64),
+        day: u32,
+        keep: Keep,
+    ) {
+        let (Some(start), Some(end)) = (
+            self.mark(ends.0).map(|m| m.at),
+            self.mark(ends.1).map(|m| m.at),
+        ) else {
+            return;
+        };
+        if let Some(route) = self
+            .routes
+            .iter_mut()
+            .find(|r| r.ends == ends || r.ends == (ends.1, ends.0))
+        {
+            if route.day == day {
+                return;
+            }
+            route.times = route.times.saturating_add(1);
+            route.day = day;
+            self.map_news.push(MapNews::Seen(Seen::RouteAgain));
+        } else {
+            let mut way = Vec::with_capacity(points.len() + 2);
+            way.push(start);
+            way.extend_from_slice(points);
+            way.push(end);
+            let way = coarse(map, by_day, &way);
+            let tiles = length(&way);
+            self.changed();
+            self.routes.push(Route {
+                ends,
+                elbows: way[1..way.len() - 1].to_vec(),
+                tiles,
+                lived: walked.max(u64::from(tiles) * 1000),
+                times: 1,
+                day,
+                seen: true,
+            });
+            self.news = self.news.wrapping_add(1);
+            self.map_news.push(MapNews::Seen(Seen::RouteNew));
+        }
+        self.passed(ends, map, (start, end), day);
+        self.make_room(map, keep, day);
+    }
+
+    /// The landmarks on water or rock that one of `eyes` saw (lot C):
+    /// whose look meets one of them.
+    fn things_seen_from(&self, eyes: &[(Pos, i32)]) -> Vec<usize> {
+        if eyes.is_empty() {
+            return Vec::new();
+        }
+        let reach = eyes.iter().map(|e| e.1).max().unwrap_or(0);
+        let (lo, hi) = eyes.iter().fold(
+            (Pos::new(i32::MAX, i32::MAX), Pos::new(i32::MIN, i32::MIN)),
+            |(lo, hi), (p, _)| {
+                (
+                    Pos::new(lo.x.min(p.x), lo.y.min(p.y)),
+                    Pos::new(hi.x.max(p.x), hi.y.max(p.y)),
+                )
+            },
+        );
+        (0..self.marks.len())
+            .filter(|&i| {
+                let m = &self.marks[i];
+                m.thing().is_some()
+                    && m.looks().into_iter().any(|(p, s)| {
+                        near_box(p, s.saturating_add(reach), (lo, hi))
+                            && eyes.iter().any(|&e| boxes_meet((p, s), e))
+                    })
+            })
+            .collect()
+    }
+
+    /// One water, one rock (lot C, 21 December 2026; the project lead's
+    /// validated plan: « berge = même eau »): the landmarks of the marks
+    /// `from` and those on the same kind of thing whose looks meet theirs
+    /// or `eyes` (the points of a way it walked) are one thing when what
+    /// each saw is joined by tiles of it all within the sight of those
+    /// looks and eyes: it saw it run from one to the other. One label for
+    /// all, theirs merged, never split (what was seen joined stays known
+    /// joined while any of it is kept).
+    fn join(&mut self, map: &Map, from: &[usize], eyes: &[(Pos, i32)]) {
+        let mut joined_any = false;
+        for &i in from {
+            let Some(start) = self.marks.get(i).copied() else {
+                continue;
+            };
+            let Some(thing) = start.thing() else {
+                continue;
+            };
+            let mut region = start.looks();
+            region.extend_from_slice(eyes);
+            let others: Vec<usize> = (0..self.marks.len())
+                .filter(|&k| k != i && self.marks[k].thing() == Some(thing))
+                .filter(|&k| {
+                    self.marks[k]
+                        .looks()
+                        .into_iter()
+                        .any(|l| region.iter().any(|&e| boxes_meet(l, e)))
+                })
+                .collect();
+            if others.is_empty()
+                || (start.water != 0 && others.iter().all(|&k| self.marks[k].water == start.water))
+            {
+                continue;
+            }
+            let reach = |m: &Landmark| m.looks().iter().map(|l| l.1).max().unwrap_or(0);
+            let Some(from_tile) = seed(map, thing, start.at, reach(&start)) else {
+                continue;
+            };
+            for &k in &others {
+                region.extend(self.marks[k].looks());
+            }
+            let run = seen_run(map, thing, from_tile, &region);
+            let mut one: Vec<usize> = others
+                .into_iter()
+                .filter(|&k| {
+                    let m = &self.marks[k];
+                    seed(map, thing, m.at, reach(m)).is_some_and(|p| run.contains(&(p.x, p.y)))
+                })
+                .collect();
+            if one.is_empty() {
+                continue;
+            }
+            one.push(i);
+            let mut labels: Vec<u32> = one
+                .iter()
+                .map(|&k| self.marks[k].water)
+                .filter(|&w| w != 0)
+                .collect();
+            labels.sort_unstable();
+            labels.dedup();
+            let label = if let Some(&first) = labels.first() {
+                first
+            } else {
+                self.next_water = self.next_water.wrapping_add(1).max(1);
+                self.next_water
+            };
+            let mut changed = false;
+            for (k, m) in self.marks.iter_mut().enumerate() {
+                if m.water != label
+                    && ((m.water != 0 && labels.binary_search(&m.water).is_ok())
+                        || one.contains(&k))
+                {
+                    m.water = label;
+                    changed = true;
+                }
+            }
+            if changed {
+                joined_any = true;
+                self.map_news.push(MapNews::Seen(Seen::Joined));
+            }
+        }
+        if joined_any {
+            self.lived = self.lived.wrapping_add(1);
+        }
+    }
+
+    /// The labels of the waters and rocks it knows a way past (lot C): a
+    /// ford on it, or an obstacle of it crossed by a route, its passage.
+    fn passed_waters(&self) -> Vec<u32> {
+        let mut passed: Vec<u32> = self
+            .marks
+            .iter()
+            .filter(|m| m.water != 0 && (m.kind == Kind::Ford || (m.over && m.passage.is_some())))
+            .map(|m| m.water)
+            .collect();
+        passed.sort_unstable();
+        passed.dedup();
+        passed
     }
 }
 
@@ -2615,6 +3203,98 @@ mod tests {
     }
 
     #[test]
+    fn a_way_seen_taken_is_known_and_the_water_it_follows_is_one_water() {
+        // A river along x = 50, a ford at (50, 100). The watcher knows a
+        // place it gathered at on the west bank and its home on the east
+        // one; it was barred by the river far north, out of its sight now.
+        let mut map = Map::filled(100, 200, Terrain::Grass);
+        for y in 0..200 {
+            map.set(Pos::new(50, y), Terrain::Water);
+        }
+        map.set(Pos::new(50, 100), Terrain::Ford);
+        let keep: Keep = ((128, 128), (4, 6), 16);
+        let key = |p: Pos| super::super::place_of(p, 16);
+        let mut carte = Carte::default();
+        let (g, h) = (Pos::new(40, 100), Pos::new(70, 100));
+        let gathered = carte.add(Kind::Gathered, g, key(g), 1);
+        let home = carte.add(Kind::Home, h, key(h), 1);
+        carte.barred(
+            &map,
+            (Pos::new(48, 30), key(Pos::new(48, 30)), 1),
+            (Blockage::Water, 20),
+            &[],
+            keep,
+        );
+        let north = (Pos::new(40, 30), Pos::new(60, 30));
+        assert!(carte.bars(&map, north, (2, 30)));
+        // Another walks from the place to the ford, wades it, and walks
+        // home, all in the sight of the watcher at (45, 90).
+        let day_sight = |_: Pos| 20;
+        let watch = |carte: &mut Carte, who: u32, day: u32| {
+            for (n, x) in (40..=70).enumerate() {
+                let now = u64::from(day) * 1000 + n as u64 * 5;
+                carte.watch(
+                    &map,
+                    &day_sight,
+                    (who, Pos::new(x, 100), now, 200),
+                    (Pos::new(45, 90), 30, day, 4),
+                    keep,
+                );
+            }
+        };
+        watch(&mut carte, 7, 2);
+        let news = carte.map_news();
+        assert!(news.contains(&MapNews::Seen(Seen::FordNew)), "{news:?}");
+        let ford = carte.landmark(Kind::Ford, key(Pos::new(50, 100))).unwrap();
+        assert!(ford.seen, "a ford known by sight");
+        let ford = ford.id;
+        let seen: Vec<_> = carte.routes().iter().filter(|r| r.seen).collect();
+        assert_eq!(seen.len(), 2, "the place to the ford, the ford home");
+        assert!(
+            seen.iter()
+                .all(|r| [gathered, home].contains(&r.ends.0)
+                    || [gathered, home].contains(&r.ends.1))
+        );
+        // Seen again the same journée by another: no use more; the next
+        // journée, one.
+        watch(&mut carte, 8, 2);
+        assert!(!carte.map_news().contains(&MapNews::Seen(Seen::RouteAgain)));
+        watch(&mut carte, 8, 3);
+        assert!(carte.map_news().contains(&MapNews::Seen(Seen::RouteAgain)));
+        // The ford's water and the water that barred it up north are not
+        // yet one: nothing it saw joins them.
+        assert!(
+            carte.bars(&map, north, (3, 30)),
+            "two waters as far as it knows"
+        );
+        // It walks up its bank from the place to a water by the barred
+        // stretch: the river it followed is one water, and the ford a way
+        // past it there too.
+        carte.arrive(&map, &day_sight, (Kind::Gathered, g, key(g), 3), keep);
+        carte.set_thread((0..4).map(|i| Pos::new(45, 84 - 16 * i)).collect());
+        let w = Pos::new(49, 36);
+        carte.arrive(&map, &day_sight, (Kind::Water, w, key(w), 3), keep);
+        assert!(carte.map_news().contains(&MapNews::Seen(Seen::Joined)));
+        assert!(!carte.bars(&map, north, (3, 30)), "a way past its water");
+        assert!(carte.knows_water(&map, north, (3, 30)));
+        assert!(carte.passages(&map, north, (3, 30)).contains(&ford));
+        // Waded by itself, the ford is lived.
+        carte.arrive(
+            &map,
+            &day_sight,
+            (Kind::Ford, Pos::new(50, 100), key(Pos::new(50, 100)), 4),
+            keep,
+        );
+        assert!(
+            !carte
+                .landmark(Kind::Ford, key(Pos::new(50, 100)))
+                .unwrap()
+                .seen
+        );
+        assert!(carte.map_news().contains(&MapNews::Seen(Seen::Walked)));
+    }
+
+    #[test]
     fn on_a_route_out_of_sight_of_its_landmarks_its_way_goes_on_along_the_route() {
         // Two landmarks joined by a route with elbows; it stands by the
         // middle elbow and sees only that one: its way goes on along the
@@ -2629,6 +3309,7 @@ mod tests {
             lived: 0,
             times: 1,
             day: 1,
+            seen: false,
         });
         let here = Pos::new(100, 5);
         let sees = |p: Pos| within_sight(here, p, 20);
@@ -2667,6 +3348,7 @@ mod tests {
                 lived: u64::from(tiles) * 1000,
                 times: 1,
                 day: 1,
+                seen: false,
             });
         }
         // Round by the ford, not the 100 tiles straight: the time it
@@ -2711,6 +3393,7 @@ mod tests {
                 lived: 0,
                 times: 1,
                 day: 1,
+                seen: false,
             });
         }
         let here = Pos::new(5, 5);
@@ -2788,6 +3471,7 @@ mod tests {
             lived: 0,
             times,
             day,
+            seen: false,
         }
     }
 

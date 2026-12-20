@@ -32,7 +32,7 @@
 use super::handwork::{self, Deed, Made};
 use super::{Brains, News, causes};
 use crate::content::Content;
-use crate::{BodyId, ItemId, Pos, World};
+use crate::{BodyId, Event, ItemId, Pos, World};
 
 /// What one saw come of a doer's gestures.
 #[derive(Debug, Clone, Copy)]
@@ -44,6 +44,77 @@ enum Shown {
 }
 
 impl Brains {
+    /// The walks each awake body sees others walk this turn (lot C of the
+    /// brain rebuild, 21 December 2026): a body stepping onto a tile within
+    /// its sight ([`super::sight_at`], the dark shortening it) is watched
+    /// by its map ([`super::carte::Carte::watch`]); one gone out of its
+    /// sight is let go, and so are all for one lying down. A carried body
+    /// does not walk.
+    pub(super) fn see_walks(&mut self, world: &World, rules: &Content, events: &[Event]) {
+        let (now, day) = (world.tick().0, super::today_u32(world));
+        let map = world.map();
+        let tps = u64::from(world.calendar().ticks_per_second()).max(1);
+        let per_tick = u64::from(rules.movement.walk_speed_cm_per_s) * 10 / tps;
+        let by_day = |p: Pos| super::day_sight_at(map, rules, p);
+        let pos = |id: BodyId| world.body(id).map(crate::Body::pos);
+        let mut eyes: Vec<(BodyId, Pos, i32)> = Vec::new();
+        for (&id, mind) in &mut self.minds {
+            match world.body(id).filter(|b| !b.is_lying()) {
+                Some(body) => {
+                    let here = body.pos();
+                    let sight = super::sight_at(world, rules, here);
+                    mind.carte.watching(|who| {
+                        pos(BodyId(who)).is_some_and(|p| super::within(here, p, sight))
+                    });
+                    eyes.push((id, here, sight));
+                }
+                None => mind.carte.watching(|_| false),
+            }
+        }
+        let mut watched = false;
+        for event in events {
+            match event {
+                Event::BodyMoved { body, to, .. } => {
+                    if world.body(*body).is_none_or(|b| b.carried_by().is_some()) {
+                        continue;
+                    }
+                    for &(id, here, sight) in &eyes {
+                        if id == *body || !super::within(here, *to, sight) {
+                            continue;
+                        }
+                        let Some(mind) = self.minds.get_mut(&id) else {
+                            continue;
+                        };
+                        let keep = mind.keep(rules);
+                        mind.carte.watch(
+                            map,
+                            &by_day,
+                            (body.0, *to, now, per_tick),
+                            (here, sight, day, super::ELBOW_TILES),
+                            keep,
+                        );
+                        watched = true;
+                    }
+                }
+                Event::BodyStopped { body, .. } => {
+                    for &(id, _, _) in &eyes {
+                        if let Some(mind) = self.minds.get_mut(&id) {
+                            mind.carte.watch_stopped(body.0);
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        if watched {
+            for &(id, _, _) in &eyes {
+                if let Some(mind) = self.minds.get_mut(&id) {
+                    self.news.extend(super::map_news(id, &mut mind.carte, now));
+                }
+            }
+        }
+    }
+
     /// The gestures each body did since the last turn, remembered by every
     /// other awake body that has it within its sight of small things (lot
     /// 3a of « apprendre »).

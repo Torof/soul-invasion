@@ -32,7 +32,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde_json::{Value, json};
 use sim::Blockage;
 use sim::BodyId;
-use sim::brain::{Brains, DetourStep, Fade, LandmarkKind, News, PlaceKey, RouteStep};
+use sim::brain::{
+    Brains, DetourStep, Fade, LandmarkKind, MapSeen as Seen, News, PlaceKey, RouteStep,
+};
 use sim::map::{Map, Pos, line_clear};
 
 /// What one home's people reached and gathered beyond water or rock.
@@ -88,6 +90,9 @@ pub struct CarteProbe {
     /// Obstacles crossed or gone round, lived again and kept (6 December
     /// 2026).
     pub obstacles_crossed: u64,
+    /// What the maps learnt by sight, walked of it, and the waters known
+    /// as one (lot C, 21 December 2026), by [`Seen::ALL`].
+    pub seen: [u64; 6],
     /// Routes forgotten, and the turns they left as landmarks (6 December
     /// 2026).
     pub routes_forgotten: u64,
@@ -133,13 +138,26 @@ pub struct CarteProbe {
 
 impl CarteProbe {
     /// What the maps forgot and found again (6 December 2026): routes
-    /// forgotten, the turns they left, the ways found again in the dark.
+    /// forgotten, the turns they left, the ways found again in the dark;
+    /// and what they learnt by sight (lot C, 21 December 2026).
     fn memory_json(&self) -> Value {
         json!({
             "routes_forgotten": self.routes_forgotten,
             "turns_kept": self.turns_kept,
             "found_again": self.found_again,
+            "seen": self.seen_json(),
         })
+    }
+
+    /// What the maps learnt by sight (lot C, 21 December 2026): ways and
+    /// fords seen, new or again, walked since, waters known as one.
+    fn seen_json(&self) -> Value {
+        Seen::ALL
+            .iter()
+            .zip(self.seen)
+            .map(|(k, n)| (k.name().to_owned(), json!(n)))
+            .collect::<serde_json::Map<_, _>>()
+            .into()
     }
 
     /// Reads one piece of the brain's news.
@@ -160,6 +178,9 @@ impl CarteProbe {
                 self.obstacles_faded[FADES.iter().position(|f| f == why).unwrap_or(0)] += 1;
             }
             News::ObstacleCrossed { .. } => self.obstacles_crossed += 1,
+            News::MapSeen { what, .. } => {
+                self.seen[Seen::ALL.iter().position(|s| s == what).unwrap_or(0)] += 1;
+            }
             News::RouteForgotten { turns, .. } => {
                 self.routes_forgotten += 1;
                 self.turns_kept += u64::from(*turns);

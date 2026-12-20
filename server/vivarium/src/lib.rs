@@ -4205,6 +4205,7 @@ pub fn run_watched(
                 | News::Detour { .. }
                 | News::ObstacleFaded { .. }
                 | News::ObstacleCrossed { .. }
+                | News::MapSeen { .. }
                 | News::RouteForgotten { .. }
                 | News::WayFoundAgain { .. }
                 | News::MoveCalled { .. }
