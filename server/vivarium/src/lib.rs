@@ -4612,9 +4612,10 @@ pub fn run_watched(
             needs.starving_per_day,
         ),
         ("fat reserve, kJ", needs.reserve_kj),
+        ("a grown stomach full, g", needs.stomach_g),
         (
-            "a day's eating at most, % of the need",
-            needs.intake_ceiling_percent,
+            "the stomach's speed, % of the real",
+            needs.gut_speed_percent,
         ),
         ("vitality lost a day at full cold", needs.freezing_per_day),
     ];

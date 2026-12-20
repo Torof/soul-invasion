@@ -93,6 +93,29 @@
 //                          while food is still passing, and its store of
 //                          sugar refills fast only then (tiredness below).
 //                          A real rate. 0: no gut kept, always fed.
+//                          To a body's size (réglé, as its stomach).
+// gut_speed_percent:       250 — the one compression of game time on the
+//                          stomach (D46's principle C, the lead's choice of
+//                          25 November 2026 asked again on 22 December:
+//                          "the fat refills in one good season"). The
+//                          stomach's shape is the real law; its speed is
+//                          compressed so a woman a third full (her reserve
+//                          420 MJ, her need 8.5 MJ) is full again in some
+//                          16 journées of plenty, a good season: her gut
+//                          passes 2.5 times the real 120 % of her need, 300
+//                          %, 17 MJ a day over it, 280 MJ in 16.5. A grown
+//                          gut then passes 30 MJ a journée, three days'
+//                          need. Réglé by that target; 100 is the real speed
+//                          (120 % of the need a day at most, some 165
+//                          journées to refill her).
+// stomach_g:               1500 — what a grown stomach holds full, to the
+//                          body's size (réglé: a woman's 1,275 g): a meal of
+//                          1 to 1.5 kg, the stomach's comfortable volume
+//                          (Geliebter 1988); people eat a near-constant
+//                          weight of food a meal whatever its energy (Rolls
+//                          et al. 1998). A meal ends when it is full (lot
+//                          1b, 22 December 2026), the day's budget of
+//                          before (intake_ceiling_percent, 300) gone.
 // thirst_by_burn:          true — thirst follows what the body burns: a day's
 //                          thirst at the rate of its whole need, less at
 //                          rest, more at effort, the sweat and the breath of
@@ -134,15 +157,6 @@
 //                          twenty-fifth, its reserve spent on the
 //                          thirty-first, dead the day after. Thin and
 //                          weak stay in percent of the reserve.
-// intake_ceiling_percent:  300 — a day's eating, in percent of the need
-//                          (D46, amended 25 November 2026, the project
-//                          lead's principle C: "the fat refills in one
-//                          good season"). A season is 16 days, a real one
-//                          some 91, so the body's real yearly rhythm asks a
-//                          faster refill: from a third full, a man is full
-//                          again in some 10 days of plenty, a woman (her
-//                          reserve 140 % of his, her need 85 %) in some 17.
-//                          At 150 a good season gave back 27 % at most.
 // thin_percent:            50 — thin under half its reserve: whole pace
 //                          above it (lot S2, 16 December 2026: the lean
 //                          tissue, the muscle, is spent mostly once the
@@ -183,6 +197,8 @@
     gather_kj_per_hour: 620,
     hands_kj_per_hour: 400,
     gut_kj_per_hour: 500,
+    gut_speed_percent: 250,
+    stomach_g: 1500,
     thirst_by_burn: true,
     cold_per_day_at_night: 300,
     cold_season_percent: (spring: 74, summer: 32, autumn: 63, winter: 100),
@@ -194,7 +210,6 @@
     vitality_regain_per_day: 50,
     kj_per_hunger_point: 100,
     reserve_kj: 300000,
-    intake_ceiling_percent: 300,
     thin_percent: 50,
     weak_percent: 20,
     weak_pace_percent: 70,
