@@ -423,8 +423,13 @@ impl Glance {
 
 /// What a drink at a thirst of `points` relieves now to one whose fear of
 /// losing is `loss` (the glance's law, [`ThirstLaw::relief`]).
-pub(super) fn thirst_relief(world: &World, rules: &Content, points: u32, loss: i64) -> i64 {
-    ThirstLaw::of(world, rules, 0, loss).relief(i64::from(points) * 1000)
+pub(super) fn thirst_relief(
+    world: &World,
+    rules: &Content,
+    (soi, points): (&super::soi::Soi, u32),
+    loss: i64,
+) -> i64 {
+    ThirstLaw::of(world, rules, (Some(soi), 0), loss).relief(i64::from(points) * 1000)
 }
 
 /// Where tonight's plan sleeps (lot P3 of the thought, the night weighed
@@ -497,9 +502,11 @@ struct Laws<'a> {
     /// the usual is not on offer now.
     offer_binds: bool,
     tired_permille_per_hour: i64,
-    /// Thirst and hunger rise, in thousandths of a point a minute.
+    /// Thirst rises, in thousandths of a point a minute; its hunger runs
+    /// its course as it believes it ([`super::soi::HungerForm`], lot 2
+    /// follow-up).
     thirst_rate: i64,
-    hunger_rate: i64,
+    hunger: super::soi::HungerForm,
     kj_per_point: i64,
     kilotile: i64,
     detour: i64,
@@ -507,11 +514,8 @@ struct Laws<'a> {
     light_min: u64,
     /// Its belief of the dark (D61's risk on a walk that ends past the
     /// light), and a tile's minutes at its pace, in millionths.
-    /// The day's light, in minutes, and its sleep need's rates: awake it
-    /// rises, asleep it falls (points a day).
+    /// The day's light, in minutes.
     day_light: u64,
-    sleep_up: u64,
-    sleep_down: u64,
     /// Its thirst's price ([`ThirstLaw`]), its hunger's ([`FoodLaw`]);
     /// the day's hunger's weight.
     thirst: ThirstLaw<'a>,
@@ -572,13 +576,15 @@ struct State {
     /// relieved later.
     thirst_owed: i64,
     hunger_owed: u64,
+    /// Its gut as it believes it goes ([`super::soi::Gut`]).
+    gut: super::soi::Gut,
     /// Its fatigues, and its need for sleep (held as it is: a
     /// simplification, named).
     spent: Spent,
     sleep: u32,
     fed: bool,
     /// What it eats in the sequence so far, in kilojoules: its stomach
-    /// fuller by it ([`provisional_stomach_room_kj`]).
+    /// fuller by it ([`super::soi::Soi::stomach_room_kj`]).
     ate_kj: u64,
     /// Thousandths of a per mille of a day of need.
     value: i64,
@@ -763,44 +769,6 @@ pub(super) fn place_doubt(world: &World, rules: &Content, mind: &Mind, at: Pos) 
     )
 }
 
-/// **Provisional** (lot 1d, last round, 22 December 2026): the head's
-/// knowledge of its own stomach, to be replaced by the self-model of lot 2.
-/// The project lead, 22 December 2026: « La loi proposée est mieux, mais
-/// c'est pas encore ça. Alors on peut faire les trois, mais ça veut dire que
-/// la partie 2, elle est temporaire… Mais il faudra se laisser la
-/// possibilité de l'enlever. » Removing it is deleting its one call, in
-/// [`Laws::eat`] (and the `ate_kj` it reads).
-///
-/// What its stomach will take of a meal `minutes` ahead, in kilojoules: a
-/// meal ahead is weighed at what it can eat there, not at what its body
-/// wants (the study `etude-repas-2026-12-22.md`, law 2). Its fullness now
-/// is evident (a distended stomach is felt); its gut passes on meanwhile
-/// at the body's own steady rate ([`crate::Condition::gut_passes_j`]);
-/// what it eats before in the same sequence (`eaten_kj`) fills it. No act
-/// is forbidden: a full body may still walk to food, to gather and carry
-/// it; it no longer counts a meal it cannot swallow. Read at the energy of
-/// what fills its stomach now (a simplification, named: the food ahead's
-/// own weight is not read); an empty stomach, or none kept, bounds nothing
-/// (its hunger does).
-fn provisional_stomach_room_kj(
-    needs: &Needs,
-    c: &crate::Condition,
-    minutes: u64,
-    eaten_kj: u64,
-) -> u64 {
-    if needs.stomach_g == 0 || needs.gut_kj_per_hour == 0 || c.gut_g == 0 {
-        return u64::MAX;
-    }
-    // The stomach whole, at the energy of what fills it, in joules.
-    let whole_j = u128::from(c.stomach_g(needs)) * u128::from(c.gut_j) / u128::from(c.gut_g);
-    // What the gut passes meanwhile: its steady rate, to its size.
-    let passed = u128::from(needs.gut_j_per_hour()) * u128::from(minutes) / 60
-        * u128::from(c.size_permille.min(1000))
-        / 1000;
-    let held = (u128::from(c.gut_j) + u128::from(eaten_kj) * 1000).saturating_sub(passed);
-    u64::try_from(whole_j.saturating_sub(held) / 1000).unwrap_or(u64::MAX)
-}
-
 impl<'a> Laws<'a> {
     fn of(
         world: &World,
@@ -816,7 +784,6 @@ impl<'a> Laws<'a> {
             (1_440 * u64::from(rules.needs.night_from_percent.get(season)) / 100).max(1);
         let walk = mind.walk(rules);
         let n = &rules.needs;
-        let per_day = |p: u32, percent: u32| i64::from(p) * i64::from(percent) * 10 / 1_440;
         // What a minute brings now: the lesser of its usual and the best
         // gathering on offer (Charnov 1976; Niv et al. 2007).
         let usual = walk.day_worth * 1000 / light_min;
@@ -828,8 +795,8 @@ impl<'a> Laws<'a> {
             minute: i64::try_from(minute).unwrap_or(i64::MAX),
             offer_binds: minute < usual,
             tired_permille_per_hour: i64::from(n.worth.tired_permille_per_hour),
-            thirst_rate: per_day(n.thirst_per_day, n.thirst_heat_percent.get(season)),
-            hunger_rate: per_day(n.hunger_per_day, 100),
+            thirst_rate: mind.soi.thirst_day(world, rules) / 1_440,
+            hunger: mind.soi.hunger_form(world, rules, body),
             kj_per_point: i64::from(n.kj_per_hunger_point.max(1)),
             kilotile: i64::try_from(walk.kilotile).unwrap_or(i64::MAX),
             detour: i64::try_from(mind.carte.detour_permille()).unwrap_or(1000),
@@ -840,21 +807,19 @@ impl<'a> Laws<'a> {
             mind,
             rules,
             day_light: light_min,
-            sleep_up: u64::from(n.fatigue_per_day_awake),
-            sleep_down: u64::from(n.rest_per_day_asleep),
             thirst: ThirstLaw::of(
                 world,
                 rules,
-                i64::try_from(minute).unwrap_or(i64::MAX),
+                (Some(&mind.soi), i64::try_from(minute).unwrap_or(i64::MAX)),
                 mind.loss_percent(rules),
             ),
-            food: FoodLaw::of(world, rules, body, mind.loss_percent(rules)),
+            food: FoodLaw::of(world, rules, (body, &mind.soi), mind.loss_percent(rules)),
             need_percent: i64::from(n.worth.need_percent),
             hunger_per_day: i64::from(n.hunger_per_day.max(1)),
-            fever: super::fever_of(rules, body),
+            fever: mind.soi.fever(rules, body),
             night,
-            cold_rise: i64::from(crate::night_cold(n, season)),
-            cold_relief: i64::from(n.cold_relief_per_day),
+            cold_rise: i64::from(mind.soi.night_cold(rules, season)),
+            cold_relief: i64::from(mind.soi.cold_relief(rules)),
         }
     }
 
@@ -902,8 +867,36 @@ impl<'a> Laws<'a> {
         // Its minutes of light: a minute of night is priced by the sleep
         // it brings or loses, not the day's usual (P1).
         let dm = self.day_minutes(s.min, s.min + m);
+        // Its minutes of night not spent at an effort are slept, the
+        // others awake; a night's minute walked is a minute's sleep lost.
+        let night = (s.min + m).saturating_sub(s.min.max(self.light_min));
+        let slept = if matches!(spend, Spend::Rest | Spend::Usual) {
+            night
+        } else {
+            0
+        };
+        // What it burns meanwhile, by what it does, as it believes.
+        let awake = self.hunger.burn(match spend {
+            Spend::Walk => Some(Exertion::Walk {
+                load_permille: 0,
+                m_per_hour: self.m_per_hour,
+            }),
+            Spend::Gather => Some(Exertion::Gather),
+            Spend::Hands => Some(Exertion::Hands),
+            Spend::Rest => Some(Exertion::Rest {
+                asleep: false,
+                fed: s.fed,
+            }),
+            Spend::Usual => None,
+        });
+        let asleep = self.hunger.burn(Some(Exertion::Rest {
+            asleep: true,
+            fed: s.fed,
+        }));
+        let slept_i = i64::try_from(slept).unwrap_or(0);
+        let burn = (awake * (mi - slept_i) + asleep * slept_i) / mi.max(1);
         let thirst_mid = (s.thirst + self.thirst_rate * mi / 2).min(100_000);
-        let hunger_mid = (s.hunger + self.hunger_rate * mi / 2).min(100_000);
+        let hunger_mid = (s.hunger + self.hunger.rise(&s.gut, m / 2, burn).0).clamp(0, 100_000);
         let felt_mid = self
             .food
             .day_felt(hunger_mid, self.needs.worth.thirst_felt(thirst_mid));
@@ -924,30 +917,24 @@ impl<'a> Laws<'a> {
             / 1_000_000
             + i128::from(dm) * i128::from(self.food.per_minute(lean_mid));
         s.value -= i64::try_from(thirst + hunger).unwrap_or(i64::MAX);
-        // Its sleep need moves (P1, 14 December 2026; held before): its
-        // minutes of night not spent at an effort are slept, the others
-        // awake; a night's minute walked is a minute's sleep lost.
-        let night = (s.min + m).saturating_sub(s.min.max(self.light_min));
-        let slept = if matches!(spend, Spend::Rest | Spend::Usual) {
-            night
-        } else {
-            0
-        };
-        let up = (m - slept) * self.sleep_up / 1_440;
-        let down = slept * self.sleep_down / 1_440;
-        s.sleep =
-            u32::try_from((u64::from(s.sleep) + up).saturating_sub(down).min(100)).unwrap_or(100);
-        if let Some(law) = self.tiredness {
+        // Its sleep need moves (P1, 14 December 2026; held before), by
+        // its minutes slept and awake.
+        let soi = &self.mind.soi;
+        let awake = soi.sleep_after(self.rules, s.sleep, false, m - slept);
+        s.sleep = soi.sleep_after(self.rules, awake, true, slept);
+        if self.tiredness.is_some() {
+            // Its effort tires it and its rest restores it as it believes
+            // (lot 2): the law's form, its short and deep fatigue each at
+            // its own pace.
             if slept > 0 {
-                law.spend(
-                    self.needs,
+                soi.spend(
+                    self.rules,
                     &mut s.spent,
                     Exertion::Rest {
                         asleep: true,
                         fed: s.fed,
                     },
                     slept,
-                    1_440,
                 );
             }
             let m = m - slept;
@@ -970,11 +957,13 @@ impl<'a> Laws<'a> {
                 s.value -= mi * self.tired_permille_per_hour * 1000 * self.felt(s) / 100 / 60;
             }
             if let Some(exertion) = exertion {
-                law.spend(self.needs, &mut s.spent, exertion, m, 1_440);
+                soi.spend(self.rules, &mut s.spent, exertion, m);
             }
         }
         s.thirst = (s.thirst + self.thirst_rate * mi).min(100_000);
-        s.hunger = (s.hunger + self.hunger_rate * mi).min(100_000);
+        let (rise, gut) = self.hunger.rise(&s.gut, m, burn);
+        s.hunger = (s.hunger + rise).clamp(0, 100_000);
+        s.gut = gut;
         s.urgency += mi * 1_000_000 / 1_440;
         s.min += m;
     }
@@ -1029,12 +1018,15 @@ impl<'a> Laws<'a> {
         s.pos = to;
     }
 
-    /// It eats `kj` at most: what its appetite takes, and what its
-    /// stomach will take when it is there (provisional,
-    /// [`provisional_stomach_room_kj`]).
+    /// It eats `kj` at most: what its appetite takes, and what it
+    /// believes its stomach will take when it is there
+    /// ([`super::soi::Soi::stomach_room_kj`], lot 2).
     fn eat(&self, body: &Body, s: &mut State, kj: u64, chance: i64) -> u64 {
         let appetite = u64::try_from(s.hunger.max(0) * self.kj_per_point / 1000).unwrap_or(0);
-        let room = provisional_stomach_room_kj(self.needs, body.condition(), s.min, s.ate_kj);
+        let room = self
+            .mind
+            .soi
+            .stomach_room_kj(self.rules, body, s.min, s.ate_kj);
         let eaten = kj.min(appetite).min(room);
         s.ate_kj = s.ate_kj.saturating_add(eaten);
         let permille = i64::try_from(eaten * 1_000_000 / self.need).unwrap_or(i64::MAX);
@@ -1047,7 +1039,18 @@ impl<'a> Laws<'a> {
         // the fat it held).
         // Lot S2: its day's hunger stilled at once, and off its fat
         // lacking, its exhaustion.
-        s.hunger -= i64::try_from(eaten).unwrap_or(0) * 1000 / self.kj_per_point * chance / 100;
+        // Its hunger as the meal leaves it, by its believed course: its
+        // gut fuller, at its chance.
+        let mut fed = s.gut;
+        self.mind.soi.gut_ate(
+            self.rules,
+            body,
+            &mut fed,
+            eaten * u64::try_from(chance.clamp(0, 100)).unwrap_or(0) / 100,
+        );
+        s.hunger = (s.hunger + self.hunger.level(&fed) / 1000 - self.hunger.level(&s.gut) / 1000)
+            .clamp(0, 100_000);
+        s.gut = fed;
         s.urgency = (s.urgency - permille * chance / 100).max(0);
         s.fat_owed = (s.fat_owed - permille * chance / 100).max(0);
         if eaten > 0 {
@@ -1352,14 +1355,14 @@ pub(super) fn bound(
     let appetite = u64::from(c.hunger.points()) * u64::from(rules.needs.kj_per_hunger_point);
     // A meal: its kilojoules as days of need, and the share of its road's
     // death they walk back (lot S2, [`FoodLaw::relief`]).
-    let law = FoodLaw::of(world, rules, body, mind.loss_percent(rules));
-    let lean = super::lean_of(rules, body) * 1000;
+    let law = FoodLaw::of(world, rules, (body, &mind.soi), mind.loss_percent(rules));
+    let lean = mind.soi.lean(rules, body) * 1000;
     let food = |kj: u64| {
         let days = i64::try_from(kj.min(appetite) * 1_000_000 / need).unwrap_or(i64::MAX);
         days + law.relief(lean, days)
     };
     let relief = match piece.key.kind {
-        Kind::Drink => ThirstLaw::of(world, rules, 0, mind.loss_percent(rules))
+        Kind::Drink => ThirstLaw::of(world, rules, (Some(&mind.soi), 0), mind.loss_percent(rules))
             .relief(i64::from(c.thirst.points()) * 1000),
         Kind::EatCarried => food(carried),
         Kind::EatHearth => food(piece.kj),
@@ -1369,14 +1372,6 @@ pub(super) fn bound(
         Kind::Gesture | Kind::Endure => 0,
     };
     relief * (100 - i64::from(piece.doubt) / 2) / 100 - walk
-}
-
-/// The thirst a day brings now, in thousandths of a point (the season's
-/// heat on `thirst_per_day`).
-fn thirst_a_day(rules: &Content, season: crate::time::Season) -> i64 {
-    i64::from(rules.needs.thirst_per_day)
-        * i64::from(rules.needs.thirst_heat_percent.get(season))
-        * 10
 }
 
 /// What thirst costs as it is felt (lot S1, 15 December 2026; the signals
@@ -1415,7 +1410,12 @@ pub(super) struct ThirstLaw<'a> {
 impl<'a> ThirstLaw<'a> {
     /// Its law in `world` now, a minute worth `minute` (read only without
     /// the price of death).
-    pub(super) fn of(world: &World, rules: &'a Content, minute: i64, loss: i64) -> Self {
+    pub(super) fn of(
+        world: &World,
+        rules: &'a Content,
+        (soi, minute): (Option<&super::soi::Soi>, i64),
+        loss: i64,
+    ) -> Self {
         let n = &rules.needs;
         let season = world.time().season;
         let light = i64::from(n.night_from_percent.get(season)).max(1) * 1_440 / 100;
@@ -1427,7 +1427,12 @@ impl<'a> ThirstLaw<'a> {
             power,
             death: super::fears::death_permille(world, rules, loss).saturating_mul(1000),
             road: road.max(1),
-            rise: thirst_a_day(rules, season) / light,
+            // Its rise as it believes it; without a head (the rest's
+            // reckoning of lot 3a), the law.
+            rise: soi.map_or_else(
+                || i64::from(n.thirst_per_day) * i64::from(n.thirst_heat_percent.get(season)) * 10,
+                |soi| soi.thirst_day(world, rules),
+            ) / light,
             minute,
             need_percent: i64::from(n.worth.need_percent),
             per_day: i64::from(n.thirst_per_day.max(1)),
@@ -1509,10 +1514,11 @@ impl<'a> ThirstLaw<'a> {
 ///   past the fat its body held, and nothing before.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct FoodLaw {
-    /// Its ketosis held, in millionths; its hunger gauge's rise a day, in
-    /// thousandths of a point.
+    /// Its ketosis held, in millionths; its hunger gauge's points a
+    /// journée of its need (the gauge's unit: a point is a share of its
+    /// need), in thousandths.
     ketosis: i64,
-    day_rise: i64,
+    day_points: i64,
     /// The pain's exponent, in hundredths (0 without it); its own death;
     /// its fat reserve and its starving span, in thousandths of a per mille
     /// of a day of need; the area of its road; its fat's fall a minute of
@@ -1526,20 +1532,22 @@ pub(super) struct FoodLaw {
 
 impl FoodLaw {
     /// Its law in `world` now.
-    pub(super) fn of(world: &World, rules: &Content, body: &Body, loss: i64) -> Self {
+    pub(super) fn of(
+        world: &World,
+        rules: &Content,
+        (body, soi): (&Body, &super::soi::Soi),
+        loss: i64,
+    ) -> Self {
         let n = &rules.needs;
         let c = body.condition();
         let season = world.time().season;
         let light = i64::from(n.night_from_percent.get(season)).max(1) * 1_440 / 100;
         let power = n.pain.as_ref().map_or(0, |p| p.price_exponent_hundredths);
-        let need = need_kj_per_day(rules, body).max(1);
-        let reserve = i64::try_from(c.reserve_j(n) / need)
-            .unwrap_or(i64::MAX)
-            .saturating_mul(1000);
-        let starve = 100 * 1_000_000 / i64::from(n.starving_per_day.max(1));
+        let reserve = soi.reserve(rules, body).saturating_mul(1000);
+        let starve = soi.starve(rules);
         FoodLaw {
             ketosis: i64::from(c.ketosis.min(1_000_000)),
-            day_rise: i64::from(n.hunger_per_day.max(1)) * 1000,
+            day_points: i64::from(n.hunger_per_day.max(1)) * 1000,
             power,
             death: super::fears::death_permille(world, rules, loss).saturating_mul(1000),
             reserve: reserve.max(1),
@@ -1564,11 +1572,12 @@ impl FoodLaw {
         i64::try_from(out).unwrap_or(0)
     }
 
-    /// Its day's hunger felt at `felt` left at the horizon: its felt level
-    /// over its rise a day (D61's time its relief takes), in thousandths of
-    /// a per mille of a day of need.
+    /// Its day's hunger felt at `felt` left at the horizon: the journées
+    /// of its need it lacks (D61's time its relief takes; lot 2 follow-up:
+    /// in its body's terms, never its gauge's learnt rise), in thousandths
+    /// of a per mille of a day of need.
     fn day_left(&self, felt: i64) -> i64 {
-        felt.max(0) * 1_000_000 / self.day_rise.max(1)
+        felt.max(0) * 1_000_000 / self.day_points.max(1)
     }
 
     /// Its exhaustion's share at `lean` (its fat lacking), in millionths:
@@ -1731,8 +1740,9 @@ pub(super) fn weigh(
         pos: here,
         thirst: i64::from(c.thirst.points()) * 1000,
         hunger: i64::from(c.hunger.points()) * 1000,
-        urgency: super::lean_of(rules, body) * 1000,
-        fat_owed: super::lean_of(rules, body) * 1000,
+        gut: mind.soi.gut_felt(rules, body),
+        urgency: mind.soi.lean(rules, body) * 1000,
+        fat_owed: mind.soi.lean(rules, body) * 1000,
         carried: carried_kj(world, rules, id),
         share: mind.home_seen.0,
         store_left: mind.home_seen.1,
@@ -2254,7 +2264,8 @@ mod tests {
         // road its food covers.
         let (world, rules, _, id) = one(0);
         let body = world.body(id).expect("its body");
-        let law = FoodLaw::of(&world, &rules, body, 200);
+        let soi = super::super::soi::Soi::innate(&world, &rules);
+        let law = FoodLaw::of(&world, &rules, (body, &soi), 200);
         assert!(law.priced());
         let starve = 100 * 1_000_000 / i64::from(rules.needs.starving_per_day.max(1));
         let end = law.reserve + starve;
@@ -2279,25 +2290,5 @@ mod tests {
         assert!(law.relief(law.reserve / 2, day) > law.relief(law.reserve / 10, day));
         let whole = law.relief(end, end);
         assert!((whole - law.death).abs() * 100 < law.death, "{whole}");
-    }
-
-    /// Provisional (lot 1d, last round): a meal ahead is weighed at what
-    /// its stomach will take there. Full of 1.5 kg of berries, a grown body
-    /// counts nothing of a meal now, and some 340 kJ (some 135 g of
-    /// berries) of one half an hour's walk ahead: what its gut passes
-    /// meanwhile (the study: 130 g, 0.33 MJ); what it eats before on the
-    /// way fills it; an empty stomach bounds nothing.
-    #[test]
-    fn a_meal_ahead_counts_what_the_stomach_will_take_on_arrival() {
-        let needs: Needs = ron::from_str(include_str!("../../../../content/needs.ron")).unwrap();
-        let mut c = crate::Condition::healthy();
-        assert_eq!(provisional_stomach_room_kj(&needs, &c, 30, 0), u64::MAX);
-        c.gut_g = 1_500;
-        c.gut_j = 3_750_000;
-        assert_eq!(provisional_stomach_room_kj(&needs, &c, 0, 0), 0);
-        assert_eq!(provisional_stomach_room_kj(&needs, &c, 30, 0), 340);
-        assert_eq!(provisional_stomach_room_kj(&needs, &c, 30, 100), 240);
-        // Five and a half hours on, its stomach empty: a whole meal.
-        assert_eq!(provisional_stomach_room_kj(&needs, &c, 331, 0), 3_750);
     }
 }

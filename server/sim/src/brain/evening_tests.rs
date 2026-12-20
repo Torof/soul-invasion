@@ -34,6 +34,9 @@ fn by_the_pond(at: Pos) -> (World, Content, Brains) {
     brains.adopt_at(&world, &rules, id, Pos::new(20, 30));
     let mind = brains.minds.get_mut(&id).unwrap();
     mind.walk_kilotile = walk_permille(&world, &rules, &world.bodies[0], &mind.effort, 1000);
+    // Its body known by the species' form, not a founder's own draw (lot
+    // 2): the walk's law, whoever walks.
+    mind.soi = super::soi::Soi::innate(&world, &rules);
     let stand = Pos::new(119, 30);
     mind.water.clear();
     mind.water.insert(

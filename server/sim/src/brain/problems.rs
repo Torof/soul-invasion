@@ -326,7 +326,7 @@ fn woke(
     // cost the time the felt cold takes to undo.
     if mind.problems.iter().any(|p| p.kind == kind) {
         let points = u64::from(body.condition().cold.points());
-        let undo = u64::from(rules.needs.cold_relief_per_day.max(1));
+        let undo = u64::from(mind.soi.cold_relief(rules).max(1));
         let felt = u32::try_from(points * 1_440 / undo).unwrap_or(u32::MAX);
         news.extend(causes::occasion(
             world,

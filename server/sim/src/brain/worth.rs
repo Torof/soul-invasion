@@ -226,7 +226,7 @@ pub(super) fn walk_minutes(world: &World, rules: &Content, body: &Body, tiles: u
 /// as the body walks. Deep fatigue is the one felt on a long walk: the
 /// short one comes and goes with the pauses.
 pub(super) fn walk_cost(
-    rules: &Content,
+    (rules, soi): (&Content, &super::soi::Soi),
     (sleep, tired): (u32, u32),
     minutes: u64,
     m_per_hour: u32,
@@ -236,20 +236,10 @@ pub(super) fn walk_cost(
         return 0;
     }
     // The pressure for sleep rises by its law (D34, amended 1 December
-    // 2026), else by the day's rate.
-    let sleep_up = rules.needs.sleep.as_ref().map_or(
-        u64::from(rules.needs.fatigue_per_day_awake) * minutes / 1_440,
-        |law| {
-            let full = 100 * 1_440;
-            let raw = law.pressure(
-                u64::from(sleep.min(100)) * 1_440,
-                full,
-                false,
-                minutes,
-                1_440,
-            );
-            (raw / 1_440).saturating_sub(u64::from(sleep))
-        },
+    // 2026), at the pace it believes (lot 2).
+    let sleep_up = u64::from(
+        soi.sleep_after(rules, sleep, false, minutes)
+            .saturating_sub(sleep.min(100)),
     );
     let tired_up = rules
         .needs
@@ -264,7 +254,9 @@ pub(super) fn walk_cost(
                 },
             )
         })
-        .map_or(0, |(_, deep)| deep * minutes / 60 / SPENT_POINT);
+        .map_or(0, |(_, deep)| {
+            deep * soi.tires_deep(rules) / 1000 * minutes / 60 / SPENT_POINT
+        });
     let rise = |up: u64, from: u32| u32::try_from((u64::from(from) + up).min(100)).unwrap_or(100);
     let start = worth.felt(sleep, tired);
     let end = worth.felt(rise(sleep_up, sleep), rise(tired_up, tired));
@@ -340,7 +332,7 @@ pub(super) fn trip_worth(
     let speed = m_per_hour(world, rules);
     trip.home.cost = walk_now_cost(world, rules, body, mind, home_tiles);
     let rest = rested(world, rules, body, mind.sky.night_ticks());
-    trip.out.cost = walk_cost(rules, (0, rest), minutes, speed);
+    trip.out.cost = walk_cost((rules, &mind.soi), (0, rest), minutes, speed);
     if weighs_ties(rules) {
         let out = night_here(world, rules, (id, mind), here);
         let at_home = night_here(world, rules, (id, mind), mind.ways.home);
@@ -374,7 +366,7 @@ pub(super) fn walk_now_cost(
     let dark = minutes.saturating_sub(mind.light_umin / 1_000_000);
     let minutes_now = minutes.saturating_add(dark.saturating_mul(1000 - pace) / pace);
     walk_cost(
-        rules,
+        (rules, &mind.soi),
         (c.fatigue.points(), c.deep_points(&rules.needs)),
         minutes_now,
         m_per_hour(world, rules),

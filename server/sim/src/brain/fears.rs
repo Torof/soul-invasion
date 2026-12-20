@@ -135,14 +135,19 @@ pub(super) fn burn_told_price(world: &World, rules: &Content, loss: i64, share: 
 /// of a day of need: the walk goes round a fire while the way round costs
 /// it less than the burn it fears. 0 for one who has not learnt it;
 /// walking costing it nothing, any way round is worth it.
-pub(super) fn heed(world: &World, rules: &Content, body: &crate::Body, learnt: i64) -> u32 {
+pub(super) fn heed(
+    world: &World,
+    rules: &Content,
+    (body, soi): (&crate::Body, &super::soi::Soi),
+    learnt: i64,
+) -> u32 {
     if learnt <= 0 {
         return 0;
     }
     let c = body.condition();
     let minutes = super::worth::walk_minutes(world, rules, body, 1000);
     let walked = super::worth::walk_cost(
-        rules,
+        (rules, soi),
         (c.fatigue.points(), c.deep_points(&rules.needs)),
         minutes,
         super::worth::m_per_hour(world, rules),

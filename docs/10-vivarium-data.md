@@ -661,6 +661,7 @@ clock, the only field no seed decides.
 | `problems.judge.kinds[].*` | By the kind of problem the kept trial was begun from (`none`: a trial of the hands begun from no problem), read from the hands' news of the deeds kept (`DeedKept`), one kept trial being the deeds said together: `refusal`, `kept_trials`, `true_keeps` (trials that kept the deed the written way names for that problem, a put-in of loose food for `full` and of water for `thirst`, or a deed of its chain in the trial's thread: the fold that gave that hollow, the cut that gave that bark, the flint taken up for that cut), `superstitions_only` (trials that kept none of those), `kept_from_a_tale` (of the kept trials, those begun aimed at deeds told at the fire with the same problem), `deeds_kept`, `superstitions_kept` (deeds kept off that chain) | trials, deeds |
 | `problems.judge.first_true_keep[].*` | By tribe and kind lived: `tribe`, `refusal`, `first_lived_day` (the first day someone of the tribe lived it), `first_true_keep_day` (the first day someone of the tribe kept a true answer to it; `null` when none), `journees` (the one less the other; `null` when none) | day from 1, journées |
 | `problems.judge.kept_trials[].*` | Each kept trial, in order: `day`, `body`, `tribe`, `refusal`, `from_a_tale`, `deeds[]` (`deed`, its name as in `hands`, and `superstition`). The hands say their kept deeds at their next thought after the verdict: a trial kept in the run's last journée or two may not have said them yet, and is then counted in `problems.kinds[].trials.kept` but not here | day, id |
+| `problems.judge.kept_trials[].deeds[].*` | Each deed of a kept trial: `deed`, its name as in `hands`, and `superstition` | name, flag |
 | `problems.judge.fates[].*` | What became of the deeds kept (piece 3 of fire, 2 December 2026: does experience undo a superstition?), by the problem the trial was begun from (`refusal`): `superstitions` and `true` (the deeds kept of each class; for `cold`, a true deed is one on the chain of a thing that burned), of them `superstitions_dropped` and `true_dropped` (their body, alive, no longer held them on a later day), and `superstitions_never_redone` and `true_never_redone` (never done again after the keep) | deeds |
 | `problems.judge.counts.on` | The count of what follows is played (D66): the content holds the section `causes` | bool |
 | `problems.judge.counts.bands[].*` | Each deed kept under the count, by the game minutes a done occasion took it (`band`: `free` under a minute, `up_to_10_min`, `over_10_min`; the study's test (a)) and by `class` (`superstition`: kept from a problem, off the chain of the deed the written way names, as `fates`; `true`: on it; `no_problem`: kept from no problem, it only fades): `kept`, of them `fell` (its balance under zero, both sides counted), `faded` (neither done again nor heard of for its whole and half seasons), `died_holding`, `held` at the run's end, `judged` (both sides counted `each_side` times, or fallen), `fell_of_a_count_heard` (its own lived count would not have made it fall) | deeds |
@@ -1061,6 +1062,61 @@ clock, the only field no seed decides.
 | `effort.error_permille.rest` | How far their belief is from the world's at the end, the same mean: below the innate error when learning works | per mille |
 | `effort.error_permille.walk` | The same, of a tile walked | per mille |
 | `effort.error_permille.gather` | The same, of an hour gathered | per mille |
+| `soi.minds` | What the living believe of their bodies (lot 2, 22 December 2026), its own block: the living minds read at the end of the run | count |
+| `soi.lived` | Over the run: beliefs of their bodies moved by what was lived (a journée closed at dawn, a meal's fill) | count |
+| `soi.told` | Over the run: beliefs taken in part from a tale at a fire | count |
+| `soi.moved.thirst_spring` | Of the living, those whose belief `thirst_spring` moved since their birth or the world's start | count |
+| `soi.moved.thirst_summer` | Of the living, those whose belief `thirst_summer` moved since their birth or the world's start | count |
+| `soi.moved.thirst_autumn` | Of the living, those whose belief `thirst_autumn` moved since their birth or the world's start | count |
+| `soi.moved.thirst_winter` | Of the living, those whose belief `thirst_winter` moved since their birth or the world's start | count |
+| `soi.moved.hunger` | Of the living, those whose belief `hunger` moved since their birth or the world's start | count |
+| `soi.moved.hunger_sick` | Of the living, those whose belief `hunger_sick` moved since their birth or the world's start | count |
+| `soi.moved.reserve` | Of the living, those whose belief `reserve` moved since their birth or the world's start | count |
+| `soi.moved.starve` | Of the living, those whose belief `starve` moved since their birth or the world's start | count |
+| `soi.moved.stomach` | Of the living, those whose belief `stomach` moved since their birth or the world's start | count |
+| `soi.moved.stomach_sick` | Of the living, those whose belief `stomach_sick` moved since their birth or the world's start | count |
+| `soi.moved.passes` | Of the living, those whose belief `passes` moved since their birth or the world's start | count |
+| `soi.moved.passes_sick` | Of the living, those whose belief `passes_sick` moved since their birth or the world's start | count |
+| `soi.moved.cold_spring` | Of the living, those whose belief `cold_spring` moved since their birth or the world's start | count |
+| `soi.moved.cold_summer` | Of the living, those whose belief `cold_summer` moved since their birth or the world's start | count |
+| `soi.moved.cold_autumn` | Of the living, those whose belief `cold_autumn` moved since their birth or the world's start | count |
+| `soi.moved.cold_winter` | Of the living, those whose belief `cold_winter` moved since their birth or the world's start | count |
+| `soi.moved.relief` | Of the living, those whose belief `relief` moved since their birth or the world's start | count |
+| `soi.moved.dark_open` | Of the living, those whose belief `dark_open` moved since their birth or the world's start | count |
+| `soi.moved.dark_woods` | Of the living, those whose belief `dark_woods` moved since their birth or the world's start | count |
+| `soi.moved.dark_fire` | Of the living, those whose belief `dark_fire` moved since their birth or the world's start | count |
+| `soi.moved.sleep_up` | Of the living, those whose belief `sleep_up` moved since their birth or the world's start | count |
+| `soi.moved.sleep_down` | Of the living, those whose belief `sleep_down` moved since their birth or the world's start | count |
+| `soi.moved.tires_short` | Of the living, those whose belief `tires_short` moved since their birth or the world's start | count |
+| `soi.moved.tires_deep` | Of the living, those whose belief `tires_deep` moved since their birth or the world's start | count |
+| `soi.moved.restores_short` | Of the living, those whose belief `restores_short` moved since their birth or the world's start | count |
+| `soi.moved.restores_deep` | Of the living, those whose belief `restores_deep` moved since their birth or the world's start | count |
+| `soi.error_permille.thirst_spring` | How far the living's belief `thirst_spring` is from their own body's law (its size, age and sex) at the end, the mean of the signed differences: over 0, they believe more | per mille |
+| `soi.error_permille.thirst_summer` | How far the living's belief `thirst_summer` is from their own body's law (its size, age and sex) at the end, the mean of the signed differences: over 0, they believe more | per mille |
+| `soi.error_permille.thirst_autumn` | How far the living's belief `thirst_autumn` is from their own body's law (its size, age and sex) at the end, the mean of the signed differences: over 0, they believe more | per mille |
+| `soi.error_permille.thirst_winter` | How far the living's belief `thirst_winter` is from their own body's law (its size, age and sex) at the end, the mean of the signed differences: over 0, they believe more | per mille |
+| `soi.error_permille.hunger` | How far the living's belief `hunger` is from their own body's law (its size, age and sex) at the end, the mean of the signed differences: over 0, they believe more | per mille |
+| `soi.error_permille.hunger_sick` | How far the living's belief `hunger_sick` is from their own body's law (its size, age and sex) at the end, the mean of the signed differences: over 0, they believe more | per mille |
+| `soi.error_permille.reserve` | How far the living's belief `reserve` is from their own body's law (its size, age and sex) at the end, the mean of the signed differences: over 0, they believe more | per mille |
+| `soi.error_permille.starve` | How far the living's belief `starve` is from their own body's law (its size, age and sex) at the end, the mean of the signed differences: over 0, they believe more | per mille |
+| `soi.error_permille.stomach` | How far the living's belief `stomach` is from their own body's law (its size, age and sex) at the end, the mean of the signed differences: over 0, they believe more | per mille |
+| `soi.error_permille.stomach_sick` | How far the living's belief `stomach_sick` is from their own body's law (its size, age and sex) at the end, the mean of the signed differences: over 0, they believe more | per mille |
+| `soi.error_permille.passes` | How far the living's belief `passes` is from their own body's law (its size, age and sex) at the end, the mean of the signed differences: over 0, they believe more | per mille |
+| `soi.error_permille.passes_sick` | How far the living's belief `passes_sick` is from their own body's law (its size, age and sex) at the end, the mean of the signed differences: over 0, they believe more | per mille |
+| `soi.error_permille.cold_spring` | How far the living's belief `cold_spring` is from their own body's law (its size, age and sex) at the end, the mean of the signed differences: over 0, they believe more | per mille |
+| `soi.error_permille.cold_summer` | How far the living's belief `cold_summer` is from their own body's law (its size, age and sex) at the end, the mean of the signed differences: over 0, they believe more | per mille |
+| `soi.error_permille.cold_autumn` | How far the living's belief `cold_autumn` is from their own body's law (its size, age and sex) at the end, the mean of the signed differences: over 0, they believe more | per mille |
+| `soi.error_permille.cold_winter` | How far the living's belief `cold_winter` is from their own body's law (its size, age and sex) at the end, the mean of the signed differences: over 0, they believe more | per mille |
+| `soi.error_permille.relief` | How far the living's belief `relief` is from their own body's law (its size, age and sex) at the end, the mean of the signed differences: over 0, they believe more | per mille |
+| `soi.error_permille.dark_open` | How far the living's belief `dark_open` is from their own body's law (its size, age and sex) at the end, the mean of the signed differences: over 0, they believe more | per mille |
+| `soi.error_permille.dark_woods` | How far the living's belief `dark_woods` is from their own body's law (its size, age and sex) at the end, the mean of the signed differences: over 0, they believe more | per mille |
+| `soi.error_permille.dark_fire` | How far the living's belief `dark_fire` is from their own body's law (its size, age and sex) at the end, the mean of the signed differences: over 0, they believe more | per mille |
+| `soi.error_permille.sleep_up` | How far the living's belief `sleep_up` is from their own body's law (its size, age and sex) at the end, the mean of the signed differences: over 0, they believe more | per mille |
+| `soi.error_permille.sleep_down` | How far the living's belief `sleep_down` is from their own body's law (its size, age and sex) at the end, the mean of the signed differences: over 0, they believe more | per mille |
+| `soi.error_permille.tires_short` | How far the living's belief `tires_short` is from their own body's law (its size, age and sex) at the end, the mean of the signed differences: over 0, they believe more | per mille |
+| `soi.error_permille.tires_deep` | How far the living's belief `tires_deep` is from their own body's law (its size, age and sex) at the end, the mean of the signed differences: over 0, they believe more | per mille |
+| `soi.error_permille.restores_short` | How far the living's belief `restores_short` is from their own body's law (its size, age and sex) at the end, the mean of the signed differences: over 0, they believe more | per mille |
+| `soi.error_permille.restores_deep` | How far the living's belief `restores_deep` is from their own body's law (its size, age and sex) at the end, the mean of the signed differences: over 0, they believe more | per mille |
 | `water.on` | Water (D57, amended 29 November 2026), its own block, last; read by `tools/lab/journal.py RUN.json water`, several runs side by side. Whether water is a thing in this run: the content holds `hands.water` (`false` under `--no-water-held`). The trips, the drinks at a bank and the camps' distance to water are counted in every run; ratios are in thousandths and volumes in millilitres, whole numbers | boolean |
 | `water.bands[].band` | The age band: `under_4`, `4_to_7`, `8_to_15`, `adults` (16 to 54), `elders` (55 and more), by the age at the moment counted; an infant carried is in none | string |
 | `water.bands[].person_days` | The living of the band, counted each dawn, summed: its person-journées | body-days |

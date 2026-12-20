@@ -1623,7 +1623,7 @@ pub(super) fn seek(
     let paid = |tiles: i64| {
         let c = body.condition();
         super::worth::walk_cost(
-            rules,
+            (rules, &mind.soi),
             (c.fatigue.points(), c.deep_points(&rules.needs)),
             super::worth::walk_minutes(
                 world,

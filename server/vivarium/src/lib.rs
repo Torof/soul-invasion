@@ -2438,6 +2438,8 @@ pub struct Report {
     /// What the living believe their effort costs at the end (K13, 3
     /// December 2026): innate, then learnt by the hunger that follows.
     pub effort: serde_json::Value,
+    /// What the living believe of their bodies (lot 2).
+    pub soi: serde_json::Value,
     /// The campements (D64, 2 December 2026): each at every cycle's end,
     /// and their births, fusions, fissions and deaths.
     pub campements: camps::Camps,
@@ -4670,6 +4672,7 @@ pub fn run_watched(
         fatigue: fatigue_probe,
         stores: stores_json(&brains.stores_measure(&world, content)),
         effort: effort_json(&brains.effort_measure(&world)),
+        soi: soi_json(&brains.soi_measure(&world, content)),
         children: children_probe,
         fire_presence: fire_probe,
         place: place_probe,
@@ -7895,6 +7898,24 @@ fn escape(text: &str) -> String {
 
 /// What the living believe their effort costs (K13, 3 December 2026), as
 /// `effort` in the JSON.
+/// What the living believe of their bodies (lot 2), as `soi` in the JSON.
+fn soi_json(m: &sim::brain::SoiMeasure) -> serde_json::Value {
+    let by = |f: &dyn Fn(usize) -> i64| {
+        sim::brain::SOI_NAMES
+            .iter()
+            .enumerate()
+            .map(|(i, name)| ((*name).to_string(), serde_json::json!(f(i))))
+            .collect::<serde_json::Map<_, _>>()
+    };
+    serde_json::json!({
+        "minds": m.minds,
+        "lived": m.lived,
+        "told": m.told,
+        "moved": by(&|i| i64::from(m.moved[i])),
+        "error_permille": by(&|i| m.error_permille[i]),
+    })
+}
+
 fn effort_json(m: &sim::brain::EffortMeasure) -> serde_json::Value {
     let three = |a: [u64; 3]| serde_json::json!({"rest": a[0], "walk": a[1], "gather": a[2]});
     serde_json::json!({
