@@ -1336,7 +1336,12 @@ fn migrate_v26_to_v27(data: String) -> String {
 /// now counted against the reserve on the world's calendar
 /// ([`sim::Needs::reserve_scale_ppm`]). A world saved before keeps each
 /// body's share of its fat spent; unchanged when the content keeps the
-/// fat on the body's clock.
+/// fat on the body's clock. And a meal's energy now enters the body as the
+/// gut passes it, where before it was counted in the fat at the bite: a
+/// meal still in a saved stomach was already counted, so the stomach is
+/// saved empty (the meal stays counted once). The meal in the small
+/// intestine, new in the same lot (the lead, to its storage change:
+/// « Allez, on fait ça »), is absent and read as none.
 fn migrate_v30_to_v31(data: &str, content: &Content) -> Result<String, StorageError> {
     let mut old: serde_json::Value = serde_json::from_str(data)?;
     let calendar: sim::Calendar = serde_json::from_value(old["calendar"].clone())?;
@@ -1353,6 +1358,12 @@ fn migrate_v30_to_v31(data: &str, content: &Content) -> Result<String, StorageEr
             {
                 let kept = u64::try_from(u128::from(spent) * scale / 1_000_000).unwrap_or(spent);
                 condition.insert("deficit_j".to_owned(), kept.into());
+            }
+            if condition.contains_key("gut_j") {
+                condition.insert("gut_j".to_owned(), 0.into());
+            }
+            if condition.contains_key("gut_g") {
+                condition.insert("gut_g".to_owned(), 0.into());
             }
         }
     }
@@ -2655,6 +2666,8 @@ mod tests {
             let mut data: serde_json::Value = serde_json::to_value(&world).unwrap();
             for body in data["bodies"].as_array_mut().unwrap() {
                 body["condition"]["deficit_j"] = serde_json::json!(20_000_000);
+                body["condition"]["gut_j"] = serde_json::json!(3_000_000);
+                body["condition"]["gut_g"] = serde_json::json!(1_200);
             }
             let mut storage = Sqlite::in_memory(content.clone()).unwrap();
             insert_snapshot(&storage, 0, 30, &data.to_string());
@@ -2664,6 +2677,12 @@ mod tests {
                 back.body(id).unwrap().condition().deficit_j,
                 20_000_000 * scale / 1_000_000,
                 "{clock:?}"
+            );
+            let c = back.body(id).unwrap().condition();
+            assert_eq!(
+                (c.gut_j, c.gut_g),
+                (0, 0),
+                "the meal counted once, at the bite"
             );
         }
     }
