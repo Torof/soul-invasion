@@ -577,6 +577,9 @@ struct State {
     spent: Spent,
     sleep: u32,
     fed: bool,
+    /// What it eats in the sequence so far, in kilojoules: its stomach
+    /// fuller by it ([`provisional_stomach_room_kj`]).
+    ate_kj: u64,
     /// Thousandths of a per mille of a day of need.
     value: i64,
 }
@@ -758,6 +761,44 @@ pub(super) fn place_doubt(world: &World, rules: &Content, mind: &Mind, at: Pos) 
         today_u32(world),
         per_year / 4,
     )
+}
+
+/// **Provisional** (lot 1d, last round, 22 December 2026): the head's
+/// knowledge of its own stomach, to be replaced by the self-model of lot 2.
+/// The project lead, 22 December 2026: « La loi proposée est mieux, mais
+/// c'est pas encore ça. Alors on peut faire les trois, mais ça veut dire que
+/// la partie 2, elle est temporaire… Mais il faudra se laisser la
+/// possibilité de l'enlever. » Removing it is deleting its one call, in
+/// [`Laws::eat`] (and the `ate_kj` it reads).
+///
+/// What its stomach will take of a meal `minutes` ahead, in kilojoules: a
+/// meal ahead is weighed at what it can eat there, not at what its body
+/// wants (the study `etude-repas-2026-12-22.md`, law 2). Its fullness now
+/// is evident (a distended stomach is felt); its gut passes on meanwhile
+/// at the body's own steady rate ([`crate::Condition::gut_passes_j`]);
+/// what it eats before in the same sequence (`eaten_kj`) fills it. No act
+/// is forbidden: a full body may still walk to food, to gather and carry
+/// it; it no longer counts a meal it cannot swallow. Read at the energy of
+/// what fills its stomach now (a simplification, named: the food ahead's
+/// own weight is not read); an empty stomach, or none kept, bounds nothing
+/// (its hunger does).
+fn provisional_stomach_room_kj(
+    needs: &Needs,
+    c: &crate::Condition,
+    minutes: u64,
+    eaten_kj: u64,
+) -> u64 {
+    if needs.stomach_g == 0 || needs.gut_kj_per_hour == 0 || c.gut_g == 0 {
+        return u64::MAX;
+    }
+    // The stomach whole, at the energy of what fills it, in joules.
+    let whole_j = u128::from(c.stomach_g(needs)) * u128::from(c.gut_j) / u128::from(c.gut_g);
+    // What the gut passes meanwhile: its steady rate, to its size.
+    let passed = u128::from(needs.gut_j_per_hour()) * u128::from(minutes) / 60
+        * u128::from(c.size_permille.min(1000))
+        / 1000;
+    let held = (u128::from(c.gut_j) + u128::from(eaten_kj) * 1000).saturating_sub(passed);
+    u64::try_from(whole_j.saturating_sub(held) / 1000).unwrap_or(u64::MAX)
 }
 
 impl<'a> Laws<'a> {
@@ -988,10 +1029,14 @@ impl<'a> Laws<'a> {
         s.pos = to;
     }
 
-    /// It eats `kj` at most: what its appetite takes.
-    fn eat(&self, s: &mut State, kj: u64, chance: i64) -> u64 {
+    /// It eats `kj` at most: what its appetite takes, and what its
+    /// stomach will take when it is there (provisional,
+    /// [`provisional_stomach_room_kj`]).
+    fn eat(&self, body: &Body, s: &mut State, kj: u64, chance: i64) -> u64 {
         let appetite = u64::try_from(s.hunger.max(0) * self.kj_per_point / 1000).unwrap_or(0);
-        let eaten = kj.min(appetite);
+        let room = provisional_stomach_room_kj(self.needs, body.condition(), s.min, s.ate_kj);
+        let eaten = kj.min(appetite).min(room);
+        s.ate_kj = s.ate_kj.saturating_add(eaten);
         let permille = i64::try_from(eaten * 1_000_000 / self.need).unwrap_or(i64::MAX);
         let relieved = eaten.min(s.hunger_owed);
         s.hunger_owed -= relieved;
@@ -1040,20 +1085,20 @@ impl<'a> Laws<'a> {
                 s.thirst = s.thirst * (100 - chance) / 100;
             }
             Kind::EatCarried => {
-                let eaten = self.eat(s, s.carried, chance);
+                let eaten = self.eat(body, s, s.carried, chance);
                 s.carried -= eaten;
             }
             Kind::EatHearth => {
-                let eaten = self.eat(s, s.share, chance);
+                let eaten = self.eat(body, s, s.share, chance);
                 s.share -= eaten;
             }
             Kind::Eat if p.kj == u64::MAX => {
-                self.eat(s, u64::MAX, chance);
+                self.eat(body, s, u64::MAX, chance);
             }
             Kind::Eat => {
                 let minutes = minutes.min(self.light_min.saturating_sub(s.min));
                 self.pass(s, minutes, Spend::Gather);
-                self.eat(s, p.kj * minutes / 60, chance);
+                self.eat(body, s, p.kj * minutes / 60, chance);
             }
             Kind::Store => {
                 let minutes = minutes.min(self.light_min.saturating_sub(s.min));
@@ -1222,6 +1267,7 @@ impl<'a> Laws<'a> {
                 s.thirst_owed = t.thirst_owed;
                 s.hunger_owed = t.hunger_owed;
                 s.hunger = t.hunger;
+                s.ate_kj = t.ate_kj;
                 s.urgency = t.urgency;
                 s.fat_owed = t.fat_owed;
                 s.carried = t.carried;
@@ -1692,9 +1738,10 @@ pub(super) fn weigh(
         store_left: mind.home_seen.1,
         thirst_owed: i64::from(c.thirst.points()) * 1000,
         hunger_owed: u64::from(c.hunger.points()) * u64::from(rules.needs.kj_per_hunger_point),
-        spent: c.spent(),
+        spent: c.felt_spent(&rules.needs),
         sleep: c.fatigue.points(),
         fed: rules.needs.fed(c.gut_j),
+        ate_kj: 0,
         value: 0,
     };
     let none = (None, Part::Whole);
@@ -1853,7 +1900,9 @@ pub(super) fn weigh(
     // Frozen: enduring wins over a rival that answers a need it feels.
     let answers = |p: &Piece| match p.key.kind {
         Kind::Drink => c.thirst.points() > 0,
-        Kind::Eat | Kind::EatCarried | Kind::EatHearth => c.felt_hunger(&rules.needs).felt(),
+        Kind::Eat | Kind::EatCarried | Kind::EatHearth => {
+            c.felt_hunger(&rules.needs).felt() && !c.full(&rules.needs)
+        }
         _ => false,
     };
     let frozen =
@@ -2230,5 +2279,25 @@ mod tests {
         assert!(law.relief(law.reserve / 2, day) > law.relief(law.reserve / 10, day));
         let whole = law.relief(end, end);
         assert!((whole - law.death).abs() * 100 < law.death, "{whole}");
+    }
+
+    /// Provisional (lot 1d, last round): a meal ahead is weighed at what
+    /// its stomach will take there. Full of 1.5 kg of berries, a grown body
+    /// counts nothing of a meal now, and some 340 kJ (some 135 g of
+    /// berries) of one half an hour's walk ahead: what its gut passes
+    /// meanwhile (the study: 130 g, 0.33 MJ); what it eats before on the
+    /// way fills it; an empty stomach bounds nothing.
+    #[test]
+    fn a_meal_ahead_counts_what_the_stomach_will_take_on_arrival() {
+        let needs: Needs = ron::from_str(include_str!("../../../../content/needs.ron")).unwrap();
+        let mut c = crate::Condition::healthy();
+        assert_eq!(provisional_stomach_room_kj(&needs, &c, 30, 0), u64::MAX);
+        c.gut_g = 1_500;
+        c.gut_j = 3_750_000;
+        assert_eq!(provisional_stomach_room_kj(&needs, &c, 0, 0), 0);
+        assert_eq!(provisional_stomach_room_kj(&needs, &c, 30, 0), 340);
+        assert_eq!(provisional_stomach_room_kj(&needs, &c, 30, 100), 240);
+        // Five and a half hours on, its stomach empty: a whole meal.
+        assert_eq!(provisional_stomach_room_kj(&needs, &c, 331, 0), 3_750);
     }
 }

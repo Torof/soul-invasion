@@ -3679,7 +3679,7 @@ pub fn run_watched(
                     person.meals.1 += grams;
                     *person.eaten_by_day.entry(day).or_default() += u64::from(*energy_kj);
                     if let Some(c) = world.body(*body).map(sim::Body::condition) {
-                        person.meals_full.0 += u32::from(c.full());
+                        person.meals_full.0 += u32::from(c.sated());
                         person.meals_full.1 +=
                             u32::from(c.stomach_room_g(&content.needs) == Some(0));
                     }
@@ -4623,11 +4623,14 @@ pub fn run_watched(
             needs.starving_per_day,
         ),
         ("fat reserve, kJ", needs.reserve_kj),
-        ("a grown stomach full, g", needs.stomach_g),
         (
-            "the stomach's speed, % of the real",
-            needs.gut_speed_percent,
+            "fat reserve in the game, kJ",
+            u32::try_from(
+                u64::from(needs.reserve_kj) * needs.reserve_scale_ppm(world.calendar()) / 1_000_000,
+            )
+            .unwrap_or(u32::MAX),
         ),
+        ("a grown stomach full, g", needs.stomach_g),
         ("vitality lost a day at full cold", needs.freezing_per_day),
     ];
     Ok(Report {
@@ -6310,7 +6313,7 @@ fn sample(world: &World, content: &Content, people: &mut BTreeMap<BodyId, Person
             u32::try_from(condition.exhaustion_felt(needs) / 1000).unwrap_or(100),
             condition.ketosis / 10_000,
             u32::try_from(liver.saturating_sub(condition.sugar_lack_j) * 100 / liver).unwrap_or(0),
-            condition.full(),
+            condition.sated(),
         ));
         people.entry(body.id()).or_default().gauges.push((
             tick,
@@ -8431,6 +8434,10 @@ mod tests {
         // a real hour's cost a walked hour (lot 1c), no trial is judged
         // within its journées; a game metre stays a metre.
         content.movement.real_walk_m_per_hour = 0;
+        // Nor the fat's size: on the bare spring patch, with the fat on the
+        // season's clock (lot 1d), no trial is judged within its journées;
+        // the body's clock keeps the real body's.
+        content.needs.reserve_clock = sim::content::Clock::Body;
         content.needs.trials = Trials {
             trial_after_days: 1,
             trial_days: 2,
@@ -9346,9 +9353,11 @@ mod tests {
                 id.0
             );
             // A child born in the run (6 game days of pregnancy since
-            // the calendar v1) drinks its mother's milk.
+            // the calendar v1) drinks its mother's milk. One starved
+            // before the tenth day (the fat on the season's clock, lot 1d:
+            // some 6 journées of a man's need) drank while it lived.
             assert!(
-                person.born_in_run || person.drinks >= 10,
+                person.born_in_run || person.death.is_some() || person.drinks >= 10,
                 "person {} drank {} times in ten days",
                 id.0,
                 person.drinks

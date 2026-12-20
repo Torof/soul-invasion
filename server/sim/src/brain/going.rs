@@ -204,8 +204,9 @@ pub(super) fn piece(
     let here = body.pos();
     // No line of thirst or hunger ends a piece (lot P2 of the thought): a
     // need that rises wakes it by its value ([`super::shadow::Glance`]).
-    // Eating or looking for food goes on while its hunger lasts.
-    let sated = body.condition().full();
+    // Eating or looking for food goes on while its hunger lasts and its
+    // stomach has room (lot 1d follow-up: a full stomach, felt, ends it).
+    let sated = !body.condition().can_eat(&rules.needs);
     if body.condition().asleep || mind.resting.is_some() || mind.lost_dark.is_some() {
         return ended(mind, CornerEnd::AsleepOrResting);
     }
@@ -306,8 +307,9 @@ fn meal(
 ) -> Option<Decision> {
     // A meal is one act its body goes on with until it has no room left
     // (lot P2 of the thought): no line of hunger ends it, nor one of
-    // thirst; a thirst that rises wakes it by its value.
-    if body.condition().full() {
+    // thirst; a thirst that rises wakes it by its value. Its stomach
+    // full, felt, or its hunger met, it ends (lot 1d follow-up).
+    if !body.condition().can_eat(&rules.needs) {
         return None;
     }
     let here = body.pos();

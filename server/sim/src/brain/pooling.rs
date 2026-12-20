@@ -454,7 +454,7 @@ fn hungry_young_seen(
             && super::hungry_by(
                 world,
                 rules,
-                c.felt_hunger(&rules.needs),
+                c.hunger_shown(&rules.needs),
                 (judge, Some(mind)),
             )
             && gives(y)
@@ -760,6 +760,10 @@ pub(super) fn eat_at_hearth(
     (id, body, here): (BodyId, &Body, Pos),
     mind: &mut Mind,
 ) -> Option<Decision> {
+    // Its stomach full, felt, it eats nothing now (lot 1d follow-up).
+    if body.condition().full(&rules.needs) {
+        return None;
+    }
     let (first, at, not_the_worlds) = heap_meal(world, rules, ties, (body, here), mind)?;
     let decision = |intention| {
         Some(Decision {

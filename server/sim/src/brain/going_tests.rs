@@ -599,7 +599,6 @@ fn full_it_feels_no_hunger_and_goes_to_no_food_whatever_its_fat() {
         let (mut world, mut rules, mut brains, id) = hungry_on_bare_land();
         // The repository's stomach (lot 1b).
         rules.needs.gut_kj_per_hour = 500;
-        rules.needs.gut_speed_percent = 250;
         rules.needs.stomach_g = 1500;
         world.spawn_item("berries", 400, Pos::new(310, 300));
         let needs = &rules.needs;

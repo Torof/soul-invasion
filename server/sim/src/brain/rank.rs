@@ -944,7 +944,8 @@ fn answers(t: &Thought<'_>, mind: &Mind, life: Pos) -> Vec<Piece> {
             out.push(Piece::at(SKind::Drink, at, 0));
         }
     }
-    if t.c.felt_hunger(&rules.needs).felt() {
+    // Its stomach full, felt, it is offered no meal (lot 1d follow-up).
+    if t.c.felt_hunger(&rules.needs).felt() && !t.c.full(&rules.needs) {
         if carried_food(world, rules, id).is_some() {
             let carried = carried_kj(world, rules, id);
             out.push(Piece::at(SKind::EatCarried, life, carried));
@@ -1016,7 +1017,10 @@ fn rivals(t: &mut Thought<'_>, mind: &mut Mind) -> (Vec<(i64, Rival)>, Option<i6
         Some(b)
     };
     if c.felt_hunger(&rules.needs).felt() {
-        if carried_food(world, rules, id).is_some() {
+        // Its stomach full, felt, it is offered no meal where it stands;
+        // its hunger still sends it to food (lot 1d follow-up).
+        let room = !c.full(&rules.needs);
+        if room && carried_food(world, rules, id).is_some() {
             offer(
                 &mut out,
                 mind,
@@ -1027,7 +1031,8 @@ fn rivals(t: &mut Thought<'_>, mind: &mut Mind) -> (Vec<(i64, Rival)>, Option<i6
         // Offered where its act can happen, its own conditions read
         // (the study of the reaches, 15 December 2026), at the heap it
         // would eat (18 December 2026).
-        if t.home_seen.0 > 0
+        if room
+            && t.home_seen.0 > 0
             && let Some(at) = pooling::hearth_meal_at(world, rules, t.ties, (body, here), mind)
         {
             offer(
@@ -1052,7 +1057,7 @@ fn rivals(t: &mut Thought<'_>, mind: &mut Mind) -> (Vec<(i64, Rival)>, Option<i6
         let gathers = t.can_carry && !t.fed && !t.night;
         let looks = !t.night && !t.fed && ripe_known(mind);
         if let Some((_, pos)) = lying {
-            if reach(pos) || !t.night {
+            if if reach(pos) { room } else { !t.night } {
                 offer(
                     &mut out,
                     mind,
@@ -1294,6 +1299,10 @@ fn feed_young(t: &mut Thought<'_>, mind: &mut Mind) -> Option<Offer> {
 /// Hungry at its camp, it eats a heap it laid there (D58, amended 18
 /// December 2026).
 fn eat_at_hearth(t: &mut Thought<'_>, mind: &mut Mind) -> Option<Offer> {
+    // Its stomach full, felt, it eats nothing now (lot 1d follow-up).
+    if t.c.full(&t.rules.needs) {
+        return None;
+    }
     let decision = pooling::eat_at_hearth(t.world, t.rules, t.ties, (t.id, t.body, t.here), mind)?;
     Some(Offer::of(Some(decision)).say(Means::EatAtHearth))
 }
@@ -1303,6 +1312,9 @@ fn eat_at_hearth(t: &mut Thought<'_>, mind: &mut Mind) -> Option<Offer> {
 /// 2026; the project lead: "en général, on met dans son ventre avant de
 /// mettre dans la réserve").
 fn eat_carried(t: &mut Thought<'_>, mind: &mut Mind) -> Option<Offer> {
+    if t.c.full(&t.rules.needs) {
+        return None;
+    }
     let item = carried_food(t.world, t.rules, t.id)?;
     let side = place_side(t.rules);
     let going = if mind.corner.is_some_and(|c| c.key == place_of(t.here, side)) {
@@ -1422,8 +1434,12 @@ fn hunger(t: &mut Thought<'_>, mind: &mut Mind) -> Option<Offer> {
         mind,
         going_home.then_some(t.home_seen.0),
     );
-    if let Some((item, pos)) = nearest {
-        if (pos.x - here.x).abs() <= 1 && (pos.y - here.y).abs() <= 1 {
+    // Its stomach full, felt, food at its hand waits (lot 1d follow-up):
+    // it neither eats it nor walks to it; its hunger may still gather.
+    let full = t.c.full(&rules.needs);
+    let in_reach = |pos: Pos| (pos.x - here.x).abs() <= 1 && (pos.y - here.y).abs() <= 1;
+    if let Some((item, pos)) = nearest.filter(|&(_, pos)| !(full && in_reach(pos))) {
+        if in_reach(pos) {
             if night {
                 t.news
                     .push(fears::news(id, NightLived::AteInTheDark, t.now));

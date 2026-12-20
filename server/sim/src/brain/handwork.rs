@@ -1624,7 +1624,7 @@ pub(super) fn seek(
         let c = body.condition();
         super::worth::walk_cost(
             rules,
-            (c.fatigue.points(), c.weariness.points()),
+            (c.fatigue.points(), c.deep_points(&rules.needs)),
             super::worth::walk_minutes(
                 world,
                 rules,

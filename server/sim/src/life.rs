@@ -797,6 +797,10 @@ mod tests {
         // The old rule, a death by age alone: these tests are its; illness
         // as episodes has its own (`crate::illness`).
         rules.needs.illness = None;
+        // The fat on the body's clock, the real body's (lot 1d): these
+        // tests read the gain over eight dawns, a quarter of the need a
+        // day, which a fat on the season's clock could not hold.
+        rules.needs.reserve_clock = crate::content::Clock::Body;
         rules
     }
 

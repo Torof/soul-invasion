@@ -1091,13 +1091,27 @@ mod tests {
                         infected = Some((w.today(), onset_day));
                         let c = &w.body(id).unwrap().condition;
                         assert!(!c.sick.unwrap().showing);
-                        assert_eq!(c.pace_percent(&rules.needs), 100, "nothing felt yet");
+                        // Its pace a well body's: its fast alone slows it
+                        // (its liver's sugar, lot 1d).
+                        let mut well = c.clone();
+                        well.sick = None;
+                        assert_eq!(
+                            c.pace_percent(&rules.needs),
+                            well.pace_percent(&rules.needs),
+                            "nothing felt yet"
+                        );
                     }
                     Event::FellIll { body, .. } if body == id => {
                         fell = Some(w.today());
                         let c = &w.body(id).unwrap().condition;
                         assert_eq!(c.showing(), Some(Ailment::Chest));
-                        assert_eq!(c.pace_percent(&rules.needs), 100, "no slower pace written");
+                        let mut well = c.clone();
+                        well.sick = None;
+                        assert_eq!(
+                            c.pace_percent(&rules.needs),
+                            well.pace_percent(&rules.needs),
+                            "no slower pace written"
+                        );
                     }
                     _ => {}
                 }
@@ -1352,8 +1366,14 @@ mod tests {
                         assert_eq!(ailment, Ailment::Gut);
                         fell = Some(w.today());
                         assert!(w.body(id).unwrap().condition.sick.is_some());
-                        let pace = w.body(id).unwrap().condition.pace_percent(&rules.needs);
-                        assert_eq!(pace, 100, "slower by its fatigue alone, rested here");
+                        let c = &w.body(id).unwrap().condition;
+                        let mut well = c.clone();
+                        well.sick = None;
+                        assert_eq!(
+                            c.pace_percent(&rules.needs),
+                            well.pace_percent(&rules.needs),
+                            "slower by its fatigue alone, rested here"
+                        );
                     }
                     Event::BodyDied { body, cause, .. } if body == id => {
                         assert_eq!(cause, Death::Illness);

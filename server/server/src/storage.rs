@@ -39,7 +39,7 @@ use sim::{CHUNK_SIZE, ChunkPos, Content, Pos, World};
 
 /// Version of the serialized `World` inside a snapshot. Bump on any change
 /// to `World`'s shape, and add a migration in `decode_world`.
-pub const SNAPSHOT_FORMAT_VERSION: u32 = 30;
+pub const SNAPSHOT_FORMAT_VERSION: u32 = 31;
 
 /// Version of a chunk's changes as stored (`encode_changes`). Bump on any
 /// change to their bytes, and read the old ones in `decode_changes`.
@@ -965,6 +965,7 @@ fn decode_world(format_version: u32, data: &str, content: &Content) -> Result<Wo
             27 => migrate_v27_to_v28(&data)?,
             28 => migrate_v28_to_v29(data),
             29 => migrate_v29_to_v30(&data)?,
+            30 => migrate_v30_to_v31(&data, content)?,
             _ => return Err(unsupported()),
         };
         version += 1;
@@ -1326,6 +1327,47 @@ fn migrate_v25_to_v26(data: String) -> String {
 /// before held no wound and no pain: the data is the same.
 fn migrate_v26_to_v27(data: String) -> String {
     data
+}
+
+/// v31: the fat lives on the season's clock (lot 1d, 22 December 2026;
+/// the project lead, to keeping each body's share of its fat: « Donc vas-y
+/// pour le sauvegarde, je suis d'accord. »). A body's fat spent
+/// (`deficit_j`) was counted against the real body's whole reserve; it is
+/// now counted against the reserve on the world's calendar
+/// ([`sim::Needs::reserve_scale_ppm`]). A world saved before keeps each
+/// body's share of its fat spent; unchanged when the content keeps the
+/// fat on the body's clock. And a meal's energy now enters the body as the
+/// gut passes it, where before it was counted in the fat at the bite: a
+/// meal still in a saved stomach was already counted, so the stomach is
+/// saved empty (the meal stays counted once). The meal in the small
+/// intestine, new in the same lot (the lead, to its storage change:
+/// « Allez, on fait ça »), is absent and read as none.
+fn migrate_v30_to_v31(data: &str, content: &Content) -> Result<String, StorageError> {
+    let mut old: serde_json::Value = serde_json::from_str(data)?;
+    let calendar: sim::Calendar = serde_json::from_value(old["calendar"].clone())?;
+    let scale = u128::from(content.needs.reserve_scale_ppm(&calendar));
+    if let Some(bodies) = old["bodies"].as_array_mut() {
+        for condition in bodies
+            .iter_mut()
+            .filter_map(|b| b.get_mut("condition"))
+            .filter_map(serde_json::Value::as_object_mut)
+        {
+            if let Some(spent) = condition
+                .get("deficit_j")
+                .and_then(serde_json::Value::as_u64)
+            {
+                let kept = u64::try_from(u128::from(spent) * scale / 1_000_000).unwrap_or(spent);
+                condition.insert("deficit_j".to_owned(), kept.into());
+            }
+            if condition.contains_key("gut_j") {
+                condition.insert("gut_j".to_owned(), 0.into());
+            }
+            if condition.contains_key("gut_g") {
+                condition.insert("gut_g".to_owned(), 0.into());
+            }
+        }
+    }
+    Ok(old.to_string())
 }
 
 /// v30: the stomach bounds the meal (lot 1b, 22 December 2026; the
@@ -2611,6 +2653,53 @@ mod tests {
     }
 
     #[test]
+    fn a_v30_world_keeps_each_bodys_share_of_its_fat_on_the_seasons_clock() {
+        // Lot 1d (22 December 2026): a body saved missing 20 MJ of the
+        // real body's fat keeps the same share of the fat on the world's
+        // calendar; on the body's clock it keeps its 20 MJ.
+        for clock in [sim::content::Clock::Season, sim::content::Clock::Body] {
+            let mut sample = (*content()).clone();
+            sample.needs.reserve_clock = clock;
+            let content = Arc::new(sample);
+            let mut world = World::with_valley(Calendar::new(2, 3).unwrap(), &content, 256);
+            let id = world.spawn_at_camp().expect("a body at the camp");
+            let mut data: serde_json::Value = serde_json::to_value(&world).unwrap();
+            for body in data["bodies"].as_array_mut().unwrap() {
+                body["condition"]["deficit_j"] = serde_json::json!(20_000_000);
+                body["condition"]["gut_j"] = serde_json::json!(3_000_000);
+                body["condition"]["gut_g"] = serde_json::json!(1_200);
+            }
+            let mut storage = Sqlite::in_memory(content.clone()).unwrap();
+            insert_snapshot(&storage, 0, 30, &data.to_string());
+            let back = storage.latest_world().unwrap().unwrap();
+            let scale = content.needs.reserve_scale_ppm(world.calendar());
+            assert_eq!(
+                back.body(id).unwrap().condition().deficit_j,
+                20_000_000 * scale / 1_000_000,
+                "{clock:?}"
+            );
+            let c = back.body(id).unwrap().condition();
+            assert_eq!(
+                (c.gut_j, c.gut_g),
+                (0, 0),
+                "the meal counted once, at the bite"
+            );
+            let mut fed: serde_json::Value = serde_json::to_value(&back).unwrap();
+            for body in fed["bodies"].as_array_mut().unwrap() {
+                body["condition"]["intestine_j"] = serde_json::json!(1_500_000);
+            }
+            let fed: World = serde_json::from_value(fed).unwrap();
+            storage.save_world(&fed).unwrap();
+            let again = storage.latest_world().unwrap().unwrap();
+            assert_eq!(
+                again.body(id).unwrap().condition().intestine_j,
+                1_500_000,
+                "the meal in the small intestine round-trips"
+            );
+        }
+    }
+
+    #[test]
     fn a_v29_world_loses_its_days_budget_and_the_stomach_round_trips() {
         // Lot 1b (22 December 2026): a body saved before held what it ate
         // today and no meal's grams; it loads without the one, its
@@ -2630,8 +2719,8 @@ mod tests {
         let c = back.body(id).unwrap().condition();
         assert_eq!(
             (c.gut_j, c.gut_g),
-            (3_000_000, 0),
-            "no bulk, joules passing"
+            (0, 0),
+            "on to v31 (lot 1d): the meal was counted at the bite, the stomach loads empty"
         );
         assert!(
             !serde_json::to_string(&back)

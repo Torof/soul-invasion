@@ -143,7 +143,7 @@ pub(super) fn heed(world: &World, rules: &Content, body: &crate::Body, learnt: i
     let minutes = super::worth::walk_minutes(world, rules, body, 1000);
     let walked = super::worth::walk_cost(
         rules,
-        (c.fatigue.points(), c.weariness.points()),
+        (c.fatigue.points(), c.deep_points(&rules.needs)),
         minutes,
         super::worth::m_per_hour(world, rules),
     );
