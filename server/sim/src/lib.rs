@@ -7953,11 +7953,15 @@ impl World {
             let b = usize::try_from((stop - (t - time.tick_of_day)) * 1440 / per_day)
                 .unwrap_or(1440)
                 .min(1440);
-            let table = sky::fear_day(light, time.day, per_day, dusk, forest);
-            let plain = if b > a {
-                table.sum[b] - table.sum[a]
-            } else {
-                0
+            // A whole day is read by its total alone, its table made only
+            // when what burns near is read minute by minute (the lightening
+            // pass, 22 December 2026).
+            let whole = a == 0 && b == 1440;
+            let mut table = (!whole).then(|| sky::fear_day(light, time.day, per_day, dusk, forest));
+            let plain = match &table {
+                None => sky::fear_day_total(light, time.day, per_day, dusk, forest),
+                Some(table) if b > a => table.sum[b] - table.sum[a],
+                Some(_) => 0,
             };
             let near = if plain == 0 {
                 0.0
@@ -7965,6 +7969,8 @@ impl World {
                 *burning.get_or_insert_with(|| self.fire_lux(pos, rules))
             };
             if near > 0.0 {
+                let table = table
+                    .get_or_insert_with(|| sky::fear_day(light, time.day, per_day, dusk, forest));
                 for &lux in table.sky.get(a..b).unwrap_or(&[]) {
                     sum += u64::from(sky::fear_lit(light, lux, forest, near));
                 }
