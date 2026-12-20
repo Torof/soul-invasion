@@ -243,6 +243,37 @@ pub(super) fn death_permille(world: &World, rules: &Content, loss: i64) -> i64 {
 /// (`x` at most a million): the whole powers multiplied, the fraction bit
 /// by bit by square roots, in integers (the same on every machine).
 pub(super) fn power_millionths(x: u64, hundredths: u32) -> u64 {
+    let x = x.min(1_000_000);
+    // The last answers, by their question (the lightening pass, 22
+    // December 2026: a body's thirst and hunger are read again and again
+    // on the same few values, each a chain of square roots).
+    let slot = usize::try_from(
+        (x ^ u64::from(hundredths).rotate_left(20)).wrapping_mul(0x9e37_79b9_7f4a_7c15) >> 52,
+    )
+    .unwrap_or(0);
+    if let Some(out) = POWERS.with_borrow(|kept| {
+        kept[slot]
+            .filter(|&(kx, kh, _)| kx == x && kh == hundredths)
+            .map(|k| k.2)
+    }) {
+        return out;
+    }
+    let out = power_weighed(x, hundredths);
+    POWERS.with_borrow_mut(|kept| kept[slot] = Some((x, hundredths, out)));
+    out
+}
+
+/// The answers [`power_millionths`] keeps, one a slot.
+const POWERS_KEPT: usize = 4_096;
+
+thread_local! {
+    /// The answers [`power_millionths`] keeps.
+    static POWERS: std::cell::RefCell<Vec<Option<(u64, u32, u64)>>> =
+        std::cell::RefCell::new(vec![None; POWERS_KEPT]);
+}
+
+/// [`power_millionths`] weighed.
+fn power_weighed(x: u64, hundredths: u32) -> u64 {
     const ONE: u128 = 1 << 40;
     let x = u128::from(x.min(1_000_000)) * ONE / 1_000_000;
     let mut out = ONE;
