@@ -328,15 +328,17 @@ pub struct Condition {
     pub ketosis: u32,
     /// Its size against a grown man, in thousandths, from its age and sex
     /// (lot 3 B): its need and what it carries; its reserve is
-    /// `reserve_permille`. Derived each tick,
+    /// `reserve_ppm`. Derived each tick,
     /// never stored.
     #[serde(skip, default = "permille_1000")]
     pub size_permille: u32,
-    /// Its fat reserve against a grown man's, in thousandths, from its age
-    /// and sex: a woman holds more than her size (D47, amended 25 November
-    /// 2026). Derived each tick, never stored.
-    #[serde(skip, default = "permille_1000")]
-    pub reserve_permille: u32,
+    /// Its fat reserve against the real grown man's (`reserve_kj`), in
+    /// millionths: its age and sex, a woman holding more than her size
+    /// (D47, amended 25 November 2026), on the clock of the fat's own time
+    /// (lot 1d, [`content::Needs::reserve_scale_ppm`]). Derived each tick,
+    /// never stored.
+    #[serde(skip, default = "ppm_1000000")]
+    pub reserve_ppm: u32,
     /// What it burns against a grown man, in thousandths: its size, more
     /// for a nursing woman. Derived, never stored.
     #[serde(skip, default = "permille_1000")]
@@ -353,6 +355,20 @@ pub struct Condition {
     /// Absent from a snapshot when never healed.
     #[serde(default, skip_serializing_if = "Immunity::is_none")]
     pub immune: Immunity,
+}
+
+fn ppm_1000000() -> u32 {
+    1_000_000
+}
+
+/// The fat reserve of a body `age_milli` thousandths of a year old, of
+/// `sex`, in millionths of the real grown man's: its age and sex
+/// ([`content::Ages::reserve_permille`]) on the clock of the fat's own
+/// time on a world of `calendar` ([`content::Needs::reserve_scale_ppm`],
+/// lot 1d).
+fn reserve_ppm(needs: &content::Needs, calendar: &Calendar, age_milli: u64, sex: Sex) -> u32 {
+    let size = u64::from(needs.ages.reserve_permille(age_milli, sex));
+    u32::try_from(size * needs.reserve_scale_ppm(calendar) / 1000).unwrap_or(u32::MAX)
 }
 
 fn permille_1000() -> u32 {
@@ -575,7 +591,7 @@ impl Condition {
             sugar_lack_j: 0,
             ketosis: 0,
             size_permille: 1000,
-            reserve_permille: 1000,
+            reserve_ppm: 1_000_000,
             burn_permille: 1000,
             age_pace_percent: 100,
             sick: None,
@@ -590,10 +606,10 @@ impl Condition {
     }
 
     /// Its whole reserve, in joules: the content's for a grown man, to its
-    /// age and sex.
+    /// age and sex, on the clock of the fat's own time (lot 1d).
     #[must_use]
     pub fn reserve_j(&self, needs: &content::Needs) -> u64 {
-        needs.reserve_j() * u64::from(self.reserve_permille) / 1000
+        needs.reserve_j() * u64::from(self.reserve_ppm) / 1_000_000
     }
 
     /// What it burns a day, in joules.
@@ -4690,8 +4706,8 @@ impl World {
         };
         let age = self.age_milli(&self.bodies[index]);
         let body = &mut self.bodies[index];
-        let size = rules.needs.ages.reserve_permille(age, body.sex);
-        let whole = rules.needs.reserve_j() * u64::from(size) / 1000;
+        let size = reserve_ppm(&rules.needs, &self.calendar, age, body.sex);
+        let whole = rules.needs.reserve_j() * u64::from(size) / 1_000_000;
         body.condition.deficit_j = whole * u64::from(100 - percent.min(100)) / 100;
         // Full, it is fed: its liver full, no ketosis (lot S2).
         if percent >= 100 {
@@ -5204,7 +5220,7 @@ impl World {
             let nursing = body.sex == Sex::Female && body.carrying_g > 0;
             let c = &mut body.condition;
             c.size_permille = size;
-            c.reserve_permille = ages.reserve_permille(age, body.sex);
+            c.reserve_ppm = reserve_ppm(&rules.needs, &self.calendar, age, body.sex);
             // A nursing woman needs more; a pregnant one too (D49, when
             // the life rule plays), the nursing taking over once the child
             // is born. One adopting an infant while she carries another
@@ -11589,6 +11605,10 @@ mod tests {
 
     #[test]
     fn without_food_a_body_grows_thin_then_weak_and_dies_when_its_reserve_is_spent() {
+        // Lot 1d (22 December 2026): the fat lives on the season's clock.
+        // The repository's 300 MJ, the real body's, times a season of 16
+        // journées over a real one of 91.25 days: 52.6 MJ, some five
+        // journées of a 10 MJ need, the real share of a season.
         let rules = reserve_rules();
         let mut w = World::empty(
             Calendar::new(1, 7200).unwrap(),
@@ -11598,23 +11618,24 @@ mod tests {
         let day = w.calendar().ticks_per_day();
         let mut events = Vec::new();
         let at = |w: &World| w.body(BodyId(1)).map(|b| b.condition().clone());
-        // A day without food: hungry, its reserve a thirtieth short (300
-        // MJ since 22 November 2026, D46 amended; it was 60 MJ, six days).
-        w.advance(day, &rules, &mut events);
+        w.step(&rules, &mut events);
+        assert_eq!(at(&w).unwrap().reserve_j(&rules.needs), 52_602_600);
+        // A day without food: hungry, its reserve a fifth short.
+        w.advance(day - 1, &rules, &mut events);
         let c = at(&w).unwrap();
         assert_eq!(c.hunger.points(), 100);
         assert!(!c.is_thin(&rules.needs));
-        // Thin after fifteen days, weak after twenty-four.
-        w.advance(14 * day + 1, &rules, &mut events);
+        // Thin in the third journée, weak in the fifth.
+        w.advance(2 * day, &rules, &mut events);
         assert!(at(&w).unwrap().is_thin(&rules.needs));
         assert!(!at(&w).unwrap().is_weak(&rules.needs));
-        w.advance(9 * day, &rules, &mut events);
+        w.advance(day + day / 2, &rules, &mut events);
         let c = at(&w).unwrap();
         assert!(c.is_weak(&rules.needs));
-        assert_eq!(c.pace_percent(&rules.needs), 70);
+        assert!(c.pace_percent(&rules.needs) < 70);
         assert_eq!(c.vitality.points(), 100, "the reserve is burnt first");
-        // Spent after thirty days, dead in the thirty-first.
-        w.advance(6 * day, &rules, &mut events);
+        // Spent in the sixth journée, dead in the seventh.
+        w.advance(day, &rules, &mut events);
         assert_eq!(at(&w).unwrap().reserve_left_j(&rules.needs), 0);
         assert!(at(&w).is_some());
         w.advance(day + 1, &rules, &mut events);
@@ -11626,20 +11647,37 @@ mod tests {
                 ..
             }
         )));
+        // The calendar sets it, not a number: seasons twice as long, a fat
+        // twice as large; on the body's clock, the real body's.
+        let mut w = World::empty(
+            Calendar::new(1, 7200)
+                .unwrap()
+                .with_days_per_cycle(128)
+                .unwrap(),
+            Map::filled(4, 4, Terrain::Grass),
+        );
+        w.spawn_body(Pos::new(1, 1));
+        w.step(&rules, &mut events);
+        assert_eq!(at(&w).unwrap().reserve_j(&rules.needs), 105_205_200);
+        let mut body_clock = rules.clone();
+        body_clock.needs.reserve_clock = content::Clock::Body;
+        w.set_reserve_percent(BodyId(1), 100, &body_clock);
+        w.step(&body_clock, &mut events);
+        assert_eq!(at(&w).unwrap().reserve_j(&body_clock.needs), 300_000_000);
     }
 
     #[test]
     fn the_stomach_bounds_the_meal_and_empties_at_its_rate_with_no_days_budget() {
         // Lot 1b (22 December 2026): a grown stomach holds 1,500 g and
-        // passes 500 kJ a game hour, times the compression of 250 %: 30 MJ
-        // a journée, three days' need. A thousand ticks a journée: some 30
+        // passes 500 kJ a game hour, its real speed (lot 1d): 12 MJ a
+        // journée, 120 % of the day's need. A thousand ticks a journée: 12
         // kJ a tick.
         let rules = reserve_rules();
         let n = &rules.needs;
         let mut w = fed_world();
         let body = BodyId(1);
-        // Thin: 60 MJ short, more than a day's.
-        w.bodies[0].condition.deficit_j = 60_000_000;
+        // Thin: 30 MJ short, three days' need.
+        w.bodies[0].condition.deficit_j = 30_000_000;
         // 40 kg of berries, 2,500 kJ a kilogram.
         let food = w.spawn_item("berries", 40_000, Pos::new(1, 1));
         let mut events = Vec::new();
@@ -11666,18 +11704,18 @@ mod tests {
         assert_eq!(ate(&events), 3_750);
         assert!(events.contains(&sated));
         let c = condition(&w);
-        // Full, then the tick's 30 kJ passed on: 12 g.
-        assert_eq!(c.gut_g, 1_488);
+        // Full, then the tick's 12 kJ passed on: 4.8 g.
+        assert_eq!(c.gut_g, 1_496);
         assert!(c.full(), "its stomach full, though its fat lacks");
-        // Left alone, the meal passes in three game hours, its grams with
-        // its joules, and it is hungry again.
+        // Left alone, the meal passes in seven and a half game hours, its
+        // grams with its joules, and it is hungry again.
         events.clear();
-        w.advance(125, &rules, &mut events);
+        w.advance(313, &rules, &mut events);
         let c = condition(&w);
         assert_eq!((c.gut_j, c.gut_g), (0, 0));
         assert_eq!(c.hunger.points(), 100, "an empty stomach, a day's hunger");
         // Eating as its stomach empties, a journée after another: the
-        // stomach's pace bounds the day, 30 MJ, no budget reset at dawn.
+        // stomach's pace bounds the day, 12 MJ, no budget reset at dawn.
         let mut days = Vec::new();
         for _ in 0..2 {
             let mut eaten = 0;
@@ -11690,11 +11728,11 @@ mod tests {
             days.push(eaten);
         }
         // The first, its empty stomach filled on top.
-        assert!((33_000..=34_000).contains(&days[0]), "{days:?}");
-        assert!((29_500..=30_500).contains(&days[1]), "{days:?}");
+        assert!((15_000..=15_500).contains(&days[0]), "{days:?}");
+        assert!((11_400..=12_000).contains(&days[1]), "{days:?}");
         // Its fat full, its stomach with room: it eats nothing, and the
         // world does not refuse it.
-        w.advance(200, &rules, &mut events);
+        w.advance(400, &rules, &mut events);
         w.bodies[0].condition.deficit_j = 0;
         events.clear();
         w.queue(Intention::Eat { body, item: food });
@@ -11725,7 +11763,7 @@ mod tests {
         );
         let fit = w.spawn_body(Pos::new(1, 1));
         let weak = w.spawn_body(Pos::new(1, 2));
-        w.bodies[1].condition.deficit_j = rules.needs.reserve_j() * 9 / 10;
+        w.set_reserve_percent(weak, 10, &rules);
         for (body, y) in [(fit, 1), (weak, 2)] {
             w.queue(Intention::move_to(body, Pos::new(60, y)));
         }
@@ -11798,10 +11836,9 @@ mod tests {
         let (mut w, rules, mother, _) = mother_and_infant();
         w.advance(1, &rules, &mut Vec::new());
         let mum = w.body(mother).unwrap().condition();
-        assert_eq!(
-            mum.reserve_j(&rules.needs),
-            rules.needs.reserve_j() * 14 / 10
-        );
+        // 140 % of a man's, on the season's clock: a season of 12.5
+        // journées over 91.25 days (lot 1d).
+        assert_eq!(mum.reserve_j(&rules.needs), 57_534_000);
         assert_eq!(mum.size_permille, 850);
     }
 

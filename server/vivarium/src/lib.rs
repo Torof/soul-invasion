@@ -4623,11 +4623,14 @@ pub fn run_watched(
             needs.starving_per_day,
         ),
         ("fat reserve, kJ", needs.reserve_kj),
-        ("a grown stomach full, g", needs.stomach_g),
         (
-            "the stomach's speed, % of the real",
-            needs.gut_speed_percent,
+            "fat reserve in the game, kJ",
+            u32::try_from(
+                u64::from(needs.reserve_kj) * needs.reserve_scale_ppm(world.calendar()) / 1_000_000,
+            )
+            .unwrap_or(u32::MAX),
         ),
+        ("a grown stomach full, g", needs.stomach_g),
         ("vitality lost a day at full cold", needs.freezing_per_day),
     ];
     Ok(Report {

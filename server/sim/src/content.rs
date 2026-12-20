@@ -15,7 +15,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::hands::Part;
 use crate::map::{CHUNK_SIZE, Terrain};
-use crate::time::{Calendar, Season};
+use crate::time::{Calendar, REAL_DAYS_PER_YEAR, Season};
 use crate::woods::Habitat;
 
 /// What family a material belongs to. Guides what can be done with it;
@@ -766,6 +766,19 @@ impl<T: Copy> BySeason<T> {
     }
 }
 
+/// The clock a store of the body is measured on (lot 1d, 22 December 2026):
+/// the clock of its own real time constant. What empties in hours or a day
+/// lives on the body's (a journée is a day); what empties in weeks or
+/// months, on the season's (a game season is a real one).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum Clock {
+    /// The body's: a journée of the game is a real day.
+    #[default]
+    Body,
+    /// The season's: a season of the game is a real season.
+    Season,
+}
+
 /// How a body's needs and vitality evolve (D34). Every rate is in points
 /// of a 0–100 gauge per game day.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -834,12 +847,6 @@ pub struct Needs {
     /// and the body counts as fed always, as before the gut was kept.
     #[serde(default)]
     pub gut_kj_per_hour: u32,
-    /// The one compression of game time on the stomach, in percent of its
-    /// real speed (lot 1b, 22 December 2026; D46's principle C): the gut
-    /// passes `gut_kj_per_hour` times this, so a thin body still refills
-    /// its fat in about one good season. 100 when absent: the real speed.
-    #[serde(default = "percent_100")]
-    pub gut_speed_percent: u32,
     /// What a grown body's stomach holds full, in grams, to its size (lot
     /// 1b, 22 December 2026): a meal ends when it is full, and it empties
     /// at the gut's rate. 0 when absent: no stomach kept, a meal bounded by
@@ -892,6 +899,14 @@ pub struct Needs {
     /// absent.
     #[serde(default = "reserve_kj_60000")]
     pub reserve_kj: u32,
+    /// The clock the fat reserve's own time lives on (lot 1d, 22 December
+    /// 2026): each store of the body is measured on the clock of its real
+    /// time constant. The fat empties in weeks and refills over months, so
+    /// on the season's clock its size in the game is `reserve_kj`, the real
+    /// body's, times the season's scale ([`Needs::reserve_scale_ppm`]).
+    /// The body's clock when absent: `reserve_kj` as it is, as before.
+    #[serde(default)]
+    pub reserve_clock: Clock,
     /// Under this share of its reserve, in percent, a body is thin. 50
     /// when absent.
     #[serde(default = "percent_50")]
@@ -6515,11 +6530,11 @@ impl Needs {
     }
 
     /// What the gut passes on of a grown body's meal, in joules a game
-    /// hour: its real rate (`gut_kj_per_hour`) times the one compression
-    /// of game time (`gut_speed_percent`, lot 1b).
+    /// hour: its real rate (`gut_kj_per_hour`; lot 1d, 22 December 2026:
+    /// the stomach at its real speed, the fat on the season's clock).
     #[must_use]
     pub fn gut_j_per_hour(&self) -> u64 {
-        u64::from(self.gut_kj_per_hour) * 10 * u64::from(self.gut_speed_percent)
+        u64::from(self.gut_kj_per_hour) * 1000
     }
 
     /// Checks the fat reserve's values (lot 3).
@@ -6585,13 +6600,12 @@ impl Needs {
     fn validate_reserve(&self) -> Result<(), ContentError> {
         if self.reserve_kj == 0
             || (self.stomach_g > 0 && self.gut_kj_per_hour == 0)
-            || self.gut_speed_percent == 0
             || self.weak_percent > self.thin_percent
             || self.thin_percent > 100
             || !(1..=100).contains(&self.weak_pace_percent)
         {
             return Err(ContentError::Needs(
-                "reserve_kj is positive, a stomach kept with a gut, gut_speed_percent positive, \
+                "reserve_kj is positive, a stomach kept with a gut, \
                  weak_percent at most thin_percent at most 100, weak_pace_percent 1 to 100",
             ));
         }
@@ -6604,10 +6618,26 @@ impl Needs {
         u64::from(self.hunger_per_day) * u64::from(self.kj_per_hunger_point) * 1000
     }
 
-    /// The full reserve, in joules.
+    /// The full reserve of the real body (`reserve_kj`), in joules.
     #[must_use]
     pub fn reserve_j(&self) -> u64 {
         u64::from(self.reserve_kj) * 1000
+    }
+
+    /// The fat reserve's scale on a world of `calendar`, in millionths of
+    /// the real body's (lot 1d, 22 December 2026): on the season's clock,
+    /// a season of the game (a quarter of its cycle) over a real one (a
+    /// quarter of [`REAL_DAYS_PER_YEAR`]), as a harvest is a real year's
+    /// times the cycle's days over 365; whole on the body's clock. The one
+    /// place the fat's size meets the calendar.
+    #[must_use]
+    pub fn reserve_scale_ppm(&self, calendar: &Calendar) -> u64 {
+        match self.reserve_clock {
+            Clock::Body => 1_000_000,
+            Clock::Season => {
+                u64::from(calendar.days_per_cycle()) * 1_000_000 / u64::from(REAL_DAYS_PER_YEAR)
+            }
+        }
     }
 }
 
@@ -7308,12 +7338,6 @@ impl Content {
             at_most("needs.ron", field, value, MILLION)?;
         }
         at_most("needs.ron", "reserve_kj", needs.reserve_kj, 1000 * MILLION)?;
-        at_most(
-            "needs.ron",
-            "gut_speed_percent",
-            needs.gut_speed_percent,
-            WEIGHT,
-        )?;
         at_most("needs.ron", "stomach_g", needs.stomach_g, MILLION)?;
         let ages = &needs.ages;
         // The young's pace in percent as the need (the children's lot).
@@ -8049,10 +8073,6 @@ mod tests {
         ));
         for (from, to) in [
             ("reserve_kj: 3300", "reserve_kj: 0"),
-            (
-                "reserve_kj: 3300,",
-                "reserve_kj: 3300, gut_speed_percent: 0,",
-            ),
             ("reserve_kj: 3300,", "reserve_kj: 3300, stomach_g: 1500,"),
             (
                 "reserve_kj: 3300,",

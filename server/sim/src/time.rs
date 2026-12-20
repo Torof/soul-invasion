@@ -131,6 +131,10 @@ fn quarter_first_day(quarter: u64, days: u64) -> u64 {
     (quarter * days).div_ceil(4)
 }
 
+/// The days of a real year, the Earth's: what a game cycle of seasons stands
+/// for (a harvest, D37; the fat reserve on the season's clock, lot 1d).
+pub const REAL_DAYS_PER_YEAR: u32 = 365;
+
 impl Calendar {
     /// Default simulation resolution: ten ticks per game second.
     pub const DEFAULT_TICKS_PER_SECOND: u32 = 10;

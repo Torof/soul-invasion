@@ -94,20 +94,6 @@
 //                          sugar refills fast only then (tiredness below).
 //                          A real rate. 0: no gut kept, always fed.
 //                          To a body's size (réglé, as its stomach).
-// gut_speed_percent:       250 — the one compression of game time on the
-//                          stomach (D46's principle C, the lead's choice of
-//                          25 November 2026 asked again on 22 December:
-//                          "the fat refills in one good season"). The
-//                          stomach's shape is the real law; its speed is
-//                          compressed so a woman a third full (her reserve
-//                          420 MJ, her need 8.5 MJ) is full again in some
-//                          16 journées of plenty, a good season: her gut
-//                          passes 2.5 times the real 120 % of her need, 300
-//                          %, 17 MJ a day over it, 280 MJ in 16.5. A grown
-//                          gut then passes 30 MJ a journée, three days'
-//                          need. Réglé by that target; 100 is the real speed
-//                          (120 % of the need a day at most, some 165
-//                          journées to refill her).
 // stomach_g:               1500 — what a grown stomach holds full, to the
 //                          body's size (réglé: a woman's 1,275 g): a meal of
 //                          1 to 1.5 kg, the stomach's comfortable volume
@@ -152,11 +138,28 @@
 //                          300 to 500 MJ: six to eight weeks without
 //                          food (decided 22 November 2026, D46 amended;
 //                          it was 60,000, six days, from 16 November).
-//                          Thirty days of need: without food a body is
-//                          thin on the sixteenth day, weak on the
-//                          twenty-fifth, its reserve spent on the
-//                          thirty-first, dead the day after. Thin and
-//                          weak stay in percent of the reserve.
+//                          The real body's: the game's follows the clock
+//                          below. Thin and weak stay in percent of the
+//                          reserve.
+// reserve_clock:           Season — each store of the body is measured on
+//                          the clock of its own real time (lot 1d, 22
+//                          December 2026; D09, D46). The fat empties in
+//                          weeks and refills over months: a season's
+//                          affair. Its size in the game is the real one
+//                          times a game season over a real one, 16
+//                          journées over 91.25 days: 52.6 MJ for a grown
+//                          man, 73.6 for a woman (140 %). Without food a
+//                          man's is spent in some 6 journées, a woman's in
+//                          some 10: the real share of a season (46 to 73
+//                          days in the 1981 hunger strikes), 5.7 times
+//                          shorter than a real body's days, named. A lean
+//                          season short a tenth of the need takes 30 % of
+//                          it, as in life (2 to 5 kg of 10 to 20 in a
+//                          forager's lean season). The stomach empties at
+//                          its real speed (gut_kj_per_hour), and a woman a
+//                          third full refills it in some 19 journées of
+//                          plenty, 1.2 seasons, as in life. Absent: the
+//                          body's clock, reserve_kj as it is.
 // thin_percent:            50 — thin under half its reserve: whole pace
 //                          above it (lot S2, 16 December 2026: the lean
 //                          tissue, the muscle, is spent mostly once the
@@ -197,7 +200,6 @@
     gather_kj_per_hour: 620,
     hands_kj_per_hour: 400,
     gut_kj_per_hour: 500,
-    gut_speed_percent: 250,
     stomach_g: 1500,
     thirst_by_burn: true,
     cold_per_day_at_night: 300,
@@ -210,6 +212,7 @@
     vitality_regain_per_day: 50,
     kj_per_hunger_point: 100,
     reserve_kj: 300000,
+    reserve_clock: Season,
     thin_percent: 50,
     weak_percent: 20,
     weak_pace_percent: 70,
