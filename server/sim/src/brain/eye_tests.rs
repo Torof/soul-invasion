@@ -16,6 +16,7 @@ fn rules() -> Content {
     // The walk's cost, the thirst felt and the burn priced: the real needs.
     rules.needs = ron::from_str(include_str!("../../../../content/needs.ron")).unwrap();
     rules.needs.carte = crate::content::Carte::placeholders();
+    crate::crops::tests::keep_walk_scale(&mut rules, 7200);
     rules
 }
 
@@ -42,7 +43,7 @@ fn west_of_a_pond(thirst: u32) -> (World, Content, Brains, BodyId, Pos) {
     brains.adopt_at(&world, &rules, id, Pos::new(20, 30));
     let mind = brains.minds.get_mut(&id).unwrap();
     // What a walk costs it, as it learns it at a nightfall.
-    mind.walk_kilotile = walk_permille(&rules, &world.bodies[0], &mind.effort, 1000);
+    mind.walk_kilotile = walk_permille(&world, &rules, &world.bodies[0], &mind.effort, 1000);
     // It knows its camp's pond, and no other water.
     let stand = Pos::new(20, 30);
     mind.water.clear();

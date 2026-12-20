@@ -1235,9 +1235,24 @@ pub(crate) mod tests {
             // hour: the choice at the point of no return (25 November
             // 2026) is tested apart, with its own content.
             c.needs.trips = None;
+            keep_walk_scale(&mut c, 100);
             c
         })
         .unwrap()
+    }
+
+    /// `content` on a calendar of `seconds_per_day`: its journée is not
+    /// 16,200 seconds, so a body walks fewer metres in one of its hours
+    /// there. It keeps the repository's scale between a metre and an hour
+    /// (lot 1c), not its calendar's.
+    pub(crate) fn keep_walk_scale(content: &mut crate::Content, seconds_per_day: u32) {
+        let repository: crate::content::Movement =
+            ron::from_str(include_str!("../../../content/movement.ron")).unwrap();
+        let scale = repository.walk_scale_permille(Calendar::DEFAULT_SECONDS_PER_DAY);
+        let movement = &mut content.movement;
+        let m_per_hour =
+            u64::from(movement.walk_speed_cm_per_s) * u64::from(seconds_per_day) / 2_400;
+        movement.real_walk_m_per_hour = u32::try_from(m_per_hour * scale / 1000).unwrap_or(0);
     }
 
     /// The valley on a short calendar (a day of 100 ticks, 50 days a

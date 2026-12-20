@@ -10,8 +10,22 @@
 //                      3.5 times slower than a real walker (5 km an hour);
 //                      the true pace would be a sprint on screen. Fatigue
 //                      and energy are counted by the kilometre (needs.ron),
-//                      so the pace changes the hours, never the cost of a
-//                      kilometre.
+//                      each game metre counted as the real metres it stands
+//                      for (real_walk_m_per_hour below), so that an hour
+//                      walked costs what a real hour's walk costs whatever
+//                      this pace.
+// real_walk_m_per_hour: 5000 — the metres a real body walks in one hour at
+//                      its own pace, the world's scale between metres and
+//                      hours (lot 1c, 21 December 2026; the project lead:
+//                      « Un humain fait quoi? 5 km par heure »): adults
+//                      choose some 1.3 to 1.4 m a second, the pace where a
+//                      metre costs least (Ralston 1958, Int Z angew Physiol;
+//                      Browning et al. 2006, J Appl Physiol: 1.39 m/s, 5 km
+//                      an hour). A body covers 1,451 m in one of its hours
+//                      (215 cm/s over 675 s), so each game metre walked
+//                      tires and spends as 3.45 real metres: the free walk
+//                      of compressed time is gone. 0: a game metre is a
+//                      real metre.
 // terrain_costs:       cost of crossing one tile of each terrain, 10 being
 //                      the reference; paths weigh tiles by it and bodies
 //                      slow down by it (cost 15 = two thirds of the speed).
@@ -110,6 +124,7 @@
     hands_g: 1000,
     speed_percent_at_full_load: 60,
     walk_speed_cm_per_s: 215,
+    real_walk_m_per_hour: 5000,
     sight_tiles: {
         grass: 60,
         forest: 25,

@@ -34,7 +34,7 @@ fn hunger_sends_one_to_gather_and_to_stay_and_gather_whether_it_wants_a_store_or
     let mut brains = Brains::new(7);
     brains.adopt_at(&world, &rules, id, camp);
     let mut mind = brains.minds.remove(&id).unwrap();
-    mind.walk_kilotile = walk_permille(&rules, world.body(id).unwrap(), &mind.effort, 1000);
+    mind.walk_kilotile = walk_permille(&world, &rules, world.body(id).unwrap(), &mind.effort, 1000);
     // A rich bush where it stands, bearing: more an hour than a day of
     // its eating.
     mind.seasons.kinds = vec![(

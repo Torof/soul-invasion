@@ -440,6 +440,15 @@ pub struct Movement {
     /// stops.
     #[serde(default = "one")]
     pub skirts_per_order: u32,
+    /// The metres a real body walks in one hour at its own pace (lot 1c,
+    /// 21 December 2026): the world's scale between metres and hours. A
+    /// body covers `walk_speed_cm_per_s` over the game seconds of one of
+    /// its hours; each metre it walks stands for as many real metres as
+    /// make its hour a real hour's walk, so that an hour walked tires and
+    /// spends it as a real hour does ([`Movement::walk_scale_permille`]).
+    /// Zero: the old world, where a metre walked is a real metre.
+    #[serde(default)]
+    pub real_walk_m_per_hour: u32,
     /// The sky's light and the sight it gives (1 December 2026). Absent:
     /// the old world, where the night's sight is the day's.
     #[serde(default, deserialize_with = "present")]
@@ -618,6 +627,21 @@ impl Movement {
     /// Cost of a tile of this terrain, `None` when it cannot be walked.
     pub fn cost(&self, terrain: Terrain) -> Option<u32> {
         self.terrain_costs.get(&terrain).copied().flatten()
+    }
+
+    /// The real metres a game metre walked stands for, in per mille (lot
+    /// 1c): the real body's hour of walk (`real_walk_m_per_hour`) over the
+    /// metres a body walks on the reference ground in one of its hours, a
+    /// journée being `seconds_per_day` game seconds for 24 of its hours.
+    /// 1000 when the content gives no real pace.
+    #[must_use]
+    pub fn walk_scale_permille(&self, seconds_per_day: u32) -> u64 {
+        let game_m_per_hour =
+            u64::from(self.walk_speed_cm_per_s) * u64::from(seconds_per_day) / 2_400;
+        if self.real_walk_m_per_hour == 0 || game_m_per_hour == 0 {
+            return 1000;
+        }
+        u64::from(self.real_walk_m_per_hour) * 1000 / game_m_per_hour
     }
 
     /// Walking speed on this terrain, in centimetres per game second;
@@ -7553,6 +7577,11 @@ impl Content {
         if !(1..=100).contains(&self.movement.speed_percent_at_full_load) {
             return Err(ContentError::Movement(
                 "speed_percent_at_full_load is 1 to 100",
+            ));
+        }
+        if self.movement.real_walk_m_per_hour > 100_000 {
+            return Err(ContentError::Movement(
+                "real_walk_m_per_hour is at most 100,000",
             ));
         }
         for terrain in Terrain::ALL {

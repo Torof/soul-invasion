@@ -709,6 +709,7 @@ impl Brains {
                         if let Some(b) = body {
                             let e = &mut mind.effort;
                             let laws = super::effort::laws_kj(
+                                world,
                                 rules,
                                 b,
                                 e.tiles,

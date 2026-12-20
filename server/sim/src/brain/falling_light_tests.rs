@@ -28,7 +28,7 @@ fn gatherer(world: &World, rules: &Content, (at, camp, fire): (Pos, Pos, Pos), w
     brains.adopt_at(world, rules, id, camp);
     let mut mind = brains.minds.remove(&id).unwrap();
     mind.will = will;
-    mind.walk_kilotile = walk_permille(rules, world.body(id).unwrap(), &mind.effort, 1000);
+    mind.walk_kilotile = walk_permille(world, rules, world.body(id).unwrap(), &mind.effort, 1000);
     mind.fire.alive.push((fire, 1));
     mind.fire.felt = Some(1000);
     mind.seasons.kinds = vec![(
