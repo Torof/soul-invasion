@@ -269,7 +269,7 @@ pub struct Condition {
     /// Life left; zero is death.
     pub vitality: Gauge,
     /// Need for food: the appetite, what is missing from the fat reserve
-    /// and can still be eaten today (lot 3), a point for
+    /// as its stomach's room lets it feel (lot 3; lot 1b), a point for
     /// [`content::Needs::kj_per_hunger_point`].
     pub hunger: Gauge,
     /// Need for water (D34, amended 13 November 2026).
@@ -291,10 +291,15 @@ pub struct Condition {
     pub weariness: Gauge,
     /// What it ate and its gut has not yet passed on, in joules (D61,
     /// amended 1 December 2026: its last meal kept; the gut empties at
-    /// [`content::Needs::gut_kj_per_hour`]). Food in it makes its store of
+    /// [`content::Needs::gut_j_per_hour`]). Food in it makes its store of
     /// sugar again fast. Absent from a snapshot when empty.
     #[serde(default, skip_serializing_if = "is_zero_ticks")]
     pub gut_j: u64,
+    /// The same meal's weight, in grams (lot 1b, 22 December 2026): what
+    /// fills its stomach, which holds [`Condition::stomach_g`] and passes
+    /// its grams on with its joules. Absent from a snapshot when empty.
+    #[serde(default, skip_serializing_if = "is_zero_ticks")]
+    pub gut_g: u64,
     /// What its walk burnt this tick, in joules, for its thirst (D61,
     /// amended 1 December 2026). Never stored.
     #[serde(skip)]
@@ -321,10 +326,6 @@ pub struct Condition {
     /// snapshot when none.
     #[serde(default, skip_serializing_if = "is_zero_u32")]
     pub ketosis: u32,
-    /// What it ate since the day began, in joules: a day's intake has a
-    /// ceiling.
-    #[serde(default)]
-    pub eaten_today_j: u64,
     /// Its size against a grown man, in thousandths, from its age and sex
     /// (lot 3 B): its need and what it carries; its reserve is
     /// `reserve_permille`. Derived each tick,
@@ -565,6 +566,7 @@ impl Condition {
             tiredness: Gauge::at(0),
             weariness: Gauge::at(0),
             gut_j: 0,
+            gut_g: 0,
             walked_j: 0,
             asleep: false,
             wounds: Vec::new(),
@@ -572,7 +574,6 @@ impl Condition {
             deficit_j: 0,
             sugar_lack_j: 0,
             ketosis: 0,
-            eaten_today_j: 0,
             size_permille: 1000,
             reserve_permille: 1000,
             burn_permille: 1000,
@@ -819,7 +820,7 @@ impl Condition {
 
     /// The day's hunger as it feels it, in thousandths of a point (0 to
     /// 100,000; lot S2, 16 December 2026): what its stomach can still take
-    /// today (its hunger gauge, [`Condition::room_j`]: food eaten stills it
+    /// (its hunger gauge, [`Condition::room_j`]: food eaten stills it
     /// at once, Cummings et al. 2001), stilled by its ketosis (Cahill 2006;
     /// Johnstone 2015: in a fast, hunger falls after the first days) and by
     /// its thirst felt (Adolph 1947: thirst cuts the appetite), each in
@@ -870,10 +871,10 @@ impl Condition {
         100_000 * self.deficit_j.min(reserve) / reserve
     }
 
-    /// Whether it has eaten all it can hold today (lot 1a): what it can
-    /// still eat ([`Condition::room_j`]) under one point of its hunger
-    /// gauge, the gauge's own step. The world refuses it more food about
-    /// then (`Refusal::Sated`, at under a gram).
+    /// Whether it feels full (lot 1a; lot 1b, 22 December 2026): its
+    /// hunger ([`Condition::room_j`]) under one point of its gauge, the
+    /// gauge's own step: its stomach full, or its fat. The world refuses
+    /// it more food only when its stomach is full (`Refusal::Sated`).
     #[must_use]
     pub fn full(&self) -> bool {
         self.hunger.points() == 0
@@ -918,19 +919,41 @@ impl Condition {
         u64::try_from(felt).unwrap_or(0)
     }
 
-    /// What it can still eat today, in joules: what its reserve misses,
-    /// at most what is left of the day's ceiling.
+    /// What its stomach holds full, in grams (lot 1b, 22 December 2026):
+    /// the content's `stomach_g` to its size, less when it is sick (the
+    /// illness's `sick_appetite_percent`: infection shrinks the meals,
+    /// Langhans 2000). 0 when no stomach is kept.
     #[must_use]
-    pub fn room_j(&self, needs: &content::Needs) -> u64 {
+    pub fn stomach_g(&self, needs: &content::Needs) -> u64 {
         let appetite = match (self.showing(), &needs.illness) {
             (Some(_), Some(illness)) => u64::from(illness.sick_appetite_percent),
             _ => 100,
         };
-        let ceiling = self.need_j_per_day(needs) * u64::from(needs.intake_ceiling_percent) / 100
-            * appetite
-            / 100;
-        self.deficit_j
-            .min(ceiling.saturating_sub(self.eaten_today_j))
+        u64::from(needs.stomach_g) * u64::from(self.size_permille.min(1000)) / 1000 * appetite / 100
+    }
+
+    /// What its stomach can still take, in grams: `None` when no stomach
+    /// is kept.
+    #[must_use]
+    pub fn stomach_room_g(&self, needs: &content::Needs) -> Option<u64> {
+        (needs.stomach_g > 0).then(|| self.stomach_g(needs).saturating_sub(self.gut_g))
+    }
+
+    /// Its day's hunger, in joules (lot 1b, 22 December 2026): what its
+    /// reserve misses, stilled as its stomach fills (the stomach's room,
+    /// in shares of a day's need: an empty stomach is a day's hunger,
+    /// réglé, the gauge's top). Its fat full, or its stomach full, it is
+    /// hungry no more: the stomach bounds the meal, no budget of the day.
+    #[must_use]
+    pub fn room_j(&self, needs: &content::Needs) -> u64 {
+        match self.stomach_room_g(needs) {
+            None => self.deficit_j,
+            Some(room) => {
+                let whole = self.stomach_g(needs).max(1);
+                self.deficit_j
+                    .min(self.need_j_per_day(needs) * room.min(whole) / whole)
+            }
+        }
     }
 
     /// Sets hunger from the room it has to eat, in points of its own
@@ -1788,8 +1811,8 @@ pub enum Refusal {
     NothingRipe,
     /// The food has spoiled.
     Spoiled,
-    /// The body can eat no more today: its reserve is full, or it ate
-    /// the day's ceiling.
+    /// The body can eat no more: its stomach is full (lot 1b, 22 December
+    /// 2026; before, its reserve full or the day's ceiling eaten).
     Sated,
     /// Its arms hold other things than those of the gesture (D57, amended
     /// 28 November 2026, the project lead: "with full arms the hands are
@@ -5340,10 +5363,10 @@ impl World {
         let infant_days = needs
             .ages
             .infant_days(u64::from(self.calendar.days_per_age_year().max(1)));
-        // The gut passes on what was eaten at its steady rate: the same
-        // for every body this tick.
-        let passed = (u64::from(needs.gut_kj_per_hour) * 24_000 * tick / per_day
-            - u64::from(needs.gut_kj_per_hour) * 24_000 * tick.saturating_sub(1) / per_day)
+        // The gut passes on what was eaten at its steady rate, for a grown
+        // body this tick (each body's to its size below).
+        let passed = (needs.gut_j_per_hour() * 24 * tick / per_day
+            - needs.gut_j_per_hour() * 24 * tick.saturating_sub(1) / per_day)
             .max(1);
         let mut cursor = 0;
         for body in &mut self.bodies {
@@ -5372,11 +5395,20 @@ impl World {
                 toil.exertion
             };
             let rate = c.burn_j_per_day(needs, exertion);
-            // The gut passes on what was eaten at its steady rate: to its
-            // liver's store of sugar first, till it is full (lot S2).
+            // The gut passes on what was eaten at its steady rate of energy,
+            // to its size (lot 1b): to its liver's store of sugar first,
+            // till it is full (lot S2); the meal's grams leave with its
+            // joules, a stomach emptying at one rate of energy whatever its
+            // bulk (Hunt and Stubbs 1975).
             if c.gut_j > 0 {
-                let moved = c.gut_j.min(passed);
+                let moved = c
+                    .gut_j
+                    .min((passed * u64::from(c.size_permille.min(1000)) / 1000).max(1));
+                c.gut_g = c.gut_g.saturating_sub(c.gut_g * moved / c.gut_j);
                 c.gut_j -= moved;
+                if c.gut_j == 0 {
+                    c.gut_g = 0;
+                }
                 c.sugar_lack_j = c.sugar_lack_j.saturating_sub(moved);
             }
             let burn = rate * tick / per_day - rate * tick.saturating_sub(1) / per_day;
@@ -5384,9 +5416,6 @@ impl World {
             if let Some((true, cold, fatigue, asleep)) = nursed {
                 // On its carrier's breast and back: fed, watered, as warm
                 // and as rested as she is.
-                if day_start {
-                    c.eaten_today_j = 0;
-                }
                 c.deficit_j = c.deficit_j.saturating_sub(burn);
                 c.sugar_lack_j = 0;
                 c.ketosis = 0;
@@ -5406,9 +5435,6 @@ impl World {
             }
             c.deficit_j = (c.deficit_j + burn).min(c.reserve_j(needs));
             c.feed_brain(needs, burn + walked_j, (tick, per_day));
-            if day_start {
-                c.eaten_today_j = 0;
-            }
             // Its day's effort, found once for the tick.
             let day = self.effort.at(&mut cursor, body.id);
             if let Some(felt) = c.tire(needs, toil, per_day) {
@@ -6770,23 +6796,32 @@ impl World {
         {
             return Self::refuse(events, id, ItemAct::Eat, item, Refusal::Spoiled);
         }
-        // A kilojoule a kilogram is a joule a gram: what it can still eat
-        // today, in grams of this food.
+        // A kilojoule a kilogram is a joule a gram. It eats till it feels
+        // full (lot 1b, 22 December 2026): its stomach full, or what its
+        // reserve misses met, in grams of this food. The world refuses
+        // it only a stomach full.
         let needs = &rules.needs;
-        let room_g =
-            self.bodies[eater].condition.room_j(needs) / u64::from(food.energy_kj_per_kg).max(1);
-        let grams = mass_g.min(u32::try_from(room_g).unwrap_or(u32::MAX));
-        if grams == 0 {
+        let c = &self.bodies[eater].condition;
+        let room_g = c.stomach_room_g(needs);
+        if room_g == Some(0) {
             return Self::refuse(events, id, ItemAct::Eat, item, Refusal::Sated);
+        }
+        let wanted_g = c
+            .deficit_j
+            .div_ceil(u64::from(food.energy_kj_per_kg).max(1));
+        let grams =
+            mass_g.min(u32::try_from(room_g.unwrap_or(u64::MAX).min(wanted_g)).unwrap_or(u32::MAX));
+        if grams == 0 {
+            return;
         }
         self.wake(eater, events);
         let whole = grams == mass_g;
         let eaten_j = u64::from(grams) * u64::from(food.energy_kj_per_kg);
         let c = &mut self.bodies[eater].condition;
         c.deficit_j = c.deficit_j.saturating_sub(eaten_j);
-        c.eaten_today_j += eaten_j;
         if needs.gut_kj_per_hour > 0 {
             c.gut_j += eaten_j;
+            c.gut_g += u64::from(grams);
         } else {
             c.sugar_lack_j = c.sugar_lack_j.saturating_sub(eaten_j);
             c.ketosis = c.ketosis.min(
@@ -11594,41 +11629,91 @@ mod tests {
     }
 
     #[test]
-    fn eating_fills_the_reserve_at_most_the_days_ceiling_and_a_sated_body_refuses() {
-        // A need of 10,000 kJ a day: 30,000 a day at most (D46, 300 %).
+    fn the_stomach_bounds_the_meal_and_empties_at_its_rate_with_no_days_budget() {
+        // Lot 1b (22 December 2026): a grown stomach holds 1,500 g and
+        // passes 500 kJ a game hour, times the compression of 250 %: 30 MJ
+        // a journée, three days' need. A thousand ticks a journée: some 30
+        // kJ a tick.
         let rules = reserve_rules();
+        let n = &rules.needs;
         let mut w = fed_world();
         let body = BodyId(1);
-        // A fifth of its reserve spent: room for 60,000 kJ, more than a day's.
+        // Thin: 60 MJ short, more than a day's.
         w.bodies[0].condition.deficit_j = 60_000_000;
-        // 20 kg of berries, 2,500 kJ a kilogram.
-        let food = w.spawn_item("berries", 20_000, Pos::new(1, 1));
+        // 40 kg of berries, 2,500 kJ a kilogram.
+        let food = w.spawn_item("berries", 40_000, Pos::new(1, 1));
         let mut events = Vec::new();
-        let mut eaten = 0;
-        for _ in 0..50 {
-            events.clear();
-            w.queue(Intention::Eat { body, item: food });
-            w.step(&rules, &mut events);
-            eaten += events
+        let ate = |events: &[Event]| -> u32 {
+            events
                 .iter()
                 .filter_map(|e| match e {
                     Event::BodyAte { energy_kj, .. } => Some(*energy_kj),
                     _ => None,
                 })
-                .sum::<u32>();
-        }
-        // The day's ceiling: 300 % of 10,000 kJ.
-        assert!((29_900..=30_000).contains(&eaten), "{eaten}");
-        assert!(events.contains(&Event::ActRefused {
+                .sum()
+        };
+        let sated = Event::ActRefused {
             body,
             act: ItemAct::Eat,
             item: food,
             reason: Refusal::Sated,
-        }));
-        assert_eq!(condition(&w).hunger.points(), 0, "no appetite left today");
-        // The next day, room again.
-        w.advance(1000, &rules, &mut events);
-        assert!(condition(&w).hunger.points() > 0);
+        };
+        // One meal: its stomach full, 1,500 g, 3,750 kJ; a second bite at
+        // once is refused, its stomach full; it feels full.
+        w.queue(Intention::Eat { body, item: food });
+        w.queue(Intention::Eat { body, item: food });
+        w.step(&rules, &mut events);
+        assert_eq!(ate(&events), 3_750);
+        assert!(events.contains(&sated));
+        let c = condition(&w);
+        // Full, then the tick's 30 kJ passed on: 12 g.
+        assert_eq!(c.gut_g, 1_488);
+        assert!(c.full(), "its stomach full, though its fat lacks");
+        // Left alone, the meal passes in three game hours, its grams with
+        // its joules, and it is hungry again.
+        events.clear();
+        w.advance(125, &rules, &mut events);
+        let c = condition(&w);
+        assert_eq!((c.gut_j, c.gut_g), (0, 0));
+        assert_eq!(c.hunger.points(), 100, "an empty stomach, a day's hunger");
+        // Eating as its stomach empties, a journée after another: the
+        // stomach's pace bounds the day, 30 MJ, no budget reset at dawn.
+        let mut days = Vec::new();
+        for _ in 0..2 {
+            let mut eaten = 0;
+            for _ in 0..1000 {
+                events.clear();
+                w.queue(Intention::Eat { body, item: food });
+                w.step(&rules, &mut events);
+                eaten += ate(&events);
+            }
+            days.push(eaten);
+        }
+        // The first, its empty stomach filled on top.
+        assert!((33_000..=34_000).contains(&days[0]), "{days:?}");
+        assert!((29_500..=30_500).contains(&days[1]), "{days:?}");
+        // Its fat full, its stomach with room: it eats nothing, and the
+        // world does not refuse it.
+        w.advance(200, &rules, &mut events);
+        w.bodies[0].condition.deficit_j = 0;
+        events.clear();
+        w.queue(Intention::Eat { body, item: food });
+        w.step(&rules, &mut events);
+        assert_eq!(ate(&events), 0);
+        assert!(!events.contains(&sated));
+        assert!(condition(&w).full());
+        // Sick, its stomach holds less: the illness shrinks the meal.
+        if let Some(illness) = &n.illness {
+            let mut c = condition(&w).clone();
+            c.sick = Some(crate::illness::Sickness::showing(
+                crate::illness::Ailment::Chest,
+                10,
+            ));
+            assert_eq!(
+                c.stomach_g(n),
+                1_500 * u64::from(illness.sick_appetite_percent) / 100
+            );
+        }
     }
 
     #[test]

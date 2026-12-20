@@ -39,7 +39,7 @@ use sim::{CHUNK_SIZE, ChunkPos, Content, Pos, World};
 
 /// Version of the serialized `World` inside a snapshot. Bump on any change
 /// to `World`'s shape, and add a migration in `decode_world`.
-pub const SNAPSHOT_FORMAT_VERSION: u32 = 29;
+pub const SNAPSHOT_FORMAT_VERSION: u32 = 30;
 
 /// Version of a chunk's changes as stored (`encode_changes`). Bump on any
 /// change to their bytes, and read the old ones in `decode_changes`.
@@ -964,6 +964,7 @@ fn decode_world(format_version: u32, data: &str, content: &Content) -> Result<Wo
             26 => migrate_v26_to_v27(data),
             27 => migrate_v27_to_v28(&data)?,
             28 => migrate_v28_to_v29(data),
+            29 => migrate_v29_to_v30(&data)?,
             _ => return Err(unsupported()),
         };
         version += 1;
@@ -1325,6 +1326,26 @@ fn migrate_v25_to_v26(data: String) -> String {
 /// before held no wound and no pain: the data is the same.
 fn migrate_v26_to_v27(data: String) -> String {
     data
+}
+
+/// v30: the stomach bounds the meal (lot 1b, 22 December 2026; the
+/// project lead: « Oui, je suis d'accord »): a body no longer holds what
+/// it ate today (`eaten_today_j`, the day's budget, gone), and may hold
+/// its meal's grams (`gut_g`), left out when none and read as 0 when
+/// absent. A world saved before has stomachs holding no bulk, their
+/// joules still passing.
+fn migrate_v29_to_v30(data: &str) -> Result<String, StorageError> {
+    let mut old: serde_json::Value = serde_json::from_str(data)?;
+    if let Some(bodies) = old["bodies"].as_array_mut() {
+        for condition in bodies
+            .iter_mut()
+            .filter_map(|b| b.get_mut("condition"))
+            .filter_map(serde_json::Value::as_object_mut)
+        {
+            condition.remove("eaten_today_j");
+        }
+    }
+    Ok(old.to_string())
 }
 
 /// v29: the hunger's two signals (lot S2, 16 December 2026): a body may
@@ -2290,7 +2311,6 @@ mod tests {
         for body in old["bodies"].as_array_mut().unwrap() {
             let condition = body["condition"].as_object_mut().unwrap();
             assert!(condition.remove("deficit_j").is_some());
-            assert!(condition.remove("eaten_today_j").is_some());
         }
         let mut storage = Sqlite::in_memory(content.clone()).unwrap();
         storage
@@ -2302,7 +2322,7 @@ mod tests {
             .unwrap();
         let back = storage.latest_world().unwrap().unwrap();
         let condition = back.body(body).unwrap().condition();
-        assert_eq!((condition.deficit_j, condition.eaten_today_j), (0, 0));
+        assert_eq!(condition.deficit_j, 0);
     }
 
     #[test]
@@ -2588,6 +2608,46 @@ mod tests {
         let again = storage.latest_world().unwrap().unwrap();
         let c = again.body(id).unwrap().condition();
         assert_eq!((c.sugar_lack_j, c.ketosis), (900_000, 400_000));
+    }
+
+    #[test]
+    fn a_v29_world_loses_its_days_budget_and_the_stomach_round_trips() {
+        // Lot 1b (22 December 2026): a body saved before held what it ate
+        // today and no meal's grams; it loads without the one, its
+        // stomach holding no bulk, and a meal's grams are saved and read
+        // back.
+        let mut world = World::with_valley(Calendar::new(2, 3).unwrap(), &content(), 256);
+        let id = world.spawn_at_camp().expect("a body at the camp");
+        let mut data: serde_json::Value = serde_json::to_value(&world).unwrap();
+        assert!(!data.to_string().contains("gut_g"), "absent when none");
+        for body in data["bodies"].as_array_mut().unwrap() {
+            body["condition"]["eaten_today_j"] = serde_json::json!(12_000_000);
+            body["condition"]["gut_j"] = serde_json::json!(3_000_000);
+        }
+        let mut storage = Sqlite::in_memory(content()).unwrap();
+        insert_snapshot(&storage, 0, 29, &data.to_string());
+        let back = storage.latest_world().unwrap().unwrap();
+        let c = back.body(id).unwrap().condition();
+        assert_eq!(
+            (c.gut_j, c.gut_g),
+            (3_000_000, 0),
+            "no bulk, joules passing"
+        );
+        assert!(
+            !serde_json::to_string(&back)
+                .unwrap()
+                .contains("eaten_today_j")
+        );
+        let mut data: serde_json::Value = serde_json::to_value(&world).unwrap();
+        for body in data["bodies"].as_array_mut().unwrap() {
+            body["condition"]["gut_j"] = serde_json::json!(3_000_000);
+            body["condition"]["gut_g"] = serde_json::json!(1_200);
+        }
+        let fed: World = serde_json::from_value(data).unwrap();
+        storage.save_world(&fed).unwrap();
+        let again = storage.latest_world().unwrap().unwrap();
+        let c = again.body(id).unwrap().condition();
+        assert_eq!((c.gut_j, c.gut_g), (3_000_000, 1_200));
     }
 
     #[test]

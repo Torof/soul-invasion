@@ -707,10 +707,6 @@ fn percent_101() -> u32 {
     101
 }
 
-fn percent_150() -> u32 {
-    150
-}
-
 fn percent_50() -> u32 {
     50
 }
@@ -838,6 +834,18 @@ pub struct Needs {
     /// and the body counts as fed always, as before the gut was kept.
     #[serde(default)]
     pub gut_kj_per_hour: u32,
+    /// The one compression of game time on the stomach, in percent of its
+    /// real speed (lot 1b, 22 December 2026; D46's principle C): the gut
+    /// passes `gut_kj_per_hour` times this, so a thin body still refills
+    /// its fat in about one good season. 100 when absent: the real speed.
+    #[serde(default = "percent_100")]
+    pub gut_speed_percent: u32,
+    /// What a grown body's stomach holds full, in grams, to its size (lot
+    /// 1b, 22 December 2026): a meal ends when it is full, and it empties
+    /// at the gut's rate. 0 when absent: no stomach kept, a meal bounded by
+    /// what the reserve misses alone.
+    #[serde(default)]
+    pub stomach_g: u32,
     /// The liver's store of sugar, full, in kilojoules for a grown body,
     /// to its size (lot S2, 16 December 2026): what feeds the brain
     /// between meals, refilled by what the gut passes on, spent in about a
@@ -884,10 +892,6 @@ pub struct Needs {
     /// absent.
     #[serde(default = "reserve_kj_60000")]
     pub reserve_kj: u32,
-    /// What a body can eat in a day, in percent of its need: a reserve
-    /// is not made again in one meal. 150 when absent.
-    #[serde(default = "percent_150")]
-    pub intake_ceiling_percent: u32,
     /// Under this share of its reserve, in percent, a body is thin. 50
     /// when absent.
     #[serde(default = "percent_50")]
@@ -6510,6 +6514,14 @@ impl Needs {
         self.gut_kj_per_hour == 0 || gut_j > 0
     }
 
+    /// What the gut passes on of a grown body's meal, in joules a game
+    /// hour: its real rate (`gut_kj_per_hour`) times the one compression
+    /// of game time (`gut_speed_percent`, lot 1b).
+    #[must_use]
+    pub fn gut_j_per_hour(&self) -> u64 {
+        u64::from(self.gut_kj_per_hour) * 10 * u64::from(self.gut_speed_percent)
+    }
+
     /// Checks the fat reserve's values (lot 3).
     /// The sections of the needs, each by its own rules.
     fn validate_sections(&self) -> Result<(), ContentError> {
@@ -6572,13 +6584,14 @@ impl Needs {
 
     fn validate_reserve(&self) -> Result<(), ContentError> {
         if self.reserve_kj == 0
-            || self.intake_ceiling_percent < 100
+            || (self.stomach_g > 0 && self.gut_kj_per_hour == 0)
+            || self.gut_speed_percent == 0
             || self.weak_percent > self.thin_percent
             || self.thin_percent > 100
             || !(1..=100).contains(&self.weak_pace_percent)
         {
             return Err(ContentError::Needs(
-                "reserve_kj is positive, intake_ceiling_percent at least 100, \
+                "reserve_kj is positive, a stomach kept with a gut, gut_speed_percent positive, \
                  weak_percent at most thin_percent at most 100, weak_pace_percent 1 to 100",
             ));
         }
@@ -7297,10 +7310,11 @@ impl Content {
         at_most("needs.ron", "reserve_kj", needs.reserve_kj, 1000 * MILLION)?;
         at_most(
             "needs.ron",
-            "intake_ceiling_percent",
-            needs.intake_ceiling_percent,
+            "gut_speed_percent",
+            needs.gut_speed_percent,
             WEIGHT,
         )?;
+        at_most("needs.ron", "stomach_g", needs.stomach_g, MILLION)?;
         let ages = &needs.ages;
         // The young's pace in percent as the need (the children's lot).
         for &(years, percent) in ages
@@ -7797,7 +7811,6 @@ pub const SAMPLE_NEEDS: &str = r"(
     vitality_regain_per_day: 50,
     kj_per_hunger_point: 25,
     reserve_kj: 3300,
-    intake_ceiling_percent: 400,
     carte: (landmarks: 128, routes: 128),
 )";
 
@@ -8036,7 +8049,11 @@ mod tests {
         ));
         for (from, to) in [
             ("reserve_kj: 3300", "reserve_kj: 0"),
-            ("intake_ceiling_percent: 400", "intake_ceiling_percent: 99"),
+            (
+                "reserve_kj: 3300,",
+                "reserve_kj: 3300, gut_speed_percent: 0,",
+            ),
+            ("reserve_kj: 3300,", "reserve_kj: 3300, stomach_g: 1500,"),
             (
                 "reserve_kj: 3300,",
                 "reserve_kj: 3300, thin_percent: 10, weak_percent: 20,",

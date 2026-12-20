@@ -286,7 +286,9 @@ pub(super) fn rested(world: &World, rules: &Content, body: &Body, night_ticks: u
     let step = per_day / 144;
     let mut spent = body.condition().spent();
     let mut gut = body.condition().gut_j;
-    let passed = u64::from(rules.needs.gut_kj_per_hour) * 1000 / 6;
+    let passed = rules.needs.gut_j_per_hour() / 6
+        * u64::from(body.condition().size_permille.min(1000))
+        / 1000;
     for _ in 0..(144 * night_ticks / per_day.max(1)).min(144) {
         let fed = rules.needs.fed(gut);
         tiredness.spend(
