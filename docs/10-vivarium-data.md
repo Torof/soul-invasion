@@ -1239,15 +1239,6 @@ clock, the only field no seed decides.
 | `fatigue.sleeps.by_night` | Sleeps of the grown ended in the run that began at night | count |
 | `fatigue.sleeps.by_night_minutes_mean` | Their mean length, in game minutes; `null` with none | minutes, or null |
 | `fatigue.sleeps.by_night_from_dawn_hour` | Their count by the hour after dawn they began (24 values) | counts |
-| `fatigue.rests.near_home` | Pauses chosen by the frame (D61: a body sits when rest and effort cost it less so), the body within the fire's reach of its home (`trials.imitate_tiles`) | count |
-| `fatigue.rests.near_home_minutes_mean` | Their mean length meant, in game minutes; `null` with none | minutes, or null |
-| `fatigue.rests.away` | As `fatigue.rests.near_home`, the body farther from its home | count |
-| `fatigue.rests.away_minutes_mean` | As `fatigue.rests.near_home_minutes_mean` | minutes, or null |
-| `fatigue.rests.from_gathering` | Of the pauses, those sat from gathering (the others from a walk) | count |
-| `fatigue.rests.stood_under_10` | Pauses got up from (`News::Stood`) after under 10 game minutes sat | count |
-| `fatigue.rests.stood_10_to_60` | After 10 to 60 minutes | count |
-| `fatigue.rests.stood_over_60` | After more than 60 minutes | count |
-| `fatigue.rests.stood_minutes` | The minutes sat in them, summed | minutes |
 | `fatigue.walked_ticks` | The grown bodies' ticks walking awake, summed at each day's last tick | ticks |
 | `fatigue.walked_slowed_permille` | Of them, the share walked slower for tiredness | thousandths, or null |
 | `fatigue.effort.grown_days` | The grown bodies' days counted at each day's last tick | body-days |

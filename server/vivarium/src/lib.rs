@@ -83,7 +83,6 @@ pub mod nights;
 pub mod place;
 mod thirst_spells;
 // --- the walks as they were (4 December 2026) ---
-pub mod pesee;
 pub mod pooling;
 pub mod trust;
 pub mod walks;
@@ -385,11 +384,6 @@ pub struct Settings {
     /// report's `objectives.thought.shadow` tells what it would have
     /// chosen. Off, the default.
     pub shadow: bool,
-    /// Run the one weighing in shadow beside the rank (lot 3.0, 22
-    /// December 2026): it decides nothing, and the report's `pesee`
-    /// (written beside the JSON, `*.pesee.json`) tells what it would have
-    /// chosen, by situation and by the rank's step. Off, the default.
-    pub pesee: bool,
 }
 
 /// How a camp's people are born at the start.
@@ -478,7 +472,6 @@ impl Default for Settings {
             count_well: false,
             count_trust: false,
             shadow: false,
-            pesee: false,
         }
     }
 }
@@ -2434,9 +2427,6 @@ pub struct Report {
     /// points, written beside the JSON, and the map seen, the walks with
     /// no way found, the metres the grown walked.
     pub walks: walks::WalksProbe,
-    /// The one weighing in shadow (lot 3.0, `--pesee`): written beside the
-    /// JSON, not in it.
-    pub pesee: Option<serde_json::Value>,
     /// Gathering by patch, step 0 (7 December 2026): each body's rates
     /// an hour out and in the hand, what the looks did, the corners' runs
     /// and why they ended, the arrivals by what the mind was about.
@@ -2865,10 +2855,6 @@ pub fn run_watched(
     if content.needs.objective.is_some() {
         brains.count_thoughts(settings.shadow);
     }
-    if settings.pesee {
-        brains.weigh_open();
-    }
-    let mut pesee_probe = pesee::PeseeProbe::default();
     // The ground's caches (trees, rocks, bearers) widened from four views
     // to the world's chunks (D51 amended): over a long run the bodies see
     // more land than four views, and at the cap the caches thrashed from
@@ -3910,7 +3896,6 @@ pub fn run_watched(
         search_probe.tick(&world, &brains);
         // --- the objective slot (28 November 2026) ---
         objectives_probe.news(&batch);
-        pesee_probe.news(&batch);
         objectives_probe.tick(&world);
         // --- end of the objective slot ---
         // --- end of the search for an absent kin ---
@@ -4226,7 +4211,6 @@ pub fn run_watched(
                 | News::Named { .. }
                 | News::Stopped { .. }
                 | News::Thought { .. }
-                | News::Pesee { .. }
                 | News::Asked { .. }
                 | News::Company { .. }
                 | News::Route { .. }
@@ -4251,8 +4235,6 @@ pub fn run_watched(
                 | News::Followed { .. }
                 | News::PutDown { .. }
                 | News::Turned { .. }
-                | News::Rested { .. }
-                | News::Stood { .. }
                 | News::SetOff { .. }
                 | News::Untried { .. }
                 | News::Drew { .. }
@@ -4693,7 +4675,6 @@ pub fn run_watched(
         fire_presence: fire_probe,
         place: place_probe,
         night_classes: nights_probe,
-        pesee: settings.pesee.then(|| pesee_probe.json()),
         walks: {
             walks_probe.finish(&world);
             walks_probe
@@ -4899,7 +4880,7 @@ fn thought(intention: &Intention, why: Why) -> String {
         Why::Gather => "by day, short of a store",
         Why::Hands => "by day, something for its hands here",
         Why::Search => "a close one absent from the fire",
-        Why::Rest => "tired on a walk or at its gathering, it sits a while",
+        Why::Rest => "its weighing chose to stay, it rests where it stands",
         Why::Carer => "a young child keeps to its carer, or looks for her",
     };
     let act = match intention {
@@ -8132,7 +8113,6 @@ mod tests {
             count_well: false,
             count_trust: false,
             shadow: false,
-            pesee: false,
         }
     }
 

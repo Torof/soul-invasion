@@ -200,9 +200,7 @@ pub use objective::{
 pub use pooling::FireMoves;
 pub use problems::{Problem, ProblemAim, ProblemStep};
 pub use search::{Quiet, SearchStep, Stayed, Tie};
-pub use shadow::{
-    Act as OpenAct, Idea, Key as ShadowKey, Kind as ShadowKind, Moment, Open, Shade, Shadowed,
-};
+pub use shadow::{Idea, Key as ShadowKey, Kind as ShadowKind, Moment, Shade, Shadowed};
 pub use soi::{NAMES as SOI_NAMES, SoiMeasure};
 pub use store::{How as KeepHow, Keep, Stores, StoresLearnt, StoresMeasure};
 
@@ -384,7 +382,7 @@ pub enum Why {
     /// It looks for a close one absent from the fire, or carries home
     /// the infant it found (D56, amended 27 November 2026).
     Search,
-    /// Tired on a walk, it sits a while: it arrives sooner rested (D61).
+    /// Its weighing chose to stay where it stands, resting (lot 3a, D61).
     Rest,
     /// A young child keeps to its carer it sees, or looks for her where it
     /// last saw her (O16, amended 1 December 2026).
@@ -2574,30 +2572,6 @@ pub enum NightLived {
 /// [`Brains::news`] after each turn: the vivarium's chronicle reads it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum News {
-    /// The one weighing in shadow at a thought of `body` (lot 3.0, 22
-    /// December 2026): the rank's step that answered and what it does
-    /// first, what the open weighing would choose, and the situation
-    /// (away from its camp; its light: 0 day, 1 its walk to bed ending
-    /// past the light, 2 dark; its hunger felt). A measure: nothing
-    /// changes.
-    Pesee {
-        /// Who thought.
-        body: BodyId,
-        /// The rank's step that answered, `none` when none did.
-        step: &'static str,
-        /// What the rank does first.
-        rank: shadow::Act,
-        /// What the open weighing would choose, and its values.
-        open: shadow::Open,
-        /// Away from its camp.
-        away: bool,
-        /// Day, evening, dark.
-        light: u8,
-        /// Its hunger felt.
-        hungry: bool,
-        /// The tick.
-        at: u64,
-    },
     /// A thought of `body` at `at` (lot P0 of the thought, 14 December
     /// 2026; a measure, with [`Brains::count_thoughts`]): what woke it,
     /// the game minutes of a gesture it cut (the world loses a cut
@@ -2822,27 +2796,6 @@ pub enum News {
         /// When.
         at: u64,
     },
-    /// `body`, tired on a walk or at its gathering, sat to rest `minutes`
-    /// game minutes: rest and effort cost it less so than going on as
-    /// tired as it is (D61).
-    Rested {
-        /// Who.
-        body: BodyId,
-        /// How long it means to rest, in game minutes.
-        minutes: u32,
-        /// Its short fatigue when it sat, 0 to 100.
-        short: u32,
-        /// Its deep fatigue when it sat, 0 to 100.
-        deep: u32,
-        /// Sat from gathering, else from a walk.
-        gathering: bool,
-        /// The effort it had left, in game minutes rested.
-        walk_minutes: u32,
-        /// How far from its home it sat, in tiles.
-        home_tiles: u32,
-        /// When.
-        at: u64,
-    },
     /// `body` set off to gather at a place chosen fresh, `tiles` away,
     /// where an hour of the best plant it saw gave `kj_per_hour` (D50):
     /// what it hoped from the trip, as it remembered.
@@ -2853,17 +2806,6 @@ pub enum News {
         tiles: u32,
         /// What an hour of the best plant it saw there gave, in kJ.
         kj_per_hour: u64,
-        /// When.
-        at: u64,
-    },
-    /// `body` got up from its rest after `minutes` game minutes sat
-    /// (D61): its rest over, asleep, the night, or a rest no longer worth
-    /// it.
-    Stood {
-        /// Who.
-        body: BodyId,
-        /// How long it sat, in game minutes.
-        minutes: u32,
         /// When.
         at: u64,
     },
@@ -3747,10 +3689,6 @@ struct Sensed {
 
 /// One body's mind: its ways, its memory of places and what it is about.
 #[derive(Debug, Clone, PartialEq, Eq)]
-#[allow(
-    clippy::struct_excessive_bools,
-    reason = "what it is about, each a state of its own; one a measure (lot 3.0)"
-)]
 pub struct Mind {
     /// Its ways (D50), its home among them.
     ways: Ways,
@@ -3775,9 +3713,6 @@ pub struct Mind {
     /// from ([`worth::night_ties`], D61), felt at dawn, kept at nightfall
     /// in its day.
     ties_night: u64,
-    /// Sat to rest from an effort (D61), until its rest is over, unless
-    /// it sleeps, the night falls, or weighed again a rest no longer wins.
-    resting: Option<Sat>,
     /// A trip to gather it just set off on, chosen fresh: how far in
     /// tiles, and what an hour of the best plant it saw there gave, in
     /// kilojoules; told as news once the think is over
@@ -4017,11 +3952,7 @@ pub struct Mind {
     /// when a need rising pays what its answer lacked; where it is in the
     /// goal it holds.
     weighed: Option<shadow::Shade>,
-    /// It weighs in shadow the one weighing beside the rank (lot 3.0):
-    /// a measure, asked by [`Brains::weigh_open`].
-    pesee: bool,
     need_glance: shadow::Glance,
-    held_at: Option<shadow::Where>,
     /// Its eye on its walk (the attention lot, 17 December 2026): where
     /// it last looked from, and the burning tiles it met on its way.
     eye: eye::Eye,
@@ -4073,11 +4004,6 @@ pub struct Mind {
     arms: Arms,
     /// Its weighing of its places kept ([`Ranks`], lesson 3).
     ranks: Ranks,
-    /// When its weighing of a rest is due again (the light brain, lot 3):
-    /// the tick its last weighing said to weigh again, `u64::MAX` when it
-    /// named none; `None`, at the next thought or piece. An activity's
-    /// pieces weigh a rest only then, as a thought woke for it before.
-    rest_due: Option<u64>,
     /// The hour it set itself for its outing (step 3 of the core
     /// refound, 7 December 2026, [`clock`]): one alarm for the whole
     /// outing; `None` at its camp.
@@ -4449,7 +4375,6 @@ impl Mind {
             dials: None,
             sociable: 0,
             ties_night: 0,
-            resting: None,
             set_off: None,
             will_rest: 0,
             will_failures: 0,
@@ -4508,10 +4433,8 @@ impl Mind {
             room_g: 0,
             home_seen: (0, 0),
             weighed: None,
-            pesee: false,
             need_glance: shadow::Glance::default(),
             eye: eye::Eye::default(),
-            held_at: None,
             fire: fire::Kept::default(),
             light_umin: u64::MAX,
             dark_fear: None,
@@ -4525,7 +4448,6 @@ impl Mind {
             corner_plants: Vec::new(),
             arms: Arms::default(),
             ranks: Ranks::default(),
-            rest_due: None,
             clock: None,
             homeward: None,
             overruns: Vec::new(),
@@ -7458,10 +7380,6 @@ type HeardGoing = (Vec<BodyId>, Vec<(BodyId, Pos)>);
 
 /// The minds of the bodies the brain pilots.
 #[derive(Debug, Clone, PartialEq, Eq)]
-#[allow(
-    clippy::struct_excessive_bools,
-    reason = "the measures asked of it, each on or off"
-)]
 pub struct Brains {
     /// By body, in body order (the tables by number, 8 December 2026).
     minds: crate::table::InOrder<BodyId, Mind>,
@@ -7570,8 +7488,6 @@ pub struct Brains {
     /// `Some(true)`: with the weighing by sequences run in shadow beside
     /// the rank, deciding nothing ([`shadow`]).
     count_thoughts: Option<bool>,
-    /// The one weighing run in shadow beside the rank (lot 3.0).
-    weigh_open: bool,
     /// Each hearth's reserve of food (D58).
     ties: pooling::Ties,
     /// The infants each carrier carries, with a mind, as of the last
@@ -8670,13 +8586,6 @@ impl Brains {
         self.count_thoughts = Some(shadow);
     }
 
-    /// Runs the one weighing in shadow beside the rank (lot 3.0, 22
-    /// December 2026): each awake thought tells what it would choose
-    /// ([`News::Pesee`]), deciding nothing.
-    pub fn weigh_open(&mut self) {
-        self.weigh_open = true;
-    }
-
     /// No minds yet; `seed` chooses where they go looking.
     pub fn new(seed: u64) -> Self {
         Self {
@@ -8715,7 +8624,6 @@ impl Brains {
             groups: BTreeMap::new(),
             measure_stops: false,
             count_thoughts: None,
-            weigh_open: false,
             ties: pooling::Ties::default(),
             carried: BTreeMap::new(),
             learning_nanos: 0,
@@ -9491,7 +9399,6 @@ impl Brains {
             // The gesture it is at (lot P0 of the thought, a measure).
             let making = body.making().map(|m| m.until.0);
             mind.weighed = None;
-            mind.pesee = self.weigh_open;
             // Its glance is set by its weighing ([`rank`]); with none, no
             // need rising can change what it does.
             mind.need_glance = shadow::Glance::default();
@@ -9854,14 +9761,6 @@ impl Brains {
                 }
                 if let Some(g) = going {
                     self.cost.pieces[g.index()] += 1;
-                }
-                if decision.why == Why::Rest {
-                    mind.going = None;
-                    if corner {
-                        self.cost
-                            .corner_run(mind.corner_run.0, cost::CornerEnd::Rest);
-                        mind.corner_run = (0, None);
-                    }
                 }
                 (mind.stopped, mind.blocked) = (false, None);
                 note_busy(world, land.groups, id, mind, Some(&decision));
@@ -14781,30 +14680,6 @@ fn decide(
     // map gives, lot 3d).
     mind.carer.leash = None;
     rank::decide_own(world, rules, land, id, mind, seed)
-}
-
-/// Whether `id`, by day with nothing it knows worth a step and its store
-/// not met, goes home now rather than stay where it stands (O3, amended
-/// 2 December 2026; D61's frame). Staying gains nothing now and going
-/// costs the walk home, the walk it will make before the night either
-/// way: what tips it is what home holds for it. The food it carries,
-/// whose place is its hearth (the central place, Orians and Pearson
-/// 1979: a trip ends when nothing left is worth gathering, and the load
-/// goes home); the heaps it laid that it knows of, while its stomach has
-/// room for it (lot S2, 16 December 2026: as the evening's plans price a
-/// meal, by its room to eat; before, hungry, the line `HUNGRY` read yes
-/// or no). Carrying nothing, its stomach full or its hearth bare, it
-/// stays: a place it left for later may open
-/// again, and the evening's choice (the point of no return, the
-/// lever of a belief of the dark) takes it home. What it may do at home
-/// by day (its hands, its company) is not weighed: home brings no more
-/// than it brings anywhere.
-fn nothing_home(world: &World, rules: &Content, id: BodyId, mind: &Mind) -> bool {
-    carried_kj(world, rules, id) > 0
-        || world.body(id).is_some_and(|b| {
-            b.condition().felt_hunger(&rules.needs).felt()
-                && pooling::laid_kj(world, rules, b.pos(), mind) > 0
-        })
 }
 
 /// A tree or plant to gather from, and the material its crop gives.
@@ -19869,9 +19744,6 @@ fn decide_with_arms(
         body.arms_g(&rules.movement),
         body.capacity_g(&rules.movement),
     );
-    if still_resting(world, rules, (id, body), mind, land.news) {
-        return None;
-    }
     let decision = decide(world, rules, land, id, mind, seed);
     land.news.append(&mut mind.far_looks.news);
     if let Some((tiles, kj_per_hour)) = mind.set_off.take()
@@ -19890,260 +19762,7 @@ fn decide_with_arms(
     {
         mind.full_armful = None;
     }
-    rest_or_walk(world, rules, (id, body), mind, decision, land.news)
-}
-
-/// Sat to rest (D61, amended 1 December 2026), the body stays sat until
-/// its rest is over, or it falls asleep, or the night falls, or, weighed
-/// again as it is now (its hunger and thirst grown), a rest no longer
-/// wins: it gets up when a need presses, never to sit again at once,
-/// since it is the same weighing that would sit it down.
-fn still_resting(
-    world: &World,
-    rules: &Content,
-    (id, body): (BodyId, &Body),
-    mind: &mut Mind,
-    news: &mut Vec<News>,
-) -> bool {
-    let day_worth = mind.walk(rules).day_worth;
-    let loss = mind.loss_percent(rules);
-    let Some(sat) = mind.resting.as_mut() else {
-        return false;
-    };
-    // A think clears the mind's wake: sat on, it wakes again when its
-    // rest is over (left without one, it sat until a gauge woke it).
-    let wake = |mind: &mut Mind, until: u64| {
-        mind.wake_at = Some(mind.wake_at.map_or(until, |w| w.min(until)));
-    };
-    let now = world.tick().0;
-    let per_minute = (world.calendar().ticks_per_day() / 1_440).max(1);
-    let left = sat.until.saturating_sub(now) / per_minute;
-    let awake = now < sat.until && !body.condition().asleep && !too_dark(world, rules, body.pos());
-    // Weighed again once a step of the law (two game minutes), as the
-    // rest was weighed: not every tick.
-    if awake && now < sat.weigh_at {
-        let until = sat.until;
-        wake(mind, until);
-        return true;
-    }
-    let on = awake
-        && ahead(
-            world,
-            rules,
-            (body, day_worth, loss),
-            sat.exertion,
-            sat.full,
-        )
-        .is_some_and(|ahead| {
-            worth::sits_on(body.condition().felt_spent(&rules.needs), &ahead, left)
-        });
-    if on {
-        sat.weigh_at = now + worth::STEP_MINUTES * per_minute;
-        let until = sat.until;
-        wake(mind, until);
-        return true;
-    }
-    let sat = *sat;
-    mind.resting = None;
-    news.push(News::Stood {
-        body: id,
-        minutes: u32::try_from(now.min(sat.until).saturating_sub(sat.since) / per_minute)
-            .unwrap_or(u32::MAX),
-        at: now,
-    });
-    false
-}
-
-/// A body sat to rest (D61): since and until when, and the effort it
-/// rests from, as it weighed it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Sat {
-    since: u64,
-    until: u64,
-    /// When it weighs again whether it sits on.
-    weigh_at: u64,
-    exertion: crate::content::Exertion,
-    full: u64,
-}
-
-/// What `body` knows of `full` game minutes of `exertion` ahead, to weigh
-/// a rest (D61): `None` without tiredness in the content.
-fn ahead<'a>(
-    world: &World,
-    rules: &'a Content,
-    (body, day_worth, loss): (&Body, u64, i64),
-    exertion: crate::content::Exertion,
-    full: u64,
-) -> Option<worth::Ahead<'a>> {
-    let tiredness = rules.needs.tiredness.as_ref()?;
-    let c = body.condition();
-    // Each need it postpones by its own curve, summed (lot P1 of the
-    // thought, as the weighing by sequences prices time): thirst by its
-    // price over its usual minute's worth (lot S1, 15 December 2026:
-    // before, its level × need_percent), the day's hunger its level ×
-    // need_percent (E, 15 December 2026: before, the fat it lacks, N9),
-    // its fever's burn.
-    let urgency = u64::try_from(fever_of(rules, body).max(0)).unwrap_or(0);
-    let hunger = u64::from(rules.needs.worth.need_percent) * u64::from(c.hunger.points()) / 100;
-    let light =
-        (1_440 * u64::from(rules.needs.night_from_percent.get(world.time().season)) / 100).max(1);
-    let minute = i64::try_from((day_worth * 1000 / light).max(1)).unwrap_or(1);
-    let thirst_price = shadow::ThirstLaw::of(world, rules, (None, minute), loss)
-        .per_minute(i64::try_from(c.thirst.0 / 1000).unwrap_or(i64::MAX));
-    let thirst = u64::try_from(thirst_price.max(0) * 100 / minute).unwrap_or(0);
-    Some(worth::Ahead {
-        tiredness,
-        needs: &rules.needs,
-        fed: rules.needs.fed(c.gut_j),
-        exertion,
-        full,
-        per_day: world.calendar().ticks_per_day(),
-        sat_percent: 100 + thirst + hunger + urgency / 10,
-    })
-}
-
-/// The effort ahead of `body` given `decision` (D61): the walk to its
-/// target, or on to the end of its route; or the gathering it is at,
-/// until the room of its trip is full. In game minutes at its rested pace.
-fn effort_ahead(
-    world: &World,
-    rules: &Content,
-    (body, mind): (&Body, &Mind),
-    decision: Option<&Decision>,
-) -> Option<(crate::content::Exertion, u64)> {
-    let beliefs = &mind.stores;
-    let here = body.pos();
-    let walk_to = match decision {
-        Some(Decision {
-            intention: Intention::MoveTo { target, .. },
-            ..
-        }) => Some(*target),
-        None => body.walk_end(),
-        Some(_) => None,
-    };
-    if let Some(to) = walk_to.filter(|&to| !within(to, here, 1)) {
-        let tiles = u64::try_from(far(here, to).isqrt()).unwrap_or(u64::MAX);
-        let rested_cm = u64::from(rules.movement.walk_speed_cm_per_s)
-            * u64::from(
-                body.condition()
-                    .pace_at(&rules.needs, crate::content::Spent::default()),
-            )
-            / 100
-            * u64::from(body.condition().limp_percent(&rules.needs))
-            / 100;
-        let full = tiles.saturating_mul(tile_umin(world, rested_cm)) / 1_000_000;
-        let capacity = u64::from(rules.movement.carry_capacity_g.max(1));
-        let load_permille =
-            u32::try_from((u64::from(body.load_g()) * 1000 / capacity).min(1000)).unwrap_or(1000);
-        let m_per_hour =
-            u32::try_from(rested_cm * u64::from(world.calendar().seconds_per_day()) / 2_400)
-                .unwrap_or(u32::MAX);
-        return Some((
-            crate::content::Exertion::Walk {
-                load_permille,
-                m_per_hour,
-            },
-            full,
-        ));
-    }
-    // Gathering, or setting to it: its crop's rate, until its arms are
-    // full.
-    let crop = match decision {
-        Some(Decision {
-            intention: Intention::Gather { gives, .. },
-            ..
-        }) => rules.crops.iter().position(|c| c.gives == *gives),
-        None => body.work().and_then(|w| w.crop),
-        Some(_) => None,
-    }?;
-    // The grams an hour it believes (N3, K11); a crop it holds no
-    // belief of, the pace it feels at the work (the study's line K11).
-    let per_hour = u64::from(
-        beliefs
-            .grams_per_hour(crop)
-            .unwrap_or(rules.crops.get(crop)?.per_hour_g)
-            .max(1),
-    );
-    let room = u64::from(handwork::trip_room_g(world, rules, body, mind));
-    Some((crate::content::Exertion::Gather, room * 60 / per_hour))
-}
-
-/// An effort weighed against a rest (D61, amended 1 December 2026):
-/// walking, or gathering, the body weighs going on as tired as it is
-/// against sitting a while then going on less tired
-/// ([`worth::pause_or_walk`]), and rests when that costs less; going on,
-/// it looks again where a rest would first win. Not asleep, not at night
-/// (the night's sleep is its rest).
-fn rest_or_walk(
-    world: &World,
-    rules: &Content,
-    (id, body): (BodyId, &Body),
-    mind: &mut Mind,
-    decision: Option<Decision>,
-    news: &mut Vec<News>,
-) -> Option<Decision> {
-    if rules.needs.tiredness.is_none()
-        || body.condition().asleep
-        || too_dark(world, rules, body.pos())
-    {
-        return decision;
-    }
-    let Some((exertion, full)) = effort_ahead(world, rules, (body, mind), decision.as_ref()) else {
-        return decision;
-    };
-    let Some(ahead) = ahead(
-        world,
-        rules,
-        (body, mind.walk(rules).day_worth, mind.loss_percent(rules)),
-        exertion,
-        full,
-    ) else {
-        return decision;
-    };
-    let here = body.pos();
-    let now = world.tick().0;
-    let per_minute = (world.calendar().ticks_per_day() / 1_440).max(1);
-    let c = body.condition();
-    match worth::pause_or_walk(c.felt_spent(&rules.needs), &ahead) {
-        worth::Pause::Rest { minutes } => {
-            mind.rest_due = None;
-            let until = now + minutes * per_minute;
-            mind.resting = Some(Sat {
-                since: now,
-                until,
-                weigh_at: now + worth::STEP_MINUTES * per_minute,
-                exertion,
-                full,
-            });
-            mind.wake_at = Some(mind.wake_at.map_or(until, |w| w.min(until)));
-            mind.doing = Doing::Nothing;
-            mind.slot.chooses_none();
-            mind.slot.rest_serves();
-            news.push(News::Rested {
-                body: id,
-                minutes: u32::try_from(minutes).unwrap_or(u32::MAX),
-                short: c.tiredness.points(),
-                deep: c.deep_points(&rules.needs),
-                gathering: exertion == crate::content::Exertion::Gather,
-                walk_minutes: u32::try_from(full).unwrap_or(u32::MAX),
-                home_tiles: u32::try_from(far(here, mind.ways.home).isqrt()).unwrap_or(u32::MAX),
-                at: now,
-            });
-            Some(Decision {
-                intention: Intention::move_to(id, here),
-                why: Why::Rest,
-            })
-        }
-        worth::Pause::Walk { again_in } => {
-            mind.rest_due = Some(u64::MAX);
-            if let Some(m) = again_in {
-                let at = now + m * per_minute;
-                mind.wake_at = Some(mind.wake_at.map_or(at, |w| w.min(at)));
-                mind.rest_due = Some(at);
-            }
-            decision
-        }
-    }
+    decision
 }
 
 /// Whether `intention` takes something out of the arms by another way
@@ -21807,20 +21426,6 @@ fn urgency(world: &World, rules: &Content, (id, soi): (BodyId, &soi::Soi)) -> i6
     world.body(id).map_or(0, |body| {
         soi.lean(rules, body).saturating_add(soi.fever(rules, body))
     })
-}
-
-/// What its fever burns more each day while its illness shows (D68), in
-/// per mille of a day of its need, felt in its own body (none while it
-/// incubates).
-fn fever_of(rules: &Content, body: &Body) -> i64 {
-    let felt = body
-        .condition()
-        .sick
-        .is_some_and(|s| !s.symptoms().is_empty());
-    match (felt, &rules.needs.illness) {
-        (true, Some(illness)) => i64::from(illness.fever_percent) * 10,
-        _ => 0,
-    }
 }
 
 /// Its own memory of the place `c` it would call a move to, doubted (D67,
@@ -24594,6 +24199,22 @@ mod tests {
     }
 
     /// `decide` with nothing placed beforehand, what each kind bears now.
+    /// Its hour to go home came today (its clock answered, tonight's idea
+    /// home): its walk home is due (lot 3a: by day the walk home is its
+    /// weighing's or its hour's; a load carried no longer takes it home,
+    /// the store's worth being lot 3b's).
+    fn its_hour_home(world: &World, rules: &Content, mind: &mut Mind, here: Pos) {
+        let day = today(world);
+        mind.out = Some((day, TripChoice::Home));
+        mind.clock = Some(clock::Clock {
+            at: world.tick().0,
+            key: place_of(here, place_side(rules)),
+            day,
+            rung: true,
+            answered: true,
+        });
+    }
+
     fn decide_alone(
         world: &World,
         rules: &Content,
@@ -29058,19 +28679,18 @@ mod tests {
     }
 
     #[test]
-    fn the_one_weighing_in_shadow_weighs_each_course_to_tonights_bed_and_decides_nothing() {
-        // Lot 3.0, 22 December 2026: away from its home, hungry, food in
-        // sight. The proposers bring eating it, its home and staying here;
-        // each course runs to tonight's bed in one currency. The rank's
-        // decision is the same with the shadow on or off.
-        use shadow::Act;
+    fn the_one_weighing_decides_and_staying_is_one_of_its_options() {
+        // Lot 3a, 22 December 2026: away from its home by day, food in
+        // sight. Hungry, eating it beats staying hungry till tonight: it
+        // walks to the food. Fed, nothing it does not weigh yet answers:
+        // it stays where it stands, the rank's last line, and thinks again
+        // when its course sets off for its bed, if not now.
         let rules = rules();
         let mut world = field(64, 60, Pos::new(30, 30));
         world.spawn_item("berries", 100, Pos::new(40, 34));
         let id = world.bodies[0].id();
-        let think = |world: &World, pesee: bool| {
+        let think = |world: &World| {
             let mut mind = Mind::new(Pos::new(5, 5));
-            mind.pesee = pesee;
             let (mut bearers, mut shores) = (Placed::new(), Lru::new(BEARER_CHUNKS));
             let mut food = food_now(world, &rules);
             let (mut memory, mut news) = (Store::new(), Vec::new());
@@ -29086,35 +28706,35 @@ mod tests {
             };
             look(world, &rules, id, Pos::new(30, 30), &mut mind, &mut land);
             let decision = decide(world, &rules, &mut land, id, &mut mind, 7);
-            let open = news.iter().find_map(|n| match n {
-                News::Pesee { open, away, .. } => Some((*open, *away)),
-                _ => None,
-            });
-            (decision, open)
+            (decision, mind)
         };
-        let value = |open: shadow::Open, act: Act| {
-            open.values[Act::ALL.iter().position(|a| *a == act).unwrap()]
-        };
-        // Fed: no meal is proposed; staying or home, nothing else.
-        let (off, none) = think(&world, false);
-        let (on, fed) = think(&world, true);
-        assert_eq!(off, on, "the shadow decides nothing");
-        assert!(none.is_none(), "off, it weighs nothing");
-        let (fed, away) = fed.expect("weighed");
-        assert!(away);
-        assert_eq!(value(fed, Act::Eat), None);
-        assert!(value(fed, Act::Stay).is_some() && value(fed, Act::Home).is_some());
-        assert!(matches!(fed.chose, Act::Stay | Act::Home), "{fed:?}");
-        // Hungry: eating what it sees beats staying hungry till tonight.
+        // Fed: staying, by the weighing.
+        let (decision, mind) = think(&world);
+        let shade = mind.weighed.expect("weighed");
+        assert_eq!(shade.step, "stay", "{shade:?}");
+        assert!(decision.is_none(), "it stands where it is: {decision:?}");
+        assert_eq!(mind.doing, Doing::Nothing);
+        assert!(
+            mind.wake_at.is_none_or(|at| at > world.tick().0),
+            "it thinks again when it sets off, not now"
+        );
+        // Hungry: eating what it sees.
         world.bodies[0].condition.deficit_j =
             u64::from(TEST_HUNGER + 10) * u64::from(rules.needs.kj_per_hunger_point) * 1000;
         world.bodies[0].condition.hunger = Gauge::at(TEST_HUNGER + 10);
-        let (off, _) = think(&world, false);
-        let (on, hungry) = think(&world, true);
-        assert_eq!(off, on, "the shadow decides nothing");
-        let (hungry, _) = hungry.expect("weighed");
-        assert_eq!(hungry.chose, Act::Eat, "{hungry:?}");
-        assert!(value(hungry, Act::Eat) > value(hungry, Act::Stay));
+        let (decision, mind) = think(&world);
+        let shade = mind.weighed.expect("weighed");
+        assert_eq!(shade.step, "hunger", "{shade:?}");
+        assert!(
+            matches!(
+                decision,
+                Some(Decision {
+                    intention: Intention::MoveTo { .. },
+                    ..
+                })
+            ),
+            "{decision:?}"
+        );
     }
 
     #[test]
@@ -29325,29 +28945,6 @@ mod tests {
     }
 
     #[test]
-    fn by_day_with_nothing_worth_a_step_it_goes_home_only_for_what_home_holds() {
-        // O3, amended 2 December 2026: before, it walked home.
-        let mut world = field(64, 60, Pos::new(30, 30));
-        let rules = rules();
-        let id = world.bodies[0].id();
-        let mut mind = Mind::new(Pos::new(5, 5));
-        // Not hungry, knowing nothing to gather, carrying nothing: it
-        // stays where it stands.
-        assert_eq!(decide_alone(&world, &rules, id, &mut mind), None);
-        assert_eq!(mind.doing, Doing::Nothing);
-        // Carrying food, its trip is over: the load goes home.
-        laden(&mut world, &rules, id);
-        let mut mind = Mind::new(Pos::new(5, 5));
-        assert_eq!(
-            decide_alone(&world, &rules, id, &mut mind),
-            Some(Decision {
-                intention: Intention::move_to(id, Pos::new(5, 5)),
-                why: Why::Home
-            })
-        );
-    }
-
-    #[test]
     fn at_night_it_walks_home_and_sleeps_there() {
         let mut world = field(64, 60, Pos::new(30, 30));
         let mut brains = piloted(&world);
@@ -29458,7 +29055,8 @@ mod tests {
 
     #[test]
     fn stopped_short_of_its_camp_it_walks_back_the_way_it_came_then_lies_down_at_night() {
-        let rules = rules();
+        // Its hour home read by the trips' law (lot 3a).
+        let rules = trips_rules();
         let mut world = field(64, 30, Pos::new(40, 10));
         let mut brains = piloted(&world);
         let id = world.bodies[0].id();
@@ -29470,6 +29068,7 @@ mod tests {
         // Stopped by the river on its way home: back the way it came, the
         // latest point first (by its map: its thread back to its home).
         (mind.doing, mind.stopped) = (Doing::Home, true);
+        its_hour_home(&world, &rules, mind, Pos::new(40, 10));
         let back = decide_alone(&world, &rules, id, mind).expect("it walks back");
         let to = |target| Intention::move_to(id, target);
         assert_eq!(back.intention, to(Pos::new(40, 60)));
@@ -29594,7 +29193,8 @@ mod tests {
         // at its point nearest its home that it sees (within its sight,
         // 60 tiles here, no water or rock between), its home's landmark
         // the last point of it (4 December 2026, the mental map).
-        let rules = rules();
+        // Its hour home read by the trips' law (lot 3a).
+        let rules = trips_rules();
         let way = vec![
             Pos::new(25, 5),
             Pos::new(45, 5),
@@ -29625,6 +29225,7 @@ mod tests {
             mind.walked_to(world.map(), &rules, home, 0);
             mind.carte.set_thread(way.clone());
             (mind.doing, mind.stopped) = (Doing::Home, true);
+            its_hour_home(&world, &rules, mind, at);
             let to = |target| Intention::move_to(id, target);
             // Before: back to (85, 40), farther from its camp.
             let back = decide_alone(&world, &rules, id, mind).expect("it walks back");
@@ -29870,6 +29471,7 @@ mod tests {
         // Its home goes back to A (a trial given up): by the way it walked,
         // the latest point first, then point by point, then home.
         mind.ways.home = a;
+        its_hour_home(&world, &rules, mind, b);
         let mut news = Vec::new();
         let (mut bearers, mut shores) = (Placed::new(), Lru::new(BEARER_CHUNKS));
         let mut food = food_now(&world, &rules);
@@ -29929,6 +29531,7 @@ mod tests {
         mind.ways.home = b;
         mind.walked_to(world.map(), &rules, b, 0);
         mind.ways.home = a;
+        its_hour_home(&world, &rules, mind, b);
         let walk = decide_alone(&world, &rules, id, mind).expect("it goes home");
         assert_eq!(walk.intention, Intention::move_to(id, a));
         assert_eq!(mind.carte.walk, None, "no way by its map");
@@ -30406,6 +30009,9 @@ mod tests {
         // By day, out by its choice while walking home: it stops there.
         let mut stay = Mind::new(camp);
         stay.out = Some((today(&world), TripChoice::Stay));
+        // Its walk priced, as its first night prices it in the world (lot
+        // 3a: staying weighed against a walk home and back).
+        stay.walk_kilotile = 830;
         world.queue(Intention::move_to(id, camp));
         world.step(&rules, &mut events);
         let here = world.body(id).unwrap().pos();

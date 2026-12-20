@@ -207,7 +207,7 @@ pub(super) fn piece(
     // Eating or looking for food goes on while its hunger lasts and its
     // stomach has room (lot 1d follow-up: a full stomach, felt, ends it).
     let sated = !body.condition().can_eat(&rules.needs);
-    if body.condition().asleep || mind.resting.is_some() || mind.lost_dark.is_some() {
+    if body.condition().asleep || mind.lost_dark.is_some() {
         return ended(mind, CornerEnd::AsleepOrResting);
     }
     // Past the hour it set itself for its outing and not yet weighed (the
@@ -400,7 +400,7 @@ fn look(
 }
 
 /// The steps a thought's walk passes through ([`super::Brains::think`]):
-/// its rest weighed, a trunk's foot, its map's way, its carer's leash, a
+/// a trunk's foot, its map's way, its carer's leash, a
 /// walk refused at its feet. Any changing it, `None`: it thinks.
 fn passes(
     world: &World,
@@ -411,22 +411,6 @@ fn passes(
     decision: Decision,
 ) -> Option<Decision> {
     let here = body.pos();
-    // A rest weighed again only when its last weighing said so (its
-    // agenda), not at each piece.
-    if mind.rest_due.is_none_or(|at| world.tick().0 >= at) {
-        let rested = super::rest_or_walk(
-            world,
-            rules,
-            (id, body),
-            mind,
-            Some(decision.clone()),
-            land.news,
-        )?;
-        if rested != decision {
-            // It sat to rest: what its thought would have done, by its body.
-            return Some(rested);
-        }
-    }
     let d = super::beside_trunk(world, rules, here, decision);
     let d = super::by_known_way(world, rules, here, mind, d);
     let d = super::off_flames(world, rules, here, (mind, land.memory), d);

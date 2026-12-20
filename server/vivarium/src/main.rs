@@ -155,10 +155,6 @@ vivarium [options]   runs a world of the simulation headless and accelerated,
                            rank: it decides nothing, and the report's
                            objectives.thought.shadow tells what it would
                            have chosen
-  --pesee                  run the one weighing in shadow beside the rank:
-                           it decides nothing; what it would have chosen,
-                           by situation and by the rank's step, is written
-                           beside the report (*.pesee.json)
   --no-continent-cache     bear the vivarium's continent anew instead of
                            reading it from ${XDG_CACHE_HOME:-~/.cache}/soul-sim/
                            continents/ (where a run keeps it; same pages)
@@ -297,7 +293,6 @@ fn parse(args: &[String]) -> Result<Option<Options>, String> {
             "--count-well" => settings.count_well = true,
             "--count-trust" => settings.count_trust = true,
             "--shadow" => settings.shadow = true,
-            "--pesee" => settings.pesee = true,
             "--journal" => settings.journal = Some(PathBuf::from(value(&mut i, "--journal")?)),
             "--no-continent-cache" => settings.continents = None,
             "--no-land-cache" => settings.lands = None,
@@ -479,13 +474,6 @@ fn main() -> ExitCode {
     if let Err(error) = std::fs::write(&walks, report.walks.lines()) {
         eprintln!("vivarium: cannot write {}: {error}", walks.display());
         return ExitCode::FAILURE;
-    }
-    if let Some(pesee) = &report.pesee {
-        let path = options.out.with_extension("pesee.json");
-        if let Err(error) = std::fs::write(&path, pesee.to_string()) {
-            eprintln!("vivarium: cannot write {}: {error}", path.display());
-            return ExitCode::FAILURE;
-        }
     }
     let alive = report.samples.last().map_or(0, |s| s.alive);
     let dead = report.people.values().filter(|p| p.death.is_some()).count();

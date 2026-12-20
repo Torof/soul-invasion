@@ -34,8 +34,7 @@
 //! ([`Root::HungerAhead`], [`Root::HearthHungerAhead`], [`Root::Push`],
 //! [`Root::Drowsy`]), named and not judged; the walk home takes its
 //! reason's ([`Slot::say_home`]); a means chosen by its own weighing is
-//! [`Origin::Weighed`]; and a rest on its walk serves the objective under
-//! way ([`Slot::rest_serves`]) rather than leave a hole.
+//! [`Origin::Weighed`].
 //!
 //! **Second step: thirst the new way**, behind the content's
 //! `objective.thirst` (off: the written way, bit for bit). The objective
@@ -465,9 +464,6 @@ pub(super) struct Said {
     root: Root,
     /// Where the means comes from.
     source: Origin,
-    /// The objective a rest on its walk serves, by its number
-    /// ([`Slot::rest_serves`]).
-    serves: Option<u32>,
 }
 
 impl Said {
@@ -478,7 +474,6 @@ impl Said {
             whom,
             root,
             source,
-            serves: None,
         }
     }
 }
@@ -549,28 +544,6 @@ impl Slot {
             said.root = Root::Drowsy;
             said.source = Origin::Weighed;
         }
-    }
-
-    /// The thought under way, having said nothing, sits to rest on its
-    /// walk (D61): the rest serves the objective under way, and takes its
-    /// means (lot 0a of the objectives, 9 December 2026: before, a hole,
-    /// `Unlabelled`, that let the objective go). With none under way, or
-    /// the one it served over at this thought (its felt thing ceased), it
-    /// serves nothing: nothing to do.
-    pub(super) fn rest_serves(&mut self) {
-        if self.said.is_some() {
-            return;
-        }
-        self.said = Some(self.active.map_or(Said::of(Means::Idle, None), |o| {
-            let (_, _, source) = o.means.reading();
-            Said {
-                means: o.means,
-                whom: Some(o.whom),
-                root: o.root,
-                source,
-                serves: Some(o.id),
-            }
-        }));
     }
 
     /// A thought begins: nothing said yet, no activity chosen.
@@ -706,15 +679,6 @@ impl Slot {
         });
         let said = match (self.said.take(), decided) {
             (None, true) => Some(Said::of(Means::Unlabelled, None)),
-            // The objective its rest served ended at this thought: its
-            // rest serves nothing.
-            (Some(said), _)
-                if said
-                    .serves
-                    .is_some_and(|n| self.active.is_none_or(|o| o.id != n)) =>
-            {
-                Some(Said::of(Means::Idle, None))
-            }
             (said, _) => said,
         };
         if let Some(said) = said {
@@ -1268,47 +1232,6 @@ mod tests {
             ]
         );
         assert_eq!(slot.active().map(|o| o.means), Some(Means::GoHome));
-    }
-
-    #[test]
-    fn a_rest_on_its_walk_serves_the_objective_under_way() {
-        let mut slot = Slot::default();
-        let mut news = Vec::new();
-        slot.begin();
-        slot.say(Means::GatherStore);
-        slot.settle(ME, (Felt::default(), true), 3, at(0), &mut news);
-        // A thought that says nothing sits it down on its walk: the same
-        // objective goes on, untold, and no hole.
-        news.clear();
-        slot.begin();
-        slot.rest_serves();
-        slot.settle(ME, (Felt::default(), true), 3, at(30), &mut news);
-        assert!(news.is_empty(), "the same objective, untold");
-        assert_eq!(
-            slot.active().map(|o| (o.id, o.means)),
-            Some((0, Means::GatherStore))
-        );
-        // Its hunger ceased at the thought it sits: the rest serves
-        // nothing, and no hole either.
-        let mut slot = Slot::default();
-        let hungry = Felt {
-            hunger: true,
-            hungry: true,
-            ..Felt::default()
-        };
-        slot.begin();
-        slot.say(Means::GatherHungry);
-        slot.settle(ME, (hungry, true), 3, at(0), &mut news);
-        news.clear();
-        slot.begin();
-        slot.rest_serves();
-        slot.settle(ME, (Felt::default(), true), 3, at(30), &mut news);
-        assert!(slot.active().is_none());
-        assert!(
-            !steps(&news)
-                .iter()
-                .any(|(_, s)| matches!(s, ObjectiveStep::Born { .. }))
-        );
     }
 
     #[test]

@@ -23,10 +23,11 @@ fn the_rank_is_the_old_order_and_written() {
         Step::Hands,
         Step::FirePlan,
         Step::GatherStore,
-        Step::NothingWorth,
+        Step::TripOn,
         Step::LieDown,
         Step::WayHome,
         Step::HomeByDay,
+        Step::Stay,
     ];
     assert_eq!(RANK, old);
     assert_eq!(RANK_ORIGIN, Origin::Written);

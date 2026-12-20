@@ -157,15 +157,6 @@ pub struct FatigueProbe {
     down: BTreeSet<BodyId>,
     /// The trip choices by kind: home, stay, on.
     choices: [Choices; 3],
-    /// The rests chosen (D61), near home (within the fire's reach of it)
-    /// and away: how many, their minutes meant summed; and of them, those
-    /// sat from gathering.
-    rests: [(u64, u64); 2],
-    rests_gathering: u64,
-    /// The rests got up from, by the minutes sat: under 10, 10 to 60,
-    /// over 60; and the minutes sat summed.
-    stood: [u64; 3],
-    stood_minutes: u64,
     /// The grown bodies' days of effort.
     days: Days,
     /// The periods of 16 journées.
@@ -317,29 +308,12 @@ impl FatigueProbe {
         (p.looked, p.sleep_out) = (looked, sleep_out);
     }
 
-    /// The brain's news: the trip choices, the rests, the trips set off,
+    /// The brain's news: the trip choices, the trips set off,
     /// the trials judged and the copies.
     pub fn news(&mut self, world: &World, content: &Content, news: &[News]) {
-        let reach = content.needs.trials.imitate_tiles;
         let day = world.time().day;
         for n in news {
             match n {
-                News::Rested {
-                    minutes,
-                    home_tiles,
-                    gathering,
-                    ..
-                } => {
-                    let r = &mut self.rests[usize::from(*home_tiles > reach)];
-                    r.0 += 1;
-                    r.1 += u64::from(*minutes);
-                    self.rests_gathering += u64::from(*gathering);
-                }
-                News::Stood { minutes, .. } => {
-                    let m = u64::from(*minutes);
-                    self.stood[usize::from(m >= 10) + usize::from(m > 60)] += 1;
-                    self.stood_minutes += m;
-                }
                 News::Turned {
                     choice,
                     balance,
@@ -436,17 +410,6 @@ impl FatigueProbe {
                 "by_night": self.sleeps[1].0,
                 "by_night_minutes_mean": self.sleeps[1].1.checked_div(self.sleeps[1].0),
                 "by_night_from_dawn_hour": self.sleeps[1].2.to_vec(),
-            },
-            "rests": {
-                "near_home": self.rests[0].0,
-                "near_home_minutes_mean": self.rests[0].1.checked_div(self.rests[0].0),
-                "away": self.rests[1].0,
-                "away_minutes_mean": self.rests[1].1.checked_div(self.rests[1].0),
-                "from_gathering": self.rests_gathering,
-                "stood_under_10": self.stood[0],
-                "stood_10_to_60": self.stood[1],
-                "stood_over_60": self.stood[2],
-                "stood_minutes": self.stood_minutes,
             },
             "walked_ticks": d.walking,
             "walked_slowed_permille": (d.slowed * 1000).checked_div(d.walking),
