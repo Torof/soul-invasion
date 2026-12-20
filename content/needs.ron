@@ -87,12 +87,24 @@
 //                          times the resting 272 kJ an hour of 65 kg.
 // hands_kj_per_hour:       400 — an hour of work with the hands adds: cutting,
 //                          knapping, folding some 2.5 METs.
-// gut_kj_per_hour:         500 — a meal leaves the stomach at some 2 kcal a
-//                          minute, whatever its size (Brener, Hendrix &
-//                          McHugh 1983; Hunt & Stubbs 1975): a body is fed
+// gut_kj_per_hour:         680 — what the gut passes on from a full
+//                          stomach, the rate rising as the square root of
+//                          what it holds (Hopkins 1966; Moore et al. 1981:
+//                          a 900 g meal passes 3.1 g a minute, a 300 g one
+//                          1.9; lot 1d follow-up, 22 December 2026). The
+//                          full stomach's rate is the gut's ceiling, 2.5
+//                          times the basal rate (Thurber et al. 2019:
+//                          sustained intake 2.36 ± 0.59 times basal; the
+//                          basal 6,500 kJ a day below) over 24 hours: 16.3
+//                          MJ a day at most, 163 % of a man's need (Keys
+//                          et al. 1950: some 5,200 kcal a day refed). At
+//                          half full it passes 480, Hunt and Stubbs's (1975)
+//                          2 kcal a minute of a test meal. The meal's energy
+//                          enters the body as it passes: a body is fed
 //                          while food is still passing, and its store of
 //                          sugar refills fast only then (tiredness below).
-//                          A real rate. 0: no gut kept, always fed.
+//                          A real rate. 0: no gut kept, always fed, the
+//                          meal's energy taken at once.
 //                          To a body's size (réglé, as its stomach).
 // stomach_g:               1500 — what a grown stomach holds full, to the
 //                          body's size (réglé: a woman's 1,275 g): a meal of
@@ -155,10 +167,12 @@
 //                          shorter than a real body's days, named. A lean
 //                          season short a tenth of the need takes 30 % of
 //                          it, as in life (2 to 5 kg of 10 to 20 in a
-//                          forager's lean season). The stomach empties at
-//                          its real speed (gut_kj_per_hour), and a woman a
-//                          third full refills it in some 19 journées of
-//                          plenty, 1.2 seasons, as in life. Absent: the
+//                          forager's lean season). The stomach empties by
+//                          what it holds (gut_kj_per_hour): a woman a third
+//                          full, her stomach kept full, refills it to 80 %
+//                          in some 7 journées (some 6 real weeks at the
+//                          gut's ceiling, as a real body would); found
+//                          food sets the rest. Absent: the
 //                          body's clock, reserve_kj as it is.
 // thin_percent:            50 — thin under half its reserve: whole pace
 //                          above it (lot S2, 16 December 2026: the lean
@@ -199,7 +213,7 @@
     rest_burn_percent: 76,
     gather_kj_per_hour: 620,
     hands_kj_per_hour: 400,
-    gut_kj_per_hour: 500,
+    gut_kj_per_hour: 680,
     stomach_g: 1500,
     thirst_by_burn: true,
     cold_per_day_at_night: 300,

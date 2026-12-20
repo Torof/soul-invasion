@@ -1853,7 +1853,9 @@ pub(super) fn weigh(
     // Frozen: enduring wins over a rival that answers a need it feels.
     let answers = |p: &Piece| match p.key.kind {
         Kind::Drink => c.thirst.points() > 0,
-        Kind::Eat | Kind::EatCarried | Kind::EatHearth => c.felt_hunger(&rules.needs).felt(),
+        Kind::Eat | Kind::EatCarried | Kind::EatHearth => {
+            c.felt_hunger(&rules.needs).felt() && !c.full(&rules.needs)
+        }
         _ => false,
     };
     let frozen =

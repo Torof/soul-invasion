@@ -3679,7 +3679,7 @@ pub fn run_watched(
                     person.meals.1 += grams;
                     *person.eaten_by_day.entry(day).or_default() += u64::from(*energy_kj);
                     if let Some(c) = world.body(*body).map(sim::Body::condition) {
-                        person.meals_full.0 += u32::from(c.full());
+                        person.meals_full.0 += u32::from(c.sated());
                         person.meals_full.1 +=
                             u32::from(c.stomach_room_g(&content.needs) == Some(0));
                     }
@@ -6313,7 +6313,7 @@ fn sample(world: &World, content: &Content, people: &mut BTreeMap<BodyId, Person
             u32::try_from(condition.exhaustion_felt(needs) / 1000).unwrap_or(100),
             condition.ketosis / 10_000,
             u32::try_from(liver.saturating_sub(condition.sugar_lack_j) * 100 / liver).unwrap_or(0),
-            condition.full(),
+            condition.sated(),
         ));
         people.entry(body.id()).or_default().gauges.push((
             tick,

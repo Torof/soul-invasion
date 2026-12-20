@@ -17298,7 +17298,7 @@ fn kin_fed(
         }
         // The hunger it shows (a cry, a word), not the one in its head:
         // its parent judges it from its own body (lot 1a).
-        let shown = child.condition().felt_hunger(&rules.needs);
+        let shown = child.condition().hunger_shown(&rules.needs);
         for parent in [child.mother(), child.father()].into_iter().flatten() {
             if seen_only && !sees(parent, child) {
                 continue;
