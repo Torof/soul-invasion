@@ -4902,10 +4902,16 @@ impl World {
             let capacity = u64::from(rules.movement.carry_capacity_g.max(1));
             let load_permille =
                 u32::try_from((u64::from(body.load_g) * 1000 / capacity).min(1000)).unwrap_or(1000);
+            // A metre walked stands for the real metres of the body's hour
+            // (lot 1c): it tires and spends as a real hour's walk does.
+            let scale = rules
+                .movement
+                .walk_scale_permille(self.calendar.seconds_per_day());
+            let effort = u64::from(grade.map_or(1000, slope_effort_permille)) * scale / 1000;
             body.condition.walked_on(
                 dx.unsigned_abs().pow(2) + dy.unsigned_abs().pow(2),
                 load_permille,
-                grade.map_or(1000, slope_effort_permille),
+                u32::try_from(effort).unwrap_or(u32::MAX),
                 &rules.needs,
             );
             let after = self.bodies[index].pos().chunk();
@@ -11479,6 +11485,50 @@ mod tests {
         rules.needs.walk_j_per_m = 0;
         c.walked(1000 * 1000, 0, &rules.needs);
         assert_eq!(c.deficit_j, 65);
+    }
+
+    #[test]
+    fn an_hour_walked_spends_what_a_real_hour_s_walk_does() {
+        // The repository's scale: a body covers 1,451 m in one of its hours
+        // (215 cm/s, 675 s), a real body 5 km: each metre stands for 3.45,
+        // and an hour walked spends some 650 kJ as a real hour does (lot 1c).
+        let movement: content::Movement =
+            ron::from_str(include_str!("../../../content/movement.ron")).unwrap();
+        let scale = movement.walk_scale_permille(Calendar::DEFAULT_SECONDS_PER_DAY);
+        assert_eq!(scale, 3445);
+        let needs: content::Needs =
+            ron::from_str(include_str!("../../../content/needs.ron")).unwrap();
+        let hour_m = u64::from(movement.walk_speed_cm_per_s) * 675 / 100;
+        let hour_kj = hour_m * u64::from(needs.walk_j_per_m) * scale / 1000 / 1000;
+        assert!((640..=660).contains(&hour_kj), "{hour_kj}");
+        // In the world: the walker pays its metres at the scale of its
+        // world's hours (here 5 m a game hour against 15 real: three times),
+        // the one standing nothing; without a real pace, a metre is a metre.
+        let mut rules = rules();
+        rules.needs.walk_j_per_m = 130;
+        rules.movement.real_walk_m_per_hour = 15;
+        let (mut walker, mut stander) = (open_field(), open_field());
+        assert_eq!(
+            rules
+                .movement
+                .walk_scale_permille(walker.calendar().seconds_per_day()),
+            3000
+        );
+        go(&mut walker, Pos::new(7, 0));
+        let mut events = Vec::new();
+        for _ in 0..200 {
+            walker.step(&rules, &mut events);
+            stander.step(&rules, &mut events);
+            if walker.bodies[0].route.is_empty() {
+                break;
+            }
+        }
+        assert_eq!(walker.body(BodyId(1)).unwrap().pos(), Pos::new(7, 0));
+        let lack = |w: &World| w.body(BodyId(1)).unwrap().condition().deficit_j;
+        let extra = lack(&walker) - lack(&stander);
+        assert!((2_640..=2_730).contains(&extra), "{extra}");
+        rules.movement.real_walk_m_per_hour = 0;
+        assert_eq!(rules.movement.walk_scale_permille(100), 1000);
     }
 
     /// The repository's needs (`content/needs.ron`) on the sample's

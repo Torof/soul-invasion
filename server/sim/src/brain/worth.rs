@@ -196,12 +196,16 @@ pub(super) fn own_apart(
 }
 
 /// The metres a game hour of walk on the reference ground at the content's
-/// speed (D32, D61): what a walk ahead tires by the kilometre.
+/// speed (D32, D61), each counted as the real metres it stands for (lot
+/// 1c, [`crate::content::Movement::walk_scale_permille`]): what a walk
+/// ahead tires by the kilometre, an hour walked tiring as a real hour's
+/// walk does.
 pub(super) fn m_per_hour(world: &World, rules: &Content) -> u32 {
+    let seconds_per_day = world.calendar().seconds_per_day();
     u32::try_from(
-        u64::from(rules.movement.walk_speed_cm_per_s)
-            * u64::from(world.calendar().seconds_per_day())
-            / 2_400,
+        u64::from(rules.movement.walk_speed_cm_per_s) * u64::from(seconds_per_day) / 2_400
+            * rules.movement.walk_scale_permille(seconds_per_day)
+            / 1000,
     )
     .unwrap_or(u32::MAX)
 }

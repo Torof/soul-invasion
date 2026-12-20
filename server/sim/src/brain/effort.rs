@@ -152,6 +152,7 @@ impl Effort {
 /// ticks a journée.
 #[must_use]
 pub(super) fn laws_kj(
+    world: &crate::World,
     rules: &Content,
     body: &Body,
     tiles: u64,
@@ -162,8 +163,9 @@ pub(super) fn laws_kj(
     let rest =
         c.need_j_per_day(&rules.needs) * u64::from(rules.needs.rest_burn_percent) / 100 / 1000;
     let per_tile_mm = u64::from(crate::map::MM_PER_TILE.unsigned_abs());
+    // The law's metre walked, as the real metres it stands for (lot 1c).
     let walk =
-        tiles * u64::from(rules.needs.walk_j_per_m) * per_tile_mm / 1000 * size / 1000 / 1000;
+        tiles * super::walk_mj_per_m(world, rules) * per_tile_mm / 1000 * size / 1000 / 1000 / 1000;
     let gather = u64::from(rules.needs.gather_kj_per_hour) * size / 1000 * gather_ticks * 24
         / per_day.max(1);
     [rest, walk, gather]

@@ -33,7 +33,7 @@ fn by_the_pond(at: Pos) -> (World, Content, Brains) {
     let mut brains = Brains::new(7);
     brains.adopt_at(&world, &rules, id, Pos::new(20, 30));
     let mind = brains.minds.get_mut(&id).unwrap();
-    mind.walk_kilotile = walk_permille(&rules, &world.bodies[0], &mind.effort, 1000);
+    mind.walk_kilotile = walk_permille(&world, &rules, &world.bodies[0], &mind.effort, 1000);
     let stand = Pos::new(119, 30);
     mind.water.clear();
     mind.water.insert(

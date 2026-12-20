@@ -632,7 +632,7 @@ impl Brains {
             };
             let moved = care_for(world, rules, mind, id, infant.id()) * want / 100;
             let walk = u64::from(tiles(here, to));
-            let cost = super::walk_permille(rules, carrier, &mind.effort, walk) / 10;
+            let cost = super::walk_permille(world, rules, carrier, &mind.effort, walk) / 10;
             if moved <= cost || (to != here && mind.barred(world, rules, (here, to))) {
                 continue;
             }

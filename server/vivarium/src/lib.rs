@@ -8415,6 +8415,10 @@ mod tests {
     /// chances are whole, a trial lasts two days.
     fn forced_trials() -> Content {
         let mut content = content().clone();
+        // The report is tested here, not the walk's cost: on this patch, at
+        // a real hour's cost a walked hour (lot 1c), no trial is judged
+        // within its journées; a game metre stays a metre.
+        content.movement.real_walk_m_per_hour = 0;
         content.needs.trials = Trials {
             trial_after_days: 1,
             trial_days: 2,

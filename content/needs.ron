@@ -50,7 +50,11 @@
 //                          kg per metre above rest (Margaria 1938; Bastien
 //                          et al. 2005, Eur J Appl Physiol), 130 J a metre
 //                          for 65 kg: 130 kJ a kilometre, about 31 kcal.
-//                          A smaller body pays by its size.
+//                          A smaller body pays by its size. A metre here is
+//                          a real metre: each game metre walked counts as
+//                          the real metres it stands for (movement.ron,
+//                          real_walk_m_per_hour; lot 1c), some 650 kJ an
+//                          hour walked, as a real hour's walk.
 // walk_load_percent:       35 — a full load (the carry capacity, 20 kg) adds
 //                          a third to the walk's cost: the cost of walking
 //                          follows the whole mass moved, body and load
@@ -1959,9 +1963,17 @@
     // working) falls smoothly with both, the product of the two curves. A
     // tired body sits when rest and effort together cost it less so
     // (`worth`). Absent: no tiredness. Every value is a D30 placeholder.
+    // Every kilometre here is a real kilometre: a game metre walked counts
+    // as the real metres it stands for (movement.ron, real_walk_m_per_hour;
+    // lot 1c, 21 December 2026), so an hour walked tires as a real hour's
+    // walk does.
     // short_walk_per_km: 0 — a kilometre unloaded at an easy pace costs no
     //                        breath that a pause must give back: soldiers
-    //                        and porters halt for their loads;
+    //                        and porters halt for their loads. Kept at lot
+    //                        1c: the walk's free hour came from compressed
+    //                        time, not from this zero; an easy walk is
+    //                        aerobic and no field figure gives unloaded
+    //                        halts;
     // short_load_per_km: 18 — under a full load (the carry capacity), 18
     //                        points a kilometre, in proportion below: the
     //                        pause rule then halts some 3.2 km out, ten

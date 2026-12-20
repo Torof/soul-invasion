@@ -8784,7 +8784,7 @@ impl Brains {
                 mind.tile_umin = tile_umin(world, paced_cm(rules, b, reference));
                 // What its effort costs, as it believes it at birth (K13).
                 mind.effort = effort::Effort::innate(run_seed, u64::from(body.0));
-                mind.effort_j = effort_j(rules, b, &mind.effort);
+                mind.effort_j = effort_j(world, rules, b, &mind.effort);
             }
             // Its sociability (D53, amended 24 November 2026): even from
             // 0 to 100, from the run's seed and its id, never inherited.
@@ -9993,7 +9993,8 @@ impl Brains {
                         let since = now.saturating_sub(std::mem::replace(&mut mind.drank_at, now));
                         let mut gains = [0; SENSES];
                         gains[Sense::Water as usize] = (since * 1000 / per_day).min(1000);
-                        let saved = walk_permille(rules, b, &mind.effort, mind.from_home * 2);
+                        let saved =
+                            walk_permille(world, rules, b, &mind.effort, mind.from_home * 2);
                         mind.drinks.from_home = Some(
                             mind.drinks
                                 .from_home
@@ -10041,7 +10042,8 @@ impl Brains {
                             let mut gains = [0; SENSES];
                             gains[Sense::Food as usize] =
                                 kj * 1000 / need_kj_per_day(rules, b).max(1);
-                            let saved = walk_permille(rules, b, &mind.effort, mind.from_home * 2);
+                            let saved =
+                                walk_permille(world, rules, b, &mind.effort, mind.from_home * 2);
                             mind.acted_at(
                                 (place_of(b.pos(), grove), true, place_of(b.pos(), side)),
                                 saved,
@@ -16681,7 +16683,7 @@ fn planned<'a>(
         // Nothing to gather where it went: an empty visit, a day of
         // nothing in its notes of the grove (amended 24 November 2026).
         if let Some(b) = world.body(id) {
-            let saved = walk_permille(rules, b, &mind.effort, mind.from_home * 2);
+            let saved = walk_permille(world, rules, b, &mind.effort, mind.from_home * 2);
             mind.acted_at(
                 (place_of(here, grove_side(rules)), true, key),
                 saved,
@@ -16860,13 +16862,13 @@ fn wants_to_try(trials: &Trials, seed: u64, (id, day): (BodyId, u64), mind: &Min
 /// (`gather_kj_per_hour`).
 /// What it believes its effort costs (K13): joules a tile walked
 /// unloaded, joules an hour gathered, the law at its size by its beliefs.
-fn effort_j(rules: &Content, body: &Body, believed: &effort::Effort) -> (u64, u64) {
+fn effort_j(world: &World, rules: &Content, body: &Body, believed: &effort::Effort) -> (u64, u64) {
     let size = u64::from(body.condition().size_permille.min(1000));
     let per_tile_mm = u64::from(crate::map::MM_PER_TILE.unsigned_abs());
     (
         believed.believed(
             effort::WALK,
-            u64::from(rules.needs.walk_j_per_m) * per_tile_mm / 1000 * size / 1000,
+            walk_mj_per_m(world, rules) * per_tile_mm / 1000 * size / 1000 / 1000,
         ),
         believed.believed(
             effort::GATHER,
@@ -16877,11 +16879,28 @@ fn effort_j(rules: &Content, body: &Body, believed: &effort::Effort) -> (u64, u6
 
 /// What it believes `tiles` walked cost it, per mille of its day's need
 /// (K13: by its belief of a tile walked).
-fn walk_permille(rules: &Content, body: &Body, believed: &effort::Effort, tiles: u64) -> u64 {
+fn walk_permille(
+    world: &World,
+    rules: &Content,
+    body: &Body,
+    believed: &effort::Effort,
+    tiles: u64,
+) -> u64 {
     let c = body.condition();
     let j =
-        tiles * u64::from(rules.needs.walk_j_per_m) * u64::from(c.size_permille.min(1000)) / 1000;
+        tiles * walk_mj_per_m(world, rules) * u64::from(c.size_permille.min(1000)) / 1000 / 1000;
     believed.believed(effort::WALK, j) * 1000 / c.need_j_per_day(&rules.needs).max(1)
+}
+
+/// What a metre walked unloaded costs a grown body by the law, in
+/// millijoules (lot 1c): `walk_j_per_m` a real metre, times the real
+/// metres a game metre stands for
+/// ([`crate::content::Movement::walk_scale_permille`]).
+pub(super) fn walk_mj_per_m(world: &World, rules: &Content) -> u64 {
+    u64::from(rules.needs.walk_j_per_m)
+        * rules
+            .movement
+            .walk_scale_permille(world.calendar().seconds_per_day())
 }
 
 /// The day closed at nightfall in `season`, to be noted where it lies at
@@ -16904,7 +16923,7 @@ fn night_of(
     // hundredth of a day before the gauge ran to death).
     losses[Sense::Water as usize] =
         u64::from(c.thirst.points()) * 1000 / u64::from(rules.needs.thirst_per_day.max(1));
-    mind.walk_kilotile = walk_permille(rules, body, &mind.effort, 1000);
+    mind.walk_kilotile = walk_permille(world, rules, body, &mind.effort, 1000);
     let ground = world
         .map()
         .get(body.pos())
@@ -16916,7 +16935,7 @@ fn night_of(
         rules.movement.walk_speed_cm_per_s
     };
     mind.tile_umin = tile_umin(world, paced_cm(rules, body, felt));
-    mind.effort_j = effort_j(rules, body, &mind.effort);
+    mind.effort_j = effort_j(world, rules, body, &mind.effort);
     let keep = u64::from(rules.needs.trials.lived_keep_permille);
     let got = gathered_kj * 1000 / need_kj_per_day(rules, body).max(1);
     let (sum, days) = mind.gathered;
@@ -16993,7 +17012,7 @@ fn night_of(
     }
     Night {
         losses,
-        walk: walk_permille(rules, body, &mind.effort, tiles),
+        walk: walk_permille(world, rules, body, &mind.effort, tiles),
         day: std::mem::take(&mut mind.day_places),
     }
 }
@@ -37195,7 +37214,7 @@ mod tests {
         };
         brains.count_gathers(std::slice::from_ref(&drink), &world, &rules);
         let here = place_of(body.pos(), side);
-        let saved = walk_permille(&rules, body, &effort::Effort::default(), 50);
+        let saved = walk_permille(&world, &rules, body, &effort::Effort::default(), 50);
         // 50 m at 130 J of 10,000 kJ: 6.5 J a thousandth, 0 by default.
         assert_eq!(
             saved,
@@ -37249,7 +37268,7 @@ mod tests {
         assert_eq!(mind.day_places.len(), LIVED_MAX);
         mind.walked_today = 1000;
         // As it believes its walk costs (K13).
-        let walk = walk_permille(&rules, body, &mind.effort, 1000);
+        let walk = walk_permille(&world, &rules, body, &mind.effort, 1000);
         let night = night_of(&world, &rules, (body, 0, 0), mind);
         assert_eq!(night.day.len(), LIVED_MAX);
         assert_eq!(night.walk, walk);
