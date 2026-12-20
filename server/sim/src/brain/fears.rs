@@ -254,7 +254,7 @@ pub(super) fn power_millionths(x: u64, hundredths: u32) -> u64 {
         if frac == 0 {
             break;
         }
-        root = (root * ONE).isqrt();
+        root = floor_root(root * ONE);
         frac *= 2;
         if frac >= 100 {
             frac -= 100;
@@ -262,6 +262,33 @@ pub(super) fn power_millionths(x: u64, hundredths: u32) -> u64 {
         }
     }
     u64::try_from(out * 1_000_000 / ONE).unwrap_or(u64::MAX)
+}
+
+/// The whole square root of `n`, rounded down: [`u128::isqrt`]'s, found
+/// from the float root and set right in integers, so the same on every
+/// machine (the lightening pass, 22 December 2026: the integer search
+/// alone was a seventh of a run).
+#[allow(
+    clippy::disallowed_methods,
+    clippy::cast_precision_loss,
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    clippy::float_arithmetic,
+    reason = "a first guess only: the integer steps below make it exact"
+)]
+fn floor_root(n: u128) -> u128 {
+    // Its two words made a float apart (a u128's own conversion is a
+    // slow call), the root back through a u64 (it fits: under 2^64).
+    let (hi, lo) = ((n >> 64) as u64, n as u64);
+    let float = hi as f64 * 18_446_744_073_709_551_616.0 + lo as f64;
+    let mut r = u128::from(float.sqrt() as u64);
+    while r.checked_mul(r).is_none_or(|sq| sq > n) {
+        r -= 1;
+    }
+    while (r + 1).checked_mul(r + 1).is_some_and(|sq| sq <= n) {
+        r += 1;
+    }
+    r
 }
 
 /// What a pain of `pain` (0 to 100) costs as it is felt, in per mille of
@@ -715,6 +742,21 @@ mod tests {
         assert_eq!(death_permille(&world, &rules, 169), days * 1000 * 169 / 100);
         // The tradition of the beasts: the world's own rate, 1 in 290.
         assert_eq!(chance_permille(&tradition((1, 289), 300)), Some(3));
+    }
+
+    #[test]
+    fn the_float_guided_root_is_the_integer_root() {
+        // Squares, their neighbours and a spread of the values
+        // `power_millionths` asks (under 2^80), and the widest.
+        let mut n: u128 = 1;
+        while n < 1 << 63 {
+            for m in [n - 1, n, n + 1, n * n - 1, n * n, n * n + 1] {
+                assert_eq!(floor_root(m), m.isqrt(), "{m}");
+            }
+            n = n * 3 + 7;
+        }
+        assert_eq!(floor_root(u128::MAX), u128::MAX.isqrt());
+        assert_eq!(floor_root(0), 0);
     }
 
     #[test]
