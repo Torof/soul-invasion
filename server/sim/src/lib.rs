@@ -4708,6 +4708,7 @@ impl World {
         let body = &mut self.bodies[index];
         let size = reserve_ppm(&rules.needs, &self.calendar, age, body.sex);
         let whole = rules.needs.reserve_j() * u64::from(size) / 1_000_000;
+        body.condition.reserve_ppm = size;
         body.condition.deficit_j = whole * u64::from(100 - percent.min(100)) / 100;
         // Full, it is fed: its liver full, no ketosis (lot S2).
         if percent >= 100 {

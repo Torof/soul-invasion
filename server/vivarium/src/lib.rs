@@ -8434,6 +8434,10 @@ mod tests {
         // a real hour's cost a walked hour (lot 1c), no trial is judged
         // within its journées; a game metre stays a metre.
         content.movement.real_walk_m_per_hour = 0;
+        // Nor the fat's size: on the bare spring patch, with the fat on the
+        // season's clock (lot 1d), no trial is judged within its journées;
+        // the body's clock keeps the real body's.
+        content.needs.reserve_clock = sim::content::Clock::Body;
         content.needs.trials = Trials {
             trial_after_days: 1,
             trial_days: 2,
