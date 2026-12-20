@@ -317,6 +317,11 @@ pub(super) struct Thought<'t> {
     /// (the evening one weighing, 17 December 2026): the idea's one
     /// reading, read again by its weighing by sequences.
     tonight: Option<weigh::Plans>,
+    /// The one weighing in shadow, at this thought (lot 3.0): what it
+    /// would choose, and the situation it chose in (away from its camp;
+    /// its light: 0 day, 1 its walk to bed ending past the light, 2 dark;
+    /// its hunger felt). Weighed only when its mind asks it.
+    open: Option<(shadow::Open, bool, u8, bool)>,
 }
 
 impl<'t> Thought<'t> {
@@ -482,6 +487,7 @@ pub(super) fn decide_own(
         chosen: None,
         home_due: false,
         tonight: None,
+        open: None,
     };
     let mut weighed_yet = false;
     for step in RANK {
@@ -506,16 +512,89 @@ pub(super) fn decide_own(
             // Leaving home by day, the fire it leaves is weighed: in
             // embers, a branch laid before it goes, when its fire's nights
             // to come are worth more than the gesture (block 2, lot L3).
-            if let Some(decision) = leaving(&mut t, mind, &offer) {
+            let tended = leaving(&mut t, mind, &offer);
+            let tends = tended.is_some();
+            if let Some(decision) = tended {
                 offer = Offer::of(decision);
                 offer.from = step;
+            }
+            if let Some((open, away, light, hungry)) = t.open {
+                let rank = if tends {
+                    shadow::Act::Other
+                } else {
+                    rank_act(&offer, mind)
+                };
+                t.news.push(News::Pesee {
+                    body: t.id,
+                    step: offer.from.name(),
+                    rank,
+                    open,
+                    away,
+                    light,
+                    hungry,
+                    at: t.now,
+                });
             }
             #[cfg(test)]
             trace::answered(offer.from);
             return act(offer, mind);
         }
     }
+    if let Some((open, away, light, hungry)) = t.open {
+        t.news.push(News::Pesee {
+            body: t.id,
+            step: "none",
+            rank: shadow::Act::Stay,
+            open,
+            away,
+            light,
+            hungry,
+            at: t.now,
+        });
+    }
     None
+}
+
+/// What the rank's offer does first, in the classes of the open weighing
+/// (lot 3.0): by the step that answered, and for the weighing by
+/// sequences, by its winner.
+fn rank_act(offer: &Offer, mind: &Mind) -> shadow::Act {
+    use shadow::Act;
+    match offer.from {
+        Step::Weighed => match mind.weighed.map(|w| w.first.kind) {
+            // Nothing beat its evening: its walk home (lot P3).
+            Some(SKind::Endure) | None => Act::Home,
+            Some(kind) => Act::of(kind),
+        },
+        Step::Thirst => Act::Drink,
+        Step::EatAtHearth | Step::EatCarried | Step::Hunger => Act::Eat,
+        Step::GatherStore => Act::Store,
+        Step::Look => Act::Hands,
+        Step::WayHome | Step::HomeByDay => Act::Home,
+        Step::NothingWorth => match offer.act.said {
+            Some(Said::Means(Means::TripOn)) => Act::Other,
+            _ => Act::Stay,
+        },
+        Step::LieDown => match &offer.decision {
+            None
+            | Some(Decision {
+                intention: Intention::Sleep { .. },
+                ..
+            }) => Act::Stay,
+            Some(_) => Act::Other,
+        },
+        Step::Trip
+        | Step::Continue
+        | Step::Asleep
+        | Step::GoalHeld
+        | Step::FeedYoung
+        | Step::PutDown
+        | Step::Carer
+        | Step::SearchKin
+        // Its problems' acts, not proposed by the open weighing yet.
+        | Step::Hands
+        | Step::FirePlan => Act::Other,
+    }
 }
 
 /// Leaving home by day (a walk from within its home's reach to beyond
@@ -774,6 +853,10 @@ fn kept_way(t: &mut Thought<'_>, mind: &mut Mind) -> Option<Offer> {
 
 /// Its weighing by sequences now: what it holds, its rivals, its usual
 /// life and the dark's price ([`shadow::weigh`]).
+#[allow(
+    clippy::too_many_lines,
+    reason = "what it holds, its rivals, tonight's bed and the dark, read once, top to bottom"
+)]
 fn weigh_now(t: &mut Thought<'_>, mind: &mut Mind, store: bool) -> Option<shadow::Weighed> {
     let (world, rules, id, body) = (t.world, t.rules, t.id, t.body);
     // A child fed by its hearth does not gather alone (D58).
@@ -888,6 +971,15 @@ fn weigh_now(t: &mut Thought<'_>, mind: &mut Mind, store: bool) -> Option<shadow
         let caution = weigh::caution_percent(rules, mind.will);
         (walk * caution / 100, night * caution / 100)
     };
+    // The one weighing in shadow (lot 3.0).
+    if mind.pesee && t.open.is_none() {
+        t.open = Some(open_now(
+            t,
+            mind,
+            (hold, &rivals, night),
+            (&dark_of, away, home_tiles),
+        ));
+    }
     let Some(mut weighed) = shadow::weigh(
         world,
         rules,
@@ -914,6 +1006,48 @@ fn weigh_now(t: &mut Thought<'_>, mind: &mut Mind, store: bool) -> Option<shadow
     }
     weighed.glance = weighed.glance.answered(best_answers);
     Some(weighed)
+}
+
+/// The one weighing in shadow at this thought (lot 3.0, [`shadow::open`]):
+/// every option's course to tonight's bed, its answers after it read from
+/// there; with the situation it weighs in (away, its light, its hunger
+/// felt).
+fn open_now(
+    t: &Thought<'_>,
+    mind: &Mind,
+    (hold, rivals, night): (Option<Piece>, &[(i64, Rival)], shadow::Night),
+    (dark_of, away, home_tiles): (&dyn Fn() -> (i64, i64), bool, u64),
+) -> (shadow::Open, bool, u8, bool) {
+    let (world, rules, id, body, here) = (t.world, t.rules, t.id, t.body, t.here);
+    let home = mind.ways.home;
+    let mut at_bed = answers(t, mind, night.bed);
+    if let Some((_, r)) = rivals.iter().find(|(_, r)| r.piece.key.kind == SKind::Eat) {
+        at_bed.push(r.piece);
+    }
+    let to_home = (!fire::at_home(mind, here)).then_some(home);
+    let open = shadow::open(
+        world,
+        rules,
+        (id, body),
+        mind,
+        (hold, rivals, to_home),
+        (&at_bed, dark_of, night),
+    );
+    let tiles = if night.bed == here {
+        0
+    } else if night.bed == home {
+        home_tiles
+    } else {
+        u64::try_from(far(here, night.bed).isqrt()).unwrap_or(0)
+    };
+    let to_bed = super::worth::walk_minutes(world, rules, body, tiles);
+    let light = if t.night {
+        2
+    } else {
+        u8::from(night.bed != here && to_bed >= mind.light_umin / 1_000_000)
+    };
+    let hungry = t.c.felt_hunger(&rules.needs).felt() && !t.c.full(&rules.needs);
+    (open, away, light, hungry)
 }
 
 /// The nearest water it knows open from `from`, by its own map.

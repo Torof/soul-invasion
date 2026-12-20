@@ -883,6 +883,7 @@ mod tests {
             count_well: false,
             count_trust: false,
             shadow: false,
+            pesee: false,
         };
         let mut content = content().clone();
         content.needs.reserve_kj = 60_000;

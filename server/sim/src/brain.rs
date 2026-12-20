@@ -200,7 +200,9 @@ pub use objective::{
 pub use pooling::FireMoves;
 pub use problems::{Problem, ProblemAim, ProblemStep};
 pub use search::{Quiet, SearchStep, Stayed, Tie};
-pub use shadow::{Idea, Key as ShadowKey, Kind as ShadowKind, Moment, Shade, Shadowed};
+pub use shadow::{
+    Act as OpenAct, Idea, Key as ShadowKey, Kind as ShadowKind, Moment, Open, Shade, Shadowed,
+};
 pub use soi::{NAMES as SOI_NAMES, SoiMeasure};
 pub use store::{How as KeepHow, Keep, Stores, StoresLearnt, StoresMeasure};
 
@@ -2572,6 +2574,30 @@ pub enum NightLived {
 /// [`Brains::news`] after each turn: the vivarium's chronicle reads it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum News {
+    /// The one weighing in shadow at a thought of `body` (lot 3.0, 22
+    /// December 2026): the rank's step that answered and what it does
+    /// first, what the open weighing would choose, and the situation
+    /// (away from its camp; its light: 0 day, 1 its walk to bed ending
+    /// past the light, 2 dark; its hunger felt). A measure: nothing
+    /// changes.
+    Pesee {
+        /// Who thought.
+        body: BodyId,
+        /// The rank's step that answered, `none` when none did.
+        step: &'static str,
+        /// What the rank does first.
+        rank: shadow::Act,
+        /// What the open weighing would choose, and its values.
+        open: shadow::Open,
+        /// Away from its camp.
+        away: bool,
+        /// Day, evening, dark.
+        light: u8,
+        /// Its hunger felt.
+        hungry: bool,
+        /// The tick.
+        at: u64,
+    },
     /// A thought of `body` at `at` (lot P0 of the thought, 14 December
     /// 2026; a measure, with [`Brains::count_thoughts`]): what woke it,
     /// the game minutes of a gesture it cut (the world loses a cut
@@ -3721,6 +3747,10 @@ struct Sensed {
 
 /// One body's mind: its ways, its memory of places and what it is about.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "what it is about, each a state of its own; one a measure (lot 3.0)"
+)]
 pub struct Mind {
     /// Its ways (D50), its home among them.
     ways: Ways,
@@ -3987,6 +4017,9 @@ pub struct Mind {
     /// when a need rising pays what its answer lacked; where it is in the
     /// goal it holds.
     weighed: Option<shadow::Shade>,
+    /// It weighs in shadow the one weighing beside the rank (lot 3.0):
+    /// a measure, asked by [`Brains::weigh_open`].
+    pesee: bool,
     need_glance: shadow::Glance,
     held_at: Option<shadow::Where>,
     /// Its eye on its walk (the attention lot, 17 December 2026): where
@@ -4475,6 +4508,7 @@ impl Mind {
             room_g: 0,
             home_seen: (0, 0),
             weighed: None,
+            pesee: false,
             need_glance: shadow::Glance::default(),
             eye: eye::Eye::default(),
             held_at: None,
@@ -7424,6 +7458,10 @@ type HeardGoing = (Vec<BodyId>, Vec<(BodyId, Pos)>);
 
 /// The minds of the bodies the brain pilots.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "the measures asked of it, each on or off"
+)]
 pub struct Brains {
     /// By body, in body order (the tables by number, 8 December 2026).
     minds: crate::table::InOrder<BodyId, Mind>,
@@ -7532,6 +7570,8 @@ pub struct Brains {
     /// `Some(true)`: with the weighing by sequences run in shadow beside
     /// the rank, deciding nothing ([`shadow`]).
     count_thoughts: Option<bool>,
+    /// The one weighing run in shadow beside the rank (lot 3.0).
+    weigh_open: bool,
     /// Each hearth's reserve of food (D58).
     ties: pooling::Ties,
     /// The infants each carrier carries, with a mind, as of the last
@@ -8630,6 +8670,13 @@ impl Brains {
         self.count_thoughts = Some(shadow);
     }
 
+    /// Runs the one weighing in shadow beside the rank (lot 3.0, 22
+    /// December 2026): each awake thought tells what it would choose
+    /// ([`News::Pesee`]), deciding nothing.
+    pub fn weigh_open(&mut self) {
+        self.weigh_open = true;
+    }
+
     /// No minds yet; `seed` chooses where they go looking.
     pub fn new(seed: u64) -> Self {
         Self {
@@ -8668,6 +8715,7 @@ impl Brains {
             groups: BTreeMap::new(),
             measure_stops: false,
             count_thoughts: None,
+            weigh_open: false,
             ties: pooling::Ties::default(),
             carried: BTreeMap::new(),
             learning_nanos: 0,
@@ -9443,6 +9491,7 @@ impl Brains {
             // The gesture it is at (lot P0 of the thought, a measure).
             let making = body.making().map(|m| m.until.0);
             mind.weighed = None;
+            mind.pesee = self.weigh_open;
             // Its glance is set by its weighing ([`rank`]); with none, no
             // need rising can change what it does.
             mind.need_glance = shadow::Glance::default();
@@ -29006,6 +29055,66 @@ mod tests {
             "and drinks within the day: {:?}",
             decided.iter().map(|(_, d)| d.why).collect::<Vec<_>>()
         );
+    }
+
+    #[test]
+    fn the_one_weighing_in_shadow_weighs_each_course_to_tonights_bed_and_decides_nothing() {
+        // Lot 3.0, 22 December 2026: away from its home, hungry, food in
+        // sight. The proposers bring eating it, its home and staying here;
+        // each course runs to tonight's bed in one currency. The rank's
+        // decision is the same with the shadow on or off.
+        use shadow::Act;
+        let rules = rules();
+        let mut world = field(64, 60, Pos::new(30, 30));
+        world.spawn_item("berries", 100, Pos::new(40, 34));
+        let id = world.bodies[0].id();
+        let think = |world: &World, pesee: bool| {
+            let mut mind = Mind::new(Pos::new(5, 5));
+            mind.pesee = pesee;
+            let (mut bearers, mut shores) = (Placed::new(), Lru::new(BEARER_CHUNKS));
+            let mut food = food_now(world, &rules);
+            let (mut memory, mut news) = (Store::new(), Vec::new());
+            let mut land = Land {
+                groups: &mut BTreeMap::new(),
+                bearers: &mut bearers,
+                shores: &mut shores,
+                laid_food: &mut ByChunk::new(),
+                food: &mut food,
+                memory: &mut memory,
+                news: &mut news,
+                ties: &mut pooling::Ties::default(),
+            };
+            look(world, &rules, id, Pos::new(30, 30), &mut mind, &mut land);
+            let decision = decide(world, &rules, &mut land, id, &mut mind, 7);
+            let open = news.iter().find_map(|n| match n {
+                News::Pesee { open, away, .. } => Some((*open, *away)),
+                _ => None,
+            });
+            (decision, open)
+        };
+        let value = |open: shadow::Open, act: Act| {
+            open.values[Act::ALL.iter().position(|a| *a == act).unwrap()]
+        };
+        // Fed: no meal is proposed; staying or home, nothing else.
+        let (off, none) = think(&world, false);
+        let (on, fed) = think(&world, true);
+        assert_eq!(off, on, "the shadow decides nothing");
+        assert!(none.is_none(), "off, it weighs nothing");
+        let (fed, away) = fed.expect("weighed");
+        assert!(away);
+        assert_eq!(value(fed, Act::Eat), None);
+        assert!(value(fed, Act::Stay).is_some() && value(fed, Act::Home).is_some());
+        assert!(matches!(fed.chose, Act::Stay | Act::Home), "{fed:?}");
+        // Hungry: eating what it sees beats staying hungry till tonight.
+        world.bodies[0].condition.deficit_j =
+            u64::from(TEST_HUNGER + 10) * u64::from(rules.needs.kj_per_hunger_point) * 1000;
+        world.bodies[0].condition.hunger = Gauge::at(TEST_HUNGER + 10);
+        let (off, _) = think(&world, false);
+        let (on, hungry) = think(&world, true);
+        assert_eq!(off, on, "the shadow decides nothing");
+        let (hungry, _) = hungry.expect("weighed");
+        assert_eq!(hungry.chose, Act::Eat, "{hungry:?}");
+        assert!(value(hungry, Act::Eat) > value(hungry, Act::Stay));
     }
 
     #[test]
