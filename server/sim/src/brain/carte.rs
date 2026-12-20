@@ -2381,30 +2381,119 @@ fn seed(map: &Map, thing: Blockage, at: Pos, sight: i32) -> Option<Pos> {
 
 /// The tiles of `thing` joined to `from` by tiles of it, each within one
 /// of `eyes`' sight: what the body saw run on from there (lot C).
-/// Its tiles are found by a hash (the lightening pass, 22 December 2026:
-/// in an ordered set, its search was a fifth of a run); their order is
-/// never read.
-fn seen_run(map: &Map, thing: Blockage, from: Pos, eyes: &[(Pos, i32)]) -> Tiles {
+/// Its tiles are kept on a grid over its eyes' sight, each tile read
+/// once (the lightening pass, 22 December 2026: in an ordered set,
+/// searched again from each neighbour, it was a fifth of a run); by a
+/// hash when that grid would be too wide or `from` lies outside it.
+fn seen_run(map: &Map, thing: Blockage, from: Pos, eyes: &[(Pos, i32)]) -> Run {
     let seen = |p: Pos| {
         eyes.iter()
             .any(|&(e, s)| (p.x - e.x).abs() <= s && (p.y - e.y).abs() <= s)
     };
-    let mut filled = Tiles::default();
+    let (lo, hi) = eyes.iter().fold(
+        (Pos::new(i32::MAX, i32::MAX), Pos::new(i32::MIN, i32::MIN)),
+        |(lo, hi), &(e, s)| {
+            (
+                Pos::new(lo.x.min(e.x - s), lo.y.min(e.y - s)),
+                Pos::new(hi.x.max(e.x + s), hi.y.max(e.y + s)),
+            )
+        },
+    );
+    let (wide, high) = (
+        i64::from(hi.x) - i64::from(lo.x) + 1,
+        i64::from(hi.y) - i64::from(lo.y) + 1,
+    );
+    let inside = |p: Pos| (lo.x..=hi.x).contains(&p.x) && (lo.y..=hi.y).contains(&p.y);
+    if wide <= 0 || high <= 0 || wide * high > RUN_GRID_MOST || !inside(from) {
+        let mut filled = Tiles::default();
+        let mut ahead = vec![from];
+        filled.insert((from.x, from.y));
+        while let Some(p) = ahead.pop() {
+            for dy in -1..=1 {
+                for dx in -1..=1 {
+                    let q = Pos::new(p.x + dx, p.y + dy);
+                    if filled.contains(&(q.x, q.y)) || !of_thing(map, thing, q) || !seen(q) {
+                        continue;
+                    }
+                    filled.insert((q.x, q.y));
+                    ahead.push(q);
+                }
+            }
+        }
+        return Run::Tiles(filled);
+    }
+    let wide = usize::try_from(wide).unwrap_or(0);
+    let cell = |p: Pos| {
+        usize::try_from(p.y - lo.y).unwrap_or(0) * wide + usize::try_from(p.x - lo.x).unwrap_or(0)
+    };
+    let mut cells = vec![Spot::Unread; wide * usize::try_from(high).unwrap_or(0)];
     let mut ahead = vec![from];
-    filled.insert((from.x, from.y));
+    cells[cell(from)] = Spot::In;
     while let Some(p) = ahead.pop() {
         for dy in -1..=1 {
             for dx in -1..=1 {
                 let q = Pos::new(p.x + dx, p.y + dy);
-                if filled.contains(&(q.x, q.y)) || !of_thing(map, thing, q) || !seen(q) {
+                // Outside every eye's sight: not seen.
+                if !inside(q) {
                     continue;
                 }
-                filled.insert((q.x, q.y));
+                let c = cell(q);
+                if cells[c] != Spot::Unread {
+                    continue;
+                }
+                if !of_thing(map, thing, q) || !seen(q) {
+                    cells[c] = Spot::Out;
+                    continue;
+                }
+                cells[c] = Spot::In;
                 ahead.push(q);
             }
         }
     }
-    filled
+    Run::Grid { lo, wide, cells }
+}
+
+/// The widest grid [`seen_run`] keeps its tiles on, in tiles (« réglé »:
+/// a few megabytes).
+const RUN_GRID_MOST: i64 = 1 << 22;
+
+/// A tile of [`seen_run`]'s grid.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Spot {
+    /// Not read yet.
+    Unread,
+    /// Of the run.
+    In,
+    /// Read: not of the thing, or out of sight.
+    Out,
+}
+
+/// The tiles [`seen_run`] found.
+enum Run {
+    /// On a grid from `lo`, `wide` tiles a row.
+    Grid {
+        lo: Pos,
+        wide: usize,
+        cells: Vec<Spot>,
+    },
+    /// By a hash.
+    Tiles(Tiles),
+}
+
+impl Run {
+    /// Whether `p` is of the run.
+    fn has(&self, p: Pos) -> bool {
+        match self {
+            Run::Tiles(tiles) => tiles.contains(&(p.x, p.y)),
+            Run::Grid { lo, wide, cells } => {
+                let (Ok(x), Ok(y)) = (usize::try_from(p.x - lo.x), usize::try_from(p.y - lo.y))
+                else {
+                    return false;
+                };
+                x < *wide && cells.get(y * wide + x) == Some(&Spot::In)
+            }
+        }
+    }
 }
 
 /// A set of tiles found by a hash ([`seen_run`]).
@@ -2705,9 +2794,7 @@ impl Carte {
             let run = seen_run(map, thing, from_tile, &region);
             let mut one: Vec<usize> = others
                 .into_iter()
-                .filter(|&k| {
-                    seed_of(&self.marks, thing, k).is_some_and(|p| run.contains(&(p.x, p.y)))
-                })
+                .filter(|&k| seed_of(&self.marks, thing, k).is_some_and(|p| run.has(p)))
                 .collect();
             if one.is_empty() {
                 continue;
