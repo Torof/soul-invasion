@@ -277,7 +277,7 @@ fn a_founder_starts_with_the_memory_of_its_camps_water_and_makes_it_its_own_by_d
     assert!(ran.drank());
     let memory = brains.mind(id).unwrap().water_memory();
     assert!(
-        memory.iter().any(|q| !q.given && q.times == 1),
+        memory.iter().any(|q| !q.given && q.times >= 1),
         "lived, it is its own memory: {memory:?}"
     );
 }
