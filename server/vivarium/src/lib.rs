@@ -709,6 +709,11 @@ pub struct Person {
     /// hunger felt, exhaustion felt, ketosis in per cent, liver's sugar
     /// left in per cent, felt full: lot 1a).
     pub hunger_signals: Vec<(u64, u32, u32, u32, u32, bool)>,
+    /// What it ate by journée, in kJ (lot 1b, 22 December 2026).
+    pub eaten_by_day: BTreeMap<u64, u64>,
+    /// Its meals after which it felt full, and of them those with its
+    /// stomach full (lot 1b).
+    pub meals_full: (u32, u32),
 }
 
 impl Person {
@@ -3672,6 +3677,12 @@ pub fn run_watched(
                     let person = people.entry(*body).or_default();
                     person.meals.0 += 1;
                     person.meals.1 += grams;
+                    *person.eaten_by_day.entry(day).or_default() += u64::from(*energy_kj);
+                    if let Some(c) = world.body(*body).map(sim::Body::condition) {
+                        person.meals_full.0 += u32::from(c.full());
+                        person.meals_full.1 +=
+                            u32::from(c.stomach_room_g(&content.needs) == Some(0));
+                    }
                     person.note(
                         Entry {
                             tick,

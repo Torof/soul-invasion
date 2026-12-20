@@ -85,9 +85,60 @@ impl crate::Report {
         };
         json!({
             "samples_a_journee": 24,
+            "stomach": self.stomach_json(per_day),
             "grown": band(0),
             "young": band(1),
             "fasts_over_a_journee": long,
+        })
+    }
+
+    /// Lot 1b (22 December 2026): kJ eaten a grown person-journée with a
+    /// meal, the meals ending full (by the stomach), and the women's
+    /// refills, from thin (half its fat spent) to 80 % of its reserve, in
+    /// tenths of a journée.
+    fn stomach_json(&self, per_day: u64) -> Value {
+        let mut eaten: Vec<u64> = Vec::new();
+        let (mut meals, mut full_meals, mut by_stomach) = (0_u64, 0_u64, 0_u64);
+        let mut refills: Vec<u64> = Vec::new();
+        let mut refills_open = 0_u64;
+        for person in self.people.values() {
+            for (&d, &kj) in &person.eaten_by_day {
+                if self.age_milli(person, i64::try_from(d).unwrap_or(0)) >= 16_000 {
+                    eaten.push(kj);
+                }
+            }
+            meals += u64::from(person.meals.0);
+            full_meals += u64::from(person.meals_full.0);
+            by_stomach += u64::from(person.meals_full.1);
+            if person.sex != Some(sim::Sex::Female) {
+                continue;
+            }
+            let mut thin: Option<u64> = None;
+            for &(tick, _, exh, _, _, _) in &person.hunger_signals {
+                let d = i64::try_from(tick / per_day).unwrap_or(0);
+                if self.age_milli(person, d) < 16_000 {
+                    continue;
+                }
+                match thin {
+                    None if exh >= 50 => thin = Some(tick),
+                    Some(t) if exh <= 20 => {
+                        refills.push((tick - t) * 10 / per_day);
+                        thin = None;
+                    }
+                    _ => {}
+                }
+            }
+            refills_open += u64::from(thin.is_some());
+        }
+        eaten.sort_unstable();
+        refills.sort_unstable();
+        let at = |n: usize, permille: usize| (n * permille / 1000).min(n.saturating_sub(1));
+        json!({
+            "grown_kj_a_journee": {"n": eaten.len(), "median": eaten.get(at(eaten.len(), 500)), "p90": eaten.get(at(eaten.len(), 900)), "max": eaten.last()},
+            "meals": meals,
+            "meals_ending_full": full_meals,
+            "meals_ending_stomach_full": by_stomach,
+            "women_refills_tenths_of_journee": {"n": refills.len(), "open": refills_open, "median": refills.get(at(refills.len(), 500)), "max": refills.last()},
         })
     }
 }
