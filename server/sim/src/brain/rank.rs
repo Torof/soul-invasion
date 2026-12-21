@@ -1426,7 +1426,8 @@ fn rivals(t: &mut Thought<'_>, mind: &mut Mind) -> (Vec<(i64, Rival)>, Option<i6
             let want = shadow::want_kj(rules, body);
             let piece = shadow::gather_at(mind, rate, (here, want))
                 .with_room(shadow::arms_kj(rules, mind, None), want, mind)
-                .along(way);
+                .along(way)
+                .looked_for();
             let b = shadow::bound((world, rules), body, mind, &piece, carried);
             out.push((
                 b,

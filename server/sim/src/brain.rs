@@ -20601,8 +20601,9 @@ fn leg_to(
 }
 
 /// A leg of its search for food ended (the search's loop, 22 December
-/// 2026): where no place it saw itself in the leg's sight is believed
-/// bearing today, the land it walked is known bare, where it was walked
+/// 2026): where no place it saw itself in the leg's sight was seen
+/// holding food (what its eye saw, not what it believes of the season),
+/// the land it walked is known bare, where it was walked
 /// ([`Bare`]); whatever it chooses next. Before, marked only when it
 /// looked on at once, by its way from the camp.
 fn leg_found(world: &World, rules: &Content, (id, here): (BodyId, Pos), mind: &mut Mind) {
@@ -20625,7 +20626,7 @@ fn leg_found(world: &World, rules: &Content, (id, here): (BodyId, Pos), mind: &m
     let bearing = mind.places.iter().any(|(&key, place)| {
         place.access.is_none_or(|a| a.is_own(id))
             && walked.holds(place_centre(key, side))
-            && place.today_kj(&mind.seasons, &mind.stores) > 0
+            && place.kinds.iter().any(|k| k.holding > 0)
     });
     if !bearing {
         mind.bare.found(walked);

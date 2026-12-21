@@ -325,10 +325,15 @@ impl Piece {
     /// the least it can be (out of its sight, `at`), and its chance a
     /// half, as a memory fully doubted (D66: as likely as not).
     pub(super) fn looked(kind: Kind, at: Pos, kj: u64) -> Self {
-        Piece {
-            doubt: 100,
-            ..Piece::at(kind, at, kj)
-        }
+        Piece::at(kind, at, kj).looked_for()
+    }
+
+    /// The same piece, looked for: its chance a half, as a memory fully
+    /// doubted (D66; a search for food in land unseen, the search's loop,
+    /// 22 December 2026: before, weighed sure while a place seen was
+    /// doubted).
+    pub(super) fn looked_for(self) -> Self {
+        Piece { doubt: 100, ..self }
     }
 
     /// The next act of a way of doing at `at`, of `minutes`, worth
