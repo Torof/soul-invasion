@@ -1087,7 +1087,22 @@ fn tested(t: &mut Thought<'_>, mind: &mut Mind) -> Option<Tested> {
             return None;
         }
         match test(t, mind, (&course, &stage), &offered, (here_now, things)) {
-            Test::Goes => break,
+            Test::Goes => {
+                // The minute its course expected its next stage passed with
+                // this one not done: what it lives departs from what its
+                // course expected, and it weighs (the wake law; the
+                // diagnosis of 22 December 2026: a drink longer than
+                // expected, its next minute gone, nothing woke it).
+                let late = course
+                    .stages
+                    .get(course.at + 1)
+                    .is_some_and(|n| n.from > stage.from && course.tick_of(n.from) <= now);
+                if late {
+                    mind.course = Some(course);
+                    return None;
+                }
+                break;
+            }
             Test::Done => advance(&mut course, (now, here_now, things), &mut mind.goal_tally),
             Test::News => {
                 mind.course = Some(course);
@@ -1129,7 +1144,15 @@ fn tested(t: &mut Thought<'_>, mind: &mut Mind) -> Option<Tested> {
     }
     let way = stage.piece.and_then(|p| p.way_dir());
     // At its act already, its act goes on as it does it.
-    let at_it = match (stage.first, mind.doing) {
+    let at_it = doing_now(stage.first, mind.doing);
+    Some(Tested(enact(t, mind, stage.first, at_it, way)))
+}
+
+/// Whether what its body does now is the act of `first`: what « going
+/// on » means (the diagnosis of 22 December 2026: the act being done,
+/// never its list's first by identity).
+pub(super) fn doing_now(first: First, doing: Doing) -> bool {
+    match (first, doing) {
         (First::Rival(Step::Thirst), Doing::ToDrink(_))
         | (
             First::Rival(Step::Hunger),
@@ -1138,8 +1161,7 @@ fn tested(t: &mut Thought<'_>, mind: &mut Mind) -> Option<Tested> {
         | (First::Home | First::Project, Doing::Home) => true,
         (First::Join(who), Doing::Join(w)) => who == w,
         _ => false,
-    };
-    Some(Tested(enact(t, mind, stage.first, at_it, way)))
+    }
 }
 
 /// What its course's test chose (lot T1): its stage's offer, none for its

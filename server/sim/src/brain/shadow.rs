@@ -3313,7 +3313,15 @@ pub(super) fn open(
     let won = winner.as_ref();
     // Its first goal set at a later hour: it rests till then.
     let rests = current.first().map_or(0, |g| g.start);
-    let going_on = rests == 0 && is_held_first(&current);
+    // Going on: its head the one it held, and the act its body does now
+    // (the diagnosis of 22 December 2026: a later goal of its list come to
+    // its head was called « continue », and the body went on with its old
+    // act, already done).
+    let going_on = rests == 0
+        && is_held_first(&current)
+        && current
+            .first()
+            .is_some_and(|g| super::rank::doing_now(g.first, mind.doing));
     let mut first = current
         .first()
         .filter(|_| rests == 0)
@@ -3391,10 +3399,12 @@ pub(super) fn open(
     });
     // The glance: what its course expects of its needs and fatigue along
     // its first stretch, and what the best answer to each lacked to win;
-    // none for a need its course answers (lot T2: a goal of its list, not
-    // its first alone; a list answering it in another order is the same
-    // answer, of no lack), or with no answer weighed.
-    let served = [0, 1].map(|need| current.iter().any(|g| g.need() == Some(need)));
+    // none for the need its head answers now, or with no answer weighed.
+    // A need a later goal of its list answers keeps its glance: rising
+    // beyond what its course expected while its head runs, it departs, and
+    // it weighs (the diagnosis of 22 December 2026; before, any goal of
+    // the list silenced it, and a head ending late woke nothing).
+    let served = [0, 1].map(|need| current.first().is_some_and(|g| g.need() == Some(need)));
     let span = next.unwrap_or(HOUR).max(1);
     let mut along = start;
     match first_piece {
