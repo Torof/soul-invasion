@@ -400,7 +400,11 @@ pub(super) struct Rival {
 /// against the course's lead over the best course that answers it (what
 /// that answer lacked to win); the dark seen before the course expected
 /// it ([`Glance::dark_early`]). A need rising as foreseen wakes nothing:
-/// the course priced it. Before, a need woke the mind when it rose since
+/// the course priced it. The need its course's head answers is watched
+/// as any, against what would change its choice, its lead (lot « rempli »,
+/// 22 December 2026: a meal ended early, its hunger rising again, departs;
+/// a gauge at its top its course expected to fall departs; before, that
+/// need was silenced for the whole course). Before, a need woke the mind when it rose since
 /// the thought by what its answer lacked, foreseen or not, fatigue was not
 /// glanced at, and the hour a body set itself for its outing rang
 /// (`returns::ring`).
@@ -416,8 +420,14 @@ pub(super) struct Glance {
     /// the tick of the thought.
     at: [u32; 3],
     tick: u64,
-    /// What its course expected each to move by a game minute, in
-    /// thousandths of a point.
+    /// What its course expected each to be where its first act begins
+    /// (its walk there done), in thousandths of a point, that many game
+    /// minutes from its thought; then what it expected each to move by a
+    /// game minute along its act, in thousandths of a point (lot
+    /// « rempli », 22 December 2026: a need watched against its course's
+    /// own line, which rises on the walk and falls only at the act; before,
+    /// one straight line from the thought to the act's end).
+    begins: ([i64; 3], i64),
     rate: [i64; 3],
     lack: [i64; 3],
     hunger_per_point: i64,
@@ -442,6 +452,7 @@ impl Default for Glance {
         Glance {
             at: [0; 3],
             tick: 0,
+            begins: ([0; 3], 0),
             rate: [0; 3],
             lack: [i64::MAX; 3],
             hunger_per_point: 0,
@@ -499,7 +510,14 @@ impl Glance {
             if self.lack[i] == i64::MAX {
                 return false;
             }
-            let expected = (i64::from(self.at[i]) * 1000 + self.rate[i] * elapsed).max(0);
+            let (begin, walk) = (self.begins.0[i], self.begins.1);
+            let expected = if elapsed < walk {
+                let at = i64::from(self.at[i]) * 1000;
+                at + (begin - at) * elapsed / walk
+            } else {
+                begin + self.rate[i] * (elapsed - walk)
+            }
+            .max(0);
             let past = i64::from(now[i]) * 1000 - expected;
             if past <= 0 {
                 return false;
@@ -3075,22 +3093,35 @@ pub(super) fn open(
     // T2: the near in its detail, the far by what it brings, construal
     // level, Trope and Liberman 2010). Each is imagined once a thought.
     let mut projs: Vec<Vec<Projected>> = vec![project(&[])];
-    // Each goal's row: itself from each hour, the first its start.
+    // Each goal's row: itself from each hour, the first its start; a
+    // rival known already, its first hour only, the one hour it is read at
+    // while it competes as its list's head alone, the rest imagined if it
+    // enters its list (lot « rempli », 22 December 2026: before, each hour
+    // to nightfall, and nine in ten of those courses were never read).
     let mut rows: Vec<Vec<usize>> = Vec::new();
-    let row_of = |g: Goal, projs: &mut Vec<Vec<Projected>>, rows: &mut Vec<Vec<usize>>| {
-        let mut row = Vec::new();
+    let mut row_goal: Vec<(Goal, bool)> = Vec::new();
+    let grow = |g: Goal, row: &mut Vec<usize>, projs: &mut Vec<Vec<Projected>>, whole: bool| {
         let mut at = g.start;
-        loop {
+        for _ in 0..row.len() {
+            at = (at / HOUR + 1) * HOUR;
+        }
+        while row.is_empty() || (whole && at < laws.light_min) {
             let mut h = g;
             h.start = at;
             projs.push(project(&[h]));
             row.push(projs.len() - 1);
             at = (at / HOUR + 1) * HOUR;
-            if at >= laws.light_min {
-                break;
-            }
         }
+    };
+    let row_of = |g: Goal,
+                  whole: bool,
+                  projs: &mut Vec<Vec<Projected>>,
+                  rows: &mut Vec<Vec<usize>>,
+                  row_goal: &mut Vec<(Goal, bool)>| {
+        let mut row = Vec::new();
+        grow(g, &mut row, projs, whole);
         rows.push(row);
+        row_goal.push((g, whole));
         rows.len() - 1
     };
     // A goal of its list: the goal, the course it is imagined by at its
@@ -3098,13 +3129,14 @@ pub(super) fn open(
     let mut cur: Vec<(Goal, usize, usize)> = current
         .iter()
         .map(|&g| {
-            let r = row_of(g, &mut projs, &mut rows);
+            let r = row_of(g, true, &mut projs, &mut rows, &mut row_goal);
             (g, rows[r][0], r)
         })
         .collect();
     let fresh_row: Vec<usize> = fresh
         .iter()
-        .map(|&g| row_of(g, &mut projs, &mut rows))
+        .zip(&brought)
+        .map(|(&g, &b)| row_of(g, b, &mut projs, &mut rows, &mut row_goal))
         .collect();
     // Its head under way at its other lengths.
     let head_lengths: Vec<(Goal, usize, usize)> =
@@ -3136,47 +3168,25 @@ pub(super) fn open(
             refined.push((n, (g, k, r)));
         }
     }
-    let sequences = projs.iter().map(Vec::len).sum::<usize>();
     let horizon = horizon_of(&projs);
-    let worth: Vec<Option<(i64, usize)>> = projs.iter().map(|p| best_of(p, horizon)).collect();
-    let alone_v = |k: usize| worth[k].map(|(v, _)| v);
-    let stay_v = alone_v(0).unwrap_or(0);
-    // What a goal adds coming at the hour `at` (its row's last past it).
-    let adds = |r: usize, at: u64| -> i64 {
-        let row = &rows[r];
-        let i = usize::try_from(at.div_ceil(HOUR)).unwrap_or(usize::MAX);
-        let k = row[i.min(row.len() - 1)];
-        alone_v(k).map_or(i64::MIN / 4, |v| v.saturating_sub(stay_v))
-    };
-    // A list's worth: its head alone, and what its goals after it add
-    // when they come, its head ended. A need once answered has nothing
-    // left to fill (satiation): per need its head leaves, the best add
-    // for that need; a goal of no need adds what it adds.
-    let worth_of = |list: &[(Goal, usize, usize)]| -> Option<i64> {
-        let Some(&(h, hk, _)) = list.first() else {
-            return alone_v(0);
-        };
-        let (mut sum, j) = worth[hk]?;
-        let ends = projs[hk][j].act;
-        let mut by_need = [None::<i64>; 2];
-        for &(g, _, r) in &list[1..] {
-            let add = adds(r, ends);
-            match g.need() {
-                Some(n) if n < 2 && h.need() == Some(n) => {}
-                Some(n) if n < 2 => by_need[n] = Some(by_need[n].map_or(add, |b| b.max(add))),
-                _ => sum = sum.saturating_add(add),
-            }
-        }
-        Some(
-            by_need
-                .iter()
-                .flatten()
-                .fold(sum, |a, &b| a.saturating_add(b)),
-        )
-    };
+    let mut worth: Vec<Option<(i64, usize)>> = projs.iter().map(|p| best_of(p, horizon)).collect();
+    let stay_v = worth[0].map_or(0, |(v, _)| v);
     let mut used = vec![false; fresh.len()];
     let mut relengthed = false;
     let (won_at, value, lead, others_lead, lacks, stay_value) = loop {
+        // A rival known already come into its list: its other hours
+        // imagined now, read if a goal comes before it.
+        for &(_, _, r) in &cur {
+            if !row_goal[r].1 {
+                row_goal[r].1 = true;
+                grow(row_goal[r].0, &mut rows[r], &mut projs, true);
+            }
+        }
+        while worth.len() < projs.len() {
+            worth.push(best_of(&projs[worth.len()], horizon));
+        }
+        let adds = |r: usize, at: u64| added(&rows, &worth, stay_v, (r, at));
+        let worth_of = |list: &[Listed]| listed_worth(&projs, &worth, &adds, list);
         // The moves of this pass: index 0 is the course it has.
         let mut cands: Vec<(Vec<Listed>, Move)> = vec![(cur.clone(), Move::Same)];
         if !cur.is_empty() {
@@ -3332,6 +3342,8 @@ pub(super) fn open(
         let won_at = cur.first().map_or(0, |&(_, k, _)| k);
         break (won_at, v_cur, lead, others_lead, lacks, stay_value);
     };
+    let sequences = projs.iter().map(Vec::len).sum::<usize>();
+    let adds = |r: usize, at: u64| added(&rows, &worth, stay_v, (r, at));
     // Its goals after its head: what each adds, kept with it.
     let head_ends = cur
         .first()
@@ -3434,8 +3446,11 @@ pub(super) fn open(
         .min()
     });
     // The glance: what its course expects of its needs and fatigue along
-    // its first stretch, and what the best answer to each lacked to win;
-    // none for the need its head answers now, or with no answer weighed.
+    // its first stretch, its walk to its act then its act, and what the
+    // best answer to each lacked to win; for the need its head answers,
+    // what would change its choice, its lead (lot « rempli », 22 December
+    // 2026: before, that need was silenced, and a meal ended early woke
+    // nothing as its hunger rose again); none with no answer weighed.
     // A need a later goal of its list answers keeps its glance: rising
     // beyond what its course expected while its head runs, it departs, and
     // it weighs (the diagnosis of 22 December 2026; before, any goal of
@@ -3443,8 +3458,10 @@ pub(super) fn open(
     let served = [0, 1].map(|need| current.first().is_some_and(|g| g.need() == Some(need)));
     let span = next.unwrap_or(HOUR).max(1);
     let mut along = start;
+    let mut begins = start;
     match first_piece {
         Some(p) if p.key.kind != Kind::Endure && p.key.kind != Kind::Project => {
+            laws.walk(world, rules, body, &mut begins, p.key.at);
             laws.piece(
                 ctx,
                 &mut along,
@@ -3454,7 +3471,8 @@ pub(super) fn open(
         }
         _ => laws.rest_to(&mut along, span),
     }
-    let minutes = i64::try_from(along.min.max(1)).unwrap_or(1);
+    let walk = i64::try_from(begins.min.saturating_sub(start.min)).unwrap_or(0);
+    let minutes = i64::try_from(along.min.saturating_sub(begins.min).max(1)).unwrap_or(1);
     let felt = |s: &State| laws.felt(s) * 1000;
     let mut glance = Glance {
         at: [
@@ -3463,10 +3481,11 @@ pub(super) fn open(
             u32::try_from(laws.felt(&start)).unwrap_or(0),
         ],
         tick: world.tick().0,
+        begins: ([begins.thirst, begins.hunger, felt(&begins)], walk),
         rate: [
-            (along.thirst - start.thirst) / minutes,
-            (along.hunger - start.hunger) / minutes,
-            (felt(&along) - felt(&start)) / minutes,
+            (along.thirst - begins.thirst) / minutes,
+            (along.hunger - begins.hunger) / minutes,
+            (felt(&along) - felt(&begins)) / minutes,
         ],
         lack: [i64::MAX; 3],
         hunger_per_point: laws.hunger_per_point(start.urgency),
@@ -3480,6 +3499,7 @@ pub(super) fn open(
     };
     for (need, lack) in glance.lack.iter_mut().take(2).enumerate() {
         if served[need] {
+            *lack = lead;
             continue;
         }
         if let Some(l) = lacks[need] {
@@ -3543,6 +3563,52 @@ pub(super) fn open(
         },
         persons,
     }
+}
+
+/// What a goal of row `r` adds coming at the game minute `at` (its row's
+/// last hour past it): its worth alone then over staying's, `stay_v`.
+fn added(
+    rows: &[Vec<usize>],
+    worth: &[Option<(i64, usize)>],
+    stay_v: i64,
+    (r, at): (usize, u64),
+) -> i64 {
+    let row = &rows[r];
+    let i = usize::try_from(at.div_ceil(HOUR)).unwrap_or(usize::MAX);
+    let k = row[i.min(row.len() - 1)];
+    worth[k].map_or(i64::MIN / 4, |(v, _)| v.saturating_sub(stay_v))
+}
+
+/// A list's worth: its head alone, and what its goals after it add when
+/// they come, its head ended (`adds`). A need once answered has nothing
+/// left to fill (satiation): per need its head leaves, the best add for
+/// that need; a goal of no need adds what it adds.
+fn listed_worth(
+    projs: &[Vec<Projected>],
+    worth: &[Option<(i64, usize)>],
+    adds: &dyn Fn(usize, u64) -> i64,
+    list: &[Listed],
+) -> Option<i64> {
+    let Some(&(h, hk, _)) = list.first() else {
+        return worth[0].map(|(v, _)| v);
+    };
+    let (mut sum, j) = worth[hk]?;
+    let ends = projs[hk][j].act;
+    let mut by_need = [None::<i64>; 2];
+    for &(g, _, r) in &list[1..] {
+        let add = adds(r, ends);
+        match g.need() {
+            Some(n) if n < 2 && h.need() == Some(n) => {}
+            Some(n) if n < 2 => by_need[n] = Some(by_need[n].map_or(add, |b| b.max(add))),
+            _ => sum = sum.saturating_add(add),
+        }
+    }
+    Some(
+        by_need
+            .iter()
+            .flatten()
+            .fold(sum, |a, &b| a.saturating_add(b)),
+    )
 }
 
 /// An act whose length is a time it chose (a gathering, a search), not

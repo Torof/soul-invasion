@@ -623,7 +623,19 @@ fn weighed(t: &mut Thought<'_>, mind: &mut Mind) -> Option<Offer> {
     {
         return Some(Offer::of(Some(d)));
     }
-    enact(t, mind, weighed.first, weighed.going_on, weighed.way)
+    let piece = mind
+        .course
+        .as_ref()
+        .and_then(|c| c.current())
+        .filter(|s| s.first == weighed.first)
+        .and_then(|s| s.piece);
+    enact(
+        t,
+        mind,
+        (weighed.first, piece),
+        weighed.going_on,
+        weighed.way,
+    )
 }
 
 /// What it sees at its thought before it weighs or tests its course: a
@@ -647,12 +659,15 @@ fn perceive(t: &mut Thought<'_>, mind: &mut Mind) {
 }
 
 /// The first goal of what it chose, done through its proposer: `first`,
-/// going on as it does it (`going_on`: its first goal the one it held),
-/// its search's way `way`.
+/// its piece as its list holds it, going on as it does it (`going_on`:
+/// its first goal the one it held), its search's way `way`. The act due
+/// is the act of the goal held (lot « rempli », 22 December 2026): a
+/// gathering at the place its list holds, food lying where it lies, not
+/// what the hunger proposer happens to offer at this thought.
 fn enact(
     t: &mut Thought<'_>,
     mind: &mut Mind,
-    first: First,
+    (first, piece): (First, Option<Piece>),
     going_on: bool,
     way: Option<u8>,
 ) -> Option<Offer> {
@@ -698,11 +713,15 @@ fn enact(
             Step::EatCarried => eat_carried(t, mind),
             Step::EatAtHearth => eat_at_hearth(t, mind),
             // The piece its weighing chose, hungry or not (lot 4a): the
-            // food lying it eats, the place it gathers, or its look.
-            Step::Hunger => match t.eat_from {
-                Some(EatFrom::Lying) => hunger(t, mind),
-                Some(EatFrom::Gather) => Some(gather(t, mind)),
-                None => None,
+            // food lying it eats, the place it gathers (its list's, lot
+            // « rempli »), or its look.
+            Step::Hunger => match piece {
+                Some(p) if p.kj() != u64::MAX => held_gather(t, mind, p.key.at),
+                _ => match t.eat_from {
+                    Some(EatFrom::Lying) => hunger(t, mind),
+                    Some(EatFrom::Gather) => Some(gather(t, mind)),
+                    None => None,
+                },
             },
             Step::LookFood => Some(look_for_food(t, mind, way)),
             Step::Hands => kept_way(t, mind),
@@ -729,6 +748,86 @@ fn enact(
             }),
             _ => None,
         },
+    }
+}
+
+/// Its gathering at the place its list holds (lot « rempli », 22 December
+/// 2026; the law: an act due is the act of the goal held): what its
+/// hunger chooses to gather, when it is at that place; else its walk
+/// there, by its map; at the place, nothing there it sees to gather, none
+/// (it cannot begin: [`can_begin`]).
+fn held_gather(t: &mut Thought<'_>, mind: &mut Mind, at: Pos) -> Option<Offer> {
+    let side = place_side(t.rules);
+    let key = place_of(at, side);
+    let chosen = match t.what_to_gather(mind).0 {
+        Some(Goal::Plant(target)) => Some(target.aim.at.tile()),
+        Some(Goal::Place(_, stand)) => Some(stand),
+        None => None,
+    };
+    if chosen.is_some_and(|c| place_of(c, side) == key) {
+        return Some(gather(t, mind));
+    }
+    if at_place(t.here, key, side) || mind.barred(t.world, t.rules, (t.here, at)) {
+        return None;
+    }
+    let (world, rules, id, here) = (t.world, t.rules, t.id, t.here);
+    let decision = go_for(
+        world,
+        rules,
+        (id, here),
+        mind,
+        Goal::Place(key, at),
+        (why_food(t), &mut *t.news),
+    );
+    let decision = follow_or_wait(world, rules, t.groups, id, mind, decision, t.now);
+    let means = if t.hungry {
+        Means::GatherHungry
+    } else {
+        Means::GatherStore
+    };
+    Some(Offer::of(decision).says(means))
+}
+
+/// Whether the act of a goal its list holds can begin now, as it sees
+/// things (lot « rempli », 22 December 2026): its proposer offers that act
+/// now (the wood, the thing its hands lack, its fire, the food another
+/// laid, the look, the meal), or, a gathering, its place reached by a way
+/// not barred and something there it sees to gather. An act that cannot
+/// begin (nothing there, the way barred) departs from what its course
+/// expected: it weighs, and that goal is not held as an answer now (as a
+/// search with no land unseen left that way, [`weigh_now`]).
+fn can_begin(
+    t: &mut Thought<'_>,
+    mind: &mut Mind,
+    (first, piece): (First, Piece),
+    offered: &[(i64, Rival)],
+) -> bool {
+    let offers = |step: Step| offered.iter().any(|(_, r)| r.step == step);
+    match first {
+        First::Rival(Step::Hunger) if piece.kj() != u64::MAX => {
+            let side = place_side(t.rules);
+            let key = place_of(piece.key.at, side);
+            if !at_place(t.here, key, side) {
+                return !mind.barred(t.world, t.rules, (t.here, piece.key.at));
+            }
+            match t.what_to_gather(mind).0 {
+                Some(Goal::Plant(target)) => place_of(target.aim.at.tile(), side) == key,
+                Some(Goal::Place(_, stand)) => place_of(stand, side) == key,
+                None => false,
+            }
+        }
+        First::Rival(Step::Hunger) => matches!(t.eat_from, Some(EatFrom::Lying)),
+        First::Rival(Step::EatAtHearth) if !pooling::at_camp(t.rules, t.ties, t.here, mind) => true,
+        First::Rival(
+            step @ (Step::EatCarried
+            | Step::EatAtHearth
+            | Step::Take
+            | Step::Wood
+            | Step::Seek
+            | Step::Tend
+            | Step::Look),
+        ) => offers(step),
+        _ => true,
     }
 }
 
@@ -920,7 +1019,8 @@ fn project_ends(t: &mut Thought<'_>, mind: &mut Mind) {
 /// The goals of its held course whose promise it sees filled, left
 /// behind (lot T1; lot T2: any goal of its list, « rempli, il sort »):
 /// the stage it is at and those after it while filled; a later goal whose
-/// state it sees, a drink its thirst gone, one it would join seen.
+/// state it sees, a drink its thirst gone, a meal its hunger gone, one it
+/// would join seen.
 fn filled_out(t: &Thought<'_>, mind: &mut Mind) {
     let Some(mut course) = mind.course.take() else {
         return;
@@ -942,6 +1042,13 @@ fn filled_out(t: &Thought<'_>, mind: &mut Mind) {
             || s.bed
             || !match s.first {
                 First::Rival(Step::Thirst) => t.c.thirst.points() == 0,
+                First::Rival(
+                    Step::Hunger
+                    | Step::EatCarried
+                    | Step::EatAtHearth
+                    | Step::LookFood
+                    | Step::Take,
+                ) => fed(t, s, here_now),
                 First::Join(who) => super::others::joined(world, rules, here, who),
                 _ => false,
             }
@@ -972,11 +1079,11 @@ fn advance(
 }
 
 /// Whether what the stage it is at promised is seen (lot T1; lot T2: every
-/// act): a drink, its thirst gone, or drunk to where it feels none; its
-/// walk home, its camp reached; a joining, the one it joins seen; a meal,
-/// a gathering, a search, a take, what it gathered and ate since the stage
-/// began at what the course expected of it, or its chosen time ended; a
-/// gift, what it carried gone from its arms; wood or what its hands
+/// act; lot « rempli », 22 December 2026: a goal is filled when its state
+/// is seen, never by a promise of nothing nor by its minute passing): a
+/// drink, its thirst gone, or drunk to where it feels none; its walk home,
+/// its camp reached; a joining, the one it joins seen; a meal, a
+/// gathering, a search, a take, its state ([`fed`]); a gift, what it carried gone from its arms; wood or what its hands
 /// lacked, a thing more in its arms; a branch on its fire, a thing less; a
 /// gesture, its body no longer at it, its hands done; a look, at its point
 /// and its minute looked; its project, at its new home.
@@ -1002,10 +1109,7 @@ fn filled(
         First::Rival(Step::Thirst) => t.c.thirst.points() == 0,
         First::Rival(
             Step::Hunger | Step::EatCarried | Step::EatAtHearth | Step::LookFood | Step::Take,
-        ) => {
-            shadow::food_of(rules, stage.base, here_now) >= stage.food
-                || stage.until.is_some_and(|u| t.now >= course.tick_of(u))
-        }
+        ) => fed(t, stage, here_now),
         First::Rival(Step::Wood | Step::Seek) => things > stage.things,
         First::Rival(Step::Tend) => things < stage.things,
         First::Rival(Step::Hands) => {
@@ -1014,6 +1118,22 @@ fn filled(
         First::Rival(Step::Look) => within(here, at, 1) && woke & super::Wake::Timer.bit() != 0,
         First::Rival(_) => false,
     }
+}
+
+/// The state a meal, a gathering, a search or a take wants, seen (lot
+/// « rempli », 22 December 2026; the project lead: « manger pour ne plus
+/// avoir faim »): the food its course expected of the act gathered into
+/// its arms or eaten since the stage began, or, where it expected no
+/// more than the hunger it began with (a goal not imagined in its detail
+/// yet expects nothing), its hunger gone, as a drink's is its thirst gone.
+/// Before, a goal after its list's head, expecting nothing, was filled the
+/// moment its turn came.
+fn fed(t: &Thought<'_>, stage: &shadow::Stage, here_now: (u64, i64)) -> bool {
+    let rules = t.rules;
+    let per_point = u64::from(rules.needs.kj_per_hunger_point);
+    let hunger_kj = u64::try_from(stage.base.1.max(0)).unwrap_or(0) * per_point / 1000;
+    (stage.food > 0 && shadow::food_of(rules, stage.base, here_now) >= stage.food)
+        || (t.c.sated() && stage.food <= hunger_kj)
 }
 
 /// What a test of its course reads of the stage it is at (lot T1).
@@ -1130,9 +1250,23 @@ fn tested(t: &mut Thought<'_>, mind: &mut Mind) -> Option<Tested> {
         return Some(Tested(None));
     }
     let way = stage.piece.and_then(|p| p.way_dir());
-    // At its act already, its act goes on as it does it.
+    // At its act already, its act goes on as it does it; its act due that
+    // cannot begin departs from what its course expected, and it weighs
+    // (lot « rempli », [`can_begin`]).
     let at_it = doing_now(stage.first, mind.doing);
-    Some(Tested(enact(t, mind, stage.first, at_it, way)))
+    if !at_it
+        && let Some(piece) = stage.piece
+        && !can_begin(t, mind, (stage.first, piece), &offered)
+    {
+        return None;
+    }
+    Some(Tested(enact(
+        t,
+        mind,
+        (stage.first, stage.piece),
+        at_it,
+        way,
+    )))
 }
 
 /// Whether what its body does now is the act of `first`: what « going
@@ -1157,10 +1291,12 @@ struct Tested(Option<Offer>);
 
 /// The test of the stage it is at (lot T1; lot T2: every act): what its
 /// act promised, seen ([`filled`]). A meal, a gathering, a search, a take:
-/// what it gathered and ate since the stage began against what the course
-/// expected of it; over (the act no longer offered as it sees it, or its
-/// chosen time ended), what it lacks of it is priced at its glance's price
-/// of hunger against its course's lead; a search going on, the hope its
+/// its state seen; seen short of what it meant to carry, what it lacks is
+/// priced at its glance's price of hunger against its course's lead; its
+/// chosen time ended or the act no longer offered as it sees it, its
+/// state not seen, it weighs (lot « rempli », 22 December 2026: before,
+/// counted done when what it lacked was under its lead), a gathering under
+/// way going on while its proposer's offer is cut; a search going on, the hope its
 /// legs lived counted again ([`super::leg_found`]) against the hope it was
 /// weighed with, over the minutes left to it, and the doubt of it (D66)
 /// grown. A gift or a joining goes on while it believes where the other
@@ -1185,8 +1321,8 @@ fn test(
         })
     };
     if filled(t, mind, (course, stage), (here_now, things)) {
-        // Filled short of its promise (a time ended): what it lacks
-        // against its course's lead.
+        // Filled short of its promise (its hunger gone before what it
+        // meant to carry): what it lacks against its course's lead.
         let got = shadow::food_of(rules, stage.base, here_now);
         let lacks = course.kj_worth(rules, stage.food.saturating_sub(got));
         return if lacks <= 0 || lacks < course.lead() {
@@ -1194,6 +1330,12 @@ fn test(
         } else {
             Test::News
         };
+    }
+    // Its chosen time ended, its state not seen: what it lives departs
+    // from what its course expected, and it weighs (lot « rempli », 22
+    // December 2026: before, the minute passing filled it, done or not).
+    if stage.until.is_some_and(|u| now >= course.tick_of(u)) {
+        return Test::News;
     }
     let goes = |yes: bool| if yes { Test::Goes } else { Test::News };
     match stage.first {
@@ -1213,14 +1355,19 @@ fn test(
             | Step::LookFood
             | Step::Take),
         ) => {
+            // Not offered as it sees it now: a gathering under way goes on
+            // (its proposer's offer is cut to the best, not its act);
+            // else the act cannot go on, its state not seen, and it weighs
+            // (lot « rempli », 22 December 2026: before, it counted done
+            // where what it lacked was under its course's lead).
             if !offers(step) {
-                let got = shadow::food_of(rules, stage.base, here_now);
-                let lacks = course.kj_worth(rules, stage.food.saturating_sub(got));
-                return if lacks <= 0 || lacks < course.lead() {
-                    Test::Done
-                } else {
-                    Test::News
-                };
+                return goes(
+                    step == Step::Hunger
+                        && matches!(
+                            mind.doing,
+                            Doing::Gathering(_) | Doing::ToGather(_) | Doing::ToPlace(_)
+                        ),
+                );
             }
             if step != Step::LookFood {
                 return Test::Goes;
@@ -1611,6 +1758,17 @@ fn weigh_now(t: &mut Thought<'_>, mind: &mut Mind) -> shadow::Weighed {
     };
     let (rivals, unweighed, best_answers) = rivals(t, mind);
     let in_hand = matches!(mind.doing, Doing::Gathering(_));
+    // Its head due, as its course holds it.
+    let due = mind
+        .course
+        .as_ref()
+        .filter(|c| c.day == today(world))
+        .and_then(|c| {
+            let s = c.current()?;
+            (t.now >= c.tick_of(s.from))
+                .then(|| s.goal(c.minute_of(t.now)))
+                .flatten()
+        });
     held = held
         .into_iter()
         .enumerate()
@@ -1638,6 +1796,24 @@ fn weigh_now(t: &mut Thought<'_>, mind: &mut Mind) -> shadow::Weighed {
             Some(g)
         })
         .collect();
+    // Its head due whose act cannot begin now (nothing there, the way
+    // barred) departed from what its course expected: it weighs, and does
+    // not hold it as an answer now (lot « rempli », 22 December 2026; the
+    // law: an act due is the act of the goal held). Before, held at the
+    // worth it was chosen with, it won again, and its act never began.
+    if let Some(head) = due {
+        let mut kept = Vec::with_capacity(held.len());
+        for (i, g) in held.into_iter().enumerate() {
+            if head.same(&g)
+                && !(i == 0 && in_hand)
+                && !can_begin(t, mind, (g.first, g.piece), &rivals)
+            {
+                continue;
+            }
+            kept.push(g);
+        }
+        held = kept;
+    }
     // Each goal it holds read by this thought (lot T3, its uses) is
     // counted when its course is kept ([`keep_course`]); its memories that
     // come back to its mind, or that its eye cues (lot T3).
