@@ -382,6 +382,7 @@ pub(super) fn decide_own(
     let c = body.condition();
     let here = body.pos();
     stand_on(world, rules, (id, here), mind, news);
+    super::leg_found(world, rules, (id, here), mind);
     // Where it went to join one and did not see it, it lost it (lot 4a,
     // L3: a measure, as a young child's lost carer was).
     for who in super::others::see_own(world, rules, here, mind) {
@@ -1404,11 +1405,10 @@ fn rivals(t: &mut Thought<'_>, mind: &mut Mind) -> (Vec<(i64, Rival)>, Option<i6
             ));
         }
     }
-    // Looking for food: what it believes a search gives an hour, the walk
-    // there and home counted, its picking left to the shadow's hours that
-    // burn it (the search read in its belief of the land, 21 December
-    // 2026: [`super::search_hope`]), as a gathering where it stands. A
-    // rival of its
+    // Looking for food: what it believes a search gives an hour, its
+    // walks and its picking left to the shadow's legs and hours that burn
+    // them (the search read in its belief of the land, 21 December 2026:
+    // [`super::search_hope`]). A rival of its
     // own, whatever the places it knows and whatever the sign of its net
     // hope: the one weighing judges it against them and against staying
     // (the block's wake, 22 December 2026: before, offered only when no
@@ -1418,15 +1418,15 @@ fn rivals(t: &mut Thought<'_>, mind: &mut Mind) -> (Vec<(i64, Rival)>, Option<i6
     // believes a search gives nothing at all. Before (#582), a whole meal
     // at even odds, found at once a sight ahead.
     if looks {
-        let hope = super::search_hope(world, rules, (id, here), mind, t.seed);
-        let rate = u64::try_from(hope).unwrap_or(0);
-        if rate > 0 {
+        // Leg after leg from where it stands, the way it would walk (the
+        // search's loop, 22 December 2026: [`super::search_course`]);
+        // before, a gathering where it stands at the net rate of a trip
+        // from its camp, read the same wherever it stood.
+        if let Some((rate, way)) = super::search_course(world, rules, (id, here), mind, t.seed) {
             let want = shadow::want_kj(rules, body);
-            let piece = shadow::gather_at(mind, rate, (here, want)).with_room(
-                shadow::arms_kj(rules, mind, None),
-                want,
-                mind,
-            );
+            let piece = shadow::gather_at(mind, rate, (here, want))
+                .with_room(shadow::arms_kj(rules, mind, None), want, mind)
+                .along(way);
             let b = shadow::bound((world, rules), body, mind, &piece, carried);
             out.push((
                 b,

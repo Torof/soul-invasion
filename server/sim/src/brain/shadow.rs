@@ -258,6 +258,26 @@ pub(super) struct Piece {
     room: u64,
     /// A gift: to whom (lot 4b).
     who: BodyId,
+    /// A search for food: the way its legs go ([`Way`]); `None` for every
+    /// other piece.
+    way: Option<Way>,
+}
+
+/// The way a search for food goes, imagined leg after leg (the search's
+/// loop, 22 December 2026): from where it stands, `cross` tiles over the
+/// land it knows to its first leg's end in land unseen, then a leg of
+/// `sight` tiles each further hour, the way `dir` ([`super::DIRECTIONS`]).
+/// Each leg in land unseen is hoped to give an hour of the land it
+/// believes (the land unseen believed as the land known,
+/// [`super::search_hope`]). Two simplifications, named: past its first
+/// leg in land unseen, the land is imagined unseen; the legs imagined do
+/// not read water or rock, only the map's edge and an edge of the land it
+/// saw stop them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct Way {
+    pub(super) dir: u8,
+    pub(super) sight: u32,
+    pub(super) cross: u32,
 }
 
 impl Piece {
@@ -274,6 +294,7 @@ impl Piece {
             most: 0,
             room: u64::MAX,
             who: BodyId(0),
+            way: None,
         }
     }
 
@@ -345,6 +366,15 @@ impl Piece {
     /// The same piece, its doubt of the place given.
     pub(super) fn doubted(self, doubt: u8) -> Self {
         Piece { doubt, ..self }
+    }
+
+    /// The same gathering, walked leg after leg the way `way` (a search
+    /// for food, the search's loop, 22 December 2026).
+    pub(super) fn along(self, way: Way) -> Self {
+        Piece {
+            way: Some(way),
+            ..self
+        }
     }
 }
 
@@ -795,6 +825,7 @@ pub(super) fn gather_at(mind: &Mind, kj: u64, (at, want_kj): (Pos, u64)) -> Piec
         most: if kj == 0 { minutes } else { light },
         room: u64::MAX,
         who: BodyId(0),
+        way: None,
     }
 }
 
@@ -865,6 +896,7 @@ pub(super) fn held(world: &World, rules: &Content, food: &Food, body: &Body, min
                 most: left,
                 room: u64::MAX,
                 who: BodyId(0),
+                way: None,
             }),
         };
     }
@@ -1318,8 +1350,25 @@ impl<'a> Laws<'a> {
                 // there, though it gathers on).
                 let upto = s.carried.saturating_add(room.min(gathered_by(minutes)));
                 let mut pot = self.pot((world, rules, body), s, Self::bed_of(s), upto);
+                let mut legs = 0_u32;
                 while done < minutes {
-                    let slice = (minutes - done).min(HOUR);
+                    let mut slice = (minutes - done).min(HOUR);
+                    // A search: before each hour, its leg walked, from
+                    // where it stands to its first leg's end in land
+                    // unseen, then a sight further each hour ([`Way`]);
+                    // its hour as the light its walk leaves.
+                    if let Some(way) = p.way {
+                        let out = if legs == 0 { way.cross } else { way.sight };
+                        let Some(to) = self.leg_end(world, s.pos, way.dir, out) else {
+                            break;
+                        };
+                        self.walk(world, rules, body, s, to);
+                        legs += 1;
+                        slice = slice.min(self.light_min.saturating_sub(s.min));
+                        if slice == 0 {
+                            break;
+                        }
+                    }
                     self.pass(s, slice, Spend::Gather);
                     let gathered = gathered_by(done + slice) - gathered_by(done);
                     done += slice;
@@ -1664,6 +1713,19 @@ impl<'a> Laws<'a> {
     /// after the read may move it). Before (22 December 2026), its camp
     /// bed while light was left, then where it stood whatever the course:
     /// at dusk the food carried home was worth only to itself.
+    /// The end of a leg of a search `out` tiles from `from` the way `dir`
+    /// ([`Way`]): none past the map's edge or an edge of the land it saw.
+    fn leg_end(&self, world: &World, from: Pos, dir: u8, out: u32) -> Option<Pos> {
+        let to = super::aimed_at(
+            from,
+            usize::from(dir) % 8,
+            i32::try_from(out).unwrap_or(i32::MAX),
+        );
+        let last = super::last_tile(world.map());
+        let on = (0..=last.x).contains(&to.x) && (0..=last.y).contains(&to.y);
+        (on && !self.mind.carte.beyond_edge(to, last)).then_some(to)
+    }
+
     fn bed_of(s: &State) -> Pos {
         s.bed.unwrap_or(s.pos)
     }
@@ -2969,6 +3031,7 @@ mod tests {
             most: 120,
             room: u64::MAX,
             who: BodyId(0),
+            way: None,
         }
     }
 

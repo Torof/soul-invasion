@@ -1928,21 +1928,46 @@ fn starting_permille(rules: &Content, seed: u64, id: BodyId, what: u64) -> u64 {
 
 /// The land a body found bare around its camp (D53, amended 25 November
 /// 2026; the project lead: "Hier j'ai fait le tour près du camp et il n'y
-/// avait rien, alors aujourd'hui je vais directement plus loin"): for
-/// each of the eight directions of its look-out spiral, how far out from
-/// the camp, in tiles on the longer axis, a leg looked for food and found
-/// nothing worth going to. Held for this camp while no crop comes on that
-/// the body saw or was told of ([`Seasons::comings`], amended 1 December
-/// 2026: before, any crop of the world): what bears again may be there
-/// again.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// avait rien, alors aujourd'hui je vais directement plus loin"): the
+/// legs of its search for food that found nothing bearing in their sight,
+/// each kept where it was walked (the search's loop, 22 December 2026:
+/// before, for each of the eight ways from the camp, how far out a leg
+/// had looked, whatever the point it was walked from). Held for this camp
+/// while no crop comes on that the body saw or was told of
+/// ([`Seasons::comings`], amended 1 December 2026: before, any crop of
+/// the world): what bears again may be there again.
+#[derive(Debug, Clone, PartialEq, Eq)]
 struct Bare {
     /// The camp it was found around.
     home: Pos,
     /// [`Seasons::comings`] when it was found.
     comings: u32,
-    /// By direction ([`DIRECTIONS`]), the tiles out known bare.
-    tiles: [u32; 8],
+    /// The legs found bare, where they were walked.
+    legs: Vec<BareLeg>,
+}
+
+/// A leg of a search found bare: from where to where it was walked, and
+/// how far it saw on it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct BareLeg {
+    from: Pos,
+    to: Pos,
+    sight: i32,
+}
+
+impl BareLeg {
+    /// Whether `at` lay in its sight as it walked it: within its sight of
+    /// a point of its way, its points a sight apart, inside the edge of
+    /// what it saw (a point a sight out is where the next look stands).
+    fn holds(&self, at: Pos) -> bool {
+        let sight = self.sight.max(1);
+        let (dx, dy) = (self.to.x - self.from.x, self.to.y - self.from.y);
+        let steps = dx.abs().max(dy.abs()) / sight + 1;
+        (0..=steps).any(|k| {
+            let p = Pos::new(self.from.x + dx * k / steps, self.from.y + dy * k / steps);
+            (at.x - p.x).abs() < sight && (at.y - p.y).abs() < sight
+        })
+    }
 }
 
 impl Bare {
@@ -1951,7 +1976,7 @@ impl Bare {
         Bare {
             home,
             comings,
-            tiles: [0; 8],
+            legs: Vec::new(),
         }
     }
 
@@ -1962,28 +1987,31 @@ impl Bare {
         }
     }
 
-    /// Whether `at` lies in the land known bare around the camp.
+    /// Whether `at` lies in the land known bare.
     fn holds(&self, at: Pos) -> bool {
-        let (dx, dy) = (at.x - self.home.x, at.y - self.home.y);
-        if (dx, dy) == (0, 0) {
-            return self.tiles.iter().all(|&t| t > 0);
+        self.legs.iter().any(|l| l.holds(at))
+    }
+
+    /// A leg found bare kept, unless the land it walked was known bare
+    /// already, both its ends.
+    fn found(&mut self, leg: BareLeg) {
+        if !(self.holds(leg.from) && self.holds(leg.to)) {
+            self.legs.push(leg);
         }
-        let out = u32::try_from(dx.abs().max(dy.abs())).unwrap_or(u32::MAX);
-        out <= self.tiles[octant(dx, dy)]
     }
 
     /// Whether anything is known bare.
     fn any(&self) -> bool {
-        self.tiles.iter().any(|&t| t > 0)
+        !self.legs.is_empty()
     }
 }
 
-/// A leg of the look-out spiral looking for food: its direction, how far
-/// out from the camp it goes, in tiles on the longer axis, and its end.
+/// A leg of a search for food: its way, where it was walked from, and
+/// its end.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Leg {
     dir: u8,
-    out: u32,
+    from: Pos,
     to: Pos,
 }
 
@@ -5445,13 +5473,17 @@ impl Mind {
     /// kept as the camp left last, and given back if it comes home there;
     /// both forgotten once a crop came on.
     fn fade_bare(&mut self, home: Pos, comings: u32) {
-        if self.bare_left.is_some_and(|b| b.comings != comings) {
+        if self
+            .bare_left
+            .as_ref()
+            .is_some_and(|b| b.comings != comings)
+        {
             self.bare_left = None;
         }
         if self.bare.home != home && self.bare.comings == comings {
             let left = self.bare_left.take();
             if self.bare.any() {
-                self.bare_left = Some(self.bare);
+                self.bare_left = Some(self.bare.clone());
             }
             if let Some(back) = left.filter(|b| b.home == home) {
                 self.bare = back;
@@ -6254,14 +6286,7 @@ impl Mind {
         trip: Trip,
     ) -> i64 {
         let camp = self.ways.home;
-        // What an hour of each place it saw gives today, as it believes.
-        let (sum, known) = self
-            .places
-            .iter()
-            .filter(|(_, place)| place.access.is_none_or(|a| a.is_own(id)))
-            .map(|(_, place)| place.today_kj(&self.seasons, &self.stores))
-            .fold((0_u64, 0_u64), |(sum, n), kj| (sum + kj, n + 1));
-        let hope = (sum / known.max(1)) * self.lean_to_look(rules) / 100;
+        let hope = self.land_hope_kj(rules, id);
         let side = place_side(rules);
         let dir = usize::from(dir) % 8;
         let seen = self
@@ -6276,16 +6301,30 @@ impl Mind {
             .map(|at| far(camp, at).isqrt())
             .max()
             .unwrap_or(0);
-        let bare = if self.bare.home == camp {
-            i64::from(self.bare.tiles[dir])
-        } else {
-            0
-        };
         let leg = i64::from(sight_at(world, rules, camp).max(1));
+        // The land it knows that way, crossed to its first leg in land
+        // unseen ([`first_unseen`], the search's loop, 22 December 2026:
+        // before, how far a leg from the camp had found it bare that way).
+        let bare = first_unseen(world.map(), rules, (id, camp), self, dir)
+            .map_or(0, |out| i64::from(out).saturating_sub(leg));
         let out = i32::try_from(seen.max(bare).saturating_add(leg)).unwrap_or(i32::MAX);
         // A trip's worth reads only how far: the point is set out east.
         let to = Pos::new(camp.x.saturating_add(out), camp.y);
         worth((hope, HOUR_UMIN), camp, to, trip)
+    }
+
+    /// What `id` believes an hour of the land it does not know gives
+    /// today, kJ an hour gross ([`Mind::hope_of_unknown`]): what an hour
+    /// of each place it saw gives today, as it believes, on average, as
+    /// its own days of looking weigh it ([`Mind::lean_to_look`]).
+    fn land_hope_kj(&self, rules: &Content, id: BodyId) -> u64 {
+        let (sum, known) = self
+            .places
+            .iter()
+            .filter(|(_, place)| place.access.is_none_or(|a| a.is_own(id)))
+            .map(|(_, place)| place.today_kj(&self.seasons, &self.stores))
+            .fold((0_u64, 0_u64), |(sum, n), kj| (sum + kj, n + 1));
+        (sum / known.max(1)) * self.lean_to_look(rules) / 100
     }
 
     /// What weighs its going looking at the fire, in per cent (D56): its
@@ -20318,14 +20357,10 @@ fn explore(
     let camp = mind.ways.home;
     let for_food = matches!(need, Why::Hunger | Why::Explore);
     if for_food {
+        // Its last leg was marked bare as it ended, where it was walked
+        // ([`leg_found`]).
         mind.fade_bare(camp, comings);
-        if let Some(leg) = mind.leg.take()
-            && matches!(mind.doing, Doing::Exploring(Why::Hunger | Why::Explore))
-            && within(here, leg.to, reach)
-        {
-            let d = usize::from(leg.dir);
-            mind.bare.tiles[d] = mind.bare.tiles[d].max(leg.out);
-        }
+        mind.leg = None;
     }
     let first = usize::try_from(mix(seed ^ u64::from(id.0)) % 8).expect("under eight");
     let last = last_tile(map);
@@ -20347,15 +20382,15 @@ fn explore(
         } else {
             octant(cx, cy)
         };
-        let now_out = cx.abs().max(cy.abs());
-        let bare = i32::try_from(mind.bare.tiles[dir]).unwrap_or(i32::MAX);
-        let step = now_out
-            .max(bare)
-            .saturating_add(reach)
-            .saturating_sub(now_out);
-        let aimed = aimed_at(here, dir, step);
-        if open(clamped(aimed)) && !past_edge(mind, aimed) {
-            return Some(leg_to(mind, (id, camp), (dir, clamped(aimed)), need));
+        // From where it stands, over the land it knows that way, to its
+        // first leg's end in land unseen (the search's loop, 22 December
+        // 2026: before, beyond how far out from its camp it knew the land
+        // bare that way).
+        if let Some(step) = first_unseen(map, rules, (id, here), mind, dir) {
+            let aimed = aimed_at(here, dir, i32::try_from(step).unwrap_or(i32::MAX));
+            if open(clamped(aimed)) && !past_edge(mind, aimed) {
+                return Some(leg_to(mind, (id, here), (dir, clamped(aimed)), need));
+            }
         }
     }
     // Looking for food (O15, 4 December 2026): toward the way it knows
@@ -20371,7 +20406,7 @@ fn explore(
         (dir, clamped(aimed))
     });
     if let Some((dir, target)) = way.filter(|&(_, t)| !within(here, t, 1) && open(t)) {
-        return Some(leg_to(mind, (id, camp), (dir, target), need));
+        return Some(leg_to(mind, (id, here), (dir, target), need));
     }
     let centre = search_centre(mind, (here, camp), reach);
     // A leg its map knows barred from here is passed over for the next
@@ -20380,16 +20415,18 @@ fn explore(
     // Every leg of a ring aimed beyond an edge it saw (a land it sees
     // whole), the edge is no help: the ring again, cut at the edge.
     let (walks, mut by_edge, mut heed_edge) = (mind.walks, 0, true);
-    let (dir, target, by_camp) = loop {
+    let (dir, target) = loop {
         let turn = usize::try_from(mind.walks % 8).expect("under eight");
         let ring = i32::try_from(mind.walks / 8 + 1).unwrap_or(i32::MAX);
         let dir = (first + turn) % 8;
         mind.walks += 1;
-        // The land known bare is known by its direction from the camp: a
-        // spiral round the camp starts each leg beyond it, and marks it.
+        // A spiral round the camp starts each leg beyond the land it knows
+        // that way ([`first_unseen`]).
         let by_camp = centre == camp;
         let beyond = if for_food && by_camp {
-            i32::try_from(mind.bare.tiles[dir]).unwrap_or(i32::MAX)
+            first_unseen(map, rules, (id, centre), mind, dir).map_or(0, |out| {
+                i32::try_from(out).unwrap_or(i32::MAX).saturating_sub(reach)
+            })
         } else {
             0
         };
@@ -20398,7 +20435,7 @@ fn explore(
         let target = clamped(aimed);
         let past = heed_edge && past_edge(mind, aimed);
         if open(target) && !past {
-            break (dir, target, by_camp);
+            break (dir, target);
         }
         by_edge += usize::from(past);
         tried += 1;
@@ -20409,9 +20446,9 @@ fn explore(
             (mind.walks, tried, heed_edge) = (walks, 0, false);
         }
     };
-    mind.leg = (for_food && by_camp).then(|| Leg {
+    mind.leg = for_food.then(|| Leg {
         dir: u8::try_from(dir).expect("under eight"),
-        out: u32::try_from((target.x - camp.x).abs().max((target.y - camp.y).abs())).unwrap_or(0),
+        from: here,
         to: target,
     });
     mind.doing = Doing::Exploring(need);
@@ -20423,9 +20460,10 @@ fn explore(
 
 /// The way and the point a leg of its search for food from `here` aims
 /// at ([`explore`], O15): toward the way it knows fewest places from its
-/// camp, a sight beyond the land it knows bare that way and beyond where
-/// it stands; a way aimed beyond an edge of the land it saw is shut. The
-/// point may lie off the map.
+/// camp, from where it stands over the land it knows that way to its
+/// first leg's end in land unseen ([`first_unseen`]); a way with no land
+/// unseen before the map's edge or an edge of the land it saw is shut.
+/// The point may lie off the map.
 fn search_aim(
     map: &Map,
     rules: &Content,
@@ -20433,78 +20471,164 @@ fn search_aim(
     mind: &Mind,
     (seed, day): (u64, u64),
 ) -> (usize, Pos) {
-    let reach = i32::try_from(
-        map.get(here)
-            .map_or(1, |terrain| rules.movement.sight_tiles(terrain)),
-    )
-    .unwrap_or(1);
+    let reach = leg_sight(map, rules, here);
     let camp = mind.ways.home;
-    let last = last_tile(map);
-    let now_out = (here.x - camp.x).abs().max((here.y - camp.y).abs());
+    let unseen: Vec<Option<u32>> = (0..8)
+        .map(|dir| first_unseen(map, rules, (id, here), mind, dir))
+        .collect();
     let aimed = |dir: usize| {
-        let bare = i32::try_from(mind.bare.tiles[dir]).unwrap_or(i32::MAX);
-        let step = now_out
-            .max(bare)
-            .saturating_add(reach)
-            .saturating_sub(now_out);
-        aimed_at(here, dir, step)
+        let out = unseen[dir].map_or(reach, |o| i32::try_from(o).unwrap_or(i32::MAX));
+        aimed_at(here, dir, out)
     };
-    let shut = |dir: usize| mind.carte.beyond_edge(aimed(dir), last);
+    let shut = |dir: usize| unseen[dir].is_none();
     let dir = usize::from(least_known(mind, rules, camp, (seed, id, day), &shut));
     (dir, aimed(dir))
 }
 
-/// What `id` hopes a search for food from `here` gives, a rate in
-/// kilojoules a game hour ([`Mind::hope_of_unknown`]: the land unseen
-/// believed as the land known, its bare places with the others, the walk
-/// there and home counted, its picking not: the weighing's hours burn it,
-/// as a gathering's; the block's wake, 22 December 2026: before, the
-/// hope net of its picking, and the weighing given back a whole hour's
-/// picking burn over it, so that land believed bare was hoped to give
-/// some 400 kJ an hour once the search was offered whatever its sign),
-/// the way its search would go ([`explore`]):
-/// on with its trip, the way it stands from its camp; else the way it
-/// knows least ([`search_aim`]). The day's search step is weighed by it
-/// (the search read in its belief of the land, 21 December 2026; before,
-/// a whole meal at even odds, found at once a sight ahead, #582).
-fn search_hope(
+/// How far a leg of a search from `at` sees: its sight on that ground.
+fn leg_sight(map: &Map, rules: &Content, at: Pos) -> i32 {
+    i32::try_from(
+        map.get(at)
+            .map_or(1, |terrain| rules.movement.sight_tiles(terrain)),
+    )
+    .unwrap_or(1)
+    .max(1)
+}
+
+/// How far out from `from` the way `dir` ([`DIRECTIONS`]) `id`'s first
+/// leg's end in land unseen lies, in tiles on the longer axis: a leg a
+/// sight long after a leg, over the land it knows (a place it saw there,
+/// a leg it found bare walked by it, [`Bare`]), the search's loop, 22
+/// December 2026. None before the map's edge or an edge of the land it
+/// saw: no land unseen that way.
+fn first_unseen(
+    map: &Map,
+    rules: &Content,
+    (id, from): (BodyId, Pos),
+    mind: &Mind,
+    dir: usize,
+) -> Option<u32> {
+    let sight = leg_sight(map, rules, from);
+    let side = place_side(rules);
+    let last = last_tile(map);
+    let known = |at: Pos| {
+        mind.bare.holds(at)
+            || mind
+                .places
+                .get(&place_of(at, side))
+                .is_some_and(|p| p.access.is_none_or(|a| a.is_own(id)))
+    };
+    let mut out = sight;
+    loop {
+        let at = aimed_at(from, dir % 8, out);
+        let on = (0..=last.x).contains(&at.x) && (0..=last.y).contains(&at.y);
+        if !on || mind.carte.beyond_edge(at, last) {
+            return None;
+        }
+        if !known(at) {
+            return u32::try_from(out).ok();
+        }
+        out = out.checked_add(sight)?;
+    }
+}
+
+/// What `id` hopes an hour of a search for food gives, gross, in
+/// kilojoules a game hour ([`Mind::land_hope_kj`]: the land unseen
+/// believed as the land known, its bare places with the others, as its
+/// days of looking weigh it); its walks are the course's, leg after leg
+/// ([`search_course`], the search's loop, 22 December 2026: before, the
+/// net rate of a trip from its camp to a leg beyond what it knew that way
+/// and home, read the same wherever it stood). The day's search step is
+/// weighed by it (the search read in its belief of the land, 21 December
+/// 2026; before, a whole meal at even odds, found at once a sight ahead,
+/// #582).
+fn search_hope(rules: &Content, id: BodyId, mind: &Mind) -> i64 {
+    i64::try_from(mind.land_hope_kj(rules, id)).unwrap_or(i64::MAX)
+}
+
+/// The search for food `id` would walk from `here` (the search's loop,
+/// 22 December 2026): its hope an hour ([`search_hope`]) and its way
+/// ([`shadow::Way`]): on with its trip, the way it stands from its camp;
+/// else the way it knows least ([`search_aim`]); from where it stands
+/// over the land it knows to its first leg in land unseen. None where it
+/// hopes nothing, or knows no land unseen that way.
+fn search_course(
     world: &World,
     rules: &Content,
     (id, here): (BodyId, Pos),
     mind: &Mind,
     seed: u64,
-) -> i64 {
+) -> Option<(u64, shadow::Way)> {
     let (camp, day) = (mind.ways.home, today(world));
+    let map = world.map();
     let (cx, cy) = (here.x - camp.x, here.y - camp.y);
-    let dir = if mind.trip_from.is_some() && (cx, cy) != (0, 0) {
-        octant(cx, cy)
-    } else {
-        search_aim(world.map(), rules, (id, here), mind, (seed, day)).0
-    };
-    let trip = Trip {
-        gather_j_per_hour: 0,
-        ..mind.trip()
-    };
-    mind.hope_of_unknown_by(world, rules, (id, u8::try_from(dir).unwrap_or(0)), trip)
+    let on_trip = (mind.trip_from.is_some() && (cx, cy) != (0, 0))
+        .then(|| octant(cx, cy))
+        .filter(|&dir| first_unseen(map, rules, (id, here), mind, dir).is_some());
+    let dir = on_trip.unwrap_or_else(|| search_aim(map, rules, (id, here), mind, (seed, day)).0);
+    let cross = first_unseen(map, rules, (id, here), mind, dir)?;
+    let rate = u64::try_from(search_hope(rules, id, mind)).unwrap_or(0);
+    (rate > 0).then(|| {
+        (
+            rate,
+            shadow::Way {
+                dir: u8::try_from(dir).unwrap_or(0),
+                sight: u32::try_from(leg_sight(map, rules, here)).unwrap_or(1),
+                cross,
+            },
+        )
+    })
 }
 
-/// The leg of a search for food out the way `dir` from the camp to
-/// `target`: kept to mark the land bare if it finds nothing there.
+/// The leg of a search for food from `from` the way `dir` to `target`:
+/// kept to mark the land bare if it finds nothing there ([`leg_found`]).
 fn leg_to(
     mind: &mut Mind,
-    (id, camp): (BodyId, Pos),
+    (id, from): (BodyId, Pos),
     (dir, target): (usize, Pos),
     need: Why,
 ) -> Decision {
     mind.leg = Some(Leg {
         dir: u8::try_from(dir).expect("under eight"),
-        out: u32::try_from((target.x - camp.x).abs().max((target.y - camp.y).abs())).unwrap_or(0),
+        from,
         to: target,
     });
     mind.doing = Doing::Exploring(need);
     Decision {
         intention: Intention::move_to(id, target),
         why: Why::Explore,
+    }
+}
+
+/// A leg of its search for food ended (the search's loop, 22 December
+/// 2026): where no place it saw itself in the leg's sight is believed
+/// bearing today, the land it walked is known bare, where it was walked
+/// ([`Bare`]); whatever it chooses next. Before, marked only when it
+/// looked on at once, by its way from the camp.
+fn leg_found(world: &World, rules: &Content, (id, here): (BodyId, Pos), mind: &mut Mind) {
+    let Some(leg) = mind.leg else {
+        return;
+    };
+    let reach = leg_sight(world.map(), rules, here);
+    if !matches!(mind.doing, Doing::Exploring(Why::Hunger | Why::Explore))
+        || !within(here, leg.to, reach)
+    {
+        return;
+    }
+    mind.fade_bare(mind.ways.home, mind.seasons.comings);
+    let walked = BareLeg {
+        from: leg.from,
+        to: here,
+        sight: reach,
+    };
+    let side = place_side(rules);
+    let bearing = mind.places.iter().any(|(&key, place)| {
+        place.access.is_none_or(|a| a.is_own(id))
+            && walked.holds(place_centre(key, side))
+            && place.today_kj(&mind.seasons, &mind.stores) > 0
+    });
+    if !bearing {
+        mind.bare.found(walked);
     }
 }
 
@@ -29664,23 +29788,29 @@ mod tests {
         };
         let ring = |p: Pos| (p.x - camp.x).abs().max((p.y - camp.y).abs());
         // Day 3: its first leg, a sight out the way it knows least (O15);
-        // there it looks again for food: that way is known bare to its end,
-        // and the next leg goes on that way, a sight beyond.
+        // its end reached, nothing bearing in its sight: the land it
+        // walked is known bare, where it was walked ([`leg_found`]), and
+        // the next leg goes on that way, a sight beyond.
         let first = leg(&mut mind, camp, (3, 0), Why::Hunger);
         assert_eq!(ring(first), 60);
         let dir = octant(first.x - camp.x, first.y - camp.y);
-        let second = leg(&mut mind, first, (3, 0), Why::Hunger);
-        assert_eq!(mind.bare.tiles[dir], 60);
+        leg_found(&world, &rules(), (BodyId(1), first), &mut mind);
+        let walked = mind.bare.clone();
         assert!(
             mind.bare
                 .holds(Pos::new(first.x.midpoint(camp.x), first.y.midpoint(camp.y)))
         );
+        assert!(
+            !mind.bare.holds(aimed_at(first, dir, 60)),
+            "a sight on is unseen"
+        );
+        let second = leg(&mut mind, first, (3, 0), Why::Hunger);
         assert_eq!(octant(second.x - camp.x, second.y - camp.y), dir);
         assert_eq!(ring(second), 120, "the same way, beyond the bare land");
         // Stopped short of the second leg: not known bare farther; from
         // where it stands, a sight beyond it.
         let third = leg(&mut mind, Pos::new(800, 800), (3, 0), Why::Hunger);
-        assert_eq!(mind.bare.tiles[dir], 60);
+        assert_eq!(mind.bare, walked);
         assert_eq!(ring(third), 360);
         // A place known that way: the way is no longer the least known.
         let side = place_side(&rules());
@@ -29698,7 +29828,11 @@ mod tests {
         assert_eq!(ring(fresh), 60);
         assert!(!mind.bare.any());
         // Another camp: what was bare around the old one is forgotten.
-        mind.bare.tiles[dir] = 60;
+        mind.bare.found(BareLeg {
+            from: camp,
+            to: first,
+            sight: 60,
+        });
         mind.ways.home = Pos::new(300, 300);
         mind.bare.fade(mind.ways.home, 1);
         assert!(!mind.bare.any());
@@ -30078,15 +30212,23 @@ mod tests {
         // The land by the camp found bare this season: the grove (0, 0)
         // gives nothing now; the grove (4, 4) far out weighs more than
         // the home.
-        let toward = octant(16 - 5, 16 - 5);
-        mind.bare.tiles[toward] = 40;
+        mind.bare.found(BareLeg {
+            from: Pos::new(5, 5),
+            to: Pos::new(5, 5),
+            sight: 41,
+        });
         let after = best(&mind);
         assert!(
             after.is_some_and(|a| before.is_none_or(|b| a > b)),
             "{before:?} → {after:?}"
         );
-        // Known bare around another camp: nothing changes.
-        mind.bare.home = Pos::new(200, 200);
+        // Land known bare far from them: nothing changes.
+        mind.bare = Bare::fresh(Pos::new(5, 5), 0);
+        mind.bare.found(BareLeg {
+            from: Pos::new(200, 200),
+            to: Pos::new(200, 200),
+            sight: 41,
+        });
         assert_eq!(best(&mind), before);
     }
 
@@ -32896,7 +33038,7 @@ mod tests {
         // 1. One bearing place by its camp: a search hopes something.
         mind.places
             .insert((here.0 + 1, here.1), place_with(&food, bramble, 2));
-        let hoped = search_hope(&world, &rules, (id, camp), &mind, 7);
+        let hoped = search_hope(&rules, id, &mind);
         assert!(hoped > 0, "a search hoped for: {hoped}");
         // 2. A look over land with nothing bearing food: the squares
         // wholly in its sight, on the map and placed, are seen empty.
@@ -32926,7 +33068,7 @@ mod tests {
         );
         assert!(mind.places.len() > before, "the land seen empty is kept");
         // 3. Counted with the land it knows: it hopes less of a search.
-        let less = search_hope(&world, &rules, (id, camp), &mind, 7);
+        let less = search_hope(&rules, id, &mind);
         assert!(less < hoped, "{less} < {hoped}");
         // 4. Its places held to what it remembers, the empty ones first
         // forgotten: past the bound, a bearing place is still kept.
