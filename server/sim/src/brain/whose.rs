@@ -117,6 +117,7 @@ fn pot_loss(
 ) -> i64 {
     let law = super::shadow::FoodLaw::of(world, rules, (body, &mind.soi), mind.loss_percent(rules));
     let point = u64::from(rules.needs.kj_per_hunger_point.max(1));
+    let need = super::need_kj_per_day(rules, body).max(1);
     let per_day = world.calendar().ticks_per_day().max(1);
     let to_dawn = (per_day - world.tick().0 % per_day) * 1_440 / per_day;
     let rise = i64::from(rules.needs.hunger_per_day) * 1000 / 1_440;
@@ -139,8 +140,9 @@ fn pot_loss(
             if fed == 0 {
                 continue;
             }
-            let relieved = i64::try_from(fed * 1000 / p).unwrap_or(i64::MAX);
-            worth += law.day_left(law.day_felt(relieved, 0)) * tie / 1000;
+            // The one value (law 4, [`super::shadow::FoodLaw::kj_worth`]),
+            // eaten at dawn, its fat unseen.
+            worth += law.kj_worth(fed, (p, need * p / point), (0, 0), (0, 0)) * tie / 1000;
             left -= fed;
         }
         worth
@@ -252,8 +254,9 @@ impl Brains {
                 lmind.loss_percent(rules),
             );
             let tie = super::others::tie_to(world, rules, (l, lmind), *taker);
-            let relieved = i64::try_from(taken * 1000 / their).unwrap_or(i64::MAX);
-            let gift = law.day_left(law.day_felt(relieved, 0)) * tie / 1000;
+            // The one value (law 4), eaten at dawn, its fat unseen.
+            let their_need = super::need_kj_per_day(rules, l).max(1) * their / point;
+            let gift = law.kj_worth(taken, (their, their_need), (0, 0), (0, 0)) * tie / 1000;
             let held = super::pooling::laid_kj(world, rules, l.pos(), lmind).max(kj);
             let own = pot_loss(world, rules, (l, lmind), (held, taken));
             let lets = gift >= refusal_worth(rules, lmind, *taker, own);

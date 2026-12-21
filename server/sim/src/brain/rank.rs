@@ -1672,7 +1672,7 @@ fn take_pieces(
         let lost = kj.min(u64::try_from(at_dawn).unwrap_or(0) * their_point / 1000);
         let their_need = need * their_point / point;
         let felt_loss = if alive.is_some() {
-            law.kj_worth(lost, (their_point, their_need), lean) * tie / 1000
+            law.kj_worth(lost, (their_point, their_need), (lean, 0), (0, 0)) * tie / 1000
         } else {
             0
         };
