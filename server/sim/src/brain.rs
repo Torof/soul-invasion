@@ -103,6 +103,7 @@ use worlds::{Lives, Worlds};
 
 mod absences;
 mod acting;
+mod association;
 mod bed;
 mod belief;
 mod book;
@@ -1226,14 +1227,6 @@ pub struct Project {
     pub leader: Option<BodyId>,
 }
 
-/// What a memory's cues were when it was last weighed (lot T2, the
-/// recall on a cue): its need felt, its place in sight. `None`: never
-/// weighed yet (a goal just chosen). It comes back to its mind when the
-/// thought's departure touches it (its need felt anew, its place come
-/// into sight, the thing seen anew), never because a weighing happens
-/// (prospective memory, cued by the context: Einstein and `McDaniel` 2005).
-pub(super) type Cued = Option<(bool, bool)>;
-
 /// What a mind's list of goals did since its last thought (lot T2–T3, a
 /// measure): goals added, come back from its memory (recalled or cued),
 /// filled, dropped undone into its memory, faded from it; and how many it
@@ -1246,6 +1239,10 @@ pub(crate) struct GoalTally {
     pub(crate) dropped: u64,
     pub(crate) faded: u64,
     pub(crate) held: Option<u32>,
+    /// The memories its last recall read (the lot « association »).
+    pub(crate) read: Option<u32>,
+    /// The places its last nightfall's recall of « where to live » read.
+    pub(crate) homes_read: Option<u32>,
 }
 
 /// What a held goal is for (D56, amended 24 November 2026). Only the
@@ -4015,7 +4012,13 @@ pub struct Mind {
     /// The goals it did not do, kept as memories with the journée each
     /// was last used (lot T3, the list's forgetting; its project among
     /// them when its course does not hold it, [`Mind::project`]).
-    remembered: Vec<(shadow::Goal, u32, Cued)>,
+    remembered: association::Remembered,
+    /// Its cues at its last thought that weighed, and the disappointments
+    /// lived since (the lot « association »: only what changes calls).
+    cues_then: association::CuesThen,
+    /// Its answers to « where to live », filed by what bounds them (the lot
+    /// « association », [`lived_best`]).
+    homes: association::Homes,
     /// What its proposers offered at its last weighing: what a thought
     /// brings is what they did not (lot T2, [`shadow::open`]).
     offered: Vec<shadow::Goal>,
@@ -4559,7 +4562,9 @@ impl Mind {
             unseen: Vec::new(),
             wake_at: None,
             plan: None,
-            remembered: Vec::new(),
+            remembered: association::Remembered::default(),
+            cues_then: association::CuesThen::default(),
+            homes: association::Homes::default(),
             offered: Vec::new(),
             persons: Vec::new(),
             goal_tally: GoalTally::default(),
@@ -5717,7 +5722,11 @@ impl Mind {
         self.course
             .iter()
             .flat_map(|c| c.stages.iter().map(|s| s.project))
-            .chain(self.remembered.iter().map(|(g, ..)| g.project))
+            .chain(
+                self.remembered
+                    .of_kind(shadow::Kind::Project)
+                    .map(|g| g.project),
+            )
             .flatten()
             .next()
     }
@@ -5741,7 +5750,8 @@ impl Mind {
                 s.bed = true;
             }
         }
-        self.remembered.retain(|(g, ..)| g.project.is_none());
+        self.remembered
+            .forget_kind(shadow::Kind::Project, |g| g.project.is_some());
         Some(project)
     }
 
@@ -5762,9 +5772,9 @@ impl Mind {
                 }
             }
         }
-        for (g, ..) in &mut self.remembered {
+        self.remembered.change_kind(shadow::Kind::Project, |g| {
             moves(&mut g.project, &mut g.piece);
-        }
+        });
     }
 
     /// Its days of distress in a row (D50).
@@ -6740,6 +6750,10 @@ impl Mind {
             l.gains.iter_mut().chain(l.losses.iter_mut()).for_each(fade);
         }
         self.lived.retain(|l| l.lived() > 0);
+        let lived = &self.lived;
+        self.homes
+            .list
+            .retain(|&(_, _, p, g)| lived.iter().any(|l| l.place == p && l.grove == g));
         let l = self.lived_slot(place, false, (season, side));
         l.nights += 1000;
         l.walk += night.walk * 1000;
@@ -6828,6 +6842,7 @@ impl Mind {
                     .min_by_key(|((p, g), lived)| (**lived, *g, *p))
             {
                 self.lived.retain(|l| (l.place, l.grove) != least);
+                self.homes.unfile(least);
             }
             self.lived.push(Lived {
                 place,
@@ -6837,6 +6852,9 @@ impl Mind {
             });
             self.lived.len() - 1
         };
+        // Written: filed again under « where to live » at its nightfall
+        // (the lot « association »), and a cue for it.
+        self.homes.wrote((place, grove));
         &mut self.lived[i]
     }
 
@@ -9672,6 +9690,13 @@ impl Brains {
             }
             if let Some(held) = tally.held {
                 self.cost.goals_held[usize::try_from(held).unwrap_or(16).min(16)] += 1;
+            }
+            if let Some(read) = tally.read {
+                let i = usize::try_from(read).unwrap_or(32).min(32);
+                self.cost.recall_read[i / 17][i % 17] += 1;
+            }
+            if let Some(read) = tally.homes_read {
+                self.cost.homes_read[usize::try_from(read).unwrap_or(16).min(16)] += 1;
             }
             if mind.weighed.is_some() {
                 self.cost.weighings += 1;
@@ -14905,6 +14930,13 @@ fn remember_places(
                 && seen.best_kj > kj
             {
                 place.closed = None;
+            }
+            // Its judgement of the place fallen, a disappointment: it calls
+            // the other answers to its hunger (the lot « association »:
+            // « une déception fait baisser l'espoir », the project lead, 22
+            // December 2026; Roese 1997).
+            if before.is_some_and(|b| seen.best_kj < b.best_kj) {
+                mind.cues_then.disappointed[1] = true;
             }
             place.saw(seen.kind, seen.plants, seen.holding, seen.best_kj);
             if whole && let Some(k) = place.kinds.iter_mut().find(|k| k.kind == seen.kind) {
@@ -20843,6 +20875,9 @@ fn leg_found(world: &World, rules: &Content, (id, here): (BodyId, Pos), mind: &m
         .max();
     if found.is_none() {
         mind.bare.found(walked);
+        // A leg found bare, a disappointment: it calls the other answers
+        // to its hunger (the lot « association »).
+        mind.cues_then.disappointed[1] = true;
     }
     // The leg lived corrects what it believes of its search (the search's
     // belief, 22 December 2026): its chance by whether it found, its hope
@@ -21458,17 +21493,83 @@ fn call_move(
     if checked.is_some() {
         mind.checking = None;
     }
-    let mut recalled = 0;
-    let best = lived_best(
-        world,
-        rules,
-        (memory, seed),
-        (id, mind),
-        Some(&mut recalled),
-    );
+    // Its answers to « where to live », recalled by association (the lot
+    // « association »): the places written since its last nightfall
+    // (lived, told of) filed at their keys; its home judged in its
+    // season. Fallen since it last judged it, a disappointment: its list
+    // opens from the strongest. Else the places a cue touched (written,
+    // or checked) are thought through alone. Else none: no nightly read.
+    let sides = (place_side(rules), grove_side(rules));
+    let written = std::mem::take(&mut mind.homes.written);
+    let season_now = season_of_day(world, day);
+    let (filed, home_now) = {
+        let known = mind.known(rules);
+        let merged = season_view(&known, None);
+        let lives = Home::at(mind.ways.home, sides);
+        let walk = mind.walk(rules);
+        let filed: Vec<HomeFiled> = written
+            .iter()
+            .map(|&at| (at, home_key(&known, &merged, (lives, sides, walk), at)))
+            .collect();
+        (filed, home_grade(&known, lives, season_now, sides, walk))
+    };
+    for (at, key) in filed {
+        match key {
+            Some((k, lived)) => mind.homes.file(at, k, lived),
+            None => mind.homes.unfile(at),
+        }
+    }
+    let home_place = place_of(mind.ways.home, sides.0);
+    let fell = mind
+        .homes
+        .judged
+        .is_some_and(|(p, s, g)| p == home_place && s == season_now && home_now < g);
+    mind.homes.judged = Some((home_place, season_now, home_now));
+    let mut cued: Vec<(PlaceKey, bool)> = written
+        .into_iter()
+        .filter(|&(p, g)| g || p != home_place)
+        .collect();
+    if let Some(k) = checked {
+        for at in [
+            (place_of(k.to, sides.0), false),
+            (place_of(k.to, sides.1), true),
+        ] {
+            if !cued.contains(&at) {
+                cued.push(at);
+            }
+        }
+    }
+    let mut read = HomesRead::default();
+    let best = if fell {
+        let list = mind.homes.list.clone();
+        lived_best_in(
+            world,
+            rules,
+            (memory, seed),
+            (id, mind),
+            (Which::Open(&list), &mut read),
+        )
+    } else if !cued.is_empty() {
+        lived_best_in(
+            world,
+            rules,
+            (memory, seed),
+            (id, mind),
+            (Which::Only(&cued), &mut read),
+        )
+    } else {
+        None
+    };
+    if fell || !cued.is_empty() {
+        mind.goal_tally.homes_read = Some(read.read);
+    }
+    // Each place read: its key set right (a key read and found too high).
+    for (at, k, lived) in std::mem::take(&mut read.keys) {
+        mind.homes.file(at, k, lived);
+    }
     let mut news = vec![News::Recalled {
         body: id,
-        count: recalled,
+        count: read.recalled,
         at: now,
     }];
     let verified = |news: &mut Vec<News>, found: Option<i64>, called: Option<Pos>| {
@@ -22862,16 +22963,110 @@ type Weighing<'a> = (i64, i64, &'a Lived, Pos, place::Frame, (i64, u32, u32));
 /// twice), above nothing. The home never slept at counts 0. Before, the
 /// gain a day less the walk as the crow flies spread over sixteen
 /// journées, above a hundredth of a day.
-#[allow(
-    clippy::too_many_lines,
-    reason = "one recalling read in order: the memories by strength, each thought through at its price, what it would tell"
-)]
+/// A place written and the key it is filed at, if its notes grade it.
+type HomeFiled = ((PlaceKey, bool), Option<(u128, u64)>);
+
+/// A place as « where to live » files it: (key, days lived, place, grove).
+type HomeEntry = (u128, u64, PlaceKey, bool);
+
+/// Which answers to « where to live » a nightfall reads (the lot
+/// « association »): its list from the strongest, opened by a
+/// disappointment of its home; or only the places a cue touched (written
+/// since, or checked).
+pub(super) enum Which<'a> {
+    /// The list, by key: (key, days lived, place, grove).
+    Open(&'a [HomeEntry]),
+    /// These places alone.
+    Only(&'a [(PlaceKey, bool)]),
+}
+
+/// What a recall of « where to live » read: how many it read, how many
+/// it thought through, and each read's key set right (place, key, days
+/// lived).
+#[derive(Debug, Default)]
+pub(super) struct HomesRead {
+    pub(super) read: u32,
+    pub(super) recalled: u8,
+    pub(super) keys: Vec<((PlaceKey, bool), u128, u64)>,
+}
+
+/// The key `(place, grove)` is filed at under « where to live » (the lot
+/// « association »): its days lived there, faded, times the most a
+/// journée there grades, by `notes` and the home `lives`; what bounds
+/// what the recall's law reads of it (its gain over home, its days).
+fn home_key(
+    notes: &[Lived],
+    merged: &[Lived],
+    (home, sides, walk): (Home, (i32, i32), Walk),
+    at: (PlaceKey, bool),
+) -> Option<(u128, u64)> {
+    let l = merged.iter().find(|l| (l.place, l.grove) == at)?;
+    let (_, new) = graded(notes, (at, home), sides, walk)?;
+    let days = l.lived();
+    Some((
+        u128::from(days) * u128::from(new.max(0).cast_unsigned()),
+        days,
+    ))
+}
+
+/// Every place of its notes keyed and ordered as its list files them (a
+/// test reads a mind whose notes were set by hand).
+#[cfg(test)]
+fn home_keys(rules: &Content, mind: &Mind) -> Vec<HomeEntry> {
+    let sides = (place_side(rules), grove_side(rules));
+    let known = mind.known(rules);
+    let merged = season_view(&known, None);
+    let lives = Home::at(mind.ways.home, sides);
+    let mut out: Vec<HomeEntry> = merged
+        .iter()
+        .filter_map(|l| {
+            let (k, days) = home_key(
+                &known,
+                &merged,
+                (lives, sides, mind.walk(rules)),
+                (l.place, l.grove),
+            )?;
+            Some((k, days, l.place, l.grove))
+        })
+        .collect();
+    out.sort_by_key(|&(k, _, p, g)| (std::cmp::Reverse(k), p, g));
+    out
+}
+
+/// [`lived_best_in`] over every place of its notes (a test's mind).
+#[cfg(test)]
 fn lived_best(
     world: &World,
     rules: &Content,
     (memory, seed): (&Store, u64),
     (id, mind): (BodyId, &Mind),
     recalled_out: Option<&mut u8>,
+) -> Option<Candidate> {
+    let list = home_keys(rules, mind);
+    let mut read = HomesRead::default();
+    let best = lived_best_in(
+        world,
+        rules,
+        (memory, seed),
+        (id, mind),
+        (Which::Open(&list), &mut read),
+    );
+    if let Some(out) = recalled_out {
+        *out = read.recalled;
+    }
+    best
+}
+
+#[allow(
+    clippy::too_many_lines,
+    reason = "one recalling read in order: the memories by strength, each thought through at its price, what it would tell"
+)]
+fn lived_best_in(
+    world: &World,
+    rules: &Content,
+    (memory, seed): (&Store, u64),
+    (id, mind): (BodyId, &Mind),
+    (which, out): (Which<'_>, &mut HomesRead),
 ) -> Option<Candidate> {
     let sides = (place_side(rules), grove_side(rules));
     let home = place_of(mind.ways.home, sides.0);
@@ -22895,26 +23090,14 @@ fn lived_best(
     };
     // Its memories of the places lived, whatever made them (amended 30
     // November 2026: the grade alone says whether the water near it
-    // weighs), by their strength: the journées lived there, faded, times
-    // what a journée there gave over home (decision lot 5).
-    let mut memories: Vec<(u128, &Lived, i64, Pos)> = merged
-        .iter()
-        .filter(|l| (l.grove || l.place != home) && l.lived() > 0)
-        .filter_map(|l| {
-            let (old, new) = graded(notes, ((l.place, l.grove), lives), sides, walk)?;
-            let whole = new - old;
-            let strength = u128::from(l.lived()) * u128::from(whole.max(0).cast_unsigned());
-            Some((strength, l, whole, stand_of(l)?))
-        })
-        .collect();
-    memories.sort_by_key(|&(strength, l, ..)| {
-        (
-            std::cmp::Reverse(strength),
-            l.grove,
-            std::cmp::Reverse(l.lived()),
-            l.place,
-        )
-    });
+    // weighs), in the order its list files them (the lot « association »).
+    let order: Vec<HomeFiled> = match which {
+        Which::Open(list) => list
+            .iter()
+            .map(|&(k, lived, p, g)| ((p, g), Some((k, lived))))
+            .collect(),
+        Which::Only(places) => places.iter().map(|&at| (at, None)).collect(),
+    };
     // The most a place could be worth over the stay, its notes whole: its
     // gain and the place lived, before any cost (the frame's own stay).
     let today = today_u32(world);
@@ -22925,9 +23108,49 @@ fn lived_best(
     );
     let reach = mind.reach_tiles(rules);
     let here = mind.attached_at(rules, mind.ways.home, reach, (today, season));
+    // What bounds every key's gain over home now: the home's worst
+    // season, the most its places hold it anywhere less its home's hold.
+    let old_least = (0..4)
+        .map(|s| home_grade(notes, lives, s, sides, walk))
+        .min()
+        .unwrap_or(0);
+    let attach_most = mind.attached_most(rules, (today, season)) - here;
+    let lived_most = order
+        .iter()
+        .filter_map(|(_, k)| k.map(|k| k.1))
+        .max()
+        .unwrap_or(0);
+    let over = u128::try_from((attach_most - old_least).max(0)).unwrap_or(0);
+    let stay_u = u128::try_from(stay.max(0)).unwrap_or(0);
     let mut recalled: u8 = 0;
     let mut chosen: Option<Weighing<'_>> = None;
-    for &(_, l, whole, at) in &memories {
+    for (at_key, key) in order {
+        // Its key, the most it can be: past the price, the list stops.
+        if let Some((k, _)) = key {
+            let most = (k + over * u128::from(lived_most)) * stay_u / 1000;
+            let most = i64::try_from(most / 1000).unwrap_or(i64::MAX);
+            if !willpower::recalls(rules, mind.will, (most, 1000)) {
+                break;
+            }
+        }
+        let Some(l) = merged.iter().find(|l| {
+            (l.place, l.grove) == at_key && (l.grove || l.place != home) && l.lived() > 0
+        }) else {
+            continue;
+        };
+        out.read = out.read.saturating_add(1);
+        let Some((old, new)) = graded(notes, ((l.place, l.grove), lives), sides, walk) else {
+            continue;
+        };
+        out.keys.push((
+            at_key,
+            u128::from(l.lived()) * u128::from(new.max(0).cast_unsigned()),
+            l.lived(),
+        ));
+        let whole = new - old;
+        let Some(at) = stand_of(l) else {
+            continue;
+        };
         let attach = mind.attached_at(rules, at, reach, (today, season)) - here;
         let most = (whole.max(0) + attach).saturating_mul(stay) / 1000;
         let best = chosen.as_ref().map_or(0, |c| c.0.max(0));
@@ -22948,9 +23171,8 @@ fn lived_best(
             chosen = Some((worth, gain, l, at, frame, (whole, held, drawn)));
         }
     }
-    if let Some(out) = recalled_out {
-        *out = recalled;
-    }
+    out.recalled = recalled;
+
     let (worth, gain, best, at, frame, (whole, held, drawn)) =
         chosen.filter(|(worth, ..)| *worth > 0)?;
     let home_note = merged.iter().find(|l| !l.grove && l.place == home);
@@ -23122,16 +23344,17 @@ fn begin_project(
         caller,
         leader,
     };
-    mind.remembered.push((
+    // A choice just made: weighed at its next thought.
+    mind.remembered.keep(
         shadow::Goal {
             uses: 1,
             project: Some(project),
             ..shadow::Goal::of(shadow::First::Project, shadow::Piece::project(to, per_day))
         },
         day,
-        // A choice just made: weighed at its next thought.
-        None,
-    ));
+        place_side(rules),
+        true,
+    );
     news.push(News::GoalSet {
         body: id,
         from,
@@ -37048,6 +37271,10 @@ mod tests {
         // 5; before, the timid asked five days lived there, a number by
         // trait).
         mind.will = 0;
+        // Lived there (its notes written): a cue for « where to live »
+        // (the lot « association »: no nightly read, a place comes to mind
+        // on a cue, then at the price of a thought).
+        mind.homes.wrote(((1, 0), false));
         assert!(matches!(
             call_move(
                 &world,
@@ -37062,6 +37289,7 @@ mod tests {
         // Thinking costs it little: the place comes to mind, no surprise
         // there, and the move is felt.
         mind.will = 90;
+        mind.homes.wrote(((1, 0), false));
         let news = call_move(
             &world,
             &rules,

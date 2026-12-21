@@ -293,6 +293,32 @@ impl Mind {
         i64::try_from(sum).unwrap_or(i64::MAX)
     }
 
+    /// The most the places it slept at can hold it to anywhere
+    /// ([`Mind::attached_at`] with no distance): what bounds it at every
+    /// place (the lot « association », the key of « where to live »).
+    pub(super) fn attached_most(&self, rules: &Content, (today, season): (u32, u32)) -> i64 {
+        let moving = &rules.needs.moving;
+        if moving.place_attach_permille == 0 {
+            return 0;
+        }
+        let keep = u64::from(rules.needs.trials.lived_keep_permille.min(999));
+        let full = 1_000_000 / (1000 - keep);
+        let most = u64::from(moving.place_attach_permille) * u64::from(self.attach) / 100;
+        let mut by_place: Vec<(PlaceKey, u64)> = Vec::new();
+        for l in self.lived.iter().filter(|l| !l.grove && l.nights > 0) {
+            let nights = super::belief::aged(l.nights, today.saturating_sub(l.last), season);
+            match by_place.iter_mut().find(|(k, _)| *k == l.place) {
+                Some((_, n)) => *n += nights,
+                None => by_place.push((l.place, nights)),
+            }
+        }
+        let sum: u64 = by_place
+            .iter()
+            .map(|&(_, nights)| most * nights.min(full) / full)
+            .sum();
+        i64::try_from(sum).unwrap_or(i64::MAX)
+    }
+
     /// What the deaths of its own it saw weigh at `p`, once (law 3): each
     /// its tie a journée over the time of mourning (the groups held in
     /// minds, lot 1, 12 December 2026: the journées its memory of the

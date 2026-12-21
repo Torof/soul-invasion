@@ -638,21 +638,6 @@ pub(super) struct Goal {
     pub(super) cued: (bool, bool),
 }
 
-/// A goal's cues at a thought (lot T2, the recall on a cue): the need it
-/// answers felt, its place in sight. What touches it anew brings it back
-/// to its mind, or to be imagined again.
-pub(super) fn cues(world: &World, rules: &Content, body: &Body, goal: &Goal) -> (bool, bool) {
-    let c = body.condition();
-    let felt = match goal.need() {
-        Some(0) => c.thirst_felt(&rules.needs) > 0,
-        Some(_) => c.felt_hunger(&rules.needs).felt(),
-        None => false,
-    };
-    let here = body.pos();
-    let sight = super::sight_at(world, rules, here);
-    (felt, super::within(here, goal.piece.key.at, sight))
-}
-
 impl Goal {
     /// A goal `first` does, `piece`, at once, read by no thought yet.
     pub(super) fn of(first: First, piece: Piece) -> Self {
@@ -1107,6 +1092,11 @@ impl Piece {
 
     pub(super) fn kj(&self) -> u64 {
         self.kj
+    }
+
+    /// What it brings beside a need's relief (a way, a gift, wood).
+    pub(super) fn gain(&self) -> i64 {
+        self.gain
     }
 
     /// The same piece, its kilojoules and its doubt as `now` reads them.
@@ -2774,69 +2764,6 @@ pub(super) fn open(
             false,
         );
     }
-    // Joining one it weighs (lot 4a, L3): the walk to where it believes
-    // it is, one it is not with now. Where it went and did not find it, it
-    // believes it no longer is ([`super::others::see_own`]).
-    // A person comes to its mind as a goal as a memory does (lot T2, the
-    // recall on a cue): when a cue touches that one (seen anew, its
-    // hunger believed risen anew), then waits for its next cue. Its cues
-    // now: in sight, its hunger believed.
-    let persons: Vec<(BodyId, bool, bool)> = night
-        .others
-        .list
-        .iter()
-        .filter(|o| o.known)
-        .map(|o| (o.who, o.since == 0, o.hunger_after(rules, 0) > 0))
-        .collect();
-    let cued = |who: BodyId, owed: bool| {
-        let now = persons.iter().find(|p| p.0 == who);
-        let then = mind.persons.iter().find(|p| p.0 == who);
-        match (now, then) {
-            (Some(n), Some(t)) => (n.1 && !t.1) || (owed && n.2 && !t.2),
-            _ => true,
-        }
-    };
-    for o in night
-        .others
-        .list
-        .iter()
-        .filter(|o| o.known && !night.others.with(o, here) && cued(o.who, false))
-    {
-        add(
-            &mut fresh,
-            &mut brought,
-            Goal::of(First::Join(o.who), Piece::at(Kind::Join, o.at, 0)),
-            false,
-        );
-    }
-    // Giving (lot 4b): the food it carries handed to one it weighs, seen
-    // or where it believes it is, as much as that one's hunger asks (seen,
-    // or imagined from the last it saw); an infant is nursed, given none.
-    let carried_now = carried_kj(world, rules, id);
-    if carried_now > 0 {
-        for o in night
-            .others
-            .list
-            .iter()
-            .filter(|o| o.known && cued(o.who, true))
-        {
-            if world.body(o.who).is_none_or(|b| world.is_infant(b, rules)) {
-                continue;
-            }
-            let their_point =
-                (u64::from(rules.needs.kj_per_hunger_point) * u64::from(o.size) / 1000).max(1);
-            let owed = u64::try_from(o.hunger_after(rules, 0)).unwrap_or(0) * their_point / 1000;
-            let kj = owed.min(carried_now);
-            if kj > 0 {
-                add(
-                    &mut fresh,
-                    &mut brought,
-                    Goal::of(First::Give(o.who, false), Piece::give(o.at, o.who, kj, 0)),
-                    false,
-                );
-            }
-        }
-    }
     // The infant it carries and cannot nurse (O21: no milk of its own),
     // handed to a woman who nurses (lot 4b).
     for (infant, nurse, at) in super::search::nurses_for(world, rules, (id, body), mind) {
@@ -2855,6 +2782,115 @@ pub(super) fn open(
         .map(|p| p.kj)
         .max();
     let laws = Laws::of(world, rules, body, mind, offered, (dark_of, night, ahead));
+    // Joining one it weighs (lot 4a, L3): the walk to where it believes
+    // it is, one it is not with now. Where it went and did not find it, it
+    // believes it no longer is ([`super::others::see_own`]). Giving (lot
+    // 4b): the food it carries handed to one it weighs, seen or where it
+    // believes it is, as much as that one's hunger asks (seen, or imagined
+    // from the last it saw).
+    // A person comes to its mind as a goal as every memory does (lot T2,
+    // the recall on a cue; the lot « association », the recall's law for
+    // every memory): when a cue touches that one (seen anew, its hunger
+    // believed risen anew), and when what joining it or giving it adds
+    // over the best its mind holds of the same (with those come before it
+    // in this call), times its will and its memory of that one (the hours
+    // lived near it, faded, as journées: [`super::circle::Close::hours`]),
+    // pays the price ([`super::willpower::recalls`]); the strongest
+    // memories first. Before, every one cued came. Its cues now: in sight,
+    // its hunger believed.
+    let persons: Vec<(BodyId, bool, bool)> = night
+        .others
+        .list
+        .iter()
+        .filter(|o| o.known)
+        .map(|o| (o.who, o.since == 0, o.hunger_after(rules, 0) > 0))
+        .collect();
+    let cued = |who: BodyId, owed: bool| {
+        let now = persons.iter().find(|p| p.0 == who);
+        let then = mind.persons.iter().find(|p| p.0 == who);
+        match (now, then) {
+            (Some(n), Some(t)) => (n.1 && !t.1) || (owed && n.2 && !t.2),
+            _ => true,
+        }
+    };
+    // Its memory of one, in thousandths of a journée.
+    let memory_of = |who: BodyId| {
+        mind.close(who)
+            .map_or(0, |c| u64::try_from(c.hours().max(0)).unwrap_or(0) / 24)
+    };
+    let need_kj = i64::try_from(super::need_kj_per_day(rules, body).max(1)).unwrap_or(i64::MAX);
+    let per_point = i64::from(rules.needs.kj_per_hunger_point);
+    // What joining `o` brings: the lack of it alone it feels apart, per
+    // mille of a day of need.
+    let join_worth = |o: &super::others::Other| {
+        night.others.felt_of(*o, here, 0).saturating_mul(per_point) / need_kj
+    };
+    let give_of = |o: &super::others::Other| {
+        let their_point =
+            (u64::from(rules.needs.kj_per_hunger_point) * u64::from(o.size) / 1000).max(1);
+        let owed = u64::try_from(o.hunger_after(rules, 0)).unwrap_or(0) * their_point / 1000;
+        owed.min(carried_kj(world, rules, id))
+    };
+    let mut best_join = held
+        .iter()
+        .filter_map(|g| match g.first {
+            First::Join(who) => night.others.list.iter().find(|o| o.who == who),
+            _ => None,
+        })
+        .map(join_worth)
+        .max()
+        .unwrap_or(0)
+        .max(0);
+    let mut best_give = held
+        .iter()
+        .filter_map(|g| match g.first {
+            First::Give(who, false) => {
+                Some(laws.give_worth(world, rules, mind, (who, g.piece.kj, false)) / 1000)
+            }
+            _ => None,
+        })
+        .max()
+        .unwrap_or(0)
+        .max(0);
+    let mut by_memory: Vec<&super::others::Other> =
+        night.others.list.iter().filter(|o| o.known).collect();
+    by_memory.sort_by_key(|o| (std::cmp::Reverse(memory_of(o.who)), o.who));
+    let carried_now = carried_kj(world, rules, id);
+    for o in by_memory {
+        let strength = memory_of(o.who);
+        if !night.others.with(o, here) && cued(o.who, false) {
+            let w = join_worth(o);
+            if super::willpower::recalls(rules, mind.will, (w - best_join, strength)) {
+                best_join = best_join.max(w);
+                add(
+                    &mut fresh,
+                    &mut brought,
+                    Goal::of(First::Join(o.who), Piece::at(Kind::Join, o.at, 0)),
+                    false,
+                );
+            }
+        }
+        if carried_now > 0
+            && cued(o.who, true)
+            && world
+                .body(o.who)
+                .is_some_and(|b| !world.is_infant(b, rules))
+        {
+            let kj = give_of(o);
+            if kj > 0 {
+                let w = laws.give_worth(world, rules, mind, (o.who, kj, false)) / 1000;
+                if super::willpower::recalls(rules, mind.will, (w - best_give, strength)) {
+                    best_give = best_give.max(w);
+                    add(
+                        &mut fresh,
+                        &mut brought,
+                        Goal::of(First::Give(o.who, false), Piece::give(o.at, o.who, kj, 0)),
+                        false,
+                    );
+                }
+            }
+        }
+    }
     // The gifts priced by its own law of hunger, felt for the other
     // through the tie (as the food it carries to their bed, lot 4a).
     let mut current: Vec<Goal> = held.to_vec();

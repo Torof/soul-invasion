@@ -390,6 +390,13 @@ pub struct Cost {
     /// The goals a mind held, course and memory, at each weighing: how
     /// many weighings held 0, 1, … 15, 16 or more.
     pub goals_held: [u64; 17],
+    /// The memories of goals one recall read (the lot « association »):
+    /// how many recalls read 0, 1, … 31, 32 or more (two halves: a
+    /// derived default stops at 32).
+    pub recall_read: [[u64; 17]; 2],
+    /// The places one recall of « where to live » read: how many recalls
+    /// read 0, 1, … 15, 16 or more.
+    pub homes_read: [u64; 17],
 }
 
 impl PartialEq for Cost {

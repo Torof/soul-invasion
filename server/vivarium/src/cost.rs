@@ -199,9 +199,27 @@ impl CostProbe {
             })
             .unwrap_or(0);
         let most = held.iter().rposition(|&n| n > 0).unwrap_or(0);
+        // The memories a recall read (the lot « association »): median and
+        // most, of the goals and of « where to live ».
+        let spread = |h: &[u64]| {
+            let all: u64 = h.iter().sum();
+            let mut seen = 0;
+            let median = h
+                .iter()
+                .position(|&n| {
+                    seen += n;
+                    seen * 2 >= all.max(1)
+                })
+                .unwrap_or(0);
+            let most = h.iter().rposition(|&n| n > 0).unwrap_or(0);
+            let top = if most == h.len() - 1 { " or more" } else { "" };
+            format!("{all} recalls, median {median}, most {most}{top}")
+        };
         format!(
-            "\ngoals: {added} added, {back} back from memory, {filled} filled, {dropped} dropped into memory, {faded} faded; held at a weighing: median {median}, most {most}{}",
-            if most == 16 { " or more" } else { "" }
+            "\ngoals: {added} added, {back} back from memory, {filled} filled, {dropped} dropped into memory, {faded} faded; held at a weighing: median {median}, most {most}{}\nrecall read: goals {}; where to live {}",
+            if most == 16 { " or more" } else { "" },
+            spread(&self.brain.recall_read.concat()[..33]),
+            spread(&self.brain.homes_read),
         )
     }
 }
