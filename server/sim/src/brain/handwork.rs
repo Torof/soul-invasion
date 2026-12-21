@@ -8544,7 +8544,13 @@ mod tests {
                 .all(|c| c.deed().is_some() || c.tally.seen == [0; 4])
         );
         // Its own arms full and a hollow of its own: its weighing offers
-        // the way it saw and its hands do it.
+        // the way it saw, worth what its count says, and the nuts go into
+        // its hollow. Since the block's wake (22 December 2026) its search
+        // for food is weighed beside its hands whatever the places it
+        // knows; here, hazel believed all round and a hollow to fill, it
+        // goes looking, its loose nuts put in its hollow before it takes it
+        // up (before, the search was not offered beside a place it knew,
+        // and its hands' way was chosen by name).
         let own_hollow = with_a_hollow(&mut world, &rules, eye);
         set_down(&mut world, &rules, &mut brains, eye, own_hollow);
         let nuts = [
@@ -8583,8 +8589,6 @@ mod tests {
             put_in.is_some_and(|(item, into)| nuts.contains(&item) && into == own_hollow),
             "{put_in:?}"
         );
-        assert!(brains.news.iter().any(|n| matches!(n,
-            News::WayChosen { body, deed, worth, .. } if *body == eye && *deed == put && *worth > 0)));
     }
 
     #[test]

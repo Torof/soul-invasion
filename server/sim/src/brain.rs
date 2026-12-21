@@ -6241,6 +6241,18 @@ impl Mind {
     /// net rate, so the unknown nearly always won. The farther it knows
     /// that way, the less it hopes there.
     fn hope_of_unknown(&self, world: &World, rules: &Content, (id, dir): (BodyId, u8)) -> i64 {
+        self.hope_of_unknown_by(world, rules, (id, dir), self.trip())
+    }
+
+    /// [`Mind::hope_of_unknown`] by `trip` (its walks and picking burnt as
+    /// `trip` burns them).
+    fn hope_of_unknown_by(
+        &self,
+        world: &World,
+        rules: &Content,
+        (id, dir): (BodyId, u8),
+        trip: Trip,
+    ) -> i64 {
         let camp = self.ways.home;
         // What an hour of each place it saw gives today, as it believes.
         let (sum, known) = self
@@ -6273,7 +6285,7 @@ impl Mind {
         let out = i32::try_from(seen.max(bare).saturating_add(leg)).unwrap_or(i32::MAX);
         // A trip's worth reads only how far: the point is set out east.
         let to = Pos::new(camp.x.saturating_add(out), camp.y);
-        worth((hope, HOUR_UMIN), camp, to, self.trip())
+        worth((hope, HOUR_UMIN), camp, to, trip)
     }
 
     /// What weighs its going looking at the fire, in per cent (D56): its
@@ -15495,35 +15507,6 @@ fn worth_now(
     worth_by(load, (there, home), Trip { dark_kj, ..trip })
 }
 
-/// [`worth_now`]'s trip in all, in kilojoules ([`net_and_bound`]), with
-/// its net rate: the total ranks the places offered, the rate is what
-/// their callers weigh against what they see there.
-fn net_now(
-    world: &World,
-    rules: &Content,
-    mind: &Mind,
-    (load, return_permille): ((u64, u64), u64),
-    (to, there, home): (Pos, u64, u64),
-) -> (i64, i64) {
-    let trip = Trip {
-        return_permille,
-        ..mind.trip_now()
-    };
-    let fear = mind.dark_fear.as_ref();
-    let dark_kj = dark_kj(
-        world,
-        rules,
-        (fear, &mind.soi, soi::dark_span(world, mind)),
-        (to, there, home, load.1),
-        trip,
-    );
-    let trip = Trip { dark_kj, ..trip };
-    (
-        net_and_bound(load, (there, home), trip).0,
-        worth_by(load, (there, home), trip),
-    )
-}
-
 /// Whether picking a load of `kj` that takes `gathered_umin`, `tiles`
 /// from where the body stands, gives more than the step to it and the
 /// picking burn by `trip` (lot A of the search for food, 5 December
@@ -15611,22 +15594,12 @@ fn worth_bound(load: (u64, u64), walks: (u64, u64), trip: Trip) -> i64 {
     worth_and_bound(load, walks, trip).1
 }
 
-/// A trip read once ([`worth_and_bound`], [`net_and_bound`]): what its
-/// gathering gives in the light its walk there leaves, the energy its walks
-/// and picking burn, and its times.
-struct Reading {
-    kj: u64,
-    gathered_umin: u64,
-    spent_j: u64,
-    walk_umin: u64,
-    dark_umin_home: u64,
-    dark_umin_out: u64,
-    ends_dark: bool,
-}
-
-/// The trip of `kj` in `gathered_umin`, walking `there` tiles there and
-/// `home` tiles home, read by `trip`.
-fn reading((kj, gathered_umin): (u64, u64), (there, home): (u64, u64), trip: Trip) -> Reading {
+/// [`worth_by`] and [`worth_bound`] at once: the same reading of the trip.
+fn worth_and_bound(
+    (kj, gathered_umin): (u64, u64),
+    (there, home): (u64, u64),
+    trip: Trip,
+) -> (i64, i64) {
     let back = home.saturating_mul(trip.return_permille.min(1000)) / 1000;
     let walked = there.saturating_add(back);
     let there_umin = there.saturating_mul(trip.tile_umin);
@@ -15640,73 +15613,43 @@ fn reading((kj, gathered_umin): (u64, u64), (there, home): (u64, u64), trip: Tri
     let spent_j = walked
         .saturating_mul(trip.walk_j_per_tile)
         .saturating_add(trip.gather_j_per_hour.saturating_mul(gathered_umin) / HOUR_UMIN);
-    let ends_dark = trip.light_umin != u64::MAX
-        && there_umin
-            .saturating_add(gathered_umin)
-            .saturating_add(back.saturating_mul(trip.tile_umin))
-            > trip.light_umin;
-    Reading {
-        kj,
-        gathered_umin,
-        spent_j,
-        walk_umin: walked.saturating_mul(trip.tile_umin),
-        dark_umin_home: dark_walk_extra_umin(there, back, gathered_umin, trip),
-        dark_umin_out: dark_walk_extra_umin(there, 0, gathered_umin, trip),
-        ends_dark,
-    }
-}
-
-/// [`worth_by`] and [`worth_bound`] at once: the same reading of the trip.
-fn worth_and_bound(load: (u64, u64), walks: (u64, u64), trip: Trip) -> (i64, i64) {
-    let r = reading(load, walks, trip);
     let rate = |loss_kj: u64, walk_umin: u64| {
-        let net_j = i128::from(r.kj.saturating_mul(1000))
-            - i128::from(r.spent_j)
+        let net_j = i128::from(kj.saturating_mul(1000))
+            - i128::from(spent_j)
             - i128::from(loss_kj.saturating_mul(1000));
         let rate = crate::div_i128(
             crate::div_i128(
                 net_j * i128::from(HOUR_UMIN),
-                i128::from(r.gathered_umin.saturating_add(walk_umin).max(1)),
+                i128::from(gathered_umin.saturating_add(walk_umin).max(1)),
             ),
             1000,
         );
         i64::try_from(rate).unwrap_or(if rate < 0 { i64::MIN } else { i64::MAX })
     };
-    // A trip burning more than it brings is worth nothing or less,
-    // whatever its walk's time: its bound is zero.
-    let bound = rate(0, r.walk_umin).max(0);
     // Home tonight: the walks past the light at its pace in the dark as
     // it learnt it (3 December 2026, P3).
-    let home_tonight = rate(trip.dark_kj, r.walk_umin.saturating_add(r.dark_umin_home));
-    if !r.ends_dark || trip.out_kj == u64::MAX {
+    let walk_umin = walked.saturating_mul(trip.tile_umin);
+    // A trip burning more than it brings is worth nothing or less,
+    // whatever its walk's time: its bound is zero.
+    let bound = rate(0, walk_umin).max(0);
+    let home_tonight = rate(
+        trip.dark_kj,
+        walk_umin.saturating_add(dark_walk_extra_umin(there, back, gathered_umin, trip)),
+    );
+    let ends_dark = trip.light_umin != u64::MAX
+        && there_umin
+            .saturating_add(gathered_umin)
+            .saturating_add(back.saturating_mul(trip.tile_umin))
+            > trip.light_umin;
+    if !ends_dark || trip.out_kj == u64::MAX {
         return (home_tonight, bound);
     }
     // Or it lies out there and walks home in the morning's light.
-    let lies_out = rate(trip.out_kj, r.walk_umin.saturating_add(r.dark_umin_out));
+    let lies_out = rate(
+        trip.out_kj,
+        walk_umin.saturating_add(dark_walk_extra_umin(there, 0, gathered_umin, trip)),
+    );
     (home_tonight.max(lies_out), bound)
-}
-
-/// What a trip of `load` walking `walks` brings in all, in kilojoules: the
-/// energy its gathering gives less what its walks and picking burn, and
-/// the loss its dark puts on it, the cheaper of walking home in it or
-/// lying out ([`worth_by`]'s reading); with what it brings at most
-/// whatever the dark (no loss), the bound a lazy choice ranks places by
-/// ([`place_to_gather`]). A total, not a rate: among trips that lose, the
-/// one that loses least, never the longer walk that loses less an hour.
-fn net_and_bound(load: (u64, u64), walks: (u64, u64), trip: Trip) -> (i64, i64) {
-    let r = reading(load, walks, trip);
-    let net = |loss_kj: u64| {
-        let j = i128::from(r.kj.saturating_mul(1000))
-            - i128::from(r.spent_j)
-            - i128::from(loss_kj.saturating_mul(1000));
-        i64::try_from(crate::div_i128(j, 1000)).unwrap_or(if j < 0 { i64::MIN } else { i64::MAX })
-    };
-    let bound = net(0);
-    let home_tonight = net(trip.dark_kj);
-    if !r.ends_dark || trip.out_kj == u64::MAX {
-        return (home_tonight, bound);
-    }
-    (home_tonight.max(net(trip.out_kj)), bound)
 }
 
 /// The time the walks of a trip past the light add, in millionths of a
@@ -17975,31 +17918,28 @@ fn look_out(world: &World, rules: &Content, id: BodyId, here: Pos, mind: &mut Mi
 }
 
 /// The place it knows bearing food now worth most, open
-/// ([`place_open`]), but for `not` if given: by what a trip there for an
-/// hour of the fullest plant seen there brings in all, in kilojoules
-/// ([`net_now`]), the more plants holding food breaking ties; with its
-/// net rate ([`worth_now`]). Nothing of the world is read: a memory, and
-/// the seasons it saw or was told.
+/// ([`place_open`]), but for `not` if given: by the net rate of a trip
+/// there for an hour of the fullest plant seen there ([`worth_now`]), the
+/// more plants holding food breaking ties; with its worth. Nothing
+/// of the world is read: a memory, and the seasons it saw or was told.
 ///
 /// Lot A of the search for food (5 December 2026): the walks there and
 /// home are the ways its map knows ([`Mind::walk_cost`],
 /// [`Mind::walk_home`]). The block's wake (22 December 2026): a trip that
-/// burns more than it brings is offered too, the least loss first; the one
-/// weighing ([`shadow::open`]) judges it against staying,
-/// its walk and burn priced with the hunger it stills (a starving body
-/// may rightly spend energy to fill its stomach). Before, a trip under the
-/// zero line was no choice (a second judgement, in kilojoules an hour):
-/// a hungry body knowing 45 places bearing had no answer to its hunger to
-/// weigh, and sat till dusk (Omgan, seed 611). Ranked by the total, never
-/// the rate: among trips that lose, the longer walk loses less an hour
-/// (seed 503, journée 1: 978 walks back and forth between two places of
-/// crumbs).
+/// burns more than it brings is offered too, by its rate as every trip;
+/// the one weighing ([`shadow::open`]) judges it against staying and the
+/// search, its walk and burn priced with the hunger it stills (a starving
+/// body may rightly spend energy to fill its stomach). Before, a trip
+/// under the zero line was no choice, a second judgement in kilojoules an
+/// hour: a hungry body knowing 45 places bearing had no answer to its
+/// hunger to weigh, and sat till dusk (Omgan, seed 611).
 ///
 /// Weighed lazily (the light brain, 5 December 2026), with the same
-/// choice: each place is ranked first by what its trip brings at most
-/// whatever the dark (its walks by the straight line), then weighed whole
-/// (its walks by its map, its way barred or not, its dark) from the best
-/// rank down, until no rank left can beat the best place weighed.
+/// choice: each place is ranked first by what its trip is worth at most
+/// whatever the dark ([`worth_bound`], its walks by its map as they are;
+/// a losing trip's bound is zero, a longer walk dividing its loss), then
+/// weighed whole (its way barred or not, its dark) from the best rank
+/// down, until no rank left can beat the best place weighed.
 fn place_to_gather(
     world: &World,
     rules: &Content,
@@ -18008,7 +17948,7 @@ fn place_to_gather(
     side: i32,
     not: Option<PlaceKey>,
 ) -> Option<(PlaceKey, i64)> {
-    // A place's rank: the most its trip may bring, then the tie-breaks of
+    // A place's rank: the best its worth may be, then the tie-breaks of
     // the choice (more plants holding food, the lesser key).
     type Rank = (i64, u16, std::cmp::Reverse<PlaceKey>);
     // With what weighing it whole asks: its load and share, its centre.
@@ -18030,8 +17970,7 @@ fn place_to_gather(
                 share,
                 at,
                 trip,
-                net,
-                ..
+                bound,
             } = place_rough(mind, here, (*key, place), side)?;
             if counting {
                 let seen_input = (
@@ -18050,7 +17989,7 @@ fn place_to_gather(
                 );
             }
             Some((
-                (net, seen.holding, std::cmp::Reverse(*key)),
+                (bound, seen.holding, std::cmp::Reverse(*key)),
                 load,
                 share,
                 at,
@@ -18058,12 +17997,11 @@ fn place_to_gather(
         })
         .collect();
     ranked.sort_unstable_by_key(|r| std::cmp::Reverse(r.0));
-    let mut best: Option<(Rank, i64)> = None;
+    let mut best: Option<Rank> = None;
     for ((rough, holding, key), load, share, at) in ranked {
-        if best.is_some_and(|(b, _)| (rough, holding, key) <= b) {
-            // Its trip brings at most its bound by the straight line:
-            // neither it nor any after it beats the best, ties broken the
-            // same way.
+        if best.is_some_and(|b| (rough, holding, key) <= b) {
+            // Its worth is at most its bound by the straight line: neither
+            // it nor any after it beats the best, ties broken the same way.
             break;
         }
         // Weighed whole: its walks by its map, its way barred or not,
@@ -18074,8 +18012,8 @@ fn place_to_gather(
             return_permille: share,
             ..mind.trip_now()
         };
-        let bound = net_and_bound(load, (there, home), trip).1;
-        if best.is_some_and(|(b, _)| (bound, holding, key) <= b) {
+        let bound = worth_bound(load, (there, home), trip);
+        if best.is_some_and(|b| (bound, holding, key) <= b) {
             continue;
         }
         if mind.barred(world, rules, (here, at)) {
@@ -18084,15 +18022,15 @@ fn place_to_gather(
             }
             continue;
         }
-        let (net, worth) = net_now(world, rules, mind, (load, share), (at, there, home));
+        let worth = worth_now(world, rules, mind, (load, share), (at, there, home));
         if counting {
             counted::whole(&mind.prints, key.0, (there, home, false, worth));
         }
-        if best.is_none_or(|(b, _)| (net, holding, key) > b) {
-            best = Some(((net, holding, key), worth));
+        if best.is_none_or(|b| (worth, holding, key) > b) {
+            best = Some((worth, holding, key));
         }
     }
-    best.map(|((_, _, key), worth)| (key.0, worth))
+    best.map(|(worth, _, key)| (key.0, worth))
 }
 
 /// The straight line from `a` to `b`, in whole tiles: the walk a goal is
@@ -18135,10 +18073,6 @@ struct PlaceRough {
     at: Pos,
     trip: Trip,
     bound: i64,
-    /// What its trip brings at most in all, in kilojoules, its walks by
-    /// the straight line ([`net_and_bound`]): the rank of the choice
-    /// ([`place_to_gather`]).
-    net: i64,
 }
 
 /// The rank of the place `key` for the choice of a place
@@ -18169,7 +18103,6 @@ fn place_rough(
         at,
         trip,
         bound: worth_bound(load, straight, trip),
-        net: net_and_bound(load, straight, trip).1,
     })
 }
 
@@ -20521,10 +20454,15 @@ fn search_aim(
     (dir, aimed(dir))
 }
 
-/// What `id` hopes a search for food from `here` gives, a net rate in
+/// What `id` hopes a search for food from `here` gives, a rate in
 /// kilojoules a game hour ([`Mind::hope_of_unknown`]: the land unseen
 /// believed as the land known, its bare places with the others, the walk
-/// there and home counted), the way its search would go ([`explore`]):
+/// there and home counted, its picking not: the weighing's hours burn it,
+/// as a gathering's; the block's wake, 22 December 2026: before, the
+/// hope net of its picking, and the weighing given back a whole hour's
+/// picking burn over it, so that land believed bare was hoped to give
+/// some 400 kJ an hour once the search was offered whatever its sign),
+/// the way its search would go ([`explore`]):
 /// on with its trip, the way it stands from its camp; else the way it
 /// knows least ([`search_aim`]). The day's search step is weighed by it
 /// (the search read in its belief of the land, 21 December 2026; before,
@@ -20543,7 +20481,11 @@ fn search_hope(
     } else {
         search_aim(world.map(), rules, (id, here), mind, (seed, day)).0
     };
-    mind.hope_of_unknown(world, rules, (id, u8::try_from(dir).unwrap_or(0)))
+    let trip = Trip {
+        gather_j_per_hour: 0,
+        ..mind.trip()
+    };
+    mind.hope_of_unknown_by(world, rules, (id, u8::try_from(dir).unwrap_or(0)), trip)
 }
 
 /// The leg of a search for food out the way `dir` from the camp to
@@ -26035,8 +25977,7 @@ mod tests {
         mind: &Mind,
         side: i32,
     ) -> Option<(PlaceKey, i64)> {
-        type Rank = (i64, u16, std::cmp::Reverse<PlaceKey>);
-        let mut best: Option<(Rank, i64)> = None;
+        let mut best: Option<(i64, u16, std::cmp::Reverse<PlaceKey>)> = None;
         for (&key, place) in &mind.places {
             if place.closed_now(&mind.seasons) {
                 continue;
@@ -26055,13 +25996,13 @@ mod tests {
             if mind.barred(world, rules, (here, at)) {
                 continue;
             }
-            let (net, worth) = net_now(world, rules, mind, (load, share), (at, there, home));
-            let rank = (net, seen.holding, std::cmp::Reverse(key));
-            if best.is_none_or(|(b, _)| rank > b) {
-                best = Some((rank, worth));
+            let worth = worth_now(world, rules, mind, (load, share), (at, there, home));
+            let rank = (worth, seen.holding, std::cmp::Reverse(key));
+            if best.is_none_or(|b| rank > b) {
+                best = Some(rank);
             }
         }
-        best.map(|((_, _, key), worth)| (key.0, worth))
+        best.map(|(worth, _, key)| (key.0, worth))
     }
 
     #[test]
@@ -26293,17 +26234,17 @@ mod tests {
     }
 
     #[test]
-    fn a_load_worth_less_than_the_step_to_it_is_no_choice_and_two_losses_are_never_compared() {
-        // Lot A of the search for food (5 December 2026, the project
-        // lead's « ligne zéro »): a forager never walks to lose energy.
+    fn a_load_worth_less_than_the_step_to_it_is_offered_by_its_rate_and_the_weighing_judges_it() {
+        // Lot A of the search for food (5 December 2026, « ligne zéro »):
+        // picking that burns more than it gives does not pay ([`pays`]).
         // 30 kJ picked in a game minute burn 10.3 kJ: worth up to 151
         // tiles of step, no more.
         let trip = lot_a_trip();
         assert!(pays((30, 1_000_000), 150, trip));
         assert!(!pays((30, 1_000_000), 152, trip));
         // Crumbs a minute away and crumbs an hour away both lose energy;
-        // the far one loses less a game hour, and was chosen (the A-B-A,
-        // 974 a journée on seed 503). Neither is a choice now.
+        // the far one loses less a game hour (the A-B-A, 974 a journée on
+        // seed 503, when the rate alone chose).
         let near = worth_by((5, 1_000_000), (16, 16), trip);
         let far_off = worth_by((5, 1_000_000), (960, 960), trip);
         assert!(
@@ -26323,10 +26264,14 @@ mod tests {
             crumbs.kinds[0].best_kj = kj;
             mind.places.insert(key, crumbs);
         }
+        // The block's wake (22 December 2026): a trip that loses is offered
+        // all the same, by its rate, and the one weighing judges it against
+        // staying, its walk and burn priced with the hunger it stills.
+        // Before, the zero line: no choice. Here the near crumbs.
         assert_eq!(
             place_to_gather(&world, &rules, here, &mind, side, None).map(|p| p.0),
-            None,
-            "nothing worth a step"
+            Some((own.0 + 1, own.1)),
+            "the least loss an hour"
         );
         mind.places
             .insert((own.0 + 40, own.1), place_with(&food, bramble, 3));

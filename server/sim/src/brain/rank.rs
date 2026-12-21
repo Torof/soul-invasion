@@ -68,8 +68,11 @@ pub(super) enum Step {
     EatCarried,
     /// At its camp: what it lays at its hearth's reserve.
     PutDown,
-    /// Hungry: food seen, a place to gather, looking.
+    /// Hungry: food seen, a place to gather.
     Hunger,
+    /// Looking for food (the block's wake, 22 December 2026): a rival of
+    /// the weighing only, beside the place it would gather.
+    LookFood,
     /// Its search for an absent kin.
     SearchKin,
     /// Its problems and its hands.
@@ -108,6 +111,7 @@ impl Step {
             Step::EatCarried => "eat_carried",
             Step::PutDown => "put_down",
             Step::Hunger => "hunger",
+            Step::LookFood => "look_food",
             Step::SearchKin => "search_kin",
             Step::Hands => "hands",
             Step::Look => "look",
@@ -315,7 +319,6 @@ pub(super) struct Thought<'t> {
 enum EatFrom {
     Lying,
     Gather,
-    Look,
 }
 
 impl<'t> Thought<'t> {
@@ -502,7 +505,7 @@ fn propose(step: Step, t: &mut Thought<'_>, mind: &mut Mind) -> Option<Offer> {
         Step::Hunger => hunger(t, mind),
         Step::SearchKin => search_kin(t, mind),
         Step::Hands => hands(t, mind),
-        Step::Look | Step::Wood | Step::Seek | Step::Tend | Step::Take => None,
+        Step::Look | Step::LookFood | Step::Wood | Step::Seek | Step::Tend | Step::Take => None,
         Step::FirePlan => fire_plan(t, mind),
         Step::Stay => Some(stay(t, mind)),
     }
@@ -675,9 +678,9 @@ fn weighed(t: &mut Thought<'_>, mind: &mut Mind) -> Option<Offer> {
             Step::Hunger => match t.eat_from {
                 Some(EatFrom::Lying) => hunger(t, mind),
                 Some(EatFrom::Gather) => Some(gather(t, mind)),
-                Some(EatFrom::Look) => Some(look_for_food(t, mind)),
                 None => None,
             },
+            Step::LookFood => Some(look_for_food(t, mind)),
             Step::Hands => kept_way(t, mind),
             Step::Take => t.take.map(|(item, pos)| take(t, mind, item, pos)),
             Step::Look => super::look::chosen(t.world, t.rules, (t.id, t.here), mind, t.news)
@@ -1387,45 +1390,48 @@ fn rivals(t: &mut Thought<'_>, mind: &mut Mind) -> (Vec<(i64, Rival)>, Option<i6
                         .with_room(room, want, mind)
                         .doubted(shadow::place_doubt(world, rules, mind, stand))
                 }),
-            // Looking for food: what it believes a search gives an
-            // hour, the walk there and home counted (the search read
-            // in its belief of the land, 21 December 2026:
-            // [`super::search_hope`]), as a gathering where it stands,
-            // the burn of the gathering given back as the evening's
-            // weighing does, since the shadow's hours spend it: offered
-            // whatever its sign, the one weighing judging its burn against
-            // the hunger it stills (the block's wake, 22 December 2026:
-            // before, none where its net hope was nothing or less, and a
-            // hungry body with no place worth a trip had no answer to its
-            // hunger to weigh, and sat till dusk). None where it believes
-            // a search gives nothing at all. Before (#582), a whole meal at
-            // even odds, found at once a sight ahead.
-            None => looks
-                .then(|| super::search_hope(world, rules, (id, here), mind, t.seed))
-                .map(|hope| {
-                    let burn = i64::try_from(mind.effort_j.1 / 1000).unwrap_or(i64::MAX);
-                    u64::try_from(hope.saturating_add(burn)).unwrap_or(0)
-                })
-                .filter(|&rate| rate > 0)
-                .map(|rate| {
-                    shadow::gather_at(mind, rate, (here, want)).with_room(
-                        shadow::arms_kj(rules, mind, None),
-                        want,
-                        mind,
-                    )
-                }),
+            None => None,
         };
         if let Some(piece) = piece {
-            t.eat_from = Some(if goal.is_some() {
-                EatFrom::Gather
-            } else {
-                EatFrom::Look
-            });
+            t.eat_from = Some(EatFrom::Gather);
             let b = shadow::bound((world, rules), body, mind, &piece, carried);
             out.push((
                 b,
                 Rival {
                     step: Step::Hunger,
+                    piece,
+                },
+            ));
+        }
+    }
+    // Looking for food: what it believes a search gives an hour, the walk
+    // there and home counted, its picking left to the shadow's hours that
+    // burn it (the search read in its belief of the land, 21 December
+    // 2026: [`super::search_hope`]), as a gathering where it stands. A
+    // rival of its
+    // own, whatever the places it knows and whatever the sign of its net
+    // hope: the one weighing judges it against them and against staying
+    // (the block's wake, 22 December 2026: before, offered only when no
+    // place it knew was worth a trip, and none where its net hope was
+    // nothing or less; a hungry body with no place over the zero line had
+    // no answer to its hunger to weigh, and sat till dusk). None where it
+    // believes a search gives nothing at all. Before (#582), a whole meal
+    // at even odds, found at once a sight ahead.
+    if looks {
+        let hope = super::search_hope(world, rules, (id, here), mind, t.seed);
+        let rate = u64::try_from(hope).unwrap_or(0);
+        if rate > 0 {
+            let want = shadow::want_kj(rules, body);
+            let piece = shadow::gather_at(mind, rate, (here, want)).with_room(
+                shadow::arms_kj(rules, mind, None),
+                want,
+                mind,
+            );
+            let b = shadow::bound((world, rules), body, mind, &piece, carried);
+            out.push((
+                b,
+                Rival {
+                    step: Step::LookFood,
                     piece,
                 },
             ));
