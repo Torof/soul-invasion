@@ -118,8 +118,8 @@ pub enum Root {
     Hunger,
     /// Fatigue: the body fell asleep where it stood.
     Fatigue,
-    /// A young one of its hearth seen hungry.
-    YoungHungry,
+    /// One it weighs hungry, seen or imagined (lot 4b).
+    OtherHungry,
     /// A close one absent from the fire.
     KinAbsent,
     /// A refusal of the world it remembers as a problem.
@@ -207,10 +207,11 @@ pub enum Means {
     ToRememberedWater,
     /// It walks to the place of its starting memory, not lived yet.
     ToStartWater,
-    /// It hands the food it holds to a young one seen hungry beside it.
-    FeedYoung,
-    /// It walks to the young one, or to its hearth's reserve for it.
-    ToFeedYoung,
+    /// It gives one it weighs the food it carries, or the infant it
+    /// carries to a woman who nurses, walking to it first (lot 4b).
+    Give,
+    /// It eats food it saw another lay, walking to it first (lot 4b).
+    Take,
     /// It puts down at its hearth's reserve.
     PutDown,
     /// It eats at its hearth's reserve, or walks to it, the young first.
@@ -283,8 +284,8 @@ impl Means {
             M::ToNotedWater => (W::Cease, R::Thirst, S::Heard),
             M::ToRememberedWater => (W::Cease, R::Thirst, S::OwnMemory),
             M::ToStartWater => (W::Cease, R::Thirst, S::StartingMemory),
-            M::FeedYoung => (W::Cease, R::YoungHungry, S::Reflex),
-            M::ToFeedYoung => (W::Cease, R::YoungHungry, S::Written),
+            M::Give => (W::Cease, R::OtherHungry, S::Reflex),
+            M::Take => (W::Cease, R::Hunger, S::Reflex),
             M::EatCarried | M::EatSeen | M::ToFoodSeen | M::LookForFood => {
                 (W::Cease, R::Hunger, S::Reflex)
             }

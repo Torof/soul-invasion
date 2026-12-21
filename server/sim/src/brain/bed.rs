@@ -1424,6 +1424,7 @@ mod tests {
             at: Some(there),
             seen: None,
             gone_from: None,
+            answers: super::super::circle::Answers::default(),
         });
         choose_tonight(&w, &rules, (me, home), &mut mind);
         assert_eq!(mind.bed.idea, Some(there), "by its figure");
@@ -1481,6 +1482,7 @@ mod tests {
             at: Some(fire),
             seen: None,
             gone_from: None,
+            answers: super::super::circle::Answers::default(),
         });
         let with = |w: &World, mind: &Mind| {
             super::super::worth::with_own(w, &rules, (w.body(me).unwrap(), mind))

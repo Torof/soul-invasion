@@ -76,8 +76,6 @@ pub(super) enum Going {
     Meal,
     /// Heap after heap at its hearth's reserve.
     Lay,
-    /// Mouthful after mouthful to a young one of its hearth.
-    Feed,
     /// Point after point of its walk by its map, for this reason.
     Leg(Why),
     /// Thing after thing let go, laid down or taken up by its hands, and
@@ -100,7 +98,6 @@ impl Going {
             Going::Corner(_) => 0,
             Going::Meal => 1,
             Going::Lay => 2,
-            Going::Feed => 3,
             Going::Leg(_) => 4,
             Going::Hands => 6,
             Going::Look => 7,
@@ -198,9 +195,6 @@ pub(super) fn piece(
                 d,
             ));
         }
-        Going::Feed => {
-            return pooling::feed_young(world, rules, land.ties, (id, body, here), mind);
-        }
         Going::Leg(why) => leg(world, rules, (id, here), mind, why)?,
         Going::Hands => hands(world, rules, land, (id, body), mind)?,
         Going::Look => look(world, rules, land, (id, body), mind, !sated)?,
@@ -257,9 +251,7 @@ fn meal(
         return Some(eat(item));
     }
     let item = mind.eating.filter(|&item| {
-        lying_at_feet(world, here, item).is_some()
-            && !world.is_spoiled(item, rules)
-            && !mind.whose.another_s(item)
+        lying_at_feet(world, here, item).is_some() && !world.is_spoiled(item, rules)
     })?;
     mind.doing = Doing::Nothing;
     Some(eat(item))

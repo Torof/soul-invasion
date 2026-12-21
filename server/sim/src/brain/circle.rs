@@ -77,6 +77,51 @@ pub(super) struct Close {
     pub(super) seen: Option<(u64, Pos, i64, u32)>,
     /// Where it believed it was and went, and did not see it (lot 4a, L3).
     pub(super) gone_from: Option<Pos>,
+    /// What was lived of food between them (lot 4b), in thousandths of an
+    /// act, faded as its help is: what it gave the mind or let it take,
+    /// what it refused it, what the mind gave it or let it take.
+    pub(super) answers: Answers,
+}
+
+/// The food lived with one person (lot 4b, the study
+/// `content/ai-reserve/review/plan/cerveau/etude-autres-2026-12-22.md` § 2,
+/// 3): counts, never a rule. From them the mind believes how that one
+/// answers a take ([`Answers::yes_permille`]).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(super) struct Answers {
+    /// It gave the mind food, or let it take its own, in thousandths.
+    pub(super) from: i32,
+    /// It refused the mind its food, in thousandths.
+    pub(super) refused: i32,
+    /// The mind gave it food, or let it take its own, in thousandths.
+    pub(super) to: i32,
+}
+
+impl Answers {
+    /// Whether nothing is held.
+    fn is_empty(self) -> bool {
+        self.from == 0 && self.refused == 0 && self.to == 0
+    }
+
+    /// Faded as its help is, on a dawn apart.
+    fn fade(&mut self, fade: impl Fn(i32) -> i32) {
+        self.from = fade(self.from);
+        self.refused = fade(self.refused);
+        self.to = fade(self.to);
+    }
+
+    /// The chance, per mille, it believes that one lets it take: its yeses
+    /// (what it gave or let take, and what the mind gave it at the
+    /// contingency of reciprocity, `others.return_permille`: Gurven 2004,
+    /// about 0.3 of what is given comes back by return) against its
+    /// refusals, by Laplace's rule of succession (one yes and one no
+    /// before anything is lived: the belief of one who knows nothing).
+    pub(super) fn yes_permille(self, rules: &Content) -> i64 {
+        let back = i64::from(rules.needs.others.return_permille);
+        let yes = i64::from(self.from.max(0)) + i64::from(self.to.max(0)) * back / 1000 + 1000;
+        let no = i64::from(self.refused.max(0)) + 1000;
+        yes * 1000 / (yes + no)
+    }
 }
 
 impl Close {
@@ -94,6 +139,7 @@ impl Close {
             at: None,
             seen: None,
             gone_from: None,
+            answers: Answers::default(),
         }
     }
 
@@ -222,6 +268,7 @@ impl Mind {
         {
             c.weight = fade(c.weight);
             c.help = fade(c.help);
+            c.answers.fade(fade);
         }
         let points = |p: u32| i32::try_from(p).unwrap_or(i32::MAX);
         for s in lived {
@@ -254,7 +301,8 @@ impl Mind {
             c.peak = c.peak.max(c.weight);
             c.help_peak = c.help_peak.max(c.help);
         }
-        self.own.retain(|c| c.kin || c.weight != 0 || c.help != 0);
+        self.own
+            .retain(|c| c.kin || c.weight != 0 || c.help != 0 || !c.answers.is_empty());
         // Kin first, then the heaviest, the lower number at a tie.
         self.own.sort_unstable_by(|a, b| {
             b.kin
@@ -501,6 +549,18 @@ impl Mind {
     /// One of its own by who it is, as its notebook keeps it.
     pub(super) fn close(&self, who: BodyId) -> Option<&Close> {
         self.own.iter().find(|c| c.who == who)
+    }
+
+    /// What it lived of food with `who` (lot 4b), written: in its
+    /// notebook, entered there if it was not.
+    pub(super) fn answers_with(&mut self, who: BodyId, born: i64) -> &mut Answers {
+        let i = if let Some(i) = self.own.iter().position(|c| c.who == who) {
+            i
+        } else {
+            self.own.push(Close::new(who, (0, 0), (false, false), born));
+            self.own.len() - 1
+        };
+        &mut self.own[i].answers
     }
 }
 

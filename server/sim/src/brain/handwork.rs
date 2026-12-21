@@ -1904,9 +1904,10 @@ fn things_seen<'w>(
         .filter(|&(id, _, _)| {
             !mind.handwork.barred(world, Barred::Item(id))
                 && !heavy(world, mind, id)
-                // Not what it believes another's (N1), nor its heaps laid
+                // Not a thing other than food it saw another lay (what is
+                // left of the interim rule (b), lot 4b), nor its heaps laid
                 // to stay where it sleeps (D58).
-                && !mind.whose.another_s(id)
+                && !mind.whose.barred_thing(world, id)
                 && !laid_to_stay(mind, id)
         })
         .collect();
@@ -2021,7 +2022,7 @@ fn nearest_kinds(
         };
         // Not what it believes another's (N1), nor its heaps laid to
         // stay, as [`things_seen`].
-        if mind.whose.another_s(id) || laid_to_stay(mind, id) {
+        if mind.whose.barred_thing(world, id) || laid_to_stay(mind, id) {
             continue;
         }
         if !kinds.contains(&kind) {

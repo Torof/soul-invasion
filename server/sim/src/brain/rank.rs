@@ -60,8 +60,8 @@ pub(super) enum Step {
     Weighed,
     /// Thirst: a rival of the group.
     Thirst,
-    /// A young one of its hearth seen hungry near it.
-    FeedYoung,
+    /// Food it saw another lay (lot 4b): a rival of the weighing only.
+    Take,
     /// Hungry at its camp: its hearth's reserve.
     EatAtHearth,
     /// Hungry: what it carries.
@@ -103,7 +103,7 @@ impl Step {
             Step::GoalHeld => "goal_held",
             Step::Weighed => "weighed",
             Step::Thirst => "thirst",
-            Step::FeedYoung => "feed_young",
+            Step::Take => "take",
             Step::EatAtHearth => "eat_at_hearth",
             Step::EatCarried => "eat_carried",
             Step::PutDown => "put_down",
@@ -125,12 +125,11 @@ impl Step {
 /// [`Step::Weighed`] are what the one weighing does not weigh yet, read
 /// when it chose to stay; staying is the last line. It shrinks as each act
 /// leaves it for the weighing, and goes with the last one (lot 6).
-pub(super) const RANK: [Step; 10] = [
+pub(super) const RANK: [Step; 9] = [
     Step::Continue,
     Step::Asleep,
     Step::GoalHeld,
     Step::Weighed,
-    Step::FeedYoung,
     Step::PutDown,
     Step::SearchKin,
     Step::Hands,
@@ -305,6 +304,9 @@ pub(super) struct Thought<'t> {
     /// piece, hungry or not (lot 4a: before, a gathering chosen while not
     /// hungry tried the hunger proposer, then the gathering one).
     eat_from: Option<EatFrom>,
+    /// The food another laid its take rival offered, where it lies (lot
+    /// 4b).
+    take: Option<(crate::ItemId, Pos)>,
 }
 
 /// What the hunger rival weighed: food lying, a place or plant to gather,
@@ -471,6 +473,7 @@ pub(super) fn decide_own(
         seek: None,
         tend: None,
         eat_from: None,
+        take: None,
     };
     for step in RANK {
         #[cfg(test)]
@@ -493,14 +496,13 @@ fn propose(step: Step, t: &mut Thought<'_>, mind: &mut Mind) -> Option<Offer> {
         Step::GoalHeld => goal_held(t, mind),
         Step::Weighed => weighed(t, mind),
         Step::Thirst => thirst(t, mind),
-        Step::FeedYoung => feed_young(t, mind),
         Step::EatAtHearth => eat_at_hearth(t, mind),
         Step::EatCarried => eat_carried(t, mind),
         Step::PutDown => put_down(t, mind),
         Step::Hunger => hunger(t, mind),
         Step::SearchKin => search_kin(t, mind),
         Step::Hands => hands(t, mind),
-        Step::Look | Step::Wood | Step::Seek | Step::Tend => None,
+        Step::Look | Step::Wood | Step::Seek | Step::Tend | Step::Take => None,
         Step::FirePlan => fire_plan(t, mind),
         Step::Stay => Some(stay(t, mind)),
     }
@@ -633,6 +635,7 @@ fn weighed(t: &mut Thought<'_>, mind: &mut Mind) -> Option<Offer> {
         First::Stay => None,
         First::Home => home_walk(t, mind),
         First::Join(who) => Some(join(t, mind, who)),
+        First::Give(who, infant) => Some(give(t, mind, who, infant)),
         First::Held if body.making().is_some() => Some(Offer::of(None)),
         // Its project (decision lot 4): its walk toward the home it chose.
         First::Held if weighed.shade.first.kind == SKind::Project => {
@@ -669,6 +672,7 @@ fn weighed(t: &mut Thought<'_>, mind: &mut Mind) -> Option<Offer> {
                 None => None,
             },
             Step::Hands => kept_way(t, mind),
+            Step::Take => t.take.map(|(item, pos)| take(t, mind, item, pos)),
             Step::Look => super::look::chosen(t.world, t.rules, (t.id, t.here), mind, t.news)
                 .map(|d| Offer::of(Some(d))),
             Step::Wood => t.wood.and_then(|at| {
@@ -794,6 +798,194 @@ fn join(t: &mut Thought<'_>, mind: &mut Mind, who: BodyId) -> Offer {
         why: Why::Carer,
     }))
     .says(Means::Join)
+}
+
+/// It gives `who` what it carries, its weighing having chosen it (lot 4b):
+/// the food in its arms handed once it stands beside it (the world's
+/// [`Intention::Feed`]: that one eats what its stomach takes), or the
+/// infant it carries handed to a woman who nurses ([`Intention::Carry`]);
+/// till then, it walks to where it sees or believes that one is. Before,
+/// the written steps « feed the young seen within 6 m » and the search's
+/// « give the infant to a nurse ».
+fn give(t: &mut Thought<'_>, mind: &mut Mind, who: BodyId, infant: bool) -> Offer {
+    let (world, rules, id, here) = (t.world, t.rules, t.id, t.here);
+    let sight = super::sight_at(world, rules, here);
+    let seen = world
+        .body(who)
+        .filter(|b| b.condition().vitality.points() > 0 && within(b.pos(), here, sight));
+    let beside =
+        seen.is_some_and(|b| (b.pos().x - here.x).abs() <= 1 && (b.pos().y - here.y).abs() <= 1);
+    if beside {
+        mind.doing = Doing::Nothing;
+        let intention = if infant {
+            let Some(baby) = world
+                .bodies()
+                .iter()
+                .find(|b| b.carried_by() == Some(id) && world.is_infant(b, rules))
+            else {
+                return Offer::of(None);
+            };
+            Intention::Carry {
+                body: id,
+                infant: baby.id(),
+                carrier: who,
+            }
+        } else {
+            let Some(item) = carried_food(world, rules, id) else {
+                return Offer::of(None);
+            };
+            t.ties.feeding.insert(item, id);
+            t.ties.handed.insert(who);
+            Intention::Feed {
+                body: id,
+                young: who,
+                item,
+            }
+        };
+        return Offer::of(Some(Decision {
+            intention,
+            why: Why::Hunger,
+        }))
+        .said(Said::For(Means::Give, Some(who)));
+    }
+    let to = match seen {
+        Some(b) if b.is_walking() => {
+            mind.doing = Doing::Give(who);
+            return Offer::of(Some(Decision {
+                intention: Intention::Follow {
+                    body: id,
+                    leader: who,
+                    target: b.pos(),
+                },
+                why: Why::Hunger,
+            }))
+            .said(Said::For(Means::Give, Some(who)));
+        }
+        Some(b) => Some(b.pos()),
+        None if infant => super::search::nurses_for(world, rules, (id, t.body), mind)
+            .into_iter()
+            .find(|&(_, n, _)| n == who)
+            .map(|(_, _, at)| at),
+        None => super::others::believed_at(world, rules, here, mind, who),
+    };
+    let Some(to) = to.filter(|&to| !mind.barred(world, rules, (here, to))) else {
+        return Offer::of(None);
+    };
+    mind.doing = Doing::Give(who);
+    Offer::of(Some(Decision {
+        intention: Intention::move_to(id, to),
+        why: Why::Hunger,
+    }))
+    .said(Said::For(Means::Give, Some(who)))
+}
+
+/// It takes food it saw another lay, its weighing having chosen it (lot
+/// 4b): eats it beside it, else walks to it. The layer, seeing it, answers
+/// ([`super::Brains::answer_takes`]).
+fn take(t: &mut Thought<'_>, mind: &mut Mind, item: crate::ItemId, pos: Pos) -> Offer {
+    let (world, rules, id, here) = (t.world, t.rules, t.id, t.here);
+    if (pos.x - here.x).abs() <= 1 && (pos.y - here.y).abs() <= 1 {
+        mind.eating = Some(item);
+        return Offer::of(decided(Intention::Eat { body: id, item }, Why::Hunger))
+            .doing(Doing::Nothing)
+            .say(Means::Take)
+            .going(Going::Meal);
+    }
+    if mind.doing == Doing::Take(item, pos) && mind.stopped {
+        return Offer::of(None).doing(Doing::Nothing).wake(Wake::Again);
+    }
+    if mind.barred(world, rules, (here, pos)) {
+        return Offer::of(None);
+    }
+    Offer::of(decided(Intention::move_to(id, pos), Why::Hunger))
+        .doing(Doing::Take(item, pos))
+        .say(Means::Take)
+}
+
+/// The food another laid that `id` sees, each as the piece its take is
+/// (lot 4b, [`shadow::Piece::take`]): where it lies, its kilojoules, the
+/// layer's loss it feels through its tie (the layer's hunger at dawn,
+/// seen or imagined from the last it saw, that food would fill), and the
+/// chance it believes the layer refuses it, by what it lived with it
+/// ([`super::circle::Answers::yes_permille`]), when the layer stands in
+/// its sight to answer; away, none answers (a simplification, said: no
+/// discovery after the fact).
+fn take_pieces(
+    world: &World,
+    rules: &Content,
+    (body, here): (&Body, Pos),
+    mind: &Mind,
+) -> Vec<(crate::ItemId, Pos, Piece)> {
+    let sight = sight_at(world, rules, here);
+    let mut out = Vec::new();
+    let law = shadow::FoodLaw::of(world, rules, (body, &mind.soi), mind.loss_percent(rules));
+    let point = u64::from(rules.needs.kj_per_hunger_point.max(1));
+    let per_day = world.calendar().ticks_per_day().max(1);
+    let to_dawn = (per_day - world.tick().0 % per_day) * 1_440 / per_day;
+    let rise = i64::from(rules.needs.hunger_per_day) * 1000 / 1_440;
+    for (item, layer) in mind.whose.seen_laid() {
+        let Some(thing) = world.item(item) else {
+            continue;
+        };
+        let Some(pos) = thing.pos().filter(|&p| within(p, here, sight)) else {
+            continue;
+        };
+        if !matches!(thing.place(), crate::Place::Ground { .. })
+            || world.is_spoiled(item, rules)
+            || mind.barred(world, rules, (here, pos))
+        {
+            continue;
+        }
+        let Some(food) = rules
+            .material(thing.material())
+            .and_then(|m| m.food.as_ref())
+        else {
+            continue;
+        };
+        let kj = u64::from(thing.mass_g()) * u64::from(food.energy_kj_per_kg) / 1000;
+        if kj == 0 {
+            continue;
+        }
+        let alive = world
+            .body(layer)
+            .filter(|b| b.condition().vitality.points() > 0);
+        let close = mind.close(layer);
+        let tie = close.map_or(0, |c| super::others::tie(world, rules, (body, mind), c));
+        // The layer's hunger at dawn as it believes it: seen now, else as
+        // last seen, risen since at a body's pace.
+        let seen_now = alive.filter(|b| within(b.pos(), here, sight));
+        let (hunger, size) = match (seen_now, close.and_then(|c| c.seen)) {
+            (Some(b), _) => (
+                i64::from(b.condition().hunger.points()) * 1000,
+                b.condition().size_permille,
+            ),
+            (None, Some((tick, _, h, size))) => {
+                let since = world.tick().0.saturating_sub(tick) * 1_440 / per_day;
+                (h + rise * i64::try_from(since).unwrap_or(0), size)
+            }
+            (None, None) => (0, 1000),
+        };
+        let at_dawn = (hunger + rise * i64::try_from(to_dawn).unwrap_or(0)).clamp(0, 100_000);
+        let their_point = (point * u64::from(size) / 1000).max(1);
+        let lost = kj.min(u64::try_from(at_dawn).unwrap_or(0) * their_point / 1000);
+        let lost_points = i64::try_from(lost * 1000 / their_point).unwrap_or(i64::MAX);
+        let felt_loss = if alive.is_some() {
+            law.day_left(law.day_felt(lost_points, 0)) * tie / 1000
+        } else {
+            0
+        };
+        let refused = match seen_now {
+            Some(b) if !b.condition().asleep => {
+                1000 - close.map_or_else(
+                    || super::circle::Answers::default().yes_permille(rules),
+                    |c| c.answers.yes_permille(rules),
+                )
+            }
+            _ => 0,
+        };
+        out.push((item, pos, Piece::take(pos, kj, felt_loss, refused)));
+    }
+    out
 }
 
 /// It looks for food where its weighing hoped some (lot 4a: the hunger
@@ -1113,6 +1305,27 @@ fn rivals(t: &mut Thought<'_>, mind: &mut Mind) -> (Vec<(i64, Rival)>, Option<i6
             );
         }
     }
+    // Food it saw another lay, in its sight (lot 4b: before, the interim
+    // rule (b) left it untouched): its take weighed, the best offered.
+    if hungry && !c.full(&rules.needs) {
+        let mut best: Option<(i64, Piece, crate::ItemId)> = None;
+        for (item, pos, piece) in take_pieces(world, rules, (body, here), mind) {
+            let b = shadow::bound((world, rules), body, mind, &piece, carried);
+            if b > 0 && best.as_ref().is_none_or(|(bb, _, _)| b > *bb) {
+                best = Some((b, piece, item));
+                t.take = Some((item, pos));
+            }
+        }
+        if let Some((b, piece, _)) = best {
+            out.push((
+                b,
+                Rival {
+                    step: Step::Take,
+                    piece,
+                },
+            ));
+        }
+    }
     if lying.is_none() && (gathers || looks) {
         // The gathering's bound is what it lacks and what its arms take:
         // weighed whole only when it may rank among the two best.
@@ -1378,18 +1591,6 @@ fn thirst(t: &mut Thought<'_>, mind: &mut Mind) -> Option<Offer> {
     let comings = mind.seasons.comings;
     let looks = go_looking(world, rules, id, here, mind, (seed, comings), Why::Thirst);
     Some(Offer::of(looks).says(Means::LookForWater))
-}
-
-/// A young one of its hearth seen hungry near it: it feeds it (D58, the
-/// audit of wakes, step 5).
-fn feed_young(t: &mut Thought<'_>, mind: &mut Mind) -> Option<Offer> {
-    let decision = pooling::feed_young(t.world, t.rules, t.ties, (t.id, t.body, t.here), mind)?;
-    let said = match (&decision.intention, mind.doing) {
-        (Intention::Feed { young, .. }, _) => Said::For(Means::FeedYoung, Some(*young)),
-        (_, Doing::ToFeed(young)) => Said::For(Means::ToFeedYoung, Some(young)),
-        _ => Said::Means(Means::ToFeedYoung),
-    };
-    Some(Offer::of(Some(decision)).said(said))
 }
 
 /// Hungry at its camp, it eats a heap it laid there (D58, amended 18

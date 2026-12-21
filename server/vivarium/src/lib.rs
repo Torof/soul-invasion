@@ -4233,6 +4233,7 @@ pub fn run_watched(
                 | News::GoalEnded { .. }
                 | News::Followed { .. }
                 | News::PutDown { .. }
+                | News::Answered { .. }
                 | News::Turned { .. }
                 | News::SetOff { .. }
                 | News::Untried { .. }
@@ -6383,8 +6384,6 @@ fn old_wakes(needs: &mut sim::content::Needs) {
     needs.thought.wake_asleep = true;
     needs.decisions.behind_glance = false;
     needs.pooling.hearth_look = false;
-    needs.pooling.young_seen = false;
-    needs.pooling.giver_care = false;
     needs.temperance.kin_seen = false;
 }
 
@@ -7982,6 +7981,17 @@ fn learnt_json(brains: &Brains, world: &World) -> serde_json::Value {
         "meal_order": {
             "taken": brains.meal_order().0,
             "not_the_worlds_first": brains.meal_order().1,
+        },
+        // The food given and taken (lot 4b), by the tie the eater held to
+        // the one it came from: kin, known, stranger.
+        "sharing": {
+            "given": brains.sharing().given,
+            "given_kj": brains.sharing().given_kj,
+            "taken": brains.sharing().taken,
+            "taken_kj": brains.sharing().taken_kj,
+            "let_take": brains.sharing().let_take,
+            "refused": brains.sharing().refused,
+            "infants_given": brains.sharing().infants_given,
         },
     })
 }

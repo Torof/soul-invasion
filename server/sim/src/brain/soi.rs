@@ -582,15 +582,6 @@ impl Soi {
         felt * self.reserve(rules, body) / 100_000
     }
 
-    /// The share of its fat it has left, in per cent, as it feels it.
-    #[allow(
-        clippy::unused_self,
-        reason = "its fat left is felt, not believed: read with the rest of its self-model"
-    )]
-    pub(super) fn fat_left_percent(&self, rules: &Content, body: &Body) -> u64 {
-        100 - body.condition().exhaustion_felt(&rules.needs).min(100_000) / 1000
-    }
-
     /// What its stomach will take of a meal `minutes` ahead, having eaten
     /// `eaten_kj` before it, in kilojoules: the room it feels now, and what
     /// it believes its stomach passes meanwhile, both of the stomach it

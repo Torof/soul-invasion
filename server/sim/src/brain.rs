@@ -194,6 +194,7 @@ pub use objective::{
     Means, Objective, ObjectiveEnd, ObjectiveStep, Origin, Quenched, Root, Spot, Thing, Want,
 };
 pub use pooling::FireMoves;
+pub use pooling::Sharing;
 pub use problems::{Problem, ProblemAim, ProblemStep};
 pub use search::{Quiet, SearchStep, Stayed, Tie};
 pub use shadow::{Idea, Key as ShadowKey, Kind as ShadowKind, Moment, Shade, Shadowed};
@@ -421,9 +422,11 @@ enum Doing {
     ToHeap(Pos),
     /// Stepping to a thing or a tree to do a deed of its hands (D57).
     ToHands,
-    /// On its way to a young one seen hungry, or to its hearth's reserve
-    /// for it, to feed it (D58, the audit of wakes, step 5).
-    ToFeed(BodyId),
+    /// On its way to one it gives food, or to a woman who nurses to give
+    /// her the infant it carries (lot 4b).
+    Give(BodyId),
+    /// On its way to food it saw another lay, to eat it (lot 4b).
+    Take(ItemId, Pos),
     /// Walking to where it looks for an absent kin, to an infant seen
     /// lying alone, or to the woman it gives it to (D56, amended 27
     /// November 2026).
@@ -2601,6 +2604,20 @@ pub enum News {
         told: bool,
         /// The ticks since the death.
         after: u64,
+        /// The tick.
+        at: u64,
+    },
+    /// `layer` saw `taker` take food it laid, and let it or refused it
+    /// (lot 4b).
+    Answered {
+        /// Who took.
+        taker: BodyId,
+        /// Who laid it.
+        layer: BodyId,
+        /// The food.
+        item: ItemId,
+        /// It let it go.
+        lets: bool,
         /// The tick.
         at: u64,
     },
@@ -8956,6 +8973,12 @@ impl Brains {
         self.ties.meal_order
     }
 
+    /// The food given and taken, by tie (lot 4b, a measure).
+    #[must_use]
+    pub fn sharing(&self) -> &pooling::Sharing {
+        &self.ties.sharing
+    }
+
     /// The mind of `body`, if the brain pilots it.
     pub fn mind(&self, body: BodyId) -> Option<&Mind> {
         self.minds.get(&body)
@@ -9564,6 +9587,7 @@ impl Brains {
         }
         decisions.extend(pieces);
         decisions.sort_by_key(|(id, _)| *id);
+        self.answer_takes(world, rules, &mut decisions);
         self.cost.nanos.think += cost::since(started);
         decisions
     }
@@ -10217,6 +10241,7 @@ impl Brains {
             mind.dependence.fade(dep);
         }
         self.ties.feeding.clear();
+        self.ties.taking.clear();
         for b in world.bodies() {
             let Some(carrier) = b.carried_by() else {
                 continue;
@@ -10333,6 +10358,57 @@ impl Brains {
                     if k == Kinship::Spouse {
                         mind.helped_before(o, founders_help(world, rules, (a, b)), lives);
                     }
+                }
+            }
+        }
+        self.founders_answers(world, rules);
+    }
+
+    /// The founders' kit of food lived (lot 4b; the start kit, CLAUDE.md:
+    /// memories in the exact form the brain makes them, never rules): each
+    /// founder holds, of each other founder of its campement (homes chained
+    /// within `camps.chain_tiles`, D64), what it gave, got back and was
+    /// refused before the world began (`others.kit_answers`, réglé).
+    fn founders_answers(&mut self, world: &World, rules: &Content) {
+        let (to, from, refused) = rules.needs.others.kit_answers;
+        if (to, from, refused) == (0, 0, 0) {
+            return;
+        }
+        let homes: Vec<(BodyId, Pos)> = self
+            .minds
+            .iter()
+            .filter(|(id, _)| world.body(**id).is_some_and(|b| !world.is_infant(b, rules)))
+            .map(|(&id, m)| (id, m.ways.home))
+            .collect();
+        let chain = i32::try_from(rules.needs.camps.chain_tiles).unwrap_or(i32::MAX);
+        // The campements: homes chained one to the next.
+        let mut camp: Vec<usize> = (0..homes.len()).collect();
+        let mut changed = true;
+        while changed {
+            changed = false;
+            for i in 0..homes.len() {
+                for j in 0..homes.len() {
+                    let (a, b) = (homes[i].1, homes[j].1);
+                    if camp[j] < camp[i] && (a.x - b.x).abs() <= chain && (a.y - b.y).abs() <= chain
+                    {
+                        camp[i] = camp[j];
+                        changed = true;
+                    }
+                }
+            }
+        }
+        let act = |n: u32| i32::try_from(n.saturating_mul(1000)).unwrap_or(i32::MAX);
+        for (i, &(id, _)) in homes.iter().enumerate() {
+            for (j, &(o, _)) in homes.iter().enumerate() {
+                if i == j || camp[i] != camp[j] {
+                    continue;
+                }
+                let born = world.body(o).map_or(0, Body::born_day);
+                if let Some(mind) = self.minds.get_mut(&id) {
+                    let held = mind.answers_with(o, born);
+                    held.to = act(to);
+                    held.from = act(from);
+                    held.refused = act(refused);
                 }
             }
         }
@@ -14010,8 +14086,8 @@ fn look_timed(
     let food_from = Instant::now();
     nanos.look_water += cost::since_until(started, food_from);
     // Food: what lies in the chunks in sight, within sight; a thing it
-    // saw another lay, or a heap it laid where it sleeps, is no food lying
-    // about (N1, D58). Rotten food is seen and smelt for what it is (D45,
+    // saw another lay (its take is weighed apart, lot 4b), or a heap it
+    // laid where it sleeps, is no food lying about (N1, D58). Rotten food is seen and smelt for what it is (D45,
     // amended 3 December 2026): no food to want.
     let now = world.tick().0;
     let mut seen: Vec<(ItemId, (Pos, u64))> = Vec::new();
@@ -14024,7 +14100,7 @@ fn look_timed(
     // Its own heaps laid where it sleeps are its heaps, eaten as such
     // (D58, amended 18 December 2026), not food lying about: counted once.
     let not_lying = |item: ItemId| {
-        whose.another_s(item) || heaps.iter().any(|l| l.item == item && l.food.is_some())
+        whose.laid_by(item).is_some() || heaps.iter().any(|l| l.item == item && l.food.is_some())
     };
     let food_of = |item: &crate::Item| -> Option<u64> {
         let food = rules.material(item.material())?.food.as_ref()?;
@@ -14280,7 +14356,7 @@ fn doing_index(doing: Doing) -> usize {
         Doing::Gathering(_) => 7,
         Doing::ToHeap(_) => 8,
         Doing::ToHands => 9,
-        Doing::ToFeed(_) => 10,
+        Doing::Give(_) | Doing::Take(..) => 10,
         Doing::Search => 11,
         Doing::Join(_) => 12,
     }
@@ -20019,7 +20095,6 @@ fn hands_hold(
         || body.work().is_some()
         || mind.search.is_some()
         || goal_ends(here, mind).is_some()
-        || pooling::may_feed(world, rules, ties, (id, body, here), mind)
         || problems::moment_due(world, rules, (id, here, day), mind)
     {
         return false;
@@ -20078,10 +20153,7 @@ fn look_on(
     // the room of its trip.
     mind.light_umin = light_left_umin(world, rules);
     mind.room_g = handwork::trip_room_g(world, rules, body, mind);
-    if goal_ends(here, mind).is_some()
-        || pooling::may_feed(world, rules, land.ties, (id, body, here), mind)
-        || pooling::fed_by_hearth(world, rules, land.ties, body)
-    {
+    if goal_ends(here, mind).is_some() || pooling::fed_by_hearth(world, rules, land.ties, body) {
         return false;
     }
     true
@@ -29767,6 +29839,7 @@ mod tests {
                 at: Some(camp),
                 seen: None,
                 gone_from: None,
+                answers: circle::Answers::default(),
             })
             .to_vec();
         let mut ignorant = came_from(&world, &rules, camp, id);
@@ -33216,6 +33289,7 @@ mod tests {
             at: Some(camp),
             seen: None,
             gone_from: None,
+            answers: circle::Answers::default(),
         });
         let both = tie(&brains);
         assert_eq!(both.here.intimate, 0, "no help seen: no refuge");
@@ -33514,6 +33588,7 @@ mod tests {
                     at: Some(homes.get(&b).copied().unwrap_or(o.pos())),
                     seen: None,
                     gone_from: None,
+                    answers: circle::Answers::default(),
                 });
             }
         }
@@ -38487,6 +38562,7 @@ mod tests {
                 at: Some(Pos::new(5, 5)),
                 seen: None,
                 gone_from: None,
+                answers: circle::Answers::default(),
             })
             .collect();
         (world, rules, mind)
@@ -38622,6 +38698,7 @@ mod tests {
             at: Some(camp),
             seen: None,
             gone_from: None,
+            answers: circle::Answers::default(),
         }];
         (world, rules, brains, camp, Pos::new(camp.x + 5000, camp.y))
     }
@@ -38719,6 +38796,7 @@ mod tests {
             at: Some(camp),
             seen: None,
             gone_from: None,
+            answers: circle::Answers::default(),
         }));
         let known = ties_of((&world, &rules, &brains), to, &all, &stay);
         assert!(known.safety < seen.safety, "« us »: three left, not one");
@@ -38906,6 +38984,7 @@ mod tests {
                         at: Some(camp),
                         seen: None,
                         gone_from: None,
+                        answers: circle::Answers::default(),
                     });
                 }
             }
@@ -39004,6 +39083,7 @@ mod tests {
                 at: Some(camp),
                 seen: None,
                 gone_from: None,
+                answers: circle::Answers::default(),
             })
             .collect();
         let worth_of = |brains: &Brains| {
@@ -39065,6 +39145,7 @@ mod tests {
                     at: Some(to),
                     seen: None,
                     gone_from: None,
+                    answers: circle::Answers::default(),
                 })
                 .chain(std::iter::once(circle::Close {
                     peak: 900_000,
@@ -39078,6 +39159,7 @@ mod tests {
                     at: Some(camp),
                     seen: None,
                     gone_from: None,
+                    answers: circle::Answers::default(),
                 }))
                 .chain(others.iter().map(|&o| circle::Close {
                     peak: 0,
@@ -39091,6 +39173,7 @@ mod tests {
                     at: Some(camp),
                     seen: None,
                     gone_from: None,
+                    answers: circle::Answers::default(),
                 }))
                 .collect();
         }
@@ -39204,6 +39287,7 @@ mod tests {
             at: Some(camp),
             seen: None,
             gone_from: None,
+            answers: circle::Answers::default(),
         }];
         calling_at(&world, &mut brains, BodyId(1), to, 40);
         brains

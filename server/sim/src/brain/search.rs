@@ -143,11 +143,6 @@ enum Stage {
     Taking(BodyId),
     /// Carrying the infant home.
     Home(BodyId),
-    /// Giving the infant to a woman it sees nursing; whether it asked yet.
-    Giving(BodyId, BodyId, bool),
-    /// Taking the infant to a woman it knows nursing, at the fire she
-    /// lives by (9 December 2026); there it waits for her.
-    ToNurse(BodyId, BodyId, Pos),
 }
 
 /// A search under way.
@@ -352,6 +347,43 @@ fn nurse_seen(
         .map(Body::id)
 }
 
+/// The infant `id` carries and cannot nurse (O21: no milk of its own),
+/// hungry or thirsty, with each woman who nurses it knows of: one it sees
+/// nursing, where she stands; one it saw nursing at its last dawn's fire,
+/// at that fire (lot 4b: the gift of the infant weighed, [`super::shadow`];
+/// before, the search script's E14, 9 December 2026).
+pub(super) fn nurses_for(
+    world: &World,
+    rules: &Content,
+    (id, body): (BodyId, &Body),
+    mind: &Mind,
+) -> Vec<(BodyId, BodyId, Pos)> {
+    let mut out = Vec::new();
+    if body.condition().asleep || world.has_milk(body, rules) {
+        return out;
+    }
+    let Some(infant) = world.bodies().iter().find(|i| {
+        i.carried_by() == Some(id)
+            && alive(i)
+            && world.is_infant(i, rules)
+            && (i.condition().hunger.points() > 0 || i.condition().thirst.points() > 0)
+    }) else {
+        return out;
+    };
+    let here = body.pos();
+    let sight = sight_at(world, rules, here);
+    let seen = nurse_seen(world, rules, id, (here, sight));
+    if let Some(n) = seen.and_then(|n| world.body(n)) {
+        out.push((infant.id(), n.id(), n.pos()));
+    }
+    for &(n, fire) in &mind.nurses {
+        if n != id && Some(n) != seen && world.body(n).is_some_and(alive) {
+            out.push((infant.id(), n, fire));
+        }
+    }
+    out
+}
+
 /// Whether `woman` nurses, as one sees her: an infant at her breast,
 /// suckling (she carries one, and has milk, O21).
 fn nursing(world: &World, rules: &Content, woman: &Body) -> bool {
@@ -360,21 +392,6 @@ fn nursing(world: &World, rules: &Content, woman: &Body) -> bool {
             .bodies()
             .iter()
             .any(|i| i.carried_by() == Some(woman.id()))
-}
-
-/// How much `p`, with `mind`, is moved for `who` (O53, O54: D61's frame),
-/// in hundredths of a day of need: by the law of attachment for its own
-/// child ([`own_child_moved`]); else its care for the young, raised by
-/// `pooling.own_care_percent` for one of its close ones, at most whole.
-fn care_for(world: &World, rules: &Content, mind: &Mind, p: BodyId, who: BodyId) -> u64 {
-    own_child_moved(world, rules, mind, p, who).unwrap_or_else(|| {
-        let care = u64::from(mind.care);
-        if mind.kin.contains_key(&who) {
-            (care * u64::from(rules.needs.pooling.own_care_percent) / 100).min(100)
-        } else {
-            care
-        }
-    })
 }
 
 impl Brains {
@@ -573,94 +590,6 @@ impl Brains {
         }
     }
 
-    /// Each one awake carrying an infant it cannot feed (no milk of its
-    /// own, O21) hears it cry while it hungers or thirsts (9 December
-    /// 2026; the project lead: « enlever le bug »; three infants died so on
-    /// seeds 733 and 611, one 6 m from a woman nursing that evening). In
-    /// every people the one who carries a hungry infant brings it to a
-    /// woman who nurses: one it sees nursing, wherever it sees her; else
-    /// one it saw nursing at its last dawn's fire, at that fire, where it
-    /// waits for her ([`Stage::ToNurse`]). Weighed by D61's frame, as a
-    /// search is (O53): its care for the infant ([`care_for`]) by the
-    /// infant's want (its hunger or thirst, a gauge of 100 a day's need)
-    /// against the walk there, as it believes a tile walked costs it; the
-    /// want grows, so it is weighed again as the infant cries on. Not on
-    /// another search; never to a place its map keeps barred from here.
-    /// Before, it asked once, coming home with an orphan, for a woman
-    /// nursing within 6 m, and none there, kept it till it died.
-    pub(super) fn watch_unfed(&mut self, world: &World, rules: &Content) {
-        if rules.needs.search.is_none() {
-            return;
-        }
-        for infant in world.bodies() {
-            let Some(carrier) = infant.carried_by().and_then(|c| world.body(c)) else {
-                continue;
-            };
-            let id = carrier.id();
-            let want = u64::from(
-                infant
-                    .condition()
-                    .hunger
-                    .points()
-                    .max(infant.condition().thirst.points()),
-            );
-            if want == 0
-                || !alive(infant)
-                || !alive(carrier)
-                || carrier.condition().asleep
-                || world.has_milk(carrier, rules)
-            {
-                continue;
-            }
-            let Some(mind) = self.minds.get_mut(&id).filter(|m| m.search.is_none()) else {
-                continue;
-            };
-            let here = carrier.pos();
-            let sight = sight_at(world, rules, here);
-            let (to, stage) = if let Some(n) = nurse_seen(world, rules, id, (here, sight)) {
-                let at = world.body(n).map_or(here, Body::pos);
-                (at, Stage::Giving(infant.id(), n, false))
-            } else if let Some(&(n, fire)) = mind
-                .nurses
-                .iter()
-                .filter(|&&(n, _)| n != id && world.body(n).is_some_and(alive))
-                .min_by_key(|&&(n, fire)| (far(fire, here), n))
-            {
-                (fire, Stage::ToNurse(infant.id(), n, fire))
-            } else {
-                continue;
-            };
-            let moved = care_for(world, rules, mind, id, infant.id()) * want / 100;
-            let walk = u64::from(tiles(here, to));
-            let cost = super::walk_permille(world, rules, carrier, &mind.effort, walk) / 10;
-            if moved <= cost || (to != here && mind.barred(world, rules, (here, to))) {
-                continue;
-            }
-            let plan = mind
-                .plan
-                .filter(|plan| plan.day == today_u32(world) && !plan.done);
-            mind.search = Some(Search {
-                who: infant.id(),
-                to,
-                stage,
-                seen: None,
-            });
-            mind.wake(super::Wake::Search);
-            plan_done(mind);
-            if let Some(group) = plan
-                .and_then(|plan| plan.leader)
-                .and_then(|leader| self.groups.get_mut(&leader))
-            {
-                if group.members[0] == id {
-                    group.ended.get_or_insert(GroupEnd::Night);
-                } else {
-                    group.left.insert(id);
-                }
-            }
-            self.searching.insert(id);
-        }
-    }
-
     /// What each searcher on its way sees of the one it looks for,
     /// within its own sight, as it walks: the absent alive, its corpse
     /// lying, or its infant lying alone. A perception that wakes a
@@ -668,7 +597,6 @@ impl Brains {
     /// infant lying alone goes for it ([`Brains::watch_lone_infants`]).
     pub(super) fn watch_searches(&mut self, world: &World, rules: &Content) {
         self.watch_lone_infants(world, rules);
-        self.watch_unfed(world, rules);
         if self.searching.is_empty() {
             return;
         }
@@ -1539,86 +1467,9 @@ pub(super) fn turn(
             return Turn::Home;
         }
         tell(news, SearchStep::InfantHome { infant });
-        // Its own milk it feels (O21); another's it sees, an infant at
-        // her breast. None seen, the infant's hunger moves it from now on
-        // ([`Brains::watch_unfed`]).
-        let sight = sight_at(world, rules, here);
-        let nurse = (!world.has_milk(body, rules))
-            .then(|| nurse_seen(world, rules, id, (here, sight)))
-            .flatten();
-        let Some(nurse) = nurse else {
-            return end(mind);
-        };
-        search.stage = Stage::Giving(infant, nurse, false);
-    }
-    if let Stage::ToNurse(infant, nurse, fire) = search.stage {
-        if lying(infant).and_then(Body::carried_by) != Some(id)
-            || !mind.nurses.iter().any(|&(n, f)| n == nurse && f == fire)
-        {
-            // The infant is no longer its own to carry, or the dawn's
-            // fire it sat at since did not show her nursing there.
-            return end(mind);
-        }
-        let sight = sight_at(world, rules, here);
-        if let Some(seen) = nurse_seen(world, rules, id, (here, sight)) {
-            search.stage = Stage::Giving(infant, seen, false);
-        } else if night {
-            // It lies down where it is (`halts_at_night`), by her fire
-            // when there; it sees her at dawn.
-            mind.search = Some(search);
-            return Turn::Go;
-        } else if within(here, fire, HOME_TILES) {
-            // By her fire: it waits for her.
-            mind.search = Some(search);
-            if mind.doing == Doing::Search {
-                mind.doing = Doing::Nothing;
-            }
-            return Turn::Decide(None);
-        } else {
-            if mind.barred(world, rules, (here, fire)) {
-                return end(mind);
-            }
-            mind.search = Some(search);
-            return walk(mind, fire);
-        }
-    }
-    if let Stage::Giving(infant, nurse, asked) = search.stage {
-        match lying(infant).and_then(Body::carried_by) {
-            Some(by) if by == id => {}
-            Some(by) if by == nurse => {
-                tell(news, SearchStep::InfantGiven { infant, to: nurse });
-                return end(mind);
-            }
-            _ => return end(mind),
-        }
-        // Wherever she is (9 December 2026: before, only by its camp).
-        let Some(at) = world
-            .body(nurse)
-            .filter(|b| alive(b) && b.carried_by().is_none())
-            .map(Body::pos)
-            .filter(|_| !asked)
-        else {
-            return end(mind);
-        };
-        if near(here, at) {
-            search.stage = Stage::Giving(infant, nurse, true);
-            mind.search = Some(search);
-            mind.doing = Doing::Nothing;
-            mind.wake(super::Wake::Search);
-            return Turn::Decide(Some(Decision {
-                intention: Intention::Carry {
-                    body: id,
-                    infant,
-                    carrier: nurse,
-                },
-                why: Why::Search,
-            }));
-        }
-        if mind.barred(world, rules, (here, at)) {
-            return end(mind);
-        }
-        mind.search = Some(search);
-        return walk(mind, at);
+        // Home, the search ends: the infant's hunger, if it cannot nurse
+        // it, weighs in its one weighing (lot 4b, [`nurses_for`]).
+        return end(mind);
     }
     end(mind)
 }

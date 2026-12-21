@@ -88,21 +88,11 @@ impl Others {
         let here = body.pos();
         let now = world.tick().0;
         let per_day = world.calendar().ticks_per_day().max(1);
-        let per_year = u64::from(world.calendar().days_per_age_year().max(1));
-        let figure = mind.figure;
         for c in mind.circle(rules).filter(|c| c.who != body.id()) {
             if mind.absences.assumed.iter().any(|a| a.who == c.who) {
                 continue;
             }
-            let mut tie = c.strength(rules).max(c.refuge(rules));
-            if c.child {
-                let age = u64::try_from(world.today() - c.born).unwrap_or(0) * 1000 / per_year;
-                tie = tie.max(i64::try_from(care_permille(rules, mind, age)).unwrap_or(0));
-            }
-            if figure == Some(c.who) {
-                tie = tie.max(figure_permille(world, rules, (body, mind)));
-            }
-            let tie = tie.clamp(0, 1000);
+            let tie = tie(world, rules, (body, mind), c);
             if tie == 0 {
                 continue;
             }
@@ -174,6 +164,39 @@ impl Others {
     pub(super) fn lying_at(&self, pos: Pos) -> impl Iterator<Item = &Other> + '_ {
         self.list.iter().filter(move |o| self.with(o, pos))
     }
+}
+
+/// The tie `mind` holds to `c`, per mille (lot 4a): the strength of its
+/// hours, the refuge it was, for a child of its own its care at the
+/// child's age (D69), for its figure its attachment; the greatest.
+pub(super) fn tie(
+    world: &World,
+    rules: &Content,
+    (body, mind): (&Body, &Mind),
+    c: &super::circle::Close,
+) -> i64 {
+    let per_year = u64::from(world.calendar().days_per_age_year().max(1));
+    let mut tie = c.strength(rules).max(c.refuge(rules));
+    if c.child {
+        let age = u64::try_from(world.today() - c.born).unwrap_or(0) * 1000 / per_year;
+        tie = tie.max(i64::try_from(care_permille(rules, mind, age)).unwrap_or(0));
+    }
+    if mind.figure == Some(c.who) {
+        tie = tie.max(figure_permille(world, rules, (body, mind)));
+    }
+    tie.clamp(0, 1000)
+}
+
+/// The tie `mind` holds to `who`, per mille: by its notebook
+/// ([`tie`]); one it does not hold there, nothing.
+pub(super) fn tie_to(
+    world: &World,
+    rules: &Content,
+    (body, mind): (&Body, &Mind),
+    who: BodyId,
+) -> i64 {
+    mind.close(who)
+        .map_or(0, |c| tie(world, rules, (body, mind), c))
 }
 
 /// Where `mind` believes `who` is from `here`: where it sees it, else

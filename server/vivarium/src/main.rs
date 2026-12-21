@@ -94,8 +94,6 @@ vivarium [options]   runs a world of the simulation headless and accelerated,
                            thought.wake_asleep true,
                            decisions.behind_glance false,
                            pooling.hearth_look,
-                           pooling.young_seen and
-                           pooling.giver_care,
                            temperance.kin_seen false)
   --old-illness            the control run of illness as episodes (D49,
                            amended 26 November 2026): the old rule, a

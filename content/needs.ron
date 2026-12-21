@@ -1075,8 +1075,22 @@
     // mille. Tomova et al. 2020: ten hours alone and ten hours fasting move
     // the same midbrain craving; its size against hunger is not measured.
     // RÉGLÉ, 1000, frozen before the lot's first run.
+    // return_permille: 300 — what a mind gave another counts this much of
+    //                  a yes in its belief that the other lets it take its
+    //                  food (lot 4b). Cited: Gurven 2004, the contingency
+    //                  between food given and received, about 0.3 (Hiwi,
+    //                  Aché). Laplace's rule (one yes, one no before
+    //                  anything is lived) is a law, no number.
+    // kit_answers: (10, 3, 1) — the founders' kit: what each founder lived
+    //                  of food with each other founder of its campement
+    //                  before the world began, in acts (it gave the other,
+    //                  the other gave it back, the other refused it once).
+    //                  RÉGLÉ (22 December 2026), a season lived shaped on
+    //                  Gurven's 0.3.
     others: (
         felt_as_hunger_permille: 1000,
+        return_permille: 300,
+        kit_answers: (10, 3, 1),
     ),
     company: (
         alone_permille: 1000,
@@ -1340,27 +1354,6 @@
     // the young would have starved » (H2). Unchanged in this lot.
     // care_days:         2 — the young's need weighed against the reserve:
     //                        their next two days.
-    // The hunger bar (the project lead, 25 November 2026: "Avoir faim et
-    // porter de la nourriture pour l'amener aux enfants, c'est ok. Avoir
-    // très faim et porter de la nourriture pour les enfants la garder, ça
-    // va être plus rare, et ça peut être en fonction de la volonté.
-    // Quelqu'un qui n'a pas de volonté va manger cette nourriture,
-    // quelqu'un qui a beaucoup de volonté va la ramener. Par contre, avoir
-    // très très faim, mourir de faim et avoir de la nourriture, ça personne
-    // ne le fera jamais, on mange la nourriture."). Read by the share of
-    // its fat reserve a hungry body has left, not by its hunger gauge
-    // (full for days before it dies). Absent: the hungry carry home and
-    // leave the young first, however thin.
-    // very_hungry_fat_percent: 50 — under half its fat left, a hungry body
-    //                        is very hungry: it eats what it carries for
-    //                        its hearth, and from the reserve despite the
-    //                        young, unless its will keeps it;
-    // starving_fat_percent: 25 — under a quarter, it is starving: it eats
-    //                        it, always;
-    // keep_percent_by_will: [(0, 10), (100, 90)] — the chance a very hungry
-    //                        body keeps the hearth's food, by its will (0 to
-    //                        100): the weak-willed eat, the strong-willed
-    //                        carry it home. Drawn once a game day.
     // heap_days:          1 — the reserve's heaps (amended 26 November
     //                        2026, « une fois 125 noisettes »): food laid
     //                        joins the heap of the same food that goes
@@ -1382,65 +1375,20 @@
     //                        emptied since, it comes home to an empty one.
     //                        false, or absent: its share read from
     //                        anywhere, the rule before (--old-wakes).
-    // young_seen: true — the young are seen, not their stomach (the
-    //                        project lead, 26 November 2026, from the case
-    //                        of a hungry child waiting at the camp, food
-    //                        laid there no longer waking it): an awake
-    //                        grown body, or a child its hearth no longer feeds,
-    //                        who sees a young one of its hearth (fed by
-    //                        it, seen at the dawn circle) hungry within 6
-    //                        tiles feeds it: what it carries, walking to
-    //                        it, or at its camp a handful taken from the
-    //                        reserve for it (laid back once the young is
-    //                        fed). The young thinks nothing of it. And what
-    //                        the reserve keeps for the young counts the
-    //                        stomach of those seen at the camp; for the
-    //                        others, a day of their need less what they
-    //                        were seen eating at the camp since dawn.
-    //                        false, or absent: nobody feeds another, the
-    //                        young's stomach read from anywhere, the rule
-    //                        before (--old-wakes).
-    // giver_care: true — a short giver gives as its care says (the project
-    //                        lead, 26 November 2026: "an old man who goes
-    //                        without for his grandchildren is a story; an
-    //                        old man who ruins himself for any child of the
-    //                        camp is a defect"): hungry, or thin, a body
-    //                        feeds a young one of its hearth on the
-    //                        journées its care draws it to (drawn once a
-    //                        journée for the two of them): its care
-    //                        (care_percent) for any young, its care for
-    //                        its own (own_care_percent, at most certain)
-    //                        for its child or grandchild. The hunger bar
-    //                        no longer decides for the giver. false, or
-    //                        absent: the hunger bar decides, as for its
-    //                        own meal, the rule before.
-    // giver_short_fat_percent:    50 — under half its fat reserve left, a
-    //                        giver is short, as it is when hungry;
-    // giver_kin_only_fat_percent: 25 — under a quarter, it feeds its own
-    //                        young only: nobody starves for a stranger's
-    //                        child.
-    // giver_starving_fat_percent: 15 — under this, a starving giver eats
-    //                        first and gives nothing, even to its own (the
-    //                        project lead, 26 November 2026: his hunger bar
-    //                        of 25 November kept, « mourir de faim et avoir
-    //                        de la nourriture, ça personne ne le fera
-    //                        jamais », the floor lowered to 15 for the
-    //                        giver). Absent: no floor.
+    // Gone in lot 4b (22 December 2026): the hunger bar (very_hungry 50,
+    // starving 25, keep_percent_by_will), young_seen (the young fed within
+    // 6 m) and the giver's tiers (giver_care, 50 / 25 / 15 % of its fat).
+    // Giving and taking are weighed (`brain/shadow.rs`, Kind::Give and
+    // Kind::Take; `brain/whose.rs`, the owner's answer): what the food is
+    // worth to the giver's own hunger against the other's hunger felt
+    // through the tie; no tier, no age.
     pooling: (
         by_count: true,
         care_percent: (0, 100),
         own_care_percent: 200,
         care_days: 2,
-        very_hungry_fat_percent: 50,
-        starving_fat_percent: 25,
-        keep_percent_by_will: [(0, 10), (100, 90)],
         heap_days: 1,
         hearth_look: true,
-        young_seen: true,
-        giver_care: true,
-        giver_short_fat_percent: 50,
-        giver_kin_only_fat_percent: 25,
-        giver_starving_fat_percent: 15,
     ),
     // The campements (D64; the study etude-campement-2026-12-02, validated
     // by the project lead on 2 December 2026). Placeholders (D30), each

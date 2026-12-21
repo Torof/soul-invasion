@@ -9,13 +9,19 @@
 //! of a hearth's fire was believed the hearth's too, wherever one saw it:
 //! gone with the pile per campement, D58.)
 //!
-//! **Provisional, named (the interim rule (b), the project lead on 18
-//! December 2026: « Ok, on avance. Oui, effectivement. »):** a body
-//! neither takes nor eats a thing it saw another lay, until reciprocity
-//! (the memory of who made it lose or helped it, step 3 of the design card
-//! `conception-possession-2026-12-18.md`) and the owner's loss (its step 2)
-//! replace it by a weighing. Its own laid things it remembers in its
-//! hands' memory ([`super::handwork::Laid`]).
+//! **Food it saw another lay is weighed** (lot 4b, 22 December 2026; the
+//! study `content/ai-reserve/review/plan/cerveau/etude-autres-2026-12-22.md`):
+//! taking it is an act of the one weighing, worth its relief less what it
+//! believes the layer loses, felt through the tie, and how it believes
+//! the layer answers ([`super::shadow`]'s `Kind::Take`); the layer, seeing
+//! it taken, lets it go as a gift or refuses ([`Brains::answer_takes`]).
+//! Before, the interim rule (b) (18 December 2026): a body neither took
+//! nor ate a thing it saw another lay.
+//!
+//! **Provisional, named (what is left of the interim rule (b), lot 4b):** a
+//! body does not take up a thing other than food it saw another lay,
+//! until taking a thing is weighed as taking food is. Its own laid things
+//! it remembers in its hands' memory ([`super::handwork::Laid`]).
 
 use std::collections::BTreeMap;
 
@@ -32,17 +38,24 @@ pub(super) struct Whose {
 }
 
 impl Whose {
-    /// Whether it believes `item` another's (N1): it saw another lay it.
-    /// Such a thing it neither takes nor eats (the interim rule (b),
-    /// provisional, named above).
-    pub(super) fn another_s(&self, item: ItemId) -> bool {
-        self.seen.contains_key(&item)
-    }
-
-    /// Who it saw lay `item`, if it saw another lay it.
-    #[cfg(test)]
+    /// Who it saw lay `item`, if it saw another lay it (N1).
     pub(super) fn laid_by(&self, item: ItemId) -> Option<BodyId> {
         self.seen.get(&item).map(|&(by, _)| by)
+    }
+
+    /// Whether `item` is a thing other than food it saw another lay: it
+    /// does not take it up (what is left of the interim rule (b),
+    /// provisional, named above).
+    pub(super) fn barred_thing(&self, world: &World, item: ItemId) -> bool {
+        self.seen.contains_key(&item)
+            && world
+                .item(item)
+                .is_none_or(|i| !world.is_food(i.material()))
+    }
+
+    /// The food it saw others lay, with who laid it (lot 4b).
+    pub(super) fn seen_laid(&self) -> impl Iterator<Item = (ItemId, BodyId)> + '_ {
+        self.seen.iter().map(|(&item, &(by, _))| (item, by))
     }
 
     /// How many things it remembers another laid (a measure).
@@ -80,7 +93,172 @@ pub(super) fn fire_owned(world: &World, id: BodyId, tile: Pos) -> bool {
         .any(|&(item, _)| world.item(item).and_then(crate::Item::laid_by) == Some(id))
 }
 
+/// What `kj` more of the food it holds are worth to `body`'s `mind` (lot
+/// 4b), its heaps holding `held` kJ: what they fill of the pot of the
+/// hungers it feels at dawn (its own, risen through the night as its body
+/// rises; those it weighs who lie at its bed, through the tie), each
+/// kilojoule where it fills the most, in thousandths of a per mille of a
+/// day of need: the pot of [`super::shadow`]'s carried worth, without the
+/// journées after (a simplification, said).
+fn pot_loss(
+    world: &World,
+    rules: &Content,
+    (body, mind): (&crate::Body, &Mind),
+    (held, kj): (u64, u64),
+) -> i64 {
+    let law = super::shadow::FoodLaw::of(world, rules, (body, &mind.soi), mind.loss_percent(rules));
+    let point = u64::from(rules.needs.kj_per_hunger_point.max(1));
+    let per_day = world.calendar().ticks_per_day().max(1);
+    let to_dawn = (per_day - world.tick().0 % per_day) * 1_440 / per_day;
+    let rise = i64::from(rules.needs.hunger_per_day) * 1000 / 1_440;
+    let dawn = |h: i64| (h + rise * i64::try_from(to_dawn).unwrap_or(0)).clamp(0, 100_000);
+    let own = u64::try_from(dawn(i64::from(body.condition().hunger.points()) * 1000)).unwrap_or(0);
+    let mut eaters: Vec<(u64, i64, u64)> = vec![(point, 1000, own * point / 1000)];
+    let others = super::others::Others::of(world, rules, (body, mind));
+    for o in others.lying_at(mind.ways.home) {
+        let their = (point * u64::from(o.size) / 1000).max(1);
+        let level = u64::try_from(o.hunger_after(rules, to_dawn)).unwrap_or(0);
+        eaters.push((their, o.tie, level * their / 1000));
+    }
+    eaters.sort_by(|a, b| {
+        (i128::from(b.1) * i128::from(a.0)).cmp(&(i128::from(a.1) * i128::from(b.0)))
+    });
+    let pot = |mut left: u64| {
+        let mut worth = 0;
+        for &(p, tie, owed) in &eaters {
+            let fed = left.min(owed);
+            if fed == 0 {
+                continue;
+            }
+            let relieved = i64::try_from(fed * 1000 / p).unwrap_or(i64::MAX);
+            worth += law.day_left(law.day_felt(relieved, 0)) * tie / 1000;
+            left -= fed;
+        }
+        worth
+    };
+    pot(held) - pot(held.saturating_sub(kj))
+}
+
 impl Brains {
+    /// **How the layer answers a take** (lot 4b): one awake who sees
+    /// another eat or take up food it remembers laying weighs letting it
+    /// go as a gift: what it fills of its felt lack of the taker's hunger
+    /// (seen, the gauge: an evident cue) through its tie, against what the
+    /// food is worth to its own pot, felt as the owner's loss
+    /// ([`owner_loss`]: its fear of losing what is its own). It lets, or
+    /// it refuses and the take does not happen (a simplification, said: no
+    /// fight, nothing taken back). Both count what was lived
+    /// ([`super::circle::Answers`]). Unseen, nobody answers: no discovery
+    /// after the fact (a heap found gone, counted against whoever is
+    /// believed to have taken it) is built. The food another laid that a
+    /// body sets out to eat is noted for the measure, the world's record of
+    /// the layer read for it only.
+    pub(super) fn answer_takes(
+        &mut self,
+        world: &World,
+        rules: &Content,
+        decisions: &mut Vec<(BodyId, super::Decision)>,
+    ) {
+        let mut refused: Vec<usize> = Vec::new();
+        for (i, (taker, d)) in decisions.iter().enumerate() {
+            let item = match d.intention {
+                crate::Intention::Eat { item, .. } | crate::Intention::PickUp { item, .. } => item,
+                crate::Intention::Carry { body, carrier, .. } if carrier != body => {
+                    self.ties.sharing.infants_given += 1;
+                    continue;
+                }
+                _ => continue,
+            };
+            let Some(thing) = world.item(item) else {
+                continue;
+            };
+            if !matches!(thing.place(), Place::Ground { .. })
+                || !world.is_food(thing.material())
+                || self.ties.feeding.contains_key(&item)
+            {
+                continue;
+            }
+            if let Some(by) = thing.laid_by().filter(|by| by != taker) {
+                self.ties.taking.insert(item, (*taker, by));
+            }
+            let Some(t) = world.body(*taker) else {
+                continue;
+            };
+            // The layer, as its own hands remember it.
+            let Some((&layer, lmind)) = self.minds.iter().find(|(id, m)| {
+                *id != taker
+                    && m.handwork
+                        .laid
+                        .iter()
+                        .any(|l| l.item == item && l.food.is_some())
+            }) else {
+                continue;
+            };
+            let Some(l) = world.body(layer).filter(|l| {
+                l.condition().vitality.points() > 0
+                    && !l.condition().asleep
+                    && super::within(t.pos(), l.pos(), super::sight_at(world, rules, l.pos()))
+            }) else {
+                continue;
+            };
+            let food = rules
+                .material(thing.material())
+                .and_then(|m| m.food.as_ref())
+                .map_or(0, |f| u64::from(f.energy_kj_per_kg));
+            let kj = u64::from(thing.mass_g()) * food / 1000;
+            let point = u64::from(rules.needs.kj_per_hunger_point.max(1));
+            let their = (point * u64::from(t.condition().size_permille) / 1000).max(1);
+            let wants = u64::from(t.condition().hunger.points()) * their;
+            let taken = kj.min(wants);
+            let law = super::shadow::FoodLaw::of(
+                world,
+                rules,
+                (l, &lmind.soi),
+                lmind.loss_percent(rules),
+            );
+            let tie = super::others::tie_to(world, rules, (l, lmind), *taker);
+            let relieved = i64::try_from(taken * 1000 / their).unwrap_or(i64::MAX);
+            let gift = law.day_left(law.day_felt(relieved, 0)) * tie / 1000;
+            let held = super::pooling::laid_kj(world, rules, l.pos(), lmind).max(kj);
+            let own = pot_loss(world, rules, (l, lmind), (held, taken));
+            let lets = gift >= owner_loss(rules, lmind, own, true);
+            let class = super::pooling::tie_class(self.minds.get(taker), layer);
+            let (born_t, born_l) = (t.born_day(), l.born_day());
+            if let Some(m) = self.minds.get_mut(taker) {
+                let held = m.answers_with(layer, born_l);
+                if lets {
+                    held.from += 1000;
+                } else {
+                    held.refused += 1000;
+                }
+            }
+            if lets {
+                self.ties.sharing.let_take[class] += 1;
+                if let Some(m) = self.minds.get_mut(&layer) {
+                    m.answers_with(*taker, born_t).to += 1000;
+                }
+            } else {
+                self.ties.sharing.refused[class] += 1;
+                refused.push(i);
+            }
+            self.news.push(super::News::Answered {
+                taker: *taker,
+                layer,
+                item,
+                lets,
+                at: world.tick().0,
+            });
+        }
+        for &i in refused.iter().rev() {
+            let (taker, _) = decisions.remove(i);
+            if let Some(m) = self.minds.get_mut(&taker) {
+                m.doing = super::Doing::Nothing;
+                m.going = None;
+                m.wake(super::Wake::Again);
+            }
+        }
+    }
+
     /// The things some mind remembers (block 2, lot B1): those it laid
     /// itself, till it forgets them `hands.laid_days` journées out of its
     /// sight, those it saw another lay, at most as long, and every other
@@ -166,7 +344,7 @@ mod tests {
     use crate::content::Content;
     use crate::map::{Map, Terrain};
     use crate::time::Calendar;
-    use crate::{BodyId, Event, Gauge, Intention, ItemId, Pos, Sex, World};
+    use crate::{BodyId, Intention, ItemId, Pos, Sex, World};
 
     /// A field of grass, a grown body at each of `at`, piloted.
     fn field(rules: &Content, at: &[Pos]) -> (World, Brains, Vec<BodyId>) {
@@ -221,52 +399,11 @@ mod tests {
         // One who stood in sight believes it the layer's; the far one,
         // and the layer itself, believe nothing of it.
         assert_eq!(brains.minds[&ids[1]].whose.laid_by(flint), Some(ids[0]));
-        assert!(brains.minds[&ids[1]].whose.another_s(flint));
+        assert!(brains.minds[&ids[1]].whose.barred_thing(&world, flint));
         assert_eq!(brains.minds[&ids[2]].whose.laid_by(flint), None);
         assert_eq!(brains.minds[&ids[0]].whose.laid_by(flint), None);
         // The world knows: the truth, not a whisper.
         assert_eq!(world.item(flint).unwrap().laid_by(), Some(ids[0]));
-    }
-
-    #[test]
-    fn food_it_saw_another_lay_it_neither_takes_nor_eats_food_nobody_laid_it_eats() {
-        // The interim piece of N1 (D58, amended 10 December 2026): until
-        // N2's weighing, a body does not take or eat what it believes
-        // another's.
-        let rules = Content::sample();
-        let eat = |laid: bool| {
-            let (mut world, mut brains, ids) = field(&rules, &[Pos::new(20, 20), Pos::new(20, 21)]);
-            let (layer, hungry) = (ids[0], ids[1]);
-            let berries = if laid {
-                lays((&mut world, &mut brains), &rules, layer, ("berries", 300))
-            } else {
-                world.spawn_item("berries", 300, Pos::new(20, 20))
-            };
-            // The layer walks away; the other grows hungry beside it.
-            world.queue(Intention::move_to(layer, Pos::new(60, 20)));
-            let body = world.bodies.iter_mut().find(|b| b.id() == hungry).unwrap();
-            body.condition.deficit_j = 60 * u64::from(rules.needs.kj_per_hunger_point) * 1000;
-            body.condition.hunger = Gauge::at(60);
-            let mut events = Vec::new();
-            for _ in 0..400 {
-                events.clear();
-                world.step(&rules, &mut events);
-                if events.iter().any(|e| {
-                    matches!(e, Event::BodyAte { item, body, .. } | Event::ItemRemoved { item, by: Some(body), .. }
-                        if *item == berries && *body == hungry)
-                }) {
-                    return true;
-                }
-                for (body, decision) in brains.think(&world, &rules, &events) {
-                    if body != layer {
-                        world.queue(decision.intention);
-                    }
-                }
-            }
-            false
-        };
-        assert!(eat(false), "food nobody laid is eaten");
-        assert!(!eat(true), "food it saw another lay is not");
     }
 
     #[test]

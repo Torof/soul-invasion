@@ -72,6 +72,15 @@ pub enum Kind {
     /// lack of it ended there, priced along the course by where it stands
     /// ([`super::others::Others::felt`]).
     Join,
+    /// The walk to one it weighs and its gift there (lot 4b): food it
+    /// carries handed, worth what it fills of its felt lack of the other's
+    /// hunger through the tie; or the infant it carries handed to a woman
+    /// who nurses, worth the infant's hunger her milk stills.
+    Give,
+    /// Food it saw another lay, eaten where it lies (lot 4b): its relief,
+    /// less what it believes the layer loses felt through the tie, at the
+    /// chance it believes the layer lets it.
+    Take,
     /// Nothing for now.
     Endure,
 }
@@ -90,6 +99,8 @@ impl Kind {
             Kind::Way => "way",
             Kind::Project => "project",
             Kind::Join => "join",
+            Kind::Give => "give",
+            Kind::Take => "take",
             Kind::Endure => "endure",
         }
     }
@@ -98,7 +109,7 @@ impl Kind {
     pub(super) fn need(self) -> Option<usize> {
         match self {
             Kind::Drink => Some(0),
-            Kind::EatCarried | Kind::EatHearth | Kind::Eat => Some(1),
+            Kind::EatCarried | Kind::EatHearth | Kind::Eat | Kind::Take => Some(1),
             _ => None,
         }
     }
@@ -245,6 +256,8 @@ pub(super) struct Piece {
     /// (lot 4a: what it gathers past what it eats is carried only so far;
     /// before, the weighing carried all it gathered, its arms unbounded).
     room: u64,
+    /// A gift: to whom (lot 4b).
+    who: BodyId,
 }
 
 impl Piece {
@@ -260,6 +273,30 @@ impl Piece {
             gain: 0,
             most: 0,
             room: u64::MAX,
+            who: BodyId(0),
+        }
+    }
+
+    /// A gift to `who` at `at` (lot 4b): `kj` of the food it carries, or
+    /// none for the infant it carries, worth `gain` in thousandths of a
+    /// per mille of a day of need.
+    pub(super) fn give(at: Pos, who: BodyId, kj: u64, gain: i64) -> Self {
+        Piece {
+            gain,
+            who,
+            ..Piece::at(Kind::Give, at, kj)
+        }
+    }
+
+    /// Food another laid, `kj` at `at`, taken (lot 4b): the layer's loss
+    /// felt through the tie, `loss`, in thousandths of a per mille of a
+    /// day of need; its doubt the chance it believes the layer refuses
+    /// (D66: a doubt of 200 is no chance).
+    pub(super) fn take(at: Pos, kj: u64, loss: i64, refused_permille: i64) -> Self {
+        Piece {
+            gain: -loss,
+            doubt: u8::try_from((refused_permille * 2 / 10).clamp(0, 200)).unwrap_or(200),
+            ..Piece::at(Kind::Take, at, kj)
         }
     }
 
@@ -568,6 +605,9 @@ pub(super) enum First {
     Stay,
     /// It walks to where it believes this one it weighs is (lot 4a, L3).
     Join(crate::BodyId),
+    /// It gives this one what it carries (lot 4b): food, or, `true`, the
+    /// infant it carries to a woman who nurses.
+    Give(crate::BodyId, bool),
 }
 
 /// The laws of a body at a thought, read once.
@@ -674,6 +714,9 @@ struct State {
     ate_kj: u64,
     /// Its needs are as the dawn leaves them ([`Laws::after`]).
     dawn: bool,
+    /// The food it handed in the course, and to whom (lot 4b): that one's
+    /// hunger at dawn the less.
+    given: Option<(BodyId, u64)>,
     /// Thousandths of a per mille of a day of need.
     value: i64,
 }
@@ -748,6 +791,7 @@ pub(super) fn gather_at(mind: &Mind, kj: u64, (at, want_kj): (Pos, u64)) -> Piec
         gain: 0,
         most: if kj == 0 { minutes } else { light },
         room: u64::MAX,
+        who: BodyId(0),
     }
 }
 
@@ -813,6 +857,7 @@ pub(super) fn held(world: &World, rules: &Content, food: &Food, body: &Body, min
                 gain: 0,
                 most: left,
                 room: u64::MAX,
+                who: BodyId(0),
             }),
         };
     }
@@ -1271,6 +1316,29 @@ impl<'a> Laws<'a> {
                     s.value += p.gain * chance / 100;
                 }
             }
+            Kind::Give if p.kj == 0 => {
+                // The infant handed: its hunger stilled by her milk.
+                s.value += p.gain;
+            }
+            Kind::Give => {
+                // Food handed: what it fills of the other's hunger felt
+                // through the tie, in proportion to what it still carries;
+                // what it carries the less is worth the less at its bed.
+                let given = p.kj.min(s.carried);
+                s.carried -= given;
+                s.value += p.gain * i64::try_from(given).unwrap_or(0)
+                    / i64::try_from(p.kj.max(1)).unwrap_or(1);
+                s.given = Some((p.who, given));
+            }
+            Kind::Take => {
+                // Its meal, at the chance the layer lets it; the layer's
+                // loss felt through the tie, in proportion to what it eats.
+                let eaten = self.eat(body, s, p.kj, chance);
+                s.value += p.gain * i64::try_from(eaten).unwrap_or(0)
+                    / i64::try_from(p.kj.max(1)).unwrap_or(1)
+                    * chance
+                    / 100;
+            }
             Kind::Project | Kind::Join | Kind::Endure => {}
         }
     }
@@ -1498,6 +1566,43 @@ impl<'a> Laws<'a> {
     /// (`Stores::wanted`) and a gathering for it worth its kilojoules.
     /// Read from its beliefs only: what it does not know is worth nothing
     /// (a lean season never lived is not foreseen).
+    /// What a gift is worth (lot 4b), in thousandths of a per mille of a
+    /// day of need: the other's hunger it fills, felt as its own is (a
+    /// day's hunger left, [`FoodLaw::day_left`]) through the tie. Food:
+    /// `kj` of it, a point of a small body's hunger fewer kilojoules. The
+    /// infant handed (`infant`): its hunger whole, stilled by her milk; its
+    /// tie the notebook's, else its care for an infant (D69's curve, any
+    /// infant, as the care law reads it).
+    fn give_worth(
+        &self,
+        world: &World,
+        rules: &Content,
+        mind: &Mind,
+        (who, kj, infant): (BodyId, u64, bool),
+    ) -> i64 {
+        let Some(other) = world.body(who) else {
+            return 0;
+        };
+        let held = self.night.others.list.iter().find(|o| o.who == who);
+        let tie = held.map_or_else(
+            || {
+                let age = world.age_milli(other);
+                i64::try_from(super::care_permille(rules, mind, age))
+                    .unwrap_or(0)
+                    .min(1000)
+            },
+            |o| o.tie,
+        );
+        let relieved = if infant {
+            i64::from(other.condition().hunger.points()) * 1000
+        } else {
+            let point = u64::try_from(self.kj_per_point).unwrap_or(1).max(1);
+            let their_point = (point * u64::from(other.condition().size_permille) / 1000).max(1);
+            i64::try_from(kj * 1000 / their_point).unwrap_or(i64::MAX)
+        };
+        self.food.day_left(self.food.day_felt(relieved, 0)) * tie / 1000
+    }
+
     fn carried_worth(&self, ctx: (&World, &Content, &Body), s: &State) -> i64 {
         let mut left = s.carried;
         if left == 0 {
@@ -1529,7 +1634,10 @@ impl<'a> Laws<'a> {
         for o in self.night.others.lying_at(s.pos) {
             let their_point = (kj_point * u64::from(o.size) / 1000).max(1);
             let level = u64::try_from(o.hunger_after(ctx.1, elapsed)).unwrap_or(0);
-            eaters.push((their_point, o.tie, level * their_point / 1000));
+            // What it handed that one today it will not need at dawn.
+            let handed = s.given.filter(|g| g.0 == o.who).map_or(0, |g| g.1);
+            let owed = (level * their_point / 1000).saturating_sub(handed);
+            eaters.push((their_point, o.tie, owed));
         }
         // By the felt worth of a kilojoule: its tie over its point's size.
         eaters.sort_by(|a, b| {
@@ -1617,7 +1725,8 @@ pub(super) fn bound(
         Kind::EatCarried => food(carried),
         Kind::EatHearth => food(piece.kj),
         Kind::Eat => food(u64::MAX),
-        Kind::Way | Kind::Project | Kind::Wood => piece.gain,
+        Kind::Way | Kind::Project | Kind::Wood | Kind::Give => piece.gain,
+        Kind::Take => food(piece.kj) + piece.gain,
         Kind::Gesture | Kind::Join | Kind::Endure => 0,
     };
     relief * (100 - i64::from(piece.doubt) / 2) / 100 - walk
@@ -1813,7 +1922,7 @@ impl FoodLaw {
     /// Its day's hunger felt, in thousandths of a point, its hunger gauge
     /// at `hunger` thousandths, its thirst felt at `thirst`
     /// ([`crate::Condition::hunger_felt`]).
-    fn day_felt(&self, hunger: i64, thirst: i64) -> i64 {
+    pub(super) fn day_felt(&self, hunger: i64, thirst: i64) -> i64 {
         let out = i128::from(hunger.clamp(0, 100_000)) * i128::from(1_000_000 - self.ketosis)
             / 1_000_000
             * i128::from(100_000 - thirst.clamp(0, 100_000))
@@ -1825,7 +1934,7 @@ impl FoodLaw {
     /// of its need it lacks (D61's time its relief takes; lot 2 follow-up:
     /// in its body's terms, never its gauge's learnt rise), in thousandths
     /// of a per mille of a day of need.
-    fn day_left(&self, felt: i64) -> i64 {
+    pub(super) fn day_left(&self, felt: i64) -> i64 {
         felt.max(0) * 1_000_000 / self.day_points.max(1)
     }
 
@@ -1973,6 +2082,41 @@ pub(super) fn open(
             ));
         }
     }
+    // Giving (lot 4b): the food it carries handed to one it weighs, seen
+    // or where it believes it is, as much as that one's hunger asks (seen,
+    // or imagined from the last it saw); an infant is nursed, given none.
+    // Worth what it fills of its felt lack of that one's hunger through the
+    // tie, priced once its laws are read (below).
+    let carried_now = carried_kj(world, rules, id);
+    if carried_now > 0 {
+        for o in night.others.list.iter().filter(|o| o.known) {
+            if world.body(o.who).is_none_or(|b| world.is_infant(b, rules)) {
+                continue;
+            }
+            let their_point =
+                (u64::from(rules.needs.kj_per_hunger_point) * u64::from(o.size) / 1000).max(1);
+            let owed = u64::try_from(o.hunger_after(rules, 0)).unwrap_or(0) * their_point / 1000;
+            let kj = owed.min(carried_now);
+            if kj > 0 {
+                options.push((
+                    First::Give(o.who, false),
+                    [Some(Piece::give(o.at, o.who, kj, 0)), None],
+                    0,
+                ));
+            }
+        }
+    }
+    // The infant it carries and cannot nurse (O21: no milk of its own),
+    // handed to a woman who nurses: one it sees nursing, or one it saw
+    // nursing at its last dawn's fire, at that fire (lot 4b: before, the
+    // search script's « give it to a nurse », E14).
+    for (infant, nurse, at) in super::search::nurses_for(world, rules, (id, body), mind) {
+        options.push((
+            First::Give(nurse, true),
+            [Some(Piece::give(at, infant, 0, 0)), None],
+            0,
+        ));
+    }
     options.push((First::Stay, [None, None], 0));
     let offered = options
         .iter()
@@ -1981,6 +2125,14 @@ pub(super) fn open(
         .map(|p| p.kj)
         .max();
     let laws = Laws::of(world, rules, body, mind, offered, (dark_of, night, ahead));
+    // The gifts priced by its own law of hunger, felt for the other
+    // through the tie (as the food it carries to their bed, lot 4a).
+    for (first, pieces, _) in &mut options {
+        let (First::Give(_, infant), Some(p)) = (*first, pieces[0].as_mut()) else {
+            continue;
+        };
+        p.gain = laws.give_worth(world, rules, mind, (p.who, p.kj, infant));
+    }
     let start = State {
         min: 0,
         pos: here,
@@ -1999,6 +2151,7 @@ pub(super) fn open(
         fed: rules.needs.fed(c.gut_j),
         ate_kj: 0,
         dawn: false,
+        given: None,
         value: 0,
     };
     let ctx = (world, rules, body);
@@ -2263,6 +2416,7 @@ pub(super) fn open(
         First::Home => "home",
         First::Stay => "stay",
         First::Join(_) => "join",
+        First::Give(..) => "give",
     };
     Weighed {
         shade: Shade {
@@ -2449,6 +2603,7 @@ mod tests {
             gain: 0,
             most: 120,
             room: u64::MAX,
+            who: BodyId(0),
         }
     }
 
