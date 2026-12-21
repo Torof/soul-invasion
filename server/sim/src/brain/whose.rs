@@ -148,13 +148,39 @@ fn pot_loss(
     pot(held) - pot(held.saturating_sub(kj))
 }
 
+/// What refusing `taker` costs `mind` afterwards (the other half of lot
+/// 4b, 22 December 2026, the project lead: « si je le perdais, je serais
+/// pas content. Et… si lui, il le perdait, il serait pas content »): the
+/// chance it believes `taker` lets it take one day, by what it lived with
+/// it ([`super::circle::Answers::yes_permille`], the take side's own law
+/// and counts), rises with a let, as what it gives comes back at the
+/// contingency of reciprocity (Gurven 2004); refusing, that rise is not
+/// had. Priced on one occasion, the mirror of this one: the same food,
+/// worth `own` to its own pot, a gain not had, not a loss (Gintis 2007)
+/// (a simplification, said: one future occasion, of the same food).
+fn refusal_price(rules: &Content, mind: &Mind, taker: BodyId, own: i64) -> i64 {
+    let held = mind.close(taker).map(|c| c.answers).unwrap_or_default();
+    let mut let_go = held;
+    let_go.to = let_go.to.saturating_add(1000);
+    (let_go.yes_permille(rules) - held.yes_permille(rules)) * own / 1000
+}
+
+/// What refusing `taker` food worth `own` to its pot is worth to `mind`:
+/// the owner's loss it keeps off ([`owner_loss`]), less what it believes
+/// it loses with the taker afterwards ([`refusal_price`]).
+fn refusal_worth(rules: &Content, mind: &Mind, taker: BodyId, own: i64) -> i64 {
+    owner_loss(rules, mind, own, true) - refusal_price(rules, mind, taker, own)
+}
+
 impl Brains {
     /// **How the layer answers a take** (lot 4b): one awake who sees
     /// another eat or take up food it remembers laying weighs letting it
     /// go as a gift: what it fills of its felt lack of the taker's hunger
     /// (seen, the gauge: an evident cue) through its tie, against what the
     /// food is worth to its own pot, felt as the owner's loss
-    /// ([`owner_loss`]: its fear of losing what is its own). It lets, or
+    /// ([`owner_loss`]: its fear of losing what is its own), and less what
+    /// it believes it loses with the taker refusing ([`refusal_price`]).
+    /// It lets, or
     /// it refuses and the take does not happen (a simplification, said: no
     /// fight, nothing taken back). Both count what was lived
     /// ([`super::circle::Answers`]). Unseen, nobody answers: no discovery
@@ -230,7 +256,7 @@ impl Brains {
             let gift = law.day_left(law.day_felt(relieved, 0)) * tie / 1000;
             let held = super::pooling::laid_kj(world, rules, l.pos(), lmind).max(kj);
             let own = pot_loss(world, rules, (l, lmind), (held, taken));
-            let lets = gift >= owner_loss(rules, lmind, own, true);
+            let lets = gift >= refusal_worth(rules, lmind, *taker, own);
             let class = super::pooling::tie_class(self.minds.get(taker), layer);
             let (born_t, born_l) = (t.born_day(), l.born_day());
             if let Some(m) = self.minds.get_mut(taker) {

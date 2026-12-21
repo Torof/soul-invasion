@@ -46,6 +46,10 @@ pub(super) struct Other {
     /// Whether it believes it is at `at`: not where it went and did not
     /// see it (lot 4a, L3), till it sees it again.
     pub(super) known: bool,
+    /// Where it believes it sleeps tonight: where it saw it lying the most
+    /// nights ([`Mind::bed_of`]), else where it believes it is (the
+    /// block's fix, 22 December 2026; before, where it last saw it).
+    pub(super) bed: Pos,
 }
 
 impl Other {
@@ -88,6 +92,7 @@ impl Others {
         let here = body.pos();
         let now = world.tick().0;
         let per_day = world.calendar().ticks_per_day().max(1);
+        let (today, season) = (super::today_u32(world), super::season_days(world));
         for c in mind.circle(rules).filter(|c| c.who != body.id()) {
             if mind.absences.assumed.iter().any(|a| a.who == c.who) {
                 continue;
@@ -108,6 +113,7 @@ impl Others {
                     hunger: i64::from(b.condition().hunger.points()) * 1000,
                     size: b.condition().size_permille,
                     known: true,
+                    bed: mind.bed_of(c.who, today, season).unwrap_or(b.pos()),
                 }
             } else {
                 let Some((tick, pos, hunger, size)) = c.seen else {
@@ -122,6 +128,7 @@ impl Others {
                     hunger,
                     size,
                     known: c.gone_from != Some(at),
+                    bed: mind.bed_of(c.who, today, season).unwrap_or(at),
                 }
             };
             out.list.push(other);
@@ -149,8 +156,20 @@ impl Others {
     /// of a point: each apart by its tie and the time since it saw it,
     /// united.
     pub(super) fn felt(&self, pos: Pos, elapsed: u64) -> i64 {
+        self.felt_apart(elapsed, |o| !self.with(o, pos))
+    }
+
+    /// The lack it feels tonight lying at `pos`, `elapsed` minutes from
+    /// now: of those it does not believe sleep there ([`Other::bed`]).
+    pub(super) fn felt_tonight(&self, pos: Pos, elapsed: u64) -> i64 {
+        self.felt_apart(elapsed, |o| !within(o.bed, pos, self.reach))
+    }
+
+    /// The lack of those `apart` says are apart, `elapsed` minutes from
+    /// now ([`Others::felt`]).
+    fn felt_apart(&self, elapsed: u64, apart: impl Fn(&Other) -> bool) -> i64 {
         let mut keep: i128 = 1_000_000;
-        for o in self.list.iter().filter(|o| !self.with(o, pos)) {
+        for o in self.list.iter().filter(|o| apart(o)) {
             let minutes = i64::try_from(o.since + elapsed).unwrap_or(i64::MAX / 2);
             let level = self.rise.saturating_mul(minutes).min(100_000);
             // Its share, in millionths: the tie × the level, at the scale.
@@ -160,9 +179,12 @@ impl Others {
         i64::try_from((1_000_000 - keep) / 10).unwrap_or(0)
     }
 
-    /// Those it would lie with at `pos` tonight.
+    /// Those it would lie with at `pos` tonight: those it believes sleep
+    /// there ([`Other::bed`]).
     pub(super) fn lying_at(&self, pos: Pos) -> impl Iterator<Item = &Other> + '_ {
-        self.list.iter().filter(move |o| self.with(o, pos))
+        self.list
+            .iter()
+            .filter(move |o| within(o.bed, pos, self.reach))
     }
 }
 

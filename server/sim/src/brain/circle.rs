@@ -214,8 +214,22 @@ pub(super) struct Shared {
     pub(super) help: u32,
     /// Where it saw it live, if it did.
     pub(super) at: Option<Pos>,
+    /// Where it saw it lying last night, near it, if it did (the nights
+    /// lived with it, [`Mind::beds_dawn`]).
+    pub(super) lay: Option<Pos>,
     /// The day it was born, as seen.
     pub(super) born: i64,
+}
+
+/// Where one of its own was seen lying by night (the block's fix, 22
+/// December 2026): a counted belief of where it sleeps, never a rule.
+/// The nights it lay near the mind at that place, and the last of them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct Bed {
+    pub(super) who: BodyId,
+    pub(super) at: Pos,
+    pub(super) nights: u32,
+    pub(super) last: u32,
 }
 
 /// How one is kin to a mind, as it learnt it (D6, amended 12 December
@@ -313,6 +327,59 @@ impl Mind {
         let kin = self.own.iter().filter(|c| c.kin).count();
         self.own
             .truncate(kin.saturating_add(size.saturating_mul(2)));
+    }
+
+    /// What last night showed it of where its own sleep (the block's
+    /// fix, 22 December 2026): each it lay near (`lived`'s `lay`) counts a
+    /// night at that place, a place within `near` tiles of one it counted
+    /// being that one; the beds of those no longer in its notebook go
+    /// with them. A mother believes her child sleeps at camp because she
+    /// saw it lying there, night after night.
+    pub(super) fn beds_dawn(&mut self, lived: &[Shared], near: i32, day: u32) {
+        for s in lived {
+            let Some(at) = s.lay else {
+                continue;
+            };
+            if let Some(b) = self
+                .beds
+                .iter_mut()
+                .find(|b| b.who == s.who && super::within(b.at, at, near))
+            {
+                b.nights = b.nights.saturating_add(1);
+                b.last = day;
+            } else {
+                self.beds.push(Bed {
+                    who: s.who,
+                    at,
+                    nights: 1,
+                    last: day,
+                });
+            }
+        }
+        let own = &self.own;
+        self.beds.retain(|b| own.iter().any(|c| c.who == b.who));
+    }
+
+    /// Where it believes `who` sleeps tonight (the block's fix, 22
+    /// December 2026): the place it saw it lying the most nights, each
+    /// counted less as it ages, as its notes of a place are
+    /// ([`super::belief::aged`]: halved at a season's age); none with no
+    /// night lived.
+    pub(super) fn bed_of(&self, who: BodyId, today: u32, season: u32) -> Option<Pos> {
+        self.beds
+            .iter()
+            .filter(|b| b.who == who)
+            .max_by_key(|b| {
+                (
+                    super::belief::aged(
+                        u64::from(b.nights) * 1000,
+                        today.saturating_sub(b.last),
+                        season,
+                    ),
+                    b.last,
+                )
+            })
+            .map(|b| b.at)
     }
 
     /// The members of its notebook that count: all its kin and the
@@ -607,6 +674,26 @@ impl Brains {
     }
 }
 
+impl Brains {
+    /// The beds its minds counted (a measure, the block's fix, 22 December
+    /// 2026): the entries, the persons they are of (one mind, one other),
+    /// and the most entries of one person.
+    #[must_use]
+    pub fn beds_held(&self) -> (u64, u64, u64) {
+        let (mut entries, mut pairs, mut most) = (0, 0, 0);
+        for mind in self.minds.values() {
+            let mut by: std::collections::BTreeMap<BodyId, u64> = std::collections::BTreeMap::new();
+            for b in &mind.beds {
+                *by.entry(b.who).or_default() += 1;
+            }
+            entries += mind.beds.len() as u64;
+            pairs += by.len() as u64;
+            most = most.max(by.values().copied().max().unwrap_or(0));
+        }
+        (entries, pairs, most)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -628,6 +715,7 @@ mod tests {
             points: hours * 1000,
             help: help * 1000,
             at: None,
+            lay: None,
             born: 0,
         }
     }

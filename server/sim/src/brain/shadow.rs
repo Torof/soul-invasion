@@ -820,9 +820,13 @@ impl Piece {
         self
     }
 
-    /// A gathering it may go on with past its hunger.
+    /// A gathering it may weigh at other lengths than till its hunger:
+    /// shorter, by the hour, or longer, past its hunger.
     fn lengthens(&self) -> bool {
-        self.key.kind == Kind::Eat && self.kj != u64::MAX && self.kj > 0 && self.most > self.minutes
+        self.key.kind == Kind::Eat
+            && self.kj != u64::MAX
+            && self.kj > 0
+            && (self.most > self.minutes || self.minutes > HOUR)
     }
 }
 
@@ -1279,15 +1283,27 @@ impl<'a> Laws<'a> {
             }
             Kind::Eat => {
                 let minutes = minutes.min(self.light_min.saturating_sub(s.min));
-                self.pass(s, minutes, Spend::Gather);
-                // What it eats of it, at its chance; the rest it carries
-                // (lot 3b: before, gathered past its hunger was worth
-                // nothing, or the written reserve's kilojoules).
-                let gathered = p.kj * minutes / 60 * u64::try_from(chance).unwrap_or(0) / 100;
-                let eaten = self.eat(body, s, gathered, 100);
-                // What its arms take of the rest (lot 4a).
-                let kept = (gathered - eaten.min(gathered)).min(p.room);
-                s.carried = s.carried.saturating_add(kept);
+                // Hour by hour (the meal as it is gathered, 22 December
+                // 2026): each slice gathered, what it gave eaten as it gave
+                // it, its hunger the less for the hours after; the rest it
+                // carries (lot 3b: before, gathered past its hunger was
+                // worth nothing, or the written reserve's kilojoules). Before,
+                // the whole length passed at its hunger, the meal at its
+                // end: a gathering relieved nothing in its day.
+                let chance = u64::try_from(chance).unwrap_or(0);
+                let gathered_by = |m: u64| p.kj * m / 60 * chance / 100;
+                let (mut done, mut room) = (0, p.room);
+                while done < minutes {
+                    let slice = (minutes - done).min(HOUR);
+                    self.pass(s, slice, Spend::Gather);
+                    let gathered = gathered_by(done + slice) - gathered_by(done);
+                    done += slice;
+                    let eaten = self.eat(body, s, gathered, 100);
+                    // What its arms take of the rest (lot 4a).
+                    let kept = (gathered - eaten.min(gathered)).min(room);
+                    room -= kept;
+                    s.carried = s.carried.saturating_add(kept);
+                }
             }
             Kind::Wood => {
                 s.wood = s.wood.saturating_add(p.gain * chance / 100);
@@ -1526,12 +1542,13 @@ impl<'a> Laws<'a> {
         let dawn = self.light_min + 1_440 - self.day_light.min(1_440);
         let (warmth, night) = (self.night.at)(s.pos);
         // The others apart tonight, felt through the night (lot 4a): its
-        // share of a day of their lack, felt as hunger is.
+        // share of a day of their lack, felt as hunger is; apart, those it
+        // does not believe sleep at its bed ([`super::others::Other::bed`]).
         let dark = self.night_minutes(horizon, dawn);
         let felt = self
             .night
             .others
-            .felt(s.pos, horizon + u64::try_from(dark / 2).unwrap_or(0));
+            .felt_tonight(s.pos, horizon + u64::try_from(dark / 2).unwrap_or(0));
         let apart = self.food.day_left(felt) * dark / 1_440;
         s.value -= self.cold(dark, warmth) + night + apart;
         if self.night.bed == Some(s.pos) {
@@ -2157,21 +2174,26 @@ pub(super) fn open(
     let ctx = (world, rules, body);
     // Falling asleep where it rests, felt (the body's sleep law now).
     let drowsy = !c.asleep && world.sleep_holds(body, rules) == Some(true);
-    // Each option's act at each of its lengths (a gathering, till its
-    // hunger is met, then an hour more each time, to what its arms take or
-    // the light: lot 3b); then the best answer it knows to each need the
+    // Each option's act at each of its lengths (a gathering, by the hour
+    // from its first, till its hunger is met, and to what its arms take or
+    // the light: lot 3b, the best of the lengths it imagines, Charnov
+    // 1976; before 22 December 2026, none shorter than its hunger); then the best answer it knows to each need the
     // act does not serve (a second act: « gather, then drink »); then its
     // bed: where the act leaves it, or its camp bed at each departure.
     let mut courses: Vec<Course> = Vec::with_capacity(options.len() * 8);
     for (i, (_, pieces, _)) in options.iter().enumerate() {
         let mut lengths = vec![None];
         if let Some(p) = pieces[0].filter(Piece::lengthens) {
-            let mut m = p.minutes + HOUR;
+            let mut m = HOUR;
             while m < p.most {
-                lengths.push(Some(m));
+                if m != p.minutes {
+                    lengths.push(Some(m));
+                }
                 m += HOUR;
             }
-            lengths.push(Some(p.most));
+            if p.most != p.minutes {
+                lengths.push(Some(p.most));
+            }
         }
         let served = pieces[0].and_then(|p| p.key.kind.need());
         // The best answer it knows to each other need, by its bound: after

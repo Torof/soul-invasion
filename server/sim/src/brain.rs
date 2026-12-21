@@ -3909,6 +3909,9 @@ pub struct Mind {
     /// The circle of its own (lot D2 of the moves, law 4): the people it
     /// lived with the most lately, kin unfaded ([`Mind::circle_dawn`]).
     own: Vec<circle::Close>,
+    /// Where its own were seen lying by night, counted ([`Mind::bed_of`],
+    /// the block's fix, 22 December 2026).
+    beds: Vec<circle::Bed>,
     /// Its trust book (decision v3 piece 9, lot 3a, 20 December 2026):
     /// one trust per person known, learnt from what it lived with each
     /// ([`book`]; before, a reputation by activity and its verifications'
@@ -4419,6 +4422,7 @@ impl Mind {
             far_looks: look::Looks::default(),
             deaths_seen: Vec::new(),
             own: Vec::new(),
+            beds: Vec::new(),
             book: book::Book::default(),
             checking: None,
             walk_kilotile: 0,
@@ -10811,6 +10815,7 @@ impl Brains {
                         points,
                         help,
                         at,
+                        lay: None,
                         born: world.body(who).map_or(0, Body::born_day),
                     });
                 }
@@ -10841,6 +10846,8 @@ impl Brains {
                     .map(|c| c.who)
                     .collect()
             });
+            // Seen lying near it by night: where each sleeps, counted.
+            let mut lays: Vec<(BodyId, Pos)> = Vec::new();
             let near_ones: Vec<&&Body> = lying
                 .iter()
                 .filter(|o| o.id() != id && within(o.pos(), b.pos(), near))
@@ -10856,6 +10863,7 @@ impl Brains {
                     0
                 };
                 add(o.id(), (hour, help), Some(o.pos()));
+                lays.push((o.id(), o.pos()));
             }
             for g in self.groups.values().filter(|g| g.day == yesterday) {
                 if !g.members.contains(&id) || g.left.contains(&id) {
@@ -10880,6 +10888,11 @@ impl Brains {
                     add(h, (0, 1000), None);
                 }
             }
+            for (who, at) in lays {
+                if let Some(s) = shared.iter_mut().find(|s| s.who == who) {
+                    s.lay = Some(at);
+                }
+            }
             lived.insert(id, shared);
         }
         for mind in self.minds.values_mut() {
@@ -10894,6 +10907,7 @@ impl Brains {
             let spouse = world.body(id).and_then(Body::spouse);
             mind.note_kin(world, spouse, &shared);
             mind.circle_dawn(rules, &shared, &alive);
+            mind.beds_dawn(&shared, near, today_u32(world));
         }
         self.kin_told(world);
         // What it heard at the fire last evening is newer than the night
@@ -38902,6 +38916,7 @@ mod tests {
             who: BodyId(who),
             points,
             at: None,
+            lay: None,
             born: 0,
         };
         mind.circle_dawn(

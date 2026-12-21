@@ -7993,6 +7993,9 @@ fn learnt_json(brains: &Brains, world: &World) -> serde_json::Value {
             "refused": brains.sharing().refused,
             "infants_given": brains.sharing().infants_given,
         },
+        // The beds the minds counted (the block's fix, 22 December 2026):
+        // entries, persons, the most of one person.
+        "beds_held": brains.beds_held(),
     })
 }
 
