@@ -36,8 +36,8 @@ pub(super) struct Whose {
     /// content's `hands.laid_days` journées.
     seen: BTreeMap<ItemId, (BodyId, u64)>,
     /// The food whose layer refused it, with the layer (lot 4b): its
-    /// answer heard, known while it stands there to give it again; forgotten
-    /// at dawn with what it saw laid.
+    /// answer heard, held till dawn, when what it saw laid is weighed
+    /// again (a simplification, said: the answer is not asked again).
     refused: BTreeMap<ItemId, BodyId>,
 }
 

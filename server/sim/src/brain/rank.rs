@@ -974,8 +974,10 @@ fn take_pieces(
         } else {
             0
         };
-        // Its answer heard, the layer still there: no take.
-        if seen_now.is_some() && mind.whose.refused(item, layer) {
+        // Its answer heard: no take of it till what it saw laid is
+        // forgotten at dawn (the layer may stand where it does not see it:
+        // the dark, the trees).
+        if mind.whose.refused(item, layer) {
             continue;
         }
         let refused = match seen_now {
