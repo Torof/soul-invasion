@@ -416,9 +416,9 @@ pub(super) struct Rival {
 /// count.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct Glance {
-    /// Its thirst, hunger and fatigue felt at its thought, in points, and
-    /// the tick of the thought.
-    at: [u32; 3],
+    /// Its thirst, hunger and fatigue felt at its thought, in thousandths
+    /// of a point, and the tick of the thought.
+    at: [i64; 3],
     tick: u64,
     /// What its course expected each to be where its first act begins
     /// (its walk there done), in thousandths of a point, that many game
@@ -488,6 +488,35 @@ impl Glance {
         }
     }
 
+    /// Its course kept at a weighing (law 3 of the model « tenir les
+    /// objectifs »: a fact seen is a fact): each need's rise a minute as it
+    /// lived it since `before` was set, where it rose faster than its
+    /// weighing imagined, stands for its line, from what it feels now
+    /// (`now`, thousandths of a point, at `tick`). Before, each weighing
+    /// drew its line again by its head's rate, the same excess woke it at
+    /// once, and with its lead nought it weighed again.
+    #[must_use]
+    pub(super) fn lived(
+        mut self,
+        before: &Glance,
+        (now, tick, per_minute): ([i64; 3], u64, u64),
+    ) -> Self {
+        let ticks = tick.saturating_sub(before.tick);
+        if before.tick == 0 || ticks == 0 {
+            return self;
+        }
+        let ticks = i64::try_from(ticks).unwrap_or(i64::MAX);
+        let per_minute = i64::try_from(per_minute).unwrap_or(1);
+        for (i, &now) in now.iter().enumerate() {
+            let lived = (now - before.at[i]) * per_minute / ticks;
+            if lived > self.rate[i] {
+                self.rate[i] = lived;
+                self.begins.0[i] = self.begins.0[i].max(now + lived * self.begins.1);
+            }
+        }
+        self
+    }
+
     /// Whether the dark it sees now at `tick` came before its course
     /// expected it: the light lower than expected. With no course, any dark
     /// falling is news.
@@ -501,32 +530,32 @@ impl Glance {
     /// a drink at a thirst of `p` points relieving `thirst_relief(p)`.
     pub(super) fn wakes(
         &self,
-        (now, tick, per_minute): ([u32; 3], u64, u64),
-        thirst_relief: impl Fn(u32) -> i64,
+        (now, tick, per_minute): ([i64; 3], u64, u64),
+        thirst_relief: impl Fn(i64) -> i64,
     ) -> bool {
-        let elapsed =
-            i64::try_from(tick.saturating_sub(self.tick) / per_minute.max(1)).unwrap_or(i64::MAX);
+        // Its minutes since, to the tick (in thousandths): a line drawn by
+        // the whole minute stood still a minute while its gauge rose each
+        // tick, and that rise, seen to the thousandth, departed from it.
+        let elapsed = i64::try_from(tick.saturating_sub(self.tick) * 1000 / per_minute.max(1))
+            .unwrap_or(i64::MAX);
         (0..3).any(|i| {
             if self.lack[i] == i64::MAX {
                 return false;
             }
-            let (begin, walk) = (self.begins.0[i], self.begins.1);
+            let (begin, walk) = (self.begins.0[i], self.begins.1 * 1000);
             let expected = if elapsed < walk {
-                let at = i64::from(self.at[i]) * 1000;
+                let at = self.at[i];
                 at + (begin - at) * elapsed / walk
             } else {
-                begin + self.rate[i] * (elapsed - walk)
+                begin + self.rate[i] * (elapsed - walk) / 1000
             }
             .max(0);
-            let past = i64::from(now[i]) * 1000 - expected;
+            let past = now[i] - expected;
             if past <= 0 {
                 return false;
             }
             let worth = match i {
-                0 => {
-                    let then = u32::try_from(expected / 1000).unwrap_or(u32::MAX);
-                    thirst_relief(now[0]) - thirst_relief(then)
-                }
+                0 => thirst_relief(now[0]) - thirst_relief(expected),
                 1 => past * self.hunger_per_point / 1000,
                 _ => past * self.tired_per_point / 1000,
             };
@@ -535,15 +564,15 @@ impl Glance {
     }
 }
 
-/// What a drink at a thirst of `points` relieves now to one whose fear of
+/// What a drink at a thirst of `milli` thousandths of a point relieves now to one whose fear of
 /// losing is `loss` (the glance's law, [`ThirstLaw::relief`]).
 pub(super) fn thirst_relief(
     world: &World,
     rules: &Content,
-    (soi, points): (&super::soi::Soi, u32),
+    (soi, milli): (&super::soi::Soi, i64),
     loss: i64,
 ) -> i64 {
-    ThirstLaw::of(world, rules, (Some(soi), 0), loss).relief(i64::from(points) * 1000)
+    ThirstLaw::of(world, rules, (Some(soi), 0), loss).relief(milli)
 }
 
 /// Tonight's beds (lot 3b, the bed in the weighing): its camp bed, when
@@ -2958,8 +2987,12 @@ pub(super) fn open(
     let start = State {
         min: 0,
         pos: here,
-        thirst: i64::from(c.thirst.points()) * 1000,
-        hunger: i64::from(c.hunger.points()) * 1000,
+        // As it feels them now (law 3 of the model: a fact seen is a fact):
+        // its thirst and hunger at their level, not their whole points, the
+        // line its glance then watches starting where it lives (before, up
+        // to a point under it, and the gauge's next whole point a departure).
+        thirst: c.thirst.milli(),
+        hunger: c.hunger.milli(),
         gut: mind.soi.gut_felt(rules, body),
         urgency: mind.soi.lean(rules, body) * 1000,
         fat_owed: mind.soi.lean(rules, body) * 1000,
@@ -3211,7 +3244,7 @@ pub(super) fn open(
     let stay_v = worth[0].map_or(0, |(v, _)| v);
     let mut used = vec![false; fresh.len()];
     let mut relengthed = false;
-    let (won_at, value, lead, others_lead, lacks, stay_value) = loop {
+    let (won_at, value, lead, others_lead, lacks, (stay_value, held_doubt)) = loop {
         // A rival known already come into its list: its other hours
         // imagined now, read if a goal comes before it.
         for &(_, _, r) in &cur {
@@ -3352,9 +3385,25 @@ pub(super) fn open(
         // No move beats it: what it would take for its choice to change
         // (lot T1): its lead over each move, the doubt of the two counted
         // where a goal it holds is replaced (D66); the least.
+        // Its course keeps the advance of the doubt of what it holds when
+        // it is weighed again (law 7 of the model « tenir les objectifs »;
+        // D66): each goal it held, what it brings its course at its doubt,
+        // for every departure, never only where a new goal replaces it.
+        let held = (0..cur.len())
+            .filter(|&i| is_held(&cur[i].0))
+            .filter_map(|i| {
+                without(i).map(|rest| {
+                    v_cur.saturating_sub(rest).max(0) * i64::from(cur[i].0.piece.doubt) / 200
+                })
+            })
+            .fold(0_i64, i64::saturating_add);
         let lead = (1..cands.len())
             .filter(|&k| values[k].is_some())
-            .map(|k| v_cur.saturating_sub(value(k)).saturating_add(margin(k)))
+            .map(|k| {
+                v_cur
+                    .saturating_sub(value(k))
+                    .saturating_add(margin(k).max(held))
+            })
             .min()
             .unwrap_or(i64::MAX)
             .max(0);
@@ -3363,7 +3412,7 @@ pub(super) fn open(
             .filter(|&k| values[k].is_some())
             .map(value)
             .max()
-            .map_or(i64::MAX, |b| (v_cur - b).max(0));
+            .map_or(i64::MAX, |b| (v_cur - b).max(0).saturating_add(held));
         // What the best course whose first goal answers each need lacked.
         let mut lacks = [None; 2];
         for (need, lack) in lacks.iter_mut().enumerate() {
@@ -3372,13 +3421,13 @@ pub(super) fn open(
                 .filter(|&k| cands[k].0.first().and_then(|g| g.0.need()) == Some(need))
                 .map(value)
                 .max()
-                .map(|b| (v_cur - b).max(0));
+                .map(|b| (v_cur - b).max(0).saturating_add(held));
         }
         let stay_value = (1..cands.len())
             .find(|&k| cands[k].1 == Move::Stay)
             .map(value);
         let won_at = cur.first().map_or(0, |&(_, k, _)| k);
-        break (won_at, v_cur, lead, others_lead, lacks, stay_value);
+        break (won_at, v_cur, lead, others_lead, lacks, (stay_value, held));
     };
     let sequences = projs.iter().map(Vec::len).sum::<usize>();
     let adds = |r: usize, at: u64| added(&rows, &worth, stay_v, (r, at));
@@ -3513,11 +3562,7 @@ pub(super) fn open(
     let minutes = i64::try_from(along.min.saturating_sub(begins.min).max(1)).unwrap_or(1);
     let felt = |s: &State| laws.felt(s) * 1000;
     let mut glance = Glance {
-        at: [
-            c.thirst.points(),
-            c.hunger.points(),
-            u32::try_from(laws.felt(&start)).unwrap_or(0),
-        ],
+        at: [c.thirst.milli(), c.hunger.milli(), laws.felt(&start) * 1000],
         tick: world.tick().0,
         begins: ([begins.thirst, begins.hunger, felt(&begins)], walk),
         rate: [
@@ -3550,7 +3595,7 @@ pub(super) fn open(
     if first != First::Stay
         && let Some(stay) = stay_value
     {
-        glance.lack[2] = (value - stay).max(0);
+        glance.lack[2] = (value - stay).max(0).saturating_add(held_doubt);
     }
     // The dark: where its course stands at the light's end, expected then.
     if !super::too_dark(world, rules, here) {

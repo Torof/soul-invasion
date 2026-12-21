@@ -4102,6 +4102,12 @@ pub struct Mind {
     /// The others its last weighing weighed, where its course expected
     /// each, and whether it saw it then (lot 4a, L4: [`others::glance`]).
     others_expected: Vec<(BodyId, Pos, bool)>,
+    /// The departures of others its glance lived when it woke it, for its
+    /// weighing: where each was seen, or not seen (law 3, a fact seen).
+    others_lived: Vec<(BodyId, Option<Pos>)>,
+    /// The glance a departure woke it from, for its weighing: what it
+    /// lived since ([`shadow::Glance::lived`]).
+    glance_before: Option<shadow::Glance>,
     /// Its eye on its walk (the attention lot, 17 December 2026): where
     /// it last looked from, and the burning tiles it met on its way.
     eye: eye::Eye,
@@ -4591,6 +4597,8 @@ impl Mind {
             woke_now: 0,
             tests: 0,
             others_expected: Vec::new(),
+            others_lived: Vec::new(),
+            glance_before: None,
             eye: eye::Eye::default(),
             fire: fire::Kept::default(),
             light_umin: u64::MAX,
@@ -14052,13 +14060,14 @@ fn glanced(
     if !c.asleep
         && mind.need_glance.wakes(
             (
-                [c.thirst.points(), c.hunger.points(), felt],
+                [c.thirst.milli(), c.hunger.milli(), i64::from(felt) * 1000],
                 now,
                 per_minute,
             ),
             |p| shadow::thirst_relief(world, rules, (&mind.soi, p), mind.loss_percent(rules)),
         )
     {
+        mind.glance_before = Some(mind.need_glance);
         mind.need_glance = shadow::Glance::default();
         mind.wake_spread(id, now, spread, Wake::Need);
     }

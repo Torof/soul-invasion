@@ -104,6 +104,12 @@ impl Gauge {
         u32::try_from(self.0 / GAUGE_SCALE).expect("at most 100")
     }
 
+    /// Its level in thousandths of a point, as finely as a mind reads it.
+    #[must_use]
+    pub fn milli(self) -> i64 {
+        i64::try_from(self.0 / (GAUGE_SCALE / 1000)).unwrap_or(i64::MAX)
+    }
+
     /// Is it at the top?
     pub fn is_full(self) -> bool {
         self.0 >= u64::from(GAUGE_MAX) * GAUGE_SCALE

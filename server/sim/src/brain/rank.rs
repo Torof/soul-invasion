@@ -602,10 +602,41 @@ fn weighed(t: &mut Thought<'_>, mind: &mut Mind) -> Option<Offer> {
         mind.tests = mind.tests.wrapping_add(1);
         return offer;
     }
+    let before = mind
+        .course
+        .as_ref()
+        .filter(|c| c.day == super::today(t.world))
+        .and_then(|c| c.current())
+        .map(|s| (s.first, s.piece.map(|p| p.key)));
+    let glance_before = mind.glance_before.take().unwrap_or(mind.need_glance);
     let weighed = weigh_now(t, mind);
 
     mind.weighed = Some(weighed.shade);
-    mind.need_glance = weighed.glance;
+    // Its course kept (law 3 of the model: a fact seen is a fact): what it
+    // lived since its last glance stands for the line its weighing
+    // imagined, so the same excess does not wake it again.
+    let kept = before.is_some_and(|(first, key)| {
+        first == weighed.first && key == weighed.kept.goals.first().map(|g| g.0.piece.key)
+    });
+    mind.need_glance = if kept {
+        let c = t.c;
+        let felt = t
+            .rules
+            .needs
+            .worth
+            .felt(c.fatigue.points(), c.deep_points(&t.rules.needs));
+        let per_minute = (t.world.calendar().ticks_per_day() / 1_440).max(1);
+        weighed.glance.lived(
+            &glance_before,
+            (
+                [c.thirst.milli(), c.hunger.milli(), i64::from(felt) * 1000],
+                t.now,
+                per_minute,
+            ),
+        )
+    } else {
+        weighed.glance
+    };
     mind.gather_kj = weighed
         .gather_kj
         .map(|kj| carried_kj(t.world, t.rules, t.id).saturating_add(kj));
@@ -1909,11 +1940,18 @@ fn weigh_now(t: &mut Thought<'_>, mind: &mut Mind) -> shadow::Weighed {
     mind.offered = offered;
     mind.persons = std::mem::take(&mut weighed.persons);
     // Where its course expects each it weighs (lot 4a, L4).
+    // What it lived since its last glance stands for what it believed
+    // (law 3 of the model: a fact seen is a fact).
+    let lived = std::mem::take(&mut mind.others_lived);
     mind.others_expected = others
         .list
         .iter()
         .filter(|o| o.known)
-        .map(|o| (o.who, o.at, o.since == 0))
+        .filter_map(|o| match lived.iter().find(|l| l.0 == o.who) {
+            Some(&(_, Some(p))) => Some((o.who, p, true)),
+            Some(&(_, None)) => None,
+            None => Some((o.who, o.at, o.since == 0)),
+        })
         .collect();
     weighed
 }

@@ -411,6 +411,14 @@ pub(super) fn glance(
         }
     }
     if wake {
+        // What it lived is what it expects now (law 3 of the model: a fact
+        // seen is a fact): the one seen elsewhere where it saw it, the one
+        // not seen nowhere it could tell; its weighing reads them so, and
+        // the same departure does not wake it again at the next tick.
+        mind.others_lived = departed
+            .iter()
+            .map(|&(i, seen)| (mind.others_expected[i].0, seen))
+            .collect();
         mind.others_expected.clear();
         return true;
     }
