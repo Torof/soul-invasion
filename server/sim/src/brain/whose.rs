@@ -239,7 +239,11 @@ impl Brains {
                     held.from += 1000;
                 } else {
                     held.refused += 1000;
+                    // Its answer tells whose it is: food another laid
+                    // from now on, no food lying about.
                     m.whose.refused.insert(item, layer);
+                    m.whose.seen.insert(item, (layer, world.tick().0));
+                    m.food.remove(&item);
                 }
             }
             if lets {
