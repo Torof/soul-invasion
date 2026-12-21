@@ -1434,6 +1434,7 @@ mod tests {
             child: false,
             born: 0,
             at: Some(there),
+            seen: None,
         });
         choose_tonight(&w, &rules, (me, home), &mut mind);
         assert_eq!(mind.bed.idea, Some(there), "by its figure");
@@ -1489,6 +1490,7 @@ mod tests {
             child: false,
             born: 0,
             at: Some(fire),
+            seen: None,
         });
         let with = |w: &World, mind: &Mind| {
             super::super::worth::with_own(w, &rules, (w.body(me).unwrap(), mind))

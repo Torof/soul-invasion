@@ -72,6 +72,9 @@ pub(super) struct Close {
     /// they sat at, or the place it said at a fire it goes to live at.
     /// `None`: never seen living anywhere (met on a walk only).
     pub(super) at: Option<Pos>,
+    /// When and where the mind last saw it, its hunger as it showed (in
+    /// thousandths of a point) and its size (lot 4a, [`super::others`]).
+    pub(super) seen: Option<(u64, Pos, i64, u32)>,
 }
 
 impl Close {
@@ -87,6 +90,7 @@ impl Close {
             child,
             born,
             at: None,
+            seen: None,
         }
     }
 

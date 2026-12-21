@@ -971,6 +971,10 @@ pub struct Needs {
     /// fire weighs in the notebook. Absent: nobody feels it.
     #[serde(default)]
     pub company: Company,
+    /// The others in me (lot 4a, 22 December 2026): the lack of the others
+    /// felt at every hour, each by the tie lived. Absent: nobody feels it.
+    #[serde(default)]
+    pub others: OthersLaw,
     /// The dependence count (the children's lot, 3 December 2026): who
     /// fed, carried and lay near each body these last journées, and whom
     /// each fed. Absent: nobody counts.
@@ -4429,6 +4433,17 @@ pub struct Company {
     /// How many others are enough for the most sociable (100); between
     /// the two, in a straight line.
     pub enough_sociable: u32,
+}
+
+/// The lack of the others (lot 4a, the study
+/// `etude-autres-2026-12-22.md`): one person apart at a full tie for a
+/// time is felt as hunger after as long unfed, at this scale (Tomova et al.
+/// 2020 give the same craving circuit, not its size).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub struct OthersLaw {
+    /// Per mille: 1000, as hunger. RÉGLÉ (22 December 2026, frozen
+    /// before the lot's first run). 0: nobody feels the others.
+    pub felt_as_hunger_permille: u32,
 }
 
 /// The dependence count (the children's lot, decided by the project lead

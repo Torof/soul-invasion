@@ -462,6 +462,10 @@ pub(super) struct Night<'a> {
     /// and its own apart and the fears that accuse a night lying there,
     /// in thousandths of a per mille of its day of need.
     pub(super) at: &'a dyn Fn(Pos) -> (u32, i64),
+    /// The others it weighs (lot 4a, [`super::others`]): their lack apart
+    /// priced each minute and each night, their hunger filled by the food
+    /// it carries to their bed.
+    pub(super) others: &'a super::others::Others,
 }
 
 /// What it believes of the journées ahead, for the food it carries to its
@@ -996,7 +1000,14 @@ impl<'a> Laws<'a> {
                 + i128::from(self.fever) * 1000)
             / 1_000_000
             + i128::from(dm) * i128::from(self.food.per_minute(lean_mid));
-        s.value -= i64::try_from(thirst + hunger).unwrap_or(i64::MAX);
+        // The others apart (lot 4a): their lack felt as hunger is, a
+        // minute of light at its price, where it stands meanwhile.
+        let apart = self.night.others.felt(s.pos, s.min + m / 2);
+        let apart = i128::from(dm)
+            * i128::from(self.minute)
+            * (i128::from(self.need_percent) * i128::from(apart) / 10)
+            / 1_000_000;
+        s.value -= i64::try_from(thirst + hunger + apart).unwrap_or(i64::MAX);
         // Its sleep need moves (P1, 14 December 2026; held before), by
         // its minutes slept and awake.
         let soi = &self.mind.soi;
@@ -1400,7 +1411,12 @@ impl<'a> Laws<'a> {
     fn end(&self, s: &mut State, horizon: u64) {
         let dawn = self.light_min + 1_440 - self.day_light.min(1_440);
         let (warmth, night) = (self.night.at)(s.pos);
-        s.value -= self.cold(self.night_minutes(horizon, dawn), warmth) + night;
+        // The others apart tonight, felt through the night (lot 4a): its
+        // share of a day of their lack, felt as hunger is.
+        let dark = self.night_minutes(horizon, dawn);
+        let felt = self.night.others.felt(s.pos, horizon + u64::try_from(dark / 2).unwrap_or(0));
+        let apart = self.food.day_left(felt) * dark / 1_440;
+        s.value -= self.cold(dark, warmth) + night + apart;
         if self.night.bed == Some(s.pos) {
             s.value += s.wood;
         }
@@ -1471,6 +1487,29 @@ impl<'a> Laws<'a> {
             };
             worth += land.unwrap_or_else(unanswered);
             left -= eaten;
+        }
+        // Those it weighs who lie at its bed tonight (lot 4a, L2): their
+        // hunger as it imagines it at dawn, filled at their tie, the
+        // closest first, felt as it would feel its own unanswered.
+        {
+            let elapsed = dawn.max(s.min);
+            let mut lying: Vec<&super::others::Other> = self.night.others.lying_at(s.pos).collect();
+            lying.sort_by_key(|o| (std::cmp::Reverse(o.tie), o.who));
+            for o in lying {
+                if left == 0 {
+                    break;
+                }
+                let level = o.hunger_after(ctx.1, elapsed);
+                let their_point = (kj_point * u64::from(o.size) / 1000).max(1);
+                let owed = u64::try_from(level).unwrap_or(0) * their_point / 1000;
+                let fed = left.min(owed);
+                if fed == 0 {
+                    continue;
+                }
+                let relieved = i64::try_from(fed * 1000 / their_point).unwrap_or(i64::MAX);
+                worth += self.food.day_left(self.food.day_felt(relieved, 0)) * o.tie / 1000;
+                left -= fed;
+            }
         }
         let a = self.ahead;
         let last = a.last();
@@ -2291,6 +2330,7 @@ mod tests {
                 Night {
                     bed: Some(mind.ways.home),
                     at: &|_| (0, 0),
+                    others: &super::super::others::Others::default(),
                 },
                 &Ahead::default(),
             ),

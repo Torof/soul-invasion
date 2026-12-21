@@ -67,10 +67,10 @@ pub(super) fn bucket(nights: u32) -> usize {
 
 /// A close one a mind believes dead by its own reading.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Assumed {
-    who: BodyId,
+pub(super) struct Assumed {
+    pub(super) who: BodyId,
     /// The day it last saw it.
-    since: u32,
+    pub(super) since: u32,
     /// The mind was its spouse, and undid its link.
     widowed: bool,
 }
@@ -91,7 +91,7 @@ pub(super) struct Absences {
     /// The close ones dead while away.
     dead: u16,
     /// Those it believes dead by its own reading.
-    assumed: Vec<Assumed>,
+    pub(super) assumed: Vec<Assumed>,
     /// The longest absence ended since it last told one.
     tale: Option<Tale>,
 }
@@ -235,7 +235,9 @@ impl Brains {
             let Some(mind) = self.minds.get_mut(&p) else {
                 continue;
             };
-            mind.kin.remove(&k);
+            // Believed dead is one more belief (lot 4a, L5): its tie and
+            // what it knew of it stay; seen alive again anywhere, the
+            // belief goes ([`super::others::see_own`]).
             let widowed = world.body(p).is_some_and(|b| b.spouse() == Some(k));
             let assumed = &mut mind.absences.assumed;
             assumed.retain(|a| a.who != k);

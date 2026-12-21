@@ -1069,6 +1069,15 @@
     //                         straight line between; with fewer, what is
     //                         lacking falls in proportion, and more add
     //                         nothing;
+    // The others in me (lot 4a, 22 December 2026): one person apart at a
+    // full tie (its hours, its help, a child's care, the figure) for a
+    // time is felt as hunger after as long unfed, at this scale, per
+    // mille. Tomova et al. 2020: ten hours alone and ten hours fasting move
+    // the same midbrain craving; its size against hunger is not measured.
+    // RÉGLÉ, 1000, frozen before the lot's first run.
+    others: (
+        felt_as_hunger_permille: 1000,
+    ),
     company: (
         alone_permille: 1000,
         enough_loner: 2,

@@ -381,6 +381,7 @@ pub(super) fn decide_own(
     let c = body.condition();
     let here = body.pos();
     stand_on(world, rules, (id, here), mind, news);
+    super::others::see_own(world, rules, here, mind);
     let (_, hungry, asleep, _) = pasts(world, rules, id, Some(mind));
     if !asleep {
         fire::see_fires(world, rules, &ties.camps, here, mind);
@@ -854,8 +855,10 @@ fn weigh_now(t: &mut Thought<'_>, mind: &mut Mind) -> shadow::Weighed {
             _ if at == here => world.warmth_permille(id).max(fire::warmth_at(mind_r, at)),
             _ => fire::warmth_at(mind_r, at),
         };
+        // Whom it would lie with: its others' lack is priced by the
+        // course itself (lot 4a, [`super::others`]; before, the company of
+        // anyone at the fire and its own apart, by the night only).
         let lying = worth::night_here(world, rules, (id, mind_r), at);
-        let ties = i64::try_from(worth::night_ties(rules, mind_r.sociable, lying)).unwrap_or(0);
         let risk = super::dark::night_out_risk(
             world,
             rules,
@@ -864,13 +867,15 @@ fn weigh_now(t: &mut Thought<'_>, mind: &mut Mind) -> shadow::Weighed {
             memory,
             Some(lying),
         );
-        let n = (warmth, (ties + risk * caution / 100) * 1000);
+        let n = (warmth, risk * caution / 100 * 1000);
         seen.borrow_mut().push((at, n));
         n
     };
+    let others = super::others::Others::of(world, rules, (body, mind_r));
     let night = shadow::Night {
         bed: camp_bed.map(|(b, _)| b),
         at: &night_at,
+        others: &others,
     };
     // The price of a walk in the dark: its fears of a walk in the dark
     // read once as it perceives it here, by the unit of their count, by

@@ -39,7 +39,7 @@
 //! nothing yet makes it learn them.
 
 use super::handwork::{self, Deed, EMBERS, FLAMES, HandTarget};
-use super::{Decision, HOME_TILES, Mind, News, PlaceKey, World, far, place_centre, place_side};
+use super::{Decision, HOME_TILES, Mind, News, PlaceKey, World, far, place_centre, place_side, within};
 use crate::content::Content;
 use crate::hands::Gesture;
 use crate::{Body, BodyId, ItemId, Pos};
@@ -467,7 +467,16 @@ pub(super) fn look_home(
         return;
     };
     let near = i32::try_from(rules.needs.hands.near_tiles).unwrap_or(4);
-    let stack = u16::try_from(wood_lying(world, (at, near, here)).len()).unwrap_or(u16::MAX);
+    // The wood by its fire and by its camp bed, as it sees it there: all
+    // its fire has for tonight (lot 4a: before, only by the fire, so a
+    // branch laid down by its bed was wood to fetch home again).
+    let mut lying = wood_lying(world, (at, near, here));
+    for w in wood_lying(world, (camp, near, here)) {
+        if !lying.iter().any(|l| l.0 == w.0) {
+            lying.push(w);
+        }
+    }
+    let stack = u16::try_from(lying.len()).unwrap_or(u16::MAX);
     mind.fire.seen = Some(Seen {
         at,
         alive: true,
@@ -699,9 +708,18 @@ pub(super) fn wood_target(
         .capacity_g(&rules.movement)
         .saturating_sub(body.load_g());
     let sight = super::plant_sight_at(world, rules, here);
+    // Wood already by its camp bed or its fire is home: carried there it
+    // adds nothing (lot 4a: before, it took up the branch it had laid by
+    // its bed and brought it home again, 5,680 times in three journées).
+    let near = i32::try_from(rules.needs.hands.near_tiles).unwrap_or(4);
+    let home_at = |p: Pos| {
+        within(p, camp, near) || known.is_some_and(|k| within(p, k.at, near))
+    };
     if let Some(&(item, p, _)) = wood_lying(world, (here, sight, here))
         .iter()
-        .find(|(item, _, g)| *g <= room && !handwork::too_heavy_for(world, mind, *item))
+        .find(|(item, p, g)| {
+            *g <= room && !home_at(*p) && !handwork::too_heavy_for(world, mind, *item)
+        })
     {
         return Some((WoodAt::Lying(item, p), p, worth));
     }
