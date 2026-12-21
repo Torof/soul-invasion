@@ -506,9 +506,12 @@ pub struct Handwork {
     /// The day of its last drawn gesture, and how many it drew that day
     /// (the draw's key; no longer a cap, O40).
     pub(super) tries: (u64, u32),
-    /// Its store is not met this turn (O40, 4 December 2026): a gesture's
-    /// time would be gathering it lacks, so it draws none.
-    pub(super) owes: bool,
+    /// Tests only: a thought of its hands that draws no gesture, its
+    /// weighing having given them no free moment (lot 4a: in play the
+    /// hands' turn is reached only when the weighing gave it, so nothing
+    /// gates a draw; before, `owes`, set by the written store).
+    #[cfg(test)]
+    pub(super) no_draw: bool,
     /// Its weighing chose the next act of a way of doing it keeps (lot 1
     /// of « apprendre », 16 December 2026): only then do its hands do a
     /// kept deed outside a trial ([`way_now`]).
@@ -3568,7 +3571,8 @@ fn draw(
     if mind.handwork.tries.0 != day {
         mind.handwork.tries = (day, 0);
     }
-    if mind.handwork.owes {
+    #[cfg(test)]
+    if mind.handwork.no_draw {
         return None;
     }
     let keys = [u64::from(id.0), day, u64::from(mind.handwork.tries.1)];
@@ -6766,7 +6770,7 @@ mod tests {
         let mut drawn_cuts = 0;
         for day in 0..200 {
             mind.handwork.tries = (day, 0);
-            mind.handwork.owes = false;
+            mind.handwork.no_draw = false;
             if let Some((_, deed)) = draw(
                 &world,
                 &rules,
@@ -6914,7 +6918,7 @@ mod tests {
         let mut gestures = BTreeSet::new();
         for day in 0..200 {
             mind.handwork.tries = (day, 0);
-            mind.handwork.owes = false;
+            mind.handwork.no_draw = false;
             if let Some((_, deed)) = draw(
                 &world,
                 &rules,
@@ -6938,7 +6942,7 @@ mod tests {
         let mut parts = BTreeSet::new();
         for day in 0..200 {
             mind.handwork.tries = (day, 0);
-            mind.handwork.owes = false;
+            mind.handwork.no_draw = false;
             if let Some((target, deed)) = draw(
                 &world,
                 &rules,
@@ -7055,7 +7059,7 @@ mod tests {
         let mut drawn = None;
         for seed in 0..200 {
             mind.handwork.tries = (day, 0);
-            mind.handwork.owes = false;
+            mind.handwork.no_draw = false;
             if let Some((target, deed)) = draw(
                 &world,
                 &rules,
@@ -7110,7 +7114,7 @@ mod tests {
         let mut news = Vec::new();
         for seed in 0..200 {
             mind.handwork.tries = (day, 0);
-            mind.handwork.owes = false;
+            mind.handwork.no_draw = false;
             let drawn = draw(
                 &world,
                 &rules,
@@ -7291,7 +7295,7 @@ mod tests {
         let mut news = Vec::new();
         for seed in 0..200 {
             mind.handwork.tries = (day, 0);
-            mind.handwork.owes = false;
+            mind.handwork.no_draw = false;
             let drawn = draw(
                 &world,
                 &rules,
@@ -7809,7 +7813,7 @@ mod tests {
         brains.notice(&events, world, rules);
         let here = world.body(id).unwrap().pos();
         let mind = brains.minds.get_mut(&id).unwrap();
-        mind.handwork.owes = true;
+        mind.handwork.no_draw = true;
         let turn = hands_turn(world, rules, (id, here), mind, (7, &mut Vec::new()));
         let _ = settled(world, rules, brains, id, turn);
     }
@@ -7903,7 +7907,7 @@ mod tests {
         let mut puts = BTreeMap::new();
         for seed in 0..400 {
             mind.handwork.tries = (day, 0);
-            mind.handwork.owes = false;
+            mind.handwork.no_draw = false;
             if let Some((target, deed)) = draw(
                 &world,
                 &rules,
@@ -8843,7 +8847,7 @@ mod tests {
         let mut cut = false;
         for seed in 0..200 {
             mind.handwork.tries = (day, 0);
-            mind.handwork.owes = false;
+            mind.handwork.no_draw = false;
             mind.handwork.barred.clear();
             mind.handwork.to = None;
             mind.handwork.pending = None;
@@ -9300,7 +9304,7 @@ mod tests {
     /// what its hands do again by themselves, if anything.
     fn again(world: &mut World, rules: &Content, brains: &mut Brains, id: BodyId) -> HandsTurn {
         let mind = brains.minds.get_mut(&id).unwrap();
-        mind.handwork.owes = true;
+        mind.handwork.no_draw = true;
         thinks(world, rules, brains, id)
     }
 
@@ -9567,7 +9571,7 @@ mod tests {
         let mut without = world.clone();
         let mut lost = brains.minds[&id].clone();
         lost.handwork.laid.retain(|l| l.item != hollow);
-        lost.handwork.owes = true;
+        lost.handwork.no_draw = true;
         // The hollow lies at its feet: the chain stops at the first
         // thing seen at hand (fourth round of 28 November 2026), and its
         // hands take it up again rather than make another.
@@ -10009,7 +10013,7 @@ mod tests {
             world.queue(decision.intention);
             world.advance(1, &rules, &mut Vec::new());
             let mind = brains.minds.get_mut(&id).unwrap();
-            mind.handwork.owes = true;
+            mind.handwork.no_draw = true;
             let HandsTurn::Decide(Some(next)) =
                 hands_turn(&world, &rules, (id, here), mind, (7, &mut news))
             else {
@@ -10106,7 +10110,7 @@ mod tests {
                 world.advance(if folds { 12 } else { 1 }, &rules, &mut events);
                 brains.notice(&events, &world, &rules);
                 let mind = brains.minds.get_mut(&id).unwrap();
-                mind.handwork.owes = true;
+                mind.handwork.no_draw = true;
                 // After the fold its hands are idle: nothing is taken up.
                 turn = hands_turn(&world, &rules, (id, here), mind, (7, &mut news));
                 if folds {
@@ -10226,7 +10230,7 @@ mod tests {
             let day = today(&world);
             let mind = brains.minds.get_mut(&id).unwrap();
             in_a_trial(mind, &[], day);
-            mind.handwork.owes = true;
+            mind.handwork.no_draw = true;
             let mut news = Vec::new();
             let mut decision = go_do(&world, &rules, (id, here), (target, cut), mind, &mut news);
             for laid in 0.. {

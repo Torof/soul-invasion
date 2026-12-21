@@ -305,6 +305,19 @@ pub(super) struct Thought<'t> {
     wood: Option<fire::WoodAt>,
     seek: Option<handwork::SeekAt>,
     tend: Option<fire::Tend>,
+    /// Where the hunger rival's piece came from: its executor enacts that
+    /// piece, hungry or not (lot 4a: before, a gathering chosen while not
+    /// hungry tried the hunger proposer, then the gathering one).
+    eat_from: Option<EatFrom>,
+}
+
+/// What the hunger rival weighed: food lying, a place or plant to gather,
+/// or a look for food.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum EatFrom {
+    Lying,
+    Gather,
+    Look,
 }
 
 impl<'t> Thought<'t> {
@@ -450,6 +463,7 @@ pub(super) fn decide_own(
         wood: None,
         seek: None,
         tend: None,
+        eat_from: None,
     };
     for step in RANK {
         #[cfg(test)]
@@ -630,7 +644,6 @@ fn weighed(t: &mut Thought<'_>, mind: &mut Mind) -> Option<Offer> {
             Doing::Gathering(_) => Some(Offer::of(None)),
             Doing::ToDrink(_) => thirst(t, mind),
             Doing::ToEat(..) => hunger(t, mind),
-            Doing::ToGather(_) if t.hungry => hunger(t, mind),
             Doing::ToGather(_) => gather(t, mind),
             Doing::Home => home_walk(t, mind),
             _ => None,
@@ -639,10 +652,14 @@ fn weighed(t: &mut Thought<'_>, mind: &mut Mind) -> Option<Offer> {
             Step::Thirst => thirst(t, mind),
             Step::EatCarried => eat_carried(t, mind),
             Step::EatAtHearth => eat_at_hearth(t, mind),
-            Step::Hunger if t.hungry => hunger(t, mind),
-            // Not hungry: the food it eats or gathers to carry, as hunger
-            // would go for it; else its gathering looked for.
-            Step::Hunger => hunger(t, mind).or_else(|| gather(t, mind)),
+            // The piece its weighing chose, hungry or not (lot 4a): the
+            // food lying it eats, the place it gathers, or its look.
+            Step::Hunger => match t.eat_from {
+                Some(EatFrom::Lying) => hunger(t, mind),
+                Some(EatFrom::Gather) => gather(t, mind),
+                Some(EatFrom::Look) => look_for_food(t, mind),
+                None => None,
+            },
             Step::Hands => kept_way(t, mind),
             Step::Look => super::look::chosen(t.world, t.rules, (t.id, t.here), mind, t.news)
                 .map(|d| Offer::of(Some(d))),
@@ -728,14 +745,34 @@ fn gather(t: &mut Thought<'_>, mind: &mut Mind) -> Option<Offer> {
             (id, here),
             mind,
             goal,
-            (Why::Gather, &mut *t.news),
+            (why_food(t), &mut *t.news),
         );
         let decision = follow_or_wait(world, rules, t.groups, id, mind, decision, t.now);
-        return Some(Offer::of(decision).says(Means::GatherStore));
+        // The name in the report only: whether it was hungry when it went.
+        let means = if t.hungry {
+            Means::GatherHungry
+        } else {
+            Means::GatherStore
+        };
+        return Some(Offer::of(decision).says(means));
     }
+    look_for_food(t, mind)
+}
+
+/// It looks for food where its weighing hoped some (lot 4a: the hunger
+/// rival's look, enacted as weighed).
+fn look_for_food(t: &mut Thought<'_>, mind: &mut Mind) -> Option<Offer> {
+    let (world, rules, id, here) = (t.world, t.rules, t.id, t.here);
     let comings = mind.seasons.comings;
-    let looks = go_looking(world, rules, id, here, mind, (t.seed, comings), Why::Gather);
+    let why = why_food(t);
+    let looks = go_looking(world, rules, id, here, mind, (t.seed, comings), why);
     Some(Offer::of(looks).says(Means::LookForFood))
+}
+
+/// Why it goes for food, as it feels it: its hunger, or the food it
+/// carries (a name for what drives the same act, never a branch of it).
+fn why_food(t: &Thought<'_>) -> Why {
+    if t.hungry { Why::Hunger } else { Why::Gather }
 }
 
 /// The next act of a way of doing it keeps, its weighing having chosen it
@@ -1019,6 +1056,7 @@ fn rivals(t: &mut Thought<'_>, mind: &mut Mind) -> (Vec<(i64, Rival)>, Option<i6
         if let Some((_, pos)) = lying
             && (if reach(pos) { room } else { !t.night })
         {
+            t.eat_from = Some(EatFrom::Lying);
             offer(
                 &mut out,
                 mind,
@@ -1078,6 +1116,11 @@ fn rivals(t: &mut Thought<'_>, mind: &mut Mind) -> (Vec<(i64, Rival)>, Option<i6
                 }),
         };
         if let Some(piece) = piece {
+            t.eat_from = Some(if goal.is_some() {
+                EatFrom::Gather
+            } else {
+                EatFrom::Look
+            });
             let b = shadow::bound((world, rules), body, mind, &piece, carried);
             out.push((
                 b,
@@ -1105,9 +1148,10 @@ fn rivals(t: &mut Thought<'_>, mind: &mut Mind) -> (Vec<(i64, Rival)>, Option<i6
             offer(&mut out, mind, Step::Seek, Piece::way(pos, 0, worth));
         }
     }
-    // A branch on its fire where it lay down (the passenger of lying down
-    // at home): by night, at home.
-    if !t.asleep && t.night && fire::at_home(mind, here) {
+    // A branch on its fire in embers, seen: at any hour, worth what it
+    // keeps of the fire (lot 4a: before, by night at home only, a gate
+    // written beside the branch's worth).
+    if !t.asleep {
         let (camp, seed) = (mind.ways.home, t.seed);
         if let Some((tend, pos, worth)) =
             fire::tend_target(world, rules, (id, here, camp, seed), mind)
@@ -1564,12 +1608,10 @@ fn hands(t: &mut Thought<'_>, mind: &mut Mind) -> Option<Offer> {
         Some(_) => Means::HandsTrial,
         None => Means::HandsKept,
     };
-    // Its arms full, it gathers no more (lot 3b: before, its store met,
-    // the written reserve). A gesture's time is gathering not done (O40, 4
-    // December 2026): its weighing reached its hands, it chose not to
-    // gather (lot 3b: before, its store not met, it drew none).
-    t.full = !t.can_carry;
-    mind.handwork.owes = false;
+    // Done gathering: its weighing reached its hands, so it chose no
+    // gathering (lot 4a: before, « its arms full », a flag written beside
+    // the weighing; before lot 3b, its store met).
+    t.full = mind.gather_kj.is_none();
     if !t.night
         && !t.held_home
         && let handwork::HandsTurn::Decide(decision) =
@@ -1666,6 +1708,12 @@ fn sleep_here(t: &Thought<'_>, offer: Offer) -> Offer {
 /// goes on, lost in the dark it is found again or lies down; else it sets
 /// off.
 fn home_walk(t: &mut Thought<'_>, mind: &mut Mind) -> Option<Offer> {
+    // Standing at its camp, its walk home has arrived: what it does there
+    // is read on (lot 4a: before, « on its way, it goes on » held it
+    // standing at its camp with its arms full).
+    if mind.doing == Doing::Home && pooling::at_camp(t.rules, t.ties, t.here, mind) {
+        return None;
+    }
     way_home(t, mind).or_else(|| home_by_day(t, mind))
 }
 

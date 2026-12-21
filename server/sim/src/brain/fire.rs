@@ -345,8 +345,15 @@ fn branch_worth(
     let keep = if fire.flames {
         0
     } else {
+        // What the branch buys is the chance it takes away: without it
+        // the glow may end at any minute of it; with it, the fire burns
+        // its flames and its bed's glow first (lot 4a: before, the whole
+        // chance, so a branch at noon was worth a fire saved to the night
+        // and its hands tended all day).
         let glow = if fire.pieces >= 2 { bed } else { embers }.max(1);
         let chance = (to_dusk * 1000 / glow).min(1000);
+        let fed = to_dusk.saturating_sub(flames + bed.max(1)) * 1000 / bed.max(1);
+        let chance = chance.saturating_sub(fed.min(1000));
         let worth = nights_worth(world, rules, mind, flames);
         let lost = super::whose::owner_loss(rules, mind, worth, fire.own);
         lost * i64::try_from(chance).unwrap_or(0) / 1000

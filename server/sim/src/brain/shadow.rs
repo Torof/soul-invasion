@@ -2390,8 +2390,11 @@ mod tests {
     fn a_gatherer_not_yet_thirsty_goes_on_and_keeps_the_water_for_after() {
         // Thirst at 7, under the line it is felt from
         // (`worth.thirst_felt_from`, 10): nothing felt meanwhile, the walk
-        // not worth it now.
-        assert_eq!(gatherer(7, 60), First::Held);
+        // not worth it now. Whether it gathers on or rests is what its
+        // food is worth to it (lot 4a, restated: before, the written store
+        // and the usual life's credit made the gathering win; this world
+        // gives its gathering no worth, no hunger, no one waiting).
+        assert_ne!(gatherer(7, 60), First::Rival(Step::Thirst));
     }
 
     #[test]
@@ -2411,14 +2414,22 @@ mod tests {
         };
         // Lot S1: at 20 and over, the water of its usual life, answered
         // only past the horizon (P1's frame), loses to any water ahead.
-        let (world, ..) = one(15);
+        // At hand, the water is a rival as the proposers offer it (lot 4a,
+        // restated: before, the usual life answered it before the horizon,
+        // a credit gone with lot 3a): it drinks there, not far.
+        let (mut world, rules, mut brains, id) = one(15);
+        morning(&mut world, &rules, &mut brains, id);
         let here = world.bodies[0].pos();
-        let at_hand = Piece::at(Kind::Drink, Pos::new(here.x + 2, here.y), 0);
-        assert_eq!(
-            first(&[at_hand]),
-            First::Stay,
-            "at hand: it drinks there from its bed"
+        let (near, far) = (Pos::new(here.x + 2, here.y), Pos::new(here.x + 100, here.y));
+        let w = weighed(
+            &world,
+            &rules,
+            &brains,
+            id,
+            (None, &[water_at(far), water_at(near)], &[]),
         );
+        assert_eq!(w.first, First::Rival(Step::Thirst), "at hand: it drinks");
+        assert_eq!(w.shade.first.at, near, "at hand, not far");
         assert_eq!(
             first(&[]),
             First::Rival(Step::Thirst),
