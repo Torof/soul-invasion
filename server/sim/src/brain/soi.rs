@@ -54,7 +54,7 @@ use crate::{Body, BodyId, Event, Pos, World};
 
 /// An occasion, in thousandths: a journée felt, a stomach filled, a point
 /// of fat felt.
-const ONE: u64 = 1000;
+pub(super) const ONE: u64 = 1000;
 
 /// The weak count of the species' innate form, in thousandths of an
 /// occasion: one journée lived (réglé, lot 2, 22 December 2026).
@@ -131,7 +131,7 @@ impl Known {
 
     /// `seen` over `weight` thousandths of an occasion: each occasion its
     /// share of all.
-    fn pool(&mut self, seen: i64, weight: u64, day: (u32, u32)) -> bool {
+    pub(super) fn pool(&mut self, seen: i64, weight: u64, day: (u32, u32)) -> bool {
         if weight == 0 {
             return false;
         }

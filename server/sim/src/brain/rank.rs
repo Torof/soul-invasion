@@ -1431,7 +1431,7 @@ fn rivals(t: &mut Thought<'_>, mind: &mut Mind) -> (Vec<(i64, Rival)>, Option<i6
             let piece = shadow::gather_at(mind, rate, (here, want))
                 .with_room(shadow::arms_kj(rules, mind, None), want, mind)
                 .along(way)
-                .looked_for();
+                .doubted(mind.food_search.doubt());
             let b = shadow::bound((world, rules), body, mind, &piece, carried);
             out.push((
                 b,

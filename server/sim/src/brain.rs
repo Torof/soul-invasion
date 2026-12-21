@@ -2006,6 +2006,72 @@ impl Bare {
     }
 }
 
+/// What a body believes of its search for food (the search's belief, 22
+/// December 2026): one counted belief, corrected by each leg it lives by
+/// lot 2's law ([`soi::Known::pool`], the delta rule, its occasions aged
+/// as every memory, [`belief::aged`]): whatever it hopes of an act, each
+/// outcome lived corrects it, below what it hoped lowering it, above
+/// raising it. Two parts: the chance a leg's sight holds a place bearing
+/// food, per mille; and what an hour of what it finds gives against what
+/// it hoped, per mille of the mean of the places it knows. Before, a
+/// chance of a half written for every search, and a lean read from the
+/// days its fire's plan said it looked and whether it told a place new
+/// there, once a journée: the searches its weighing chose were never
+/// counted, and a leg found bare lowered nothing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct FoodSearch {
+    /// A leg found bearing (1000) or bare (0), its occasions the legs.
+    chance: soi::Known,
+    /// What a place a leg found gives an hour against the mean it hoped,
+    /// per mille, its occasions the legs that found.
+    rate: soi::Known,
+}
+
+impl FoodSearch {
+    /// Before any leg lived, on journée `today`: Laplace's prior for the
+    /// chance (one leg found, one bare: a half on two occasions), the land
+    /// unseen as the land seen at one occasion. A simplification, named:
+    /// a founder starts at these priors too, not at a count of the legs a
+    /// life of searching lived.
+    fn prior(today: u32) -> Self {
+        let one = soi::ONE;
+        FoodSearch {
+            chance: soi::Known {
+                value: 500,
+                count: 2 * one,
+                last: today,
+                lived: 0,
+            },
+            rate: soi::Known {
+                value: 1000,
+                count: one,
+                last: today,
+                lived: 0,
+            },
+        }
+    }
+
+    /// The chance a leg finds, in per cent.
+    fn chance_percent(&self) -> u8 {
+        u8::try_from(self.chance.value.clamp(0, 1000) / 10).unwrap_or(0)
+    }
+
+    /// Its doubt of a search, read by the weighing's one law of chance
+    /// (D66: a chance of 100 less half the doubt): twice what its chance
+    /// lacks of a whole, so a doubt over 100 for a chance under a half.
+    /// A side effect, named: the weighing's margin of two options' doubt
+    /// ([`shadow::open`], their doubts over 200) grows with a doubt over
+    /// 100, as a search it believes seldom finds.
+    fn doubt(&self) -> u8 {
+        2 * (100 - self.chance_percent().min(100))
+    }
+
+    /// The factor on the land it knows, per mille.
+    fn rate_permille(&self) -> u64 {
+        u64::try_from(self.rate.value.max(0)).unwrap_or(0)
+    }
+}
+
 /// A leg of a search for food: its way, where it was walked from, and
 /// its end.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -4025,6 +4091,9 @@ pub struct Mind {
     habit: Vec<u8>,
     /// Places it went to and found bare today.
     bare_today: u32,
+    /// What it believes of its search for food, lived leg by leg
+    /// ([`FoodSearch`]).
+    food_search: FoodSearch,
     /// The corner it picks plant after plant (D53, amended 3 December
     /// 2026): the hand goes on to the next without weighing it again.
     corner: Option<Corner>,
@@ -4474,6 +4543,7 @@ impl Mind {
             gathered: (0, 0),
             habit: Vec::new(),
             bare_today: 0,
+            food_search: FoodSearch::prior(0),
             corner: None,
             corner_plants: Vec::new(),
             arms: Arms::default(),
@@ -6314,57 +6384,26 @@ impl Mind {
     }
 
     /// What `id` believes an hour of the land it does not know gives
-    /// today, kJ an hour gross ([`Mind::hope_of_unknown`]): what an hour
-    /// of each place it saw gives today, as it believes, on average, as
-    /// its own days of looking weigh it ([`Mind::lean_to_look`]).
-    fn land_hope_kj(&self, rules: &Content, id: BodyId) -> u64 {
+    /// today, kJ an hour gross ([`Mind::hope_of_unknown`]): the land it
+    /// knows (what an hour of each place it saw gives today, as it
+    /// believes, on average), as its searches lived say an hour of what
+    /// they find gives against it ([`FoodSearch`], the search's belief, 22
+    /// December 2026: before, as its fire's plans and the places it told
+    /// new there weighed it, `lean_to_look`).
+    fn land_hope_kj(&self, _rules: &Content, id: BodyId) -> u64 {
+        self.land_known_kj(id) * self.food_search.rate_permille() / 1000
+    }
+
+    /// What an hour of the places `id` saw gives today, as it believes,
+    /// on average, kJ an hour gross.
+    fn land_known_kj(&self, id: BodyId) -> u64 {
         let (sum, known) = self
             .places
             .iter()
             .filter(|(_, place)| place.access.is_none_or(|a| a.is_own(id)))
             .map(|(_, place)| place.today_kj(&self.seasons, &self.stores))
             .fold((0_u64, 0_u64), |(sum, n), kj| (sum + kj, n + 1));
-        (sum / known.max(1)) * self.lean_to_look(rules) / 100
-    }
-
-    /// What weighs its going looking at the fire, in per cent (D56): its
-    /// habit's look outs ([`Mind::look_weight`]); with the will tempered,
-    /// that habit times its confidence in exploring against its
-    /// confidence in gathering (a multiplier between `habit_floor` % and
-    /// three times, never a ban). Never under `habit_floor`.
-    fn lean_to_look(&self, rules: &Content) -> u64 {
-        let (temper, dec) = (&rules.needs.temperance, &rules.needs.decisions);
-        let habit = self.look_weight(dec);
-        let held = |name| temper.activity(name).and_then(|i| self.confidence.get(i));
-        match (temper.on(), held("explore"), held("gather")) {
-            (true, Some(explore), Some(gather)) => {
-                let floor = u64::from(dec.habit_floor);
-                let lean = ((u64::from(explore.points()) + 5) * 100
-                    / (u64::from(gather.points()) + 5))
-                    .clamp(floor, 300);
-                (habit * lean / 100).max(floor)
-            }
-            _ => habit,
-        }
-    }
-
-    /// How much its habit weighs on going looking (D56), in per cent of
-    /// the chance: each day it looked and found adds `habit_weight`, each
-    /// day it looked for nothing takes it away, never under `habit_floor`.
-    fn look_weight(&self, dec: &crate::content::Decisions) -> u64 {
-        let looked = Act::Looked.code();
-        let (mut found, mut empty) = (0_i64, 0_i64);
-        for &day in &self.habit {
-            if day & 0x0f == looked {
-                if day & HABIT_FOUND == 0 {
-                    empty += 1;
-                } else {
-                    found += 1;
-                }
-            }
-        }
-        let weight = 100 + i64::from(dec.habit_weight) * (found - empty);
-        u64::try_from(weight.max(i64::from(dec.habit_floor))).unwrap_or(0)
+        sum / known.max(1)
     }
 
     /// It changed its ways within `trial_days` of `day`, or is under a
@@ -8839,6 +8878,7 @@ impl Brains {
                 } else {
                     soi::Soi::innate(world, rules)
                 };
+                mind.food_search = FoodSearch::prior(today_u32(world));
                 mind.effort_j = effort_j(world, rules, b, &mind.effort);
             }
             // Its sociability (D53, amended 24 November 2026): even from
@@ -20657,13 +20697,36 @@ fn leg_found(world: &World, rules: &Content, (id, here): (BodyId, Pos), mind: &m
         sight: reach,
     };
     let side = place_side(rules);
-    let bearing = mind.places.iter().any(|(&key, place)| {
-        place.access.is_none_or(|a| a.is_own(id))
-            && walked.holds(place_centre(key, side))
-            && place.kinds.iter().any(|k| k.holding > 0)
-    });
-    if !bearing {
+    // What it found: the best hour of a place bearing in the leg's sight,
+    // as it believes it today.
+    let found = mind
+        .places
+        .iter()
+        .filter(|(key, place)| {
+            place.access.is_none_or(|a| a.is_own(id))
+                && walked.holds(place_centre(**key, side))
+                && place.kinds.iter().any(|k| k.holding > 0)
+        })
+        .map(|(_, place)| place.today_kj(&mind.seasons, &mind.stores))
+        .max();
+    if found.is_none() {
         mind.bare.found(walked);
+    }
+    // The leg lived corrects what it believes of its search (the search's
+    // belief, 22 December 2026): its chance by whether it found, its hope
+    // by what it found against the land it knows.
+    let day = (
+        today_u32(world),
+        (world.calendar().days_per_cycle() / 4).max(1),
+    );
+    let one = soi::ONE;
+    mind.food_search
+        .chance
+        .pool(if found.is_some() { 1000 } else { 0 }, one, day);
+    let known = mind.land_known_kj(id);
+    if let Some(kj) = found.filter(|_| known > 0) {
+        let seen = i64::try_from(kj * 1000 / known).unwrap_or(i64::MAX);
+        mind.food_search.rate.pool(seen, one, day);
     }
 }
 
@@ -32325,35 +32388,6 @@ mod tests {
     }
 
     #[test]
-    fn going_looking_is_its_habit_times_its_confidence_and_never_falls_to_nothing() {
-        let (_, mut rules, _, _) = by_a_ripe_bramble(0);
-        rules.needs.decisions = crate::content::Decisions::placeholders();
-        rules.needs.temperance = Temperance::placeholders();
-        let (mut mind, _) = tempered(20);
-        assert_eq!(
-            mind.lean_to_look(&rules),
-            100,
-            "even: no habit, even confidence"
-        );
-        mind.confidence[0].milli = 60_000;
-        assert_eq!(mind.lean_to_look(&rules), 260);
-        mind.habit.push(Act::Looked.code() | HABIT_FOUND);
-        assert_eq!(
-            mind.lean_to_look(&rules),
-            150 * 260 / 100,
-            "a look out that found weighs as in PR 1, times the confidence"
-        );
-        mind.habit.clear();
-        mind.confidence[0].milli = 0;
-        mind.confidence[1].milli = 100_000;
-        assert_eq!(
-            mind.lean_to_look(&rules),
-            u64::from(rules.needs.decisions.habit_floor),
-            "a weight, never a ban"
-        );
-    }
-
-    #[test]
     fn being_joined_at_the_fire_gives_its_caller_confidence() {
         let (world, mut rules, mut brains, bramble, camp) = deciding(3);
         rules.needs.temperance = Temperance::placeholders();
@@ -32974,23 +33008,6 @@ mod tests {
         );
         // A will of 0 looks as well: the same land known, the same hope.
         assert_eq!(act_of(&brains, BodyId(2)).0, Act::Looked);
-        // The habit: two days looked and found, one for nothing: +50 %.
-        let dec = &rules.needs.decisions;
-        let mut mind = Mind::new(camp);
-        let looked = Act::Looked.code();
-        mind.habit = vec![
-            looked | HABIT_FOUND,
-            looked | HABIT_FOUND,
-            looked,
-            Act::Alone.code(),
-        ];
-        assert_eq!(mind.look_weight(dec), 150);
-        mind.habit = vec![looked; 10];
-        assert_eq!(
-            mind.look_weight(dec),
-            u64::from(dec.habit_floor),
-            "never under the floor"
-        );
     }
 
     #[test]
@@ -33015,7 +33032,7 @@ mod tests {
         // [`worth`].
         let near = (here.0 + 1, here.1);
         mind.places.insert(near, place_with(&food, bramble, 2));
-        let gross = mind.places[&near].kinds[0].best_kj * mind.lean_to_look(&rules) / 100;
+        let gross = mind.places[&near].kinds[0].best_kj * mind.food_search.rate_permille() / 1000;
         assert!(gross > 0);
         let edge = far(camp, place_centre(near, side)).isqrt();
         let out = i32::try_from(edge + i64::from(sight_at(&world, &rules, camp))).unwrap();
