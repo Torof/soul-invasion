@@ -974,6 +974,10 @@ fn take_pieces(
         } else {
             0
         };
+        // Its answer heard, the layer still there: no take.
+        if seen_now.is_some() && mind.whose.refused(item, layer) {
+            continue;
+        }
         let refused = match seen_now {
             Some(b) if !b.condition().asleep => {
                 1000 - close.map_or_else(

@@ -35,6 +35,10 @@ pub(super) struct Whose {
     /// it saw it laid: kept while the thing lies there, and at most the
     /// content's `hands.laid_days` journées.
     seen: BTreeMap<ItemId, (BodyId, u64)>,
+    /// The food whose layer refused it, with the layer (lot 4b): its
+    /// answer heard, known while it stands there to give it again; forgotten
+    /// at dawn with what it saw laid.
+    refused: BTreeMap<ItemId, BodyId>,
 }
 
 impl Whose {
@@ -51,6 +55,11 @@ impl Whose {
             && world
                 .item(item)
                 .is_none_or(|i| !world.is_food(i.material()))
+    }
+
+    /// Whether `layer` refused it `item` (lot 4b): its answer heard.
+    pub(super) fn refused(&self, item: ItemId, layer: BodyId) -> bool {
+        self.refused.get(&item) == Some(&layer)
     }
 
     /// The food it saw others lay, with who laid it (lot 4b).
@@ -230,6 +239,7 @@ impl Brains {
                     held.from += 1000;
                 } else {
                     held.refused += 1000;
+                    m.whose.refused.insert(item, layer);
                 }
             }
             if lets {
@@ -327,6 +337,7 @@ impl Brains {
                 .saturating_mul(world.calendar().ticks_per_day());
             for (&id, mind) in &mut self.minds {
                 mind.handwork.forget_laid((id, now, span), &mut self.news);
+                mind.whose.refused.clear();
                 mind.whose.seen.retain(|&item, &mut (_, seen)| {
                     now.saturating_sub(seen) < span
                         && world
