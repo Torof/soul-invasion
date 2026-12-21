@@ -381,9 +381,9 @@ pub enum Why {
     Search,
     /// Its weighing chose to stay where it stands, resting (lot 3a, D61).
     Rest,
-    /// A young child keeps to its carer it sees, or looks for her where it
-    /// last saw her (O16, amended 1 December 2026).
-    Carer,
+    /// It walks to join one it weighs, to where it sees or believes it is
+    /// (lot 4a, L3; before, a young child kept to its carer, O16).
+    Join,
 }
 
 /// A thought: what a body was asked, and why.

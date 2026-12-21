@@ -83,6 +83,10 @@ pub fn tenth(points: u32) -> usize {
 
 /// Grown: sixteen age-years, in thousandths.
 const GROWN_MILLI: u64 = 16_000;
+
+/// Food eaten within this many ticks of coming into the hands is eaten
+/// as gathered, not carried (the diagnosis of 22 December 2026).
+const EATEN_AS_GATHERED: u64 = 3;
 /// A young child: under eight age-years, fed by its hearth (D58).
 const YOUNG_MILLI: u64 = 8_000;
 
@@ -237,13 +241,25 @@ pub struct Hollows {
 
 /// The trips home of the grown: each coming back within
 /// [`sim::brain::HOME_TILES`] of its camp after it went beyond (the
-/// outings of `gathering_measure`), with the loose food it carried.
+/// outings of `gathering_measure`), with the loose food it carried; and
+/// where the food in their arms went (the block's loops, 22 December
+/// 2026: before, the food carried across the camp's line, counted at each
+/// crossing, read as laid).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Trips {
     /// Trips home.
     pub trips: u64,
-    /// The loose food carried home, in grams.
-    pub food_g: u64,
+    /// The loose food carried across the camp's line, at each crossing,
+    /// in grams (not what is laid).
+    pub crossed_food_g: u64,
+    /// The food laid at its camp's heap by the grown (`News::PutDown`),
+    /// in grams.
+    pub laid_g: u64,
+    /// The food the grown ate from their arms, held longer than
+    /// [`EATEN_AS_GATHERED`] ticks, within its camp's reach, in grams.
+    pub ate_arms_camp_g: u64,
+    /// The same, eaten away from its camp.
+    pub ate_arms_away_g: u64,
     /// Trips home with food in a hollow carried.
     pub with_hollow: u64,
     /// The food in hollows carried home, in grams.
@@ -379,6 +395,9 @@ pub struct CarryProbe {
     pub trips: Trips,
     /// The grown away from their camp.
     away: BTreeSet<BodyId>,
+    /// The food in the arms of the grown, by body and item: the tick it
+    /// was first seen there.
+    held: BTreeMap<(BodyId, sim::ItemId), u64>,
     /// The hollows each body left behind, counted once.
     left: BTreeSet<(BodyId, sim::ItemId)>,
     /// The parents of a child under eight, and the day they were read.
@@ -420,7 +439,8 @@ impl CarryProbe {
         }
         let now = world.tick().0;
         let lay = crate::lay_of(events);
-        self.trips_home(world, brains);
+        self.ate_from_arms(world, brains, events);
+        self.trips_home(world, brains, content);
         for event in events {
             match event {
                 Event::BodyAte {
@@ -556,14 +576,53 @@ impl CarryProbe {
         }
     }
 
+    /// The food the grown ate from their arms (the block's loops, 22
+    /// December 2026): what they held at the last tick, longer than
+    /// [`EATEN_AS_GATHERED`] ticks, within its camp's reach or away.
+    fn ate_from_arms(&mut self, world: &World, brains: &Brains, events: &[Event]) {
+        let now = world.tick().0;
+        for event in events {
+            if let Event::BodyAte {
+                body, item, grams, ..
+            } = event
+                && self
+                    .held
+                    .get(&(*body, *item))
+                    .is_some_and(|&since| since + EATEN_AS_GATHERED < now)
+                && let (Some(b), Some(mind)) = (world.body(*body), brains.mind(*body))
+            {
+                let camp = brains.hearth_camp(mind.home());
+                let at = b.pos();
+                let away =
+                    (at.x - camp.x).abs().max((at.y - camp.y).abs()) > sim::brain::HOME_TILES;
+                if away {
+                    self.trips.ate_arms_away_g += u64::from(*grams);
+                } else {
+                    self.trips.ate_arms_camp_g += u64::from(*grams);
+                }
+            }
+        }
+    }
+
     /// Each grown body away from its camp, or back from away: a trip
     /// home ends, with the food it carries ([`Trips`]).
-    fn trips_home(&mut self, world: &World, brains: &Brains) {
+    fn trips_home(&mut self, world: &World, brains: &Brains, content: &Content) {
+        let now = world.tick().0;
+        let mut held = BTreeMap::new();
         for b in world.bodies() {
             let id = b.id();
             if b.condition().vitality.points() == 0 || world.age_milli(b) < GROWN_MILLI {
                 self.away.remove(&id);
                 continue;
+            }
+            for &item in b.carried() {
+                if world
+                    .item(item)
+                    .is_some_and(|i| kj(content, i.material(), 1000) > 0)
+                {
+                    let since = self.held.get(&(id, item)).copied().unwrap_or(now);
+                    held.insert((id, item), since);
+                }
             }
             let Some(mind) = brains.mind(id) else {
                 continue;
@@ -576,13 +635,14 @@ impl CarryProbe {
             } else if self.away.remove(&id) {
                 let t = &mut self.trips;
                 t.trips += 1;
-                t.food_g += u64::from(b.food_g());
+                t.crossed_food_g += u64::from(b.food_g());
                 if b.stowed_g() > 0 {
                     t.with_hollow += 1;
                     t.hollow_g += u64::from(b.stowed_g());
                 }
             }
         }
+        self.held = held;
     }
 
     /// At nightfall each grown body's day of eating against its need.
@@ -645,6 +705,14 @@ impl CarryProbe {
             return;
         }
         for n in news {
+            // Food laid at its camp's heap by a grown body, as it lays it.
+            if let News::PutDown { body, item, .. } = n
+                && world
+                    .body(*body)
+                    .is_some_and(|b| world.age_milli(b) >= GROWN_MILLI)
+            {
+                self.trips.laid_g += u64::from(world.item(*item).map_or(0, sim::Item::mass_g));
+            }
             if let News::LaidLeft { body, item, .. } | News::LaidLetBe { body, item, .. } = n
                 && world.item(*item).is_some_and(|i| i.hollow_ml() > 0)
                 && self.left.insert((*body, *item))
@@ -797,8 +865,10 @@ impl CarryProbe {
         });
         pooling["trips_home"] = json!({
             "trips": t.trips,
-            "food_g": t.food_g,
-            "food_g_per_trip": t.food_g.checked_div(t.trips),
+            "crossed_food_g": t.crossed_food_g,
+            "laid_g": t.laid_g,
+            "ate_arms_camp_g": t.ate_arms_camp_g,
+            "ate_arms_away_g": t.ate_arms_away_g,
             "with_hollow": t.with_hollow,
             "hollow_g": t.hollow_g,
         });

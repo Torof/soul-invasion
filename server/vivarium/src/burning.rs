@@ -21,8 +21,11 @@ use sim::time::Season;
 /// cold, by journée, to set against the nights a fire warmed it.
 #[derive(Debug, Clone, Default)]
 pub struct Hearth {
-    /// By act: lay, take, to wood, brought.
-    pub acts: [u32; 4],
+    /// By act: lay, take, to wood, brought, laid home.
+    pub acts: [u32; 5],
+    /// The grams of the branches laid by a camp bed (the block's loops,
+    /// 22 December 2026).
+    pub laid_g: u64,
     /// Who woke of the cold in the night, and the journée of that night.
     pub woke_cold: BTreeSet<(BodyId, u64)>,
     /// The branches brought home: who, when, grams, tiles carried.
@@ -41,6 +44,10 @@ impl Hearth {
             FireAct::Brought { grams, tiles } => {
                 self.brought.push((body, at, grams, tiles));
                 3
+            }
+            FireAct::Laid { grams } => {
+                self.laid_g += u64::from(grams);
+                4
             }
         };
         self.acts[i] += 1;
@@ -202,6 +209,8 @@ pub fn json(
             "take": hearth.acts[1],
             "to_wood": hearth.acts[2],
             "brought": hearth.acts[3],
+            "laid_home": hearth.acts[4],
+            "laid_home_g": hearth.laid_g,
             "warmed_nights": log.warmed_nights.iter().map(|(b, d)| [u64::from(b.0), *d]).collect::<Vec<_>>(),
             "woke_cold": hearth.woke_cold.iter().map(|(b, d)| [u64::from(b.0), *d]).collect::<Vec<_>>(),
             "brought_list": hearth.brought.iter().map(|(b, t, g, n)| [u64::from(b.0), *t, u64::from(*g), u64::from(*n)]).collect::<Vec<_>>(),

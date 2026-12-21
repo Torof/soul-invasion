@@ -66,6 +66,12 @@ pub enum FireAct {
         /// From where it lay to home, in tiles.
         tiles: u32,
     },
+    /// It laid a branch it took for its fire by its camp bed: its grams
+    /// (a measure only).
+    Laid {
+        /// The branch's grams.
+        grams: u32,
+    },
 }
 
 /// What a mind holds of its fire (block 2, lot L3).
@@ -73,9 +79,11 @@ pub enum FireAct {
 pub struct Kept {
     /// The branches its hands hold for its fire: not let go while away.
     pub wood: Vec<ItemId>,
-    /// Where it took each of them up, for the measure of the wood brought
-    /// home (block 2, lot L4): nothing reads it.
+    /// Where it took each of them up (block 2, lot L4): the wood it took
+    /// by its camp bed is not laid there again ([`lay_home`]).
     pub taken: Vec<(ItemId, Pos)>,
+    /// Those of them it was told home with (a measure).
+    pub told: Vec<ItemId>,
     /// The warmth it felt by flames lying at home at night, in
     /// thousandths of what it needs; `None` never felt, read as whole: the
     /// effect it knows.
@@ -411,7 +419,10 @@ pub(super) fn left_at(
 }
 
 /// Home with wood it took for its fire: each branch still in its arms
-/// told, its grams and how far it carried it (a measure).
+/// told once, its grams and how far it carried it (a measure). The branch
+/// stays its fire's wood till it is laid ([`lay_home`]): before (22
+/// December 2026), coming home it was its fire's no more, and its hands'
+/// list kept it in its arms for a deed, laid and taken up at each plant.
 fn brought(
     world: &World,
     (id, here): (BodyId, Pos),
@@ -419,10 +430,15 @@ fn brought(
     mind: &mut Mind,
     news: &mut Vec<News>,
 ) {
-    let taken = std::mem::take(&mut mind.fire.taken);
-    for item in std::mem::take(&mut mind.fire.wood) {
-        if carried.contains(&item) {
-            let from = taken
+    let fire = &mut mind.fire;
+    fire.wood.retain(|w| carried.contains(w));
+    fire.taken.retain(|(i, _)| carried.contains(i));
+    fire.told.retain(|i| carried.contains(i));
+    for &item in &fire.wood {
+        if !fire.told.contains(&item) {
+            fire.told.push(item);
+            let from = fire
+                .taken
                 .iter()
                 .find(|(i, _)| *i == item)
                 .map_or(here, |&(_, p)| p);
@@ -436,6 +452,61 @@ fn brought(
             });
         }
     }
+}
+
+/// The wood it took for its fire laid by its camp bed, one branch a tick
+/// (the block's loops, 22 December 2026): the end of the course that took
+/// it, whose worth its weighing read as wood laid at its bed tonight
+/// ([`super::shadow`]'s `wood`). Standing within its hands' reach of its
+/// camp bed (by its fire, where the wood is its fire's, [`look_home`]),
+/// each branch still in its arms that it took for its fire away from
+/// there is laid at its feet. A branch it took up by its fire to lay on
+/// it is not: that course ends on the fire ([`tend_do`]). Before, nothing
+/// laid it: home, it stayed in its arms.
+pub(super) fn lay_home(
+    world: &World,
+    rules: &Content,
+    (id, here): (BodyId, Pos),
+    mind: &mut Mind,
+    news: &mut Vec<News>,
+) -> Option<Decision> {
+    if mind.fire.wood.is_empty() {
+        return None;
+    }
+    let near = i32::try_from(rules.needs.hands.near_tiles).unwrap_or(4);
+    let bed = camp_bed(mind).0;
+    let by = |p: Pos| (p.x - bed.x).abs() <= near && (p.y - bed.y).abs() <= near;
+    if !by(here) {
+        return None;
+    }
+    let body = world.body(id)?;
+    let carried = wood_carried(world, body);
+    let taken = &mind.fire.taken;
+    let &branch = mind.fire.wood.iter().find(|w| {
+        carried.contains(w)
+            && taken
+                .iter()
+                .find(|(i, _)| i == *w)
+                .is_none_or(|&(_, p)| !by(p))
+    })?;
+    mind.fire.wood.retain(|&w| w != branch);
+    mind.fire.taken.retain(|&(i, _)| i != branch);
+    news.push(News::Fire {
+        body: id,
+        act: FireAct::Laid {
+            grams: world.item(branch).map_or(0, crate::Item::mass_g),
+        },
+        at: world.tick().0,
+    });
+    // Its hands go on at the next tick, as after any thing laid down.
+    mind.go_on = Some(super::Wake::Hands);
+    Some(Decision {
+        intention: crate::Intention::Drop {
+            body: id,
+            item: branch,
+        },
+        why: super::Why::Home,
+    })
 }
 
 /// What it perceives of its fire at its home, at each thought there (lot

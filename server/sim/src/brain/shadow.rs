@@ -717,6 +717,9 @@ struct State {
     /// The food it handed in the course, and to whom (lot 4b): that one's
     /// hunger at dawn the less.
     given: Option<(BodyId, u64)>,
+    /// The bed its course ends at, for its pot: its camp bed; none, where
+    /// it stands ([`Laws::bed_of`]).
+    bed: Option<Pos>,
     /// Thousandths of a per mille of a day of need.
     value: i64,
 }
@@ -905,9 +908,15 @@ pub(super) fn held(world: &World, rules: &Content, food: &Food, body: &Body, min
         Doing::ToEat(_, at) => Some(Piece::at(Kind::Eat, at, u64::MAX)),
         // Its walk home (lot 3b): home is what it holds.
         Doing::Home => Some(Piece::at(Kind::Endure, mind.ways.home, 0)),
-        // Its walk to one it weighs (lot 4a, L3), where it believes it is.
-        Doing::Join(who) => super::others::believed_at(world, rules, here, mind, who)
-            .map(|at| Piece::at(Kind::Join, at, 0)),
+        // Its walk to one it weighs (lot 4a, L3), where it believes it is,
+        // while it is not with it: the joining ends where it sees it, as a
+        // fresh join is offered only for one it is not with (the block's
+        // loops, 22 December 2026: before, held on with it in sight, its
+        // walk went to that one's tile, often its own, and woke it at once).
+        Doing::Join(who) if !super::others::joined(world, rules, here, who) => {
+            super::others::believed_at(world, rules, here, mind, who)
+                .map(|at| Piece::at(Kind::Join, at, 0))
+        }
         _ => None,
     };
     // Its project, held while nothing else is (decision lot 4): the walk
@@ -1276,7 +1285,7 @@ impl<'a> Laws<'a> {
                 // lack now outweighs what it was worth carried to the bed.
                 // Before, it ate all its stomach took, and the others had
                 // only what was left.
-                let pot = self.pot((world, rules, body), s, self.bed_of(s), s.carried);
+                let pot = self.pot((world, rules, body), s, Self::bed_of(s), s.carried);
                 let want = self.eaten_from_hands(body, s, &pot);
                 let eaten = self.eat(body, s, want, chance);
                 s.carried -= eaten;
@@ -1308,7 +1317,7 @@ impl<'a> Laws<'a> {
                 // simplification, named: its dawn as it would rest from
                 // there, though it gathers on).
                 let upto = s.carried.saturating_add(room.min(gathered_by(minutes)));
-                let mut pot = self.pot((world, rules, body), s, self.bed_of(s), upto);
+                let mut pot = self.pot((world, rules, body), s, Self::bed_of(s), upto);
                 while done < minutes {
                     let slice = (minutes - done).min(HOUR);
                     self.pass(s, slice, Spend::Gather);
@@ -1642,15 +1651,14 @@ impl<'a> Laws<'a> {
         self.pot_worth(&pot, s.carried, pot.own_owed())
     }
 
-    /// Where it believes it lies tonight, for the food it carries: where
-    /// it stands once its light is spent, else its camp bed when it knows
-    /// one (a simplification, named: a course may end it elsewhere).
-    fn bed_of(&self, s: &State) -> Pos {
-        if s.dawn || s.min >= self.light_min {
-            s.pos
-        } else {
-            self.night.bed.unwrap_or(s.pos)
-        }
+    /// Where it believes it lies tonight, for the food it carries: the
+    /// bed its course ends at, its camp bed for a course that sets off for
+    /// it, else where it stands (a simplification, named: a second act
+    /// after the read may move it). Before (22 December 2026), its camp
+    /// bed while light was left, then where it stood whatever the course:
+    /// at dusk the food carried home was worth only to itself.
+    fn bed_of(s: &State) -> Pos {
+        s.bed.unwrap_or(s.pos)
     }
 
     /// The one pot at `bed` (lot 4a): its own hunger at dawn, by its body
@@ -2400,6 +2408,7 @@ pub(super) fn open(
         ate_kj: 0,
         dawn: false,
         given: None,
+        bed: None,
         value: 0,
     };
     let ctx = (world, rules, body);
@@ -2429,9 +2438,13 @@ pub(super) fn open(
         let served = pieces[0].and_then(|p| p.key.kind.need());
         // The best answer it knows to each other need, by its bound: after
         // an act, or after resting here an hour or more (« I rest, and
-        // drink at nightfall »: its next act, the hour it rises for it);
-        // its walk home stays what it is.
-        let acts = pieces[0].is_some_and(|p| !matches!(p.key.kind, Kind::Endure | Kind::Join));
+        // drink at nightfall »: its next act, the hour it rises for it).
+        // Its walk home and its walk to join one are acts as the others
+        // (the block's loops, 22 December 2026: before, they had none, and
+        // going home was a walk to its camp and nothing after, lost to
+        // staying by what staying did after). Staying keeps its own: its
+        // second act at each hour of its rest.
+        let acts = pieces[0].is_some();
         let stays = options[i].0 == First::Stay;
         let mut seconds: Vec<Piece> = Vec::with_capacity(4);
         for need in 0..2 {
@@ -2458,33 +2471,67 @@ pub(super) fn open(
                 }
             }
         }
-        for len in lengths {
+        // Where the course ends tonight, its pot read at that bed (the
+        // block's loops, 22 December 2026: before, its camp bed while
+        // light was left, then where it stood, whatever the course): the
+        // courses that set off for its camp bed, and those that lie where
+        // they are. Read twice only when the course reads its pot (a
+        // gathering, a meal from its arms) and it knows a camp bed.
+        let reads_pot = pieces.iter().flatten().chain(seconds.iter()).any(|p| {
+            p.key.kind == Kind::EatCarried || (p.key.kind == Kind::Eat && p.kj != u64::MAX)
+        });
+        let ends: &[End] = match night.bed {
+            Some(_) if reads_pot => &[End::Camp, End::Here],
+            _ => &[End::Either],
+        };
+        for (&end, len) in ends
+            .iter()
+            .flat_map(|e| lengths.iter().map(move |l| (e, *l)))
+        {
             let first = pieces[0].map(|p| len.map_or(p, |l| p.lasting(l)));
             let mut s = start;
+            s.bed = if end == End::Camp { night.bed } else { None };
             for p in [first, pieces[1]].iter().flatten() {
                 laws.piece(ctx, &mut s, p, Part::Whole);
             }
             let gather = first
                 .filter(|p| p.key.kind == Kind::Eat && p.kj != u64::MAX)
                 .map(|p| p.kj * p.minutes / 60);
-            let mut ends = vec![(s.min, s)];
+            let mut acted = vec![(s.min, s)];
+            // What it carries it eats where it stands, wherever its act
+            // left it (as past the horizon, [`Laws::after`]).
+            let at_hand = |p: &Piece, pos: Pos| {
+                if p.key.kind == Kind::EatCarried {
+                    Piece {
+                        key: Key {
+                            kind: Kind::EatCarried,
+                            at: pos,
+                        },
+                        ..*p
+                    }
+                } else {
+                    *p
+                }
+            };
             for p in &seconds {
                 if stays {
                     let mut at = HOUR;
                     while at < laws.light_min {
                         let mut t = s;
                         laws.rest_to(&mut t, at);
-                        laws.piece(ctx, &mut t, p, Part::Whole);
-                        ends.push((at, t));
+                        let p = at_hand(p, t.pos);
+                        laws.piece(ctx, &mut t, &p, Part::Whole);
+                        acted.push((at, t));
                         at += HOUR;
                     }
                 } else {
                     let mut t = s;
-                    laws.piece(ctx, &mut t, p, Part::Whole);
-                    ends.push((s.min, t));
+                    let p = at_hand(p, t.pos);
+                    laws.piece(ctx, &mut t, &p, Part::Whole);
+                    acted.push((s.min, t));
                 }
             }
-            for (act, s) in ends {
+            for (act, s) in acted {
                 let course = |leave, camp, s| Course {
                     option: i,
                     leave,
@@ -2493,7 +2540,12 @@ pub(super) fn open(
                     gather,
                     s,
                 };
-                courses.push(course(None, night.bed == Some(s.pos), s));
+                if end != End::Camp || night.bed == Some(s.pos) {
+                    courses.push(course(None, night.bed == Some(s.pos), s));
+                }
+                if end == End::Here {
+                    continue;
+                }
                 let Some(bed) = night.bed.filter(|&b| b != s.pos) else {
                     continue;
                 };
@@ -2694,6 +2746,17 @@ pub(super) fn open(
         gather_kj: won.and_then(|c| c.gather),
         served,
     }
+}
+
+/// Where a course is read to end tonight, for its pot ([`open`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum End {
+    /// It sets off for its camp bed.
+    Camp,
+    /// It lies where it is.
+    Here,
+    /// Either: its pot is not read before its horizon.
+    Either,
 }
 
 /// A course weighed ([`open`]): its option, when it sets off for its camp

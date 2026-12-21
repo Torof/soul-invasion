@@ -284,7 +284,7 @@ pub const ARRIVED_DOING: [&str; 13] = [
     "to_hands",
     "to_feed",
     "search",
-    "carer",
+    "join",
 ];
 
 /// The age group of an age in thousandths of a year: under 3, under 16,

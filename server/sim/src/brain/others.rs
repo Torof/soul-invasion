@@ -242,6 +242,15 @@ pub(super) fn believed_at(
     (c.gone_from != Some(at)).then_some(at)
 }
 
+/// Whether, standing at `here`, it is with `who` (lot 4a, L3): it sees it
+/// alive, within its sight ([`Others::with`] of one in sight). A join
+/// ends there.
+pub(super) fn joined(world: &World, rules: &Content, here: Pos, who: BodyId) -> bool {
+    world.body(who).is_some_and(|b| {
+        b.condition().vitality.points() > 0 && within(b.pos(), here, sight_at(world, rules, here))
+    })
+}
+
 /// What `mind` keeps of each of its own it sees now (lot 4a): where and
 /// when, its hunger and its size as they show. Read at each thought. The
 /// ones it went to where it believed them and did not see there.

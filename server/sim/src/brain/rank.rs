@@ -630,6 +630,13 @@ fn weighed(t: &mut Thought<'_>, mind: &mut Mind) -> Option<Offer> {
         mind.wake_at = Some(mind.wake_at.map_or(at, |w| w.min(at)));
     }
     tonight_told(t, mind, weighed.out);
+    // Its wood brought to its camp bed is laid there: the end of the
+    // course that took it, worth it laid at its bed tonight.
+    if !t.asleep
+        && let Some(d) = fire::lay_home(t.world, t.rules, (t.id, t.here), mind, t.news)
+    {
+        return Some(Offer::of(Some(d)));
+    }
     let body = t.body;
     match weighed.first {
         First::Stay => None,
@@ -795,7 +802,7 @@ fn join(t: &mut Thought<'_>, mind: &mut Mind, who: BodyId) -> Offer {
     mind.doing = Doing::Join(who);
     Offer::of(Some(Decision {
         intention,
-        why: Why::Carer,
+        why: Why::Join,
     }))
     .says(Means::Join)
 }
@@ -1051,6 +1058,12 @@ fn weigh_now(t: &mut Thought<'_>, mind: &mut Mind) -> shadow::Weighed {
     if !t.asleep && fire::at_home(mind, t.here) {
         let (here, camp) = (t.here, mind.ways.home);
         fire::look_home(world, rules, (id, here, camp), mind, t.news);
+    }
+    // With the one it walked to join, its joining has ended (lot 4a, L3).
+    if let Doing::Join(who) = mind.doing
+        && super::others::joined(world, rules, t.here, who)
+    {
+        mind.doing = Doing::Nothing;
     }
     // What it holds is weighed by night as by day (the evening one
     // weighing, 17 December 2026).

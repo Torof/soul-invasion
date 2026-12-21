@@ -26,6 +26,8 @@ pub(crate) enum Flow {
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Lying {
     laid: BTreeMap<ItemId, (u8, u32, u32)>,
+    /// The food in a body's hands at the last tick, by item: who held it.
+    in_hands: BTreeMap<ItemId, BodyId>,
 }
 
 impl Lying {
@@ -41,6 +43,10 @@ impl Lying {
 
     /// A tick's events: what was laid, joined, lightened, taken away or
     /// spoiled where it lay; the flows between the stocks they make.
+    #[allow(
+        clippy::too_many_lines,
+        reason = "one reading of a tick's events, flow by flow, top to bottom"
+    )]
     pub(crate) fn tick(
         &mut self,
         events: &[Event],
@@ -128,6 +134,28 @@ impl Lying {
                         (None, None) => {}
                     }
                 }
+                // Fed from another's hands (lot 4b's gift): from the
+                // holder's tribe to the eater's (the block's loops, 22
+                // December 2026: before, a gift across tribes was food
+                // come from nowhere to the eater's).
+                Event::BodyAte {
+                    body,
+                    item,
+                    material,
+                    grams,
+                    ..
+                } => {
+                    if let (Some(&holder), Some(k)) = (self.in_hands.get(item), per_kg(material))
+                        && holder != *body
+                    {
+                        move_to(
+                            &mut flows,
+                            Some(tribe(holder)),
+                            tribe(*body),
+                            u64::from(*grams) * u64::from(k),
+                        );
+                    }
+                }
                 Event::Spoiled {
                     item, holder: None, ..
                 } => {
@@ -138,7 +166,25 @@ impl Lying {
                 _ => {}
             }
         }
+        self.see_hands(world, content);
         flows
+    }
+
+    /// The food in each body's hands now, by item: who holds it.
+    fn see_hands(&mut self, world: &World, content: &Content) {
+        self.in_hands.clear();
+        for b in world.bodies() {
+            for item in b.inventory() {
+                if world.item(item).is_some_and(|i| {
+                    content
+                        .material(i.material())
+                        .and_then(|m| m.food)
+                        .is_some()
+                }) {
+                    self.in_hands.insert(item, b.id());
+                }
+            }
+        }
     }
 }
 
