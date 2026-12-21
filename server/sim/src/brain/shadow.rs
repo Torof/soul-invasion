@@ -610,6 +610,9 @@ pub(super) struct Weighed {
     /// The winning course whole (lot T1, the course held): what the thought
     /// keeps of it ([`Course`]).
     pub(super) kept: Kept,
+    /// The persons it knows and their cues at this weighing (in sight,
+    /// hunger believed): what touches one anew brings it to mind.
+    pub(super) persons: Vec<(BodyId, bool, bool)>,
 }
 
 /// A goal of its list (lot T2, the list of goals, 22 December 2026; the
@@ -618,8 +621,12 @@ pub(super) struct Weighed {
 /// proposer, as the weighing names its acts), its piece (the state wanted,
 /// where), the game minute from the thought it may start at (a rest before
 /// it: « I rest, and drink at nightfall »), the thoughts that read it (its
-/// uses, the memory law's, lot T3), and its project when it is one
-/// (decision lot 4: before, held apart, `HeldGoal`).
+/// uses, the memory law's, lot T3), its project when it is one
+/// (decision lot 4: before, held apart, `HeldGoal`), and, after its list's
+/// head, what it adds to its list (its gain over the list without it, as
+/// imagined when it entered or news touched it: what is far in time is
+/// imagined by what it brings, the near in its detail; construal level,
+/// Trope and Liberman 2010) with its cues then ([`cues`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct Goal {
     pub(super) first: First,
@@ -627,6 +634,23 @@ pub(super) struct Goal {
     pub(super) start: u64,
     pub(super) uses: u32,
     pub(super) project: Option<super::Project>,
+    pub(super) adds: Option<i64>,
+    pub(super) cued: (bool, bool),
+}
+
+/// A goal's cues at a thought (lot T2, the recall on a cue): the need it
+/// answers felt, its place in sight. What touches it anew brings it back
+/// to its mind, or to be imagined again.
+pub(super) fn cues(world: &World, rules: &Content, body: &Body, goal: &Goal) -> (bool, bool) {
+    let c = body.condition();
+    let felt = match goal.need() {
+        Some(0) => c.thirst_felt(&rules.needs) > 0,
+        Some(_) => c.felt_hunger(&rules.needs).felt(),
+        None => false,
+    };
+    let here = body.pos();
+    let sight = super::sight_at(world, rules, here);
+    (felt, super::within(here, goal.piece.key.at, sight))
 }
 
 impl Goal {
@@ -638,6 +662,8 @@ impl Goal {
             start: 0,
             uses: 0,
             project: None,
+            adds: None,
+            cued: (false, false),
         }
     }
 
@@ -741,9 +767,15 @@ pub(super) struct Stage {
     pub(super) things: usize,
     /// Tonight's bed, not a goal of its list: filled by the night slept.
     pub(super) bed: bool,
+    /// Imagined in its detail (its list's head when weighed, or its
+    /// bed): a stage held by what it adds is weighed when it comes.
+    pub(super) near: bool,
     /// The thoughts that read it (lot T3, its uses), and its project.
     pub(super) uses: u32,
     pub(super) project: Option<super::Project>,
+    /// What it adds and its cues, a goal held after its head.
+    pub(super) adds: Option<i64>,
+    pub(super) cued: (bool, bool),
 }
 
 impl Stage {
@@ -756,6 +788,8 @@ impl Stage {
             start: self.from.saturating_sub(now_min),
             uses: self.uses,
             project: self.project,
+            adds: self.adds,
+            cued: self.cued,
         })
     }
 }
@@ -842,6 +876,10 @@ pub(super) enum First {
     /// T2: a goal of its list as any other).
     Project,
 }
+
+/// A goal of its list as [`open`] weighs it: the goal, the course it is
+/// imagined by at its head, its row of courses from each hour.
+type Listed = (Goal, usize, usize);
 
 /// What it holds for [`open`]: its list (the goals of its course from the
 /// stage it is at, lot T2), the rivals offered, its home to walk to, the
@@ -2739,11 +2777,30 @@ pub(super) fn open(
     // Joining one it weighs (lot 4a, L3): the walk to where it believes
     // it is, one it is not with now. Where it went and did not find it, it
     // believes it no longer is ([`super::others::see_own`]).
+    // A person comes to its mind as a goal as a memory does (lot T2, the
+    // recall on a cue): when a cue touches that one (seen anew, its
+    // hunger believed risen anew), then waits for its next cue. Its cues
+    // now: in sight, its hunger believed.
+    let persons: Vec<(BodyId, bool, bool)> = night
+        .others
+        .list
+        .iter()
+        .filter(|o| o.known)
+        .map(|o| (o.who, o.since == 0, o.hunger_after(rules, 0) > 0))
+        .collect();
+    let cued = |who: BodyId, owed: bool| {
+        let now = persons.iter().find(|p| p.0 == who);
+        let then = mind.persons.iter().find(|p| p.0 == who);
+        match (now, then) {
+            (Some(n), Some(t)) => (n.1 && !t.1) || (owed && n.2 && !t.2),
+            _ => true,
+        }
+    };
     for o in night
         .others
         .list
         .iter()
-        .filter(|o| o.known && !night.others.with(o, here))
+        .filter(|o| o.known && !night.others.with(o, here) && cued(o.who, false))
     {
         add(
             &mut fresh,
@@ -2757,7 +2814,12 @@ pub(super) fn open(
     // or imagined from the last it saw); an infant is nursed, given none.
     let carried_now = carried_kj(world, rules, id);
     if carried_now > 0 {
-        for o in night.others.list.iter().filter(|o| o.known) {
+        for o in night
+            .others
+            .list
+            .iter()
+            .filter(|o| o.known && cued(o.who, true))
+        {
             if world.body(o.who).is_none_or(|b| world.is_infant(b, rules)) {
                 continue;
             }
@@ -2967,93 +3029,195 @@ pub(super) fn open(
             .is_some_and(|(h, g)| h.same(g))
     };
     let is_held = |g: &Goal| held.iter().any(|h| h.same(g));
+    // What is done now is chosen among what can be done now, each
+    // imagined alone to its end and its bed (as before lot T2): its head,
+    // each later goal of its list, each new thing, staying. A goal after
+    // its head is worth what it brings when it comes: imagined from each
+    // hour to nightfall, from the state imagined then, its worth over
+    // staying; a candidate head reads it at the hour that head ends, so a
+    // delay costs what its needs rise meanwhile (the price of time; lot
+    // T2: the near in its detail, the far by what it brings, construal
+    // level, Trope and Liberman 2010). Each is imagined once a thought.
+    let mut projs: Vec<Vec<Projected>> = vec![project(&[])];
+    // Each goal's row: itself from each hour, the first its start.
+    let mut rows: Vec<Vec<usize>> = Vec::new();
+    let row_of = |g: Goal, projs: &mut Vec<Vec<Projected>>, rows: &mut Vec<Vec<usize>>| {
+        let mut row = Vec::new();
+        let mut at = g.start;
+        loop {
+            let mut h = g;
+            h.start = at;
+            projs.push(project(&[h]));
+            row.push(projs.len() - 1);
+            at = (at / HOUR + 1) * HOUR;
+            if at >= laws.light_min {
+                break;
+            }
+        }
+        rows.push(row);
+        rows.len() - 1
+    };
+    // A goal of its list: the goal, the course it is imagined by at its
+    // head, its row.
+    let mut cur: Vec<(Goal, usize, usize)> = current
+        .iter()
+        .map(|&g| {
+            let r = row_of(g, &mut projs, &mut rows);
+            (g, rows[r][0], r)
+        })
+        .collect();
+    let fresh_row: Vec<usize> = fresh
+        .iter()
+        .map(|&g| row_of(g, &mut projs, &mut rows))
+        .collect();
+    // Its head under way at its other lengths.
+    let head_lengths: Vec<(Goal, usize, usize)> =
+        cur.first().map_or_else(Vec::new, |&(h, _, r)| {
+            lengths(&h.piece)
+                .into_iter()
+                .map(|l| {
+                    let mut g = h;
+                    g.piece = g.piece.lasting(l);
+                    projs.push(project(&[g]));
+                    (g, projs.len() - 1, r)
+                })
+                .collect()
+        });
+    // What it brings, at its head: at its lengths, and at the hours it
+    // may rest before it (its row).
+    let mut refined: Vec<(usize, (Goal, usize, usize))> = Vec::new();
+    for (n, new) in fresh.iter().enumerate().filter(|&(n, _)| brought[n]) {
+        let r = fresh_row[n];
+        for l in lengths(&new.piece) {
+            let mut g = *new;
+            g.piece = g.piece.lasting(l);
+            projs.push(project(&[g]));
+            refined.push((n, (g, projs.len() - 1, r)));
+        }
+        for (i, &k) in rows[r].iter().enumerate().skip(1) {
+            let mut g = *new;
+            g.start = new.start.max((new.start / HOUR + i as u64) * HOUR);
+            refined.push((n, (g, k, r)));
+        }
+    }
+    let sequences = projs.iter().map(Vec::len).sum::<usize>();
+    let horizon = horizon_of(&projs);
+    let worth: Vec<Option<(i64, usize)>> = projs.iter().map(|p| best_of(p, horizon)).collect();
+    let alone_v = |k: usize| worth[k].map(|(v, _)| v);
+    let stay_v = alone_v(0).unwrap_or(0);
+    // What a goal adds coming at the hour `at` (its row's last past it).
+    let adds = |r: usize, at: u64| -> i64 {
+        let row = &rows[r];
+        let i = usize::try_from(at.div_ceil(HOUR)).unwrap_or(usize::MAX);
+        let k = row[i.min(row.len() - 1)];
+        alone_v(k).map_or(i64::MIN / 4, |v| v.saturating_sub(stay_v))
+    };
+    // A list's worth: its head alone, and what its goals after it add
+    // when they come, its head ended. A need once answered has nothing
+    // left to fill (satiation): per need its head leaves, the best add
+    // for that need; a goal of no need adds what it adds.
+    let worth_of = |list: &[(Goal, usize, usize)]| -> Option<i64> {
+        let Some(&(h, hk, _)) = list.first() else {
+            return alone_v(0);
+        };
+        let (mut sum, j) = worth[hk]?;
+        let ends = projs[hk][j].act;
+        let mut by_need = [None::<i64>; 2];
+        for &(g, _, r) in &list[1..] {
+            let add = adds(r, ends);
+            match g.need() {
+                Some(n) if n < 2 && h.need() == Some(n) => {}
+                Some(n) if n < 2 => by_need[n] = Some(by_need[n].map_or(add, |b| b.max(add))),
+                _ => sum = sum.saturating_add(add),
+            }
+        }
+        Some(
+            by_need
+                .iter()
+                .flatten()
+                .fold(sum, |a, &b| a.saturating_add(b)),
+        )
+    };
     let mut used = vec![false; fresh.len()];
     let mut relengthed = false;
-    let mut sequences = 0_usize;
-    let (winner, value, lead, others_lead, lacks, stay_value) = loop {
+    let (won_at, value, lead, others_lead, lacks, stay_value) = loop {
         // The moves of this pass: index 0 is the course it has.
-        let mut cands: Vec<(Vec<Goal>, Move)> = vec![(current.clone(), Move::Same)];
-        if !current.is_empty() {
+        let mut cands: Vec<(Vec<Listed>, Move)> = vec![(cur.clone(), Move::Same)];
+        if !cur.is_empty() {
             cands.push((Vec::new(), Move::Stay));
         }
-        if current.len() > 1 {
-            for i in 0..current.len() {
-                let mut g = current.clone();
+        if cur.len() > 1 {
+            for i in 0..cur.len() {
+                let mut g = cur.clone();
                 g.remove(i);
                 cands.push((g, Move::Out(i)));
             }
+            for i in 1..cur.len() {
+                let mut g = cur.clone();
+                let up = g.remove(i);
+                g.insert(0, up);
+                cands.push((g, Move::Up(i)));
+            }
         }
-        if !relengthed && let Some(first) = current.first() {
-            for l in lengths(&first.piece) {
-                let mut g = current.clone();
-                g[0].piece = g[0].piece.lasting(l);
+        if !relengthed && !cur.is_empty() {
+            for &h in &head_lengths {
+                let mut g = cur.clone();
+                g[0] = h;
                 cands.push((g, Move::Length));
             }
         }
-        let placed_from = cands.len();
-        for (n, new) in fresh.iter().enumerate().filter(|(n, _)| !used[*n]) {
-            // Known already: its list's head alone.
-            let places = if brought[n] { current.len() } else { 0 };
-            for pos in 0..=places {
-                let mut g = current.clone();
-                g.insert(pos, *new);
+        for (n, &r) in fresh_row.iter().enumerate().filter(|&(n, _)| !used[n]) {
+            let new = (fresh[n], rows[r][0], r);
+            // At its head, at its lengths and hours if it brings it.
+            let heads = std::iter::once(new)
+                .chain(refined.iter().filter(|(m, _)| *m == n).map(|&(_, o)| o));
+            for h in heads {
+                let mut g = cur.clone();
+                g.insert(0, h);
                 cands.push((g, Move::In(n)));
+                if !brought[n] {
+                    break;
+                }
             }
-            if !brought[n] {
+            // Known already: its list's head alone.
+            if !brought[n] || cur.is_empty() {
                 continue;
             }
-            for i in 0..current.len() {
-                let mut g = current.clone();
-                g[i] = *new;
+            // After its head, by what it adds when it comes.
+            let mut g = cur.clone();
+            g.insert(1, new);
+            cands.push((g, Move::In(n)));
+            for i in 0..cur.len() {
+                let mut g = cur.clone();
+                g[i] = new;
                 cands.push((g, Move::For(n, i)));
             }
         }
-        let mut projected: Vec<Vec<Projected>> = cands.iter().map(|(g, _)| project(g)).collect();
-        // Each new thing at its best place, then at its lengths and, first
-        // there, at the hours it may rest before it.
-        let first_horizon = horizon_of(&projected);
-        let mut refined: Vec<(Vec<Goal>, Move)> = Vec::new();
-        for (n, new) in fresh
+        // A new thing after its head that adds nothing when it comes is
+        // no other course: by its own law it would leave at once (ties
+        // leave), and its tie is no lead.
+        let head_end = cur
+            .first()
+            .and_then(|&(_, k, _)| worth[k].map(|(_, j)| projs[k][j].act))
+            .unwrap_or(0);
+        let values: Vec<Option<i64>> = cands
             .iter()
-            .enumerate()
-            .filter(|&(n, _)| !used[n] && brought[n])
-        {
-            let best = (placed_from..cands.len())
-                .filter(|&k| cands[k].1 == Move::In(n))
-                .filter_map(|k| best_of(&projected[k], first_horizon).map(|(v, _)| (v, k)))
-                .max_by_key(|&(v, k)| (v, usize::MAX - k));
-            let Some((_, k)) = best else {
-                continue;
-            };
-            let pos = cands[k].0.iter().position(|g| g.same(new)).unwrap_or(0);
-            for l in lengths(&new.piece) {
-                let mut g = cands[k].0.clone();
-                g[pos].piece = g[pos].piece.lasting(l);
-                refined.push((g, Move::In(n)));
-            }
-            if pos == 0 {
-                let mut at = HOUR;
-                while at < laws.light_min {
-                    let mut g = cands[k].0.clone();
-                    g[0].start = at;
-                    refined.push((g, Move::In(n)));
-                    at += HOUR;
+            .map(|(g, m)| match *m {
+                Move::In(n)
+                    if g.len() > 1
+                        && g[1].0.same(&fresh[n])
+                        && adds(fresh_row[n], head_end) <= 0 =>
+                {
+                    None
                 }
-            }
-        }
-        for (g, m) in refined {
-            projected.push(project(&g));
-            cands.push((g, m));
-        }
-        sequences += projected.iter().map(Vec::len).sum::<usize>();
-        let horizon = horizon_of(&projected);
-        let values: Vec<Option<(i64, usize)>> =
-            projected.iter().map(|p| best_of(p, horizon)).collect();
-        let value = |k: usize| values[k].map_or(i64::MIN, |(v, _)| v);
+                _ => worth_of(g),
+            })
+            .collect();
+        let value = |k: usize| values[k].unwrap_or(i64::MIN);
         let v_cur = value(0);
         // The course without each of its goals: what each brings it.
         let without = |i: usize| {
-            if current.len() == 1 {
+            if cur.len() == 1 {
                 (1..cands.len()).find(|&k| cands[k].1 == Move::Stay)
             } else {
                 (1..cands.len()).find(|&k| cands[k].1 == Move::Out(i))
@@ -3065,10 +3229,10 @@ pub(super) fn open(
         // over the same course without it (the fix of 22 December 2026:
         // before, the whole course's value).
         let margin = |k: usize| match cands[k].1 {
-            Move::For(n, i) if is_held(&current[i]) => without(i).map_or(0, |rest| {
+            Move::For(n, i) if is_held(&cur[i].0) => without(i).map_or(0, |rest| {
                 let held_gain = v_cur.saturating_sub(rest).max(0);
                 let new_gain = value(k).saturating_sub(rest).max(0);
-                (held_gain * i64::from(current[i].piece.doubt)
+                (held_gain * i64::from(cur[i].0.piece.doubt)
                     + new_gain * i64::from(fresh[n].piece.doubt))
                     / 200
             }),
@@ -3096,9 +3260,9 @@ pub(super) fn open(
             match cands[k].1 {
                 Move::In(n) | Move::For(n, _) => used[n] = true,
                 Move::Length => relengthed = true,
-                Move::Same | Move::Stay | Move::Out(_) => {}
+                Move::Same | Move::Stay | Move::Out(_) | Move::Up(_) => {}
             }
-            current = cands.swap_remove(k).0;
+            cur = cands.swap_remove(k).0;
             continue;
         }
         // No move beats it: what it would take for its choice to change
@@ -3121,7 +3285,7 @@ pub(super) fn open(
         for (need, lack) in lacks.iter_mut().enumerate() {
             *lack = (1..cands.len())
                 .filter(|&k| values[k].is_some())
-                .filter(|&k| cands[k].0.first().and_then(Goal::need) == Some(need))
+                .filter(|&k| cands[k].0.first().and_then(|g| g.0.need()) == Some(need))
                 .map(value)
                 .max()
                 .map(|b| (v_cur - b).max(0));
@@ -3129,9 +3293,23 @@ pub(super) fn open(
         let stay_value = (1..cands.len())
             .find(|&k| cands[k].1 == Move::Stay)
             .map(value);
-        let won = values[0].map(|(_, k)| projected.swap_remove(0).swap_remove(k));
-        break (won, v_cur, lead, others_lead, lacks, stay_value);
+        let won_at = cur.first().map_or(0, |&(_, k, _)| k);
+        break (won_at, v_cur, lead, others_lead, lacks, stay_value);
     };
+    // Its goals after its head: what each adds, kept with it.
+    let head_ends = cur
+        .first()
+        .and_then(|&(_, k, _)| worth[k].map(|(_, j)| projs[k][j].act))
+        .unwrap_or(0);
+    let current: Vec<Goal> = cur
+        .iter()
+        .enumerate()
+        .map(|(i, &(g, _, r))| Goal {
+            adds: (i > 0).then(|| adds(r, head_ends)),
+            ..g
+        })
+        .collect();
+    let winner = worth[won_at].map(|(_, j)| projs.swap_remove(won_at).swap_remove(j));
     let won = winner.as_ref();
     // Its first goal set at a later hour: it rests till then.
     let rests = current.first().map_or(0, |g| g.start);
@@ -3140,11 +3318,17 @@ pub(super) fn open(
         .first()
         .filter(|_| rests == 0)
         .map_or(First::Stay, |g| g.first);
+    // Its head as imagined in its detail; the goals after it held by what
+    // they add, imagined when they come.
     let mut goals: Vec<(Goal, u64, u64, u64)> = won.map_or_else(Vec::new, |w| {
+        let end = w.marks.last().map_or(0, |m| m.1);
         current
             .iter()
-            .zip(&w.marks)
-            .map(|(g, &(from, end, food))| (*g, from, end, food))
+            .enumerate()
+            .map(|(i, g)| match w.marks.get(i) {
+                Some(&(from, end, food)) => (*g, from, end, food),
+                None => (*g, end, end, 0),
+            })
             .collect()
     });
     // Staying, its course sets off for its camp bed now: it walks home.
@@ -3311,6 +3495,7 @@ pub(super) fn open(
             value,
             lead,
         },
+        persons,
     }
 }
 
@@ -3346,6 +3531,8 @@ enum Move {
     In(usize),
     /// This new thing in place of its goal at this place.
     For(usize, usize),
+    /// Its goal at this place done first, before its head.
+    Up(usize),
 }
 
 /// A course imagined ([`open`]): when it sets off for its camp bed,

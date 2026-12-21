@@ -4019,6 +4019,9 @@ pub struct Mind {
     /// What its proposers offered at its last weighing: what a thought
     /// brings is what they did not (lot T2, [`shadow::open`]).
     offered: Vec<shadow::Goal>,
+    /// The persons it knows and their cues at its last weighing (in
+    /// sight, hunger believed; lot T2, [`shadow::open`]).
+    persons: Vec<(BodyId, bool, bool)>,
     /// What its list did since its last thought (a measure).
     goal_tally: GoalTally,
     /// The move drawn at nightfall, held for the dawn's fire.
@@ -4558,6 +4561,7 @@ impl Mind {
             plan: None,
             remembered: Vec::new(),
             offered: Vec::new(),
+            persons: Vec::new(),
             goal_tally: GoalTally::default(),
             calling: None,
             reach: (0, 0),

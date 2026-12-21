@@ -781,8 +781,11 @@ fn keep_course(t: &Thought<'_>, mind: &mut Mind, weighed: &shadow::Weighed) {
             base,
             things,
             bed: false,
+            near: i == 0,
             uses: g.uses.saturating_add(1),
             project: g.project,
+            adds: g.adds,
+            cued: g.cued,
         });
         if old.iter().any(|o| o.same(&g)) {
             continue;
@@ -809,33 +812,9 @@ fn keep_course(t: &Thought<'_>, mind: &mut Mind, weighed: &shadow::Weighed) {
         && last != Some(First::Home)
     {
         let home = shadow::Piece::at(SKind::Endure, mind.ways.home, 0);
-        stages.push(shadow::Stage {
-            first: First::Home,
-            piece: Some(home),
-            from: leave,
-            until: None,
-            lasts: None,
-            food: 0,
-            base,
-            things,
-            bed: true,
-            uses: 0,
-            project: None,
-        });
+        stages.push(bed_stage((First::Home, Some(home), leave), (base, things)));
     }
-    stages.push(shadow::Stage {
-        first: First::Stay,
-        piece: None,
-        from: 0,
-        until: None,
-        lasts: None,
-        food: 0,
-        base,
-        things,
-        bed: true,
-        uses: 0,
-        project: None,
-    });
+    stages.push(bed_stage((First::Stay, None, 0), (base, things)));
     mind.course = Some(shadow::Course {
         stages,
         at: 0,
@@ -855,6 +834,30 @@ fn keep_course(t: &Thought<'_>, mind: &mut Mind, weighed: &shadow::Weighed) {
         .map_or(0, |c| c.stages.iter().filter(|s| !s.bed).count())
         + mind.remembered.len();
     mind.goal_tally.held = Some(u32::try_from(held).unwrap_or(u32::MAX));
+}
+
+/// Tonight's bed as a stage of its course: its walk to its camp bed from
+/// the minute it sets off, or its rest.
+fn bed_stage(
+    (first, piece, from): (First, Option<shadow::Piece>, u64),
+    (base, things): ((u64, i64), usize),
+) -> shadow::Stage {
+    shadow::Stage {
+        first,
+        piece,
+        from,
+        until: None,
+        lasts: None,
+        food: 0,
+        base,
+        things,
+        bed: true,
+        near: true,
+        uses: 0,
+        project: None,
+        adds: None,
+        cued: (false, false),
+    }
 }
 
 /// A goal it no longer holds in its course, not done, kept as a memory
@@ -877,17 +880,9 @@ fn remember(mind: &mut Mind, goal: shadow::Goal, day: u64, cued: (bool, bool)) {
     mind.remembered.push((goal, day, Some(cued)));
 }
 
-/// A goal's cues at this thought (lot T2, the recall on a cue): the
-/// need it answers felt, its place in sight.
+/// A goal's cues at this thought ([`shadow::cues`]).
 fn cues(t: &Thought<'_>, goal: &shadow::Goal) -> (bool, bool) {
-    let needs = &t.rules.needs;
-    let felt = match goal.need() {
-        Some(0) => t.c.thirst_felt(needs) > 0,
-        Some(_) => t.c.felt_hunger(needs).felt(),
-        None => false,
-    };
-    let sight = super::sight_at(t.world, t.rules, t.here);
-    (felt, within(t.here, goal.piece.key.at, sight))
+    shadow::cues(t.world, t.rules, t.body, goal)
 }
 
 /// Yesterday's course (lot T3): its bed filled by the night slept, the
@@ -1085,6 +1080,11 @@ fn tested(t: &mut Thought<'_>, mind: &mut Mind) -> Option<Tested> {
         let stage = *course.current()?;
         if now < course.tick_of(stage.from) {
             break;
+        }
+        // A goal held by what it adds, come: imagined in its detail now.
+        if !stage.near {
+            mind.course = Some(course);
+            return None;
         }
         match test(t, mind, (&course, &stage), &offered, (here_now, things)) {
             Test::Goes => break,
@@ -1722,6 +1722,7 @@ fn weigh_now(t: &mut Thought<'_>, mind: &mut Mind) -> shadow::Weighed {
     }
     weighed.glance = weighed.glance.answered(best_answers);
     mind.offered = offered;
+    mind.persons = std::mem::take(&mut weighed.persons);
     // Where its course expects each it weighs (lot 4a, L4).
     mind.others_expected = others
         .list
