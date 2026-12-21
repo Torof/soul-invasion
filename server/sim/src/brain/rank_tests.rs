@@ -11,9 +11,9 @@ fn the_rank_is_the_old_order_and_written() {
     // thirst, eating at its hearth or carried and hunger are one group
     // weighed by sequences where thirst stood; since lot 3b, the evening's
     // written steps (the trip, the store, going on, lying down, the ways
-    // home) are gone into the weighing.
+    // home) are gone into the weighing; since lot T1, « continue » is the
+    // course held by the weighing's step.
     let old = [
-        Step::Continue,
         Step::Asleep,
         Step::GoalHeld,
         Step::Weighed,

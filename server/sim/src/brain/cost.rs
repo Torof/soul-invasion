@@ -379,6 +379,10 @@ pub struct Cost {
     pub map_thrown_by_room: u64,
     /// The searches of shortest ways by the maps' routes.
     pub map_paths: u64,
+    /// The thoughts that weighed (lot T1, the course held).
+    pub weighings: u64,
+    /// The thoughts its held course's test ended with no weighing.
+    pub tests: u64,
 }
 
 impl PartialEq for Cost {

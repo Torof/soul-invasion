@@ -4049,6 +4049,15 @@ pub struct Mind {
     /// goal it holds.
     weighed: Option<shadow::Shade>,
     need_glance: shadow::Glance,
+    /// The course its last weighing chose, held whole (lot T1, the course
+    /// held, 22 December 2026): an act's end is a test of it, a weighing
+    /// comes on news ([`shadow::Course`]).
+    course: Option<shadow::Course>,
+    /// What woke its thought now ([`Wake::bit`]s): an act's end of its
+    /// course, or news.
+    woke_now: u32,
+    /// The thoughts its course's test ended, no weighing (a measure).
+    tests: u32,
     /// The others its last weighing weighed, where its course expected
     /// each, and whether it saw it then (lot 4a, L4: [`others::glance`]).
     others_expected: Vec<(BodyId, Pos, bool)>,
@@ -4532,6 +4541,9 @@ impl Mind {
             home_seen: 0,
             weighed: None,
             need_glance: shadow::Glance::default(),
+            course: None,
+            woke_now: 0,
+            tests: 0,
             others_expected: Vec::new(),
             eye: eye::Eye::default(),
             fire: fire::Kept::default(),
@@ -9480,6 +9492,8 @@ impl Brains {
             mind.corner_run = (0, None);
             mind.going = None;
             mind.thoughts += 1;
+            mind.woke_now = mind.woke;
+            let tests = mind.tests;
             let why = cost::cause(std::mem::take(&mut mind.woke));
             self.cost.thoughts[why as usize][age_group(world.age_milli(body))] += 1;
             if why == Wake::Arrived {
@@ -9549,6 +9563,11 @@ impl Brains {
                         })
                 })
                 .map(|d| heeded(world, rules, body, (mind, land.memory), d));
+            if mind.weighed.is_some() {
+                self.cost.weighings += 1;
+            } else if mind.tests != tests {
+                self.cost.tests += 1;
+            }
             let now = world.tick().0;
             if let Some(shadowing) = self.count_thoughts {
                 let shadow = if shadowing {
@@ -30427,10 +30446,15 @@ mod tests {
                 ..
             }
         )));
+        // Lot T1, the course held: its night is the bed its course chose
+        // when it set off to drink, its camp or by its own camp's water,
+        // not weighed again at the water (before, the re-weighing at each
+        // act's end sent it home).
         let at = world.bodies[1].pos();
+        let near = |p: Pos| (at.x - p.x).abs() <= HOME_TILES && (at.y - p.y).abs() <= HOME_TILES;
         assert!(
-            (at.x - 150).abs() <= HOME_TILES && (at.y - 150).abs() <= HOME_TILES,
-            "back at its camp for the night: {at:?}"
+            near(Pos::new(150, 150)) || near(Pos::new(101, 150)),
+            "at its camp or by its own water for the night: {at:?}"
         );
     }
 

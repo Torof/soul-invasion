@@ -46,9 +46,6 @@ use crate::Condition;
 /// A proposer: one step of the old cascade, named for what it reads.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Step {
-    /// What it already does goes on: the work, the gesture; a walk to a
-    /// plant or a place stopped short is ended.
-    Continue,
     /// Asleep, it sleeps on (a law of the body).
     Asleep,
     /// A goal held ends, got there or its body saying stop; it offers
@@ -101,7 +98,6 @@ impl Step {
     /// Its name in the report (the shadow weighing, lot P0 of the thought).
     pub(super) fn name(self) -> &'static str {
         match self {
-            Step::Continue => "continue",
             Step::Asleep => "asleep",
             Step::GoalHeld => "goal_held",
             Step::Weighed => "weighed",
@@ -129,8 +125,11 @@ impl Step {
 /// [`Step::Weighed`] are what the one weighing does not weigh yet, read
 /// when it chose to stay; staying is the last line. It shrinks as each act
 /// leaves it for the weighing, and goes with the last one (lot 6).
-pub(super) const RANK: [Step; 9] = [
-    Step::Continue,
+///
+/// Lot T1 (the course held, 22 December 2026): the step « continue », what
+/// it already did going on, is gone; what it held is its course, held by
+/// the weighing's step, an act's end a test ([`weighed`]).
+pub(super) const RANK: [Step; 8] = [
     Step::Asleep,
     Step::GoalHeld,
     Step::Weighed,
@@ -184,7 +183,7 @@ impl Offer {
     /// An offer of `decision`, its proposer stamped when it is read.
     fn of(decision: impl Into<Option<Decision>>) -> Self {
         Self {
-            from: Step::Continue,
+            from: Step::Weighed,
             decision: decision.into(),
             act: Act::default(),
         }
@@ -479,6 +478,7 @@ pub(super) fn decide_own(
         eat_from: None,
         take: None,
     };
+    act_reads(&mut t, mind);
     for step in RANK {
         #[cfg(test)]
         trace::read(step);
@@ -495,7 +495,6 @@ pub(super) fn decide_own(
 /// The proposer of `step`.
 fn propose(step: Step, t: &mut Thought<'_>, mind: &mut Mind) -> Option<Offer> {
     match step {
-        Step::Continue => go_on(t, mind),
         Step::Asleep => sleep_on(t, mind),
         Step::GoalHeld => goal_held(t, mind),
         Step::Weighed => weighed(t, mind),
@@ -512,18 +511,14 @@ fn propose(step: Step, t: &mut Thought<'_>, mind: &mut Mind) -> Option<Offer> {
     }
 }
 
-/// What it already does goes on.
-fn go_on(t: &mut Thought<'_>, mind: &mut Mind) -> Option<Offer> {
+/// What its act's end reports, read before its proposers (lot T1, the
+/// course held, 22 December 2026: before, the step « continue », and the
+/// written list of what reopened a walk home, « the thirst, the hunger,
+/// the night… »; what reopens its course is the wake law, [`weighed`]).
+fn act_reads(t: &mut Thought<'_>, mind: &mut Mind) {
     let (world, rules, id, here, body) = (t.world, t.rules, t.id, t.here, t.body);
-    // A walk home it chose is held (corrected 4 December 2026): a stop on
-    // the way is no news, and what it knew when it chose (its places,
-    // the day's plans, its hands' things) does not make it choose again;
-    // what it lives (thirst, hunger, the night, a walk barred, its kin,
-    // its carer) and what it sees now (food lying, the plants of a place
-    // it stands on) do. Before, it chose again at each point of its way:
-    // a place it knew, home, the place again, some twenty times in an
-    // evening where the trees darken before the open ground.
-    t.held_home = mind.doing == Doing::Home;
+    // Its walk home is the stage of its course it is at.
+    t.held_home = shadow::held_stage(world, mind).is_some_and(|s| s.first == First::Home);
     // The gate that held the work and the gesture unless thirst, hunger,
     // night, its choice home or its carer called is gone (lot P1 of the
     // thought): what it holds is weighed against its needs' answers
@@ -572,7 +567,6 @@ fn go_on(t: &mut Thought<'_>, mind: &mut Mind) -> Option<Offer> {
             });
         }
     }
-    None
 }
 
 /// Asleep, it sleeps on: the law of sleep wakes it, its thirst felt
@@ -622,7 +616,18 @@ fn goal_held(t: &mut Thought<'_>, mind: &mut Mind) -> Option<Offer> {
 /// last line ([`stay`]): by day it rests, by night it lies down. Its
 /// course's next act is its next thought ([`shadow::Weighed::next`]).
 fn weighed(t: &mut Thought<'_>, mind: &mut Mind) -> Option<Offer> {
+    perceive(t, mind);
+    // What its acts promised and it sees filled leaves its course, at any
+    // thought (« rempli, il sort »).
+    filled_out(t, mind);
+    // Its act's end, a test (lot T1, the course held): what the act
+    // promised is seen, its course goes on with no weighing.
+    if let Some(Tested(offer)) = tested(t, mind) {
+        mind.tests = mind.tests.wrapping_add(1);
+        return offer;
+    }
     let weighed = weigh_now(t, mind);
+
     mind.weighed = Some(weighed.shade);
     mind.need_glance = weighed.glance;
     mind.gather_kj = weighed
@@ -634,6 +639,7 @@ fn weighed(t: &mut Thought<'_>, mind: &mut Mind) -> Option<Offer> {
         mind.wake_at = Some(mind.wake_at.map_or(at, |w| w.min(at)));
     }
     tonight_told(t, mind, weighed.out);
+    keep_course(t, mind, &weighed);
     // Its wood brought to its camp bed is laid there: the end of the
     // course that took it, worth it laid at its bed tonight.
     if !t.asleep
@@ -641,15 +647,53 @@ fn weighed(t: &mut Thought<'_>, mind: &mut Mind) -> Option<Offer> {
     {
         return Some(Offer::of(Some(d)));
     }
+    enact(
+        t,
+        mind,
+        weighed.first,
+        weighed.way,
+        weighed.shade.first.kind,
+    )
+}
+
+/// What it sees at its thought before it weighs or tests its course: a
+/// child fed by its hearth, its fire at home, the one it walked to join
+/// reached.
+fn perceive(t: &mut Thought<'_>, mind: &mut Mind) {
+    let (world, rules, id, body) = (t.world, t.rules, t.id, t.body);
+    // A child fed by its hearth does not gather alone (D58).
+    t.fed = pooling::fed_by_hearth(world, rules, t.ties, body);
+    // At its home, what it sees of its fire (lot 3b).
+    if !t.asleep && fire::at_home(mind, t.here) {
+        let (here, camp) = (t.here, mind.ways.home);
+        fire::look_home(world, rules, (id, here, camp), mind, t.news);
+    }
+    // With the one it walked to join, its joining has ended (lot 4a, L3).
+    if let Doing::Join(who) = mind.doing
+        && super::others::joined(world, rules, t.here, who)
+    {
+        mind.doing = Doing::Nothing;
+    }
+}
+
+/// The first step of what it chose, done through its proposer: `first`,
+/// its search's way `way`, the kind of what it holds `kind`.
+fn enact(
+    t: &mut Thought<'_>,
+    mind: &mut Mind,
+    first: First,
+    way: Option<u8>,
+    kind: SKind,
+) -> Option<Offer> {
     let body = t.body;
-    match weighed.first {
+    match first {
         First::Stay => None,
         First::Home => home_walk(t, mind),
         First::Join(who) => Some(join(t, mind, who)),
         First::Give(who, infant) => Some(give(t, mind, who, infant)),
         First::Held if body.making().is_some() => Some(Offer::of(None)),
         // Its project (decision lot 4): its walk toward the home it chose.
-        First::Held if weighed.shade.first.kind == SKind::Project => {
+        First::Held if kind == SKind::Project => {
             let (world, rules, id, here, now) = (t.world, t.rules, t.id, t.here, t.now);
             let decision = super::project_walk(
                 world,
@@ -668,7 +712,13 @@ fn weighed(t: &mut Thought<'_>, mind: &mut Mind) -> Option<Offer> {
             Doing::ToEat(..) => hunger(t, mind),
             Doing::ToGather(_) => Some(gather(t, mind)),
             Doing::Home => home_walk(t, mind),
-            _ => None,
+            // The stage of its course it is at, by its proposer (lot T1).
+            _ => shadow::held_stage(t.world, mind)
+                .filter(|s| s.first != First::Held)
+                .and_then(|s| {
+                    let way = s.piece.and_then(|p| p.way_dir());
+                    enact(t, mind, s.first, way, kind)
+                }),
         },
         First::Rival(step) => match step {
             Step::Thirst => thirst(t, mind),
@@ -681,7 +731,7 @@ fn weighed(t: &mut Thought<'_>, mind: &mut Mind) -> Option<Offer> {
                 Some(EatFrom::Gather) => Some(gather(t, mind)),
                 None => None,
             },
-            Step::LookFood => Some(look_for_food(t, mind, weighed.way)),
+            Step::LookFood => Some(look_for_food(t, mind, way)),
             Step::Hands => kept_way(t, mind),
             Step::Take => t.take.map(|(item, pos)| take(t, mind, item, pos)),
             Step::Look => super::look::chosen(t.world, t.rules, (t.id, t.here), mind, t.news)
@@ -706,6 +756,353 @@ fn weighed(t: &mut Thought<'_>, mind: &mut Mind) -> Option<Offer> {
             }),
             _ => None,
         },
+    }
+}
+
+/// The course its weighing chose, held whole (lot T1, the course held, 22
+/// December 2026; [`shadow::Course`]): its first act and the piece after
+/// it in its option, its second act, its walk to its camp bed at the
+/// minute it sets off, and its bed. What it held winning, its course goes
+/// on from the stage it was at, the stages it held named as they were.
+fn keep_course(t: &Thought<'_>, mind: &mut Mind, weighed: &shadow::Weighed) {
+    let (world, rules, id) = (t.world, t.rules, t.id);
+    let k = weighed.kept;
+    let day = super::today(world);
+    // What it held was the stage of its course it was at, the same act.
+    let same = shadow::held_stage(world, mind)
+        .and_then(|s| s.piece)
+        .zip(k.slots[0])
+        .is_some_and(|(s, h)| s.key.kind == h.key.kind);
+    let old = mind.course.take().filter(|c| c.day == day && same);
+    let (held_first, held_next) = old.as_ref().map_or((None, None), |c| {
+        (c.current().map(|s| s.first), c.after().map(|s| s.first))
+    });
+    let eats = |p: Option<Piece>| {
+        p.is_some_and(|p| {
+            matches!(
+                p.key.kind,
+                SKind::Eat | SKind::EatCarried | SKind::EatHearth
+            )
+        })
+    };
+    let base = (
+        carried_kj(world, rules, id),
+        i64::from(t.c.hunger.points()) * 1000,
+    );
+    let stage = |first, piece, from, until, food| shadow::Stage {
+        first,
+        piece,
+        from,
+        until,
+        food,
+        base,
+    };
+    let first0 = if weighed.first == First::Held {
+        held_first.unwrap_or(First::Held)
+    } else {
+        weighed.first
+    };
+    let mut stages = Vec::with_capacity(5);
+    let fed0 = eats(k.slots[0]);
+    // Its walk home is home held (lot 3b), whatever option set it off.
+    let piece0 = k.slots[0].or_else(|| {
+        (first0 == First::Home).then(|| shadow::Piece::at(SKind::Endure, mind.ways.home, 0))
+    });
+    stages.push(stage(
+        first0,
+        piece0,
+        0,
+        k.timed,
+        if fed0 { k.food } else { 0 },
+    ));
+    if let Some(p) = k.slots[1] {
+        let first1 = if weighed.first == First::Held && p.key.kind != SKind::EatHearth {
+            held_next.unwrap_or(First::Held)
+        } else {
+            First::Rival(Step::EatAtHearth)
+        };
+        let food = if !fed0 && eats(Some(p)) { k.food } else { 0 };
+        stages.push(stage(first1, Some(p), 0, None, food));
+    }
+    if let Some((step, p, at, food)) = k.second {
+        stages.push(stage(First::Rival(step), Some(p), at, None, food));
+    }
+    if let Some(leave) = k.leave
+        && first0 != First::Home
+    {
+        let home = shadow::Piece::at(SKind::Endure, mind.ways.home, 0);
+        stages.push(stage(First::Home, Some(home), leave, None, 0));
+    }
+    stages.push(stage(First::Stay, None, 0, None, 0));
+    mind.course = Some(shadow::Course {
+        stages,
+        at: 0,
+        day,
+        tick: t.now,
+        per_minute: (world.calendar().ticks_per_day() / 1_440).max(1),
+        glance: mind.need_glance,
+        value: k.value,
+        lead: k.lead,
+        doubt: mind.food_search.doubt(),
+        dark: k.dark,
+    });
+}
+
+/// The stages of its held course whose promise it sees filled, left
+/// behind (lot T1).
+fn filled_out(t: &Thought<'_>, mind: &mut Mind) {
+    let Some(mut course) = mind.course.take() else {
+        return;
+    };
+    let here_now = (
+        carried_kj(t.world, t.rules, t.id),
+        i64::from(t.c.hunger.points()) * 1000,
+    );
+    while let Some(stage) = course.current().copied()
+        && t.now >= course.tick_of(stage.from)
+        && filled(t, mind, (&course, &stage), here_now)
+    {
+        course.at += 1;
+        if let Some(next) = course.stages.get_mut(course.at) {
+            next.base = here_now;
+        }
+    }
+    mind.course = Some(course);
+}
+
+/// Whether what the stage it is at promised is seen (lot T1): a drink, its
+/// thirst gone, or drunk to where it feels none; its walk home, its camp
+/// reached; a joining, the one it joins seen; a meal, a gathering, a
+/// search, what it gathered and ate since the stage began at what the
+/// course expected of it, or its chosen time ended.
+fn filled(
+    t: &Thought<'_>,
+    mind: &Mind,
+    (course, stage): (&shadow::Course, &shadow::Stage),
+    here_now: (u64, i64),
+) -> bool {
+    let (world, rules, here) = (t.world, t.rules, t.here);
+    let drank = mind.woke_now & super::Wake::Ate.bit() != 0;
+    match stage.first {
+        // Its rest ends where its next stage's minute has come.
+        First::Stay => course
+            .after()
+            .is_some_and(|next| t.now >= course.tick_of(next.from)),
+        First::Home => pooling::at_camp(rules, t.ties, here, mind) || fire::at_home(mind, here),
+        First::Join(who) => super::others::joined(world, rules, here, who),
+        First::Rival(Step::Thirst) => {
+            t.c.thirst.points() == 0 || (drank && t.c.thirst_felt(&rules.needs) == 0)
+        }
+        First::Rival(Step::Hunger | Step::EatCarried | Step::EatAtHearth | Step::LookFood) => {
+            shadow::food_of(rules, stage.base, here_now) >= stage.food
+                || stage.until.is_some_and(|u| t.now >= course.tick_of(u))
+        }
+        _ => false,
+    }
+}
+
+/// What a test of its course reads of the stage it is at (lot T1).
+enum Test {
+    /// Its act goes on: the stage is done through its proposer.
+    Goes,
+    /// What the act promised is seen, or what it lacks of it is worth less
+    /// than its course's lead: the next stage.
+    Done,
+    /// What it lives departs from what its course expected by its lead,
+    /// or the act's answer is gone: it weighs.
+    News,
+}
+
+/// Its act's end, a test (lot T1, the course held, 22 December 2026; the
+/// plan « tenir les objectifs », § 2 point 2): woken only by an end of
+/// what it does (an arrival, a drink or a meal, its work stopped, a minute
+/// its course set itself), it reads whether what the act promised is seen,
+/// and its course goes on with no weighing: the act again (its way, its
+/// next plant, the water reached), or the next stage. Any other wake is
+/// news, and it weighs ([`weigh_now`]): the wake law of lot 3b
+/// ([`shadow::Glance`]), extended to what an act reports, by the course's
+/// lead over the best other. `None`: it weighs; else what its course does,
+/// `Tested(None)` its stage letting the rank's steps after answer.
+fn tested(t: &mut Thought<'_>, mind: &mut Mind) -> Option<Tested> {
+    use super::Wake;
+    let ends = [Wake::Arrived, Wake::Ate, Wake::Gathered, Wake::Timer]
+        .iter()
+        .fold(0, |b, w| b | w.bit());
+    let woke = mind.woke_now;
+    if t.asleep || woke == 0 || woke & !ends != 0 {
+        return None;
+    }
+    let mut course = mind.course.clone()?;
+    if course.day != super::today(t.world) {
+        return None;
+    }
+    // What the act's proposers offer now, as its weighing would read them:
+    // the act's answer still there, as it sees it.
+    let (offered, _, _) = rivals(t, mind);
+    let (world, rules, id, now) = (t.world, t.rules, t.id, t.now);
+    let here_now = (
+        carried_kj(world, rules, id),
+        i64::from(t.c.hunger.points()) * 1000,
+    );
+    loop {
+        let stage = *course.current()?;
+        if now < course.tick_of(stage.from) {
+            break;
+        }
+        match test(t, mind, (&course, &stage), &offered, here_now) {
+            Test::Goes => break,
+            Test::Done => {
+                course.at += 1;
+                if let Some(next) = course.stages.get_mut(course.at) {
+                    next.base = here_now;
+                }
+            }
+            Test::News => {
+                mind.course = Some(course);
+                return None;
+            }
+        }
+    }
+    let stage = *course.current()?;
+    // Its glance, as its weighing set it, and the minutes its course set
+    // itself: the next stage's start, its timed act's end, the dark.
+    mind.need_glance = course.glance;
+    let own = course
+        .stages
+        .iter()
+        .skip(course.at)
+        .flat_map(|s| [Some(s.from), s.until])
+        .chain([course.dark])
+        .flatten()
+        .map(|m| course.tick_of(m))
+        .filter(|&at| at > now)
+        .min();
+    if let Some(at) = own {
+        mind.wake_at = Some(mind.wake_at.map_or(at, |w| w.min(at)));
+    }
+    mind.course = Some(course);
+    if !t.asleep
+        && let Some(d) = fire::lay_home(t.world, t.rules, (t.id, t.here), mind, t.news)
+    {
+        return Some(Tested(Some(Offer::of(Some(d)))));
+    }
+    if now < mind.course.as_ref().map_or(0, |c| c.tick_of(stage.from)) {
+        // Before its stage, it rests where it stands.
+        return Some(Tested(None));
+    }
+    let kind = stage.piece.map_or(SKind::Endure, |p| p.key.kind);
+    let way = stage.piece.and_then(|p| p.way_dir());
+
+    // At its act already, its act goes on as it does it.
+    let at_it = match (stage.first, mind.doing) {
+        (First::Rival(Step::Thirst), Doing::ToDrink(_))
+        | (
+            First::Rival(Step::Hunger),
+            Doing::Gathering(_) | Doing::ToGather(_) | Doing::ToEat(..),
+        )
+        | (First::Home, Doing::Home) => true,
+        (First::Join(who), Doing::Join(w)) => who == w,
+        _ => false,
+    };
+    let first = if at_it { First::Held } else { stage.first };
+    Some(Tested(enact(t, mind, first, way, kind)))
+}
+
+/// What its course's test chose (lot T1): its stage's offer, none for its
+/// rest.
+struct Tested(Option<Offer>);
+
+/// The test of the stage it is at (lot T1): what its act promised, seen.
+/// A drink: its thirst gone. Its walk home: its camp reached. A joining:
+/// the one it joins seen. A meal, a gathering, a search: what it gathered
+/// and ate since the stage began against what the course expected of it;
+/// over (the act no longer offered as it sees it, or its chosen time
+/// ended), what it lacks of it is priced at its glance's price of hunger
+/// against its course's lead; a search going on, the hope its legs lived
+/// counted again ([`super::leg_found`]) against the hope it was weighed
+/// with, over the minutes left to it, and the doubt of it (D66) grown.
+/// The other acts (a gift, a take, wood, a look, its hands, a gesture,
+/// its project) report nothing this test reads yet: their end is news (a
+/// simplification, named; the list of goals, lot T2, takes them).
+fn test(
+    t: &Thought<'_>,
+    mind: &Mind,
+    (course, stage): (&shadow::Course, &shadow::Stage),
+    offered: &[(i64, Rival)],
+    here_now: (u64, i64),
+) -> Test {
+    let (world, rules, here, now) = (t.world, t.rules, t.here, t.now);
+    let kind = stage.piece.map(|p| p.key.kind);
+    let offers = |step: Step| {
+        offered.iter().any(|(_, r)| {
+            r.step == step
+                && kind.is_none_or(|k| k == r.piece.key.kind)
+                && (step != Step::LookFood
+                    || r.piece.way_dir() == stage.piece.and_then(|p| p.way_dir()))
+        })
+    };
+    if filled(t, mind, (course, stage), here_now) {
+        // Filled short of its promise (a time ended): what it lacks
+        // against its course's lead.
+        let got = shadow::food_of(rules, stage.base, here_now);
+        let lacks = course.kj_worth(rules, stage.food.saturating_sub(got));
+        return if lacks <= 0 || lacks < course.lead() {
+            Test::Done
+        } else {
+            Test::News
+        };
+    }
+    match stage.first {
+        First::Stay | First::Home => Test::Goes,
+        First::Join(who) => {
+            if super::others::believed_at(world, rules, here, mind, who).is_some() {
+                Test::Goes
+            } else {
+                Test::News
+            }
+        }
+        First::Rival(Step::Thirst) => {
+            if offers(Step::Thirst) {
+                Test::Goes
+            } else {
+                Test::News
+            }
+        }
+        First::Rival(
+            step @ (Step::Hunger | Step::EatCarried | Step::EatAtHearth | Step::LookFood),
+        ) => {
+            if !offers(step) {
+                let got = shadow::food_of(rules, stage.base, here_now);
+                let lacks = course.kj_worth(rules, stage.food.saturating_sub(got));
+                return if lacks <= 0 || lacks < course.lead() {
+                    Test::Done
+                } else {
+                    Test::News
+                };
+            }
+            if step != Step::LookFood {
+                return Test::Goes;
+            }
+            // The search going on: its hope, counted by the legs it lived,
+            // against the hope it was weighed with, over its minutes left.
+            let then = stage.piece.map_or(0, |p| p.kj());
+            let hope = u64::try_from(super::search_hope(rules, t.id, mind)).unwrap_or(0);
+            let end = stage
+                .until
+                .or(course.dark)
+                .map_or(now, |m| course.tick_of(m));
+            let left = end.saturating_sub(now) / course.per_minute.max(1);
+            let dropped = course.kj_worth(rules, then.saturating_sub(hope) * left / 60);
+            let doubted = course.value.abs()
+                * i64::from(mind.food_search.doubt().saturating_sub(course.doubt))
+                / 200;
+            if dropped.saturating_add(doubted) < course.lead() {
+                Test::Goes
+            } else {
+                Test::News
+            }
+        }
+        First::Held | First::Give(..) | First::Rival(_) => Test::News,
     }
 }
 
@@ -1063,27 +1460,32 @@ fn kept_way(t: &mut Thought<'_>, mind: &mut Mind) -> Option<Offer> {
 )]
 fn weigh_now(t: &mut Thought<'_>, mind: &mut Mind) -> shadow::Weighed {
     let (world, rules, id, body) = (t.world, t.rules, t.id, t.body);
-    // A child fed by its hearth does not gather alone (D58).
-    t.fed = pooling::fed_by_hearth(world, rules, t.ties, body);
-    // At its home, what it sees of its fire (lot 3b).
-    if !t.asleep && fire::at_home(mind, t.here) {
-        let (here, camp) = (t.here, mind.ways.home);
-        fire::look_home(world, rules, (id, here, camp), mind, t.news);
-    }
-    // With the one it walked to join, its joining has ended (lot 4a, L3).
-    if let Doing::Join(who) = mind.doing
-        && super::others::joined(world, rules, t.here, who)
-    {
-        mind.doing = Doing::Nothing;
-    }
     // What it holds is weighed by night as by day (the evening one
-    // weighing, 17 December 2026).
+    // weighing, 17 December 2026): the stage of its course it is at, and
+    // the stage after it (lot T1, the course held).
     let hold = if t.asleep {
         None
     } else {
         shadow::held(world, rules, t.food, body, mind).piece()
     };
+    let then = shadow::held_stage(world, mind)
+        .filter(|s| {
+            hold.zip(s.piece)
+                .is_some_and(|(h, p)| h.key.kind == p.key.kind)
+        })
+        .and_then(|_| mind.course.as_ref().and_then(|c| c.after()))
+        .and_then(|s| s.piece);
     let (rivals, unweighed, best_answers) = rivals(t, mind);
+    // Its search held, weighed from where it stands now, its way kept
+    // (lot T1): the search its legs offer that way; none, it has no land
+    // unseen that way left.
+    let hold = match hold.and_then(|h| h.way_dir().map(|d| (h, d))) {
+        Some((_, d)) => rivals
+            .iter()
+            .find(|(_, r)| r.step == Step::LookFood && r.piece.way_dir() == Some(d))
+            .map(|(_, r)| r.piece),
+        None => hold,
+    };
     let (here, memory) = (t.here, &*t.memory);
     let home = mind.ways.home;
     let away = !pooling::at_camp(rules, t.ties, here, mind);
@@ -1159,7 +1561,7 @@ fn weigh_now(t: &mut Thought<'_>, mind: &mut Mind) -> shadow::Weighed {
         rules,
         (id, body),
         mind_r,
-        (hold, &rivals, to_home),
+        (hold, then, &rivals, to_home),
         (&at_bed, &dark_of, night, &ahead),
     );
     // A drink not offered: its thirst, felt, keeps what its answer lacks
