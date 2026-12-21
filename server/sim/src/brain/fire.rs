@@ -39,7 +39,9 @@
 //! nothing yet makes it learn them.
 
 use super::handwork::{self, Deed, EMBERS, FLAMES, HandTarget};
-use super::{Decision, HOME_TILES, Mind, News, PlaceKey, World, far, place_centre, place_side, within};
+use super::{
+    Decision, HOME_TILES, Mind, News, PlaceKey, World, far, place_centre, place_side, within,
+};
 use crate::content::Content;
 use crate::hands::Gesture;
 use crate::{Body, BodyId, ItemId, Pos};
@@ -712,14 +714,13 @@ pub(super) fn wood_target(
     // adds nothing (lot 4a: before, it took up the branch it had laid by
     // its bed and brought it home again, 5,680 times in three journées).
     let near = i32::try_from(rules.needs.hands.near_tiles).unwrap_or(4);
-    let home_at = |p: Pos| {
-        within(p, camp, near) || known.is_some_and(|k| within(p, k.at, near))
-    };
-    if let Some(&(item, p, _)) = wood_lying(world, (here, sight, here))
-        .iter()
-        .find(|(item, p, g)| {
-            *g <= room && !home_at(*p) && !handwork::too_heavy_for(world, mind, *item)
-        })
+    let home_at = |p: Pos| within(p, camp, near) || known.is_some_and(|k| within(p, k.at, near));
+    if let Some(&(item, p, _)) =
+        wood_lying(world, (here, sight, here))
+            .iter()
+            .find(|(item, p, g)| {
+                *g <= room && !home_at(*p) && !handwork::too_heavy_for(world, mind, *item)
+            })
     {
         return Some((WoodAt::Lying(item, p), p, worth));
     }

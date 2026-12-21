@@ -645,7 +645,7 @@ fn weighed(t: &mut Thought<'_>, mind: &mut Mind) -> Option<Offer> {
             Doing::Gathering(_) => Some(Offer::of(None)),
             Doing::ToDrink(_) => thirst(t, mind),
             Doing::ToEat(..) => hunger(t, mind),
-            Doing::ToGather(_) => gather(t, mind),
+            Doing::ToGather(_) => Some(gather(t, mind)),
             Doing::Home => home_walk(t, mind),
             _ => None,
         },
@@ -657,8 +657,8 @@ fn weighed(t: &mut Thought<'_>, mind: &mut Mind) -> Option<Offer> {
             // food lying it eats, the place it gathers, or its look.
             Step::Hunger => match t.eat_from {
                 Some(EatFrom::Lying) => hunger(t, mind),
-                Some(EatFrom::Gather) => gather(t, mind),
-                Some(EatFrom::Look) => look_for_food(t, mind),
+                Some(EatFrom::Gather) => Some(gather(t, mind)),
+                Some(EatFrom::Look) => Some(look_for_food(t, mind)),
                 None => None,
             },
             Step::Hands => kept_way(t, mind),
@@ -737,7 +737,7 @@ fn tonight_told(t: &mut Thought<'_>, mind: &mut Mind, out: bool) {
 /// before, the written step « gather for the store »): what it gathers it
 /// carries, worth what its head expects to need ([`shadow::Ahead`]); its
 /// plant or place chosen as hunger chooses it; none, it looks for food.
-fn gather(t: &mut Thought<'_>, mind: &mut Mind) -> Option<Offer> {
+fn gather(t: &mut Thought<'_>, mind: &mut Mind) -> Offer {
     let (world, rules, id, here) = (t.world, t.rules, t.id, t.here);
     if let (Some(goal), _) = t.what_to_gather(mind) {
         let decision = go_for(
@@ -755,19 +755,19 @@ fn gather(t: &mut Thought<'_>, mind: &mut Mind) -> Option<Offer> {
         } else {
             Means::GatherStore
         };
-        return Some(Offer::of(decision).says(means));
+        return Offer::of(decision).says(means);
     }
     look_for_food(t, mind)
 }
 
 /// It looks for food where its weighing hoped some (lot 4a: the hunger
 /// rival's look, enacted as weighed).
-fn look_for_food(t: &mut Thought<'_>, mind: &mut Mind) -> Option<Offer> {
+fn look_for_food(t: &mut Thought<'_>, mind: &mut Mind) -> Offer {
     let (world, rules, id, here) = (t.world, t.rules, t.id, t.here);
     let comings = mind.seasons.comings;
     let why = why_food(t);
     let looks = go_looking(world, rules, id, here, mind, (t.seed, comings), why);
-    Some(Offer::of(looks).says(Means::LookForFood))
+    Offer::of(looks).says(Means::LookForFood)
 }
 
 /// Why it goes for food, as it feels it: its hunger, or the food it
@@ -1100,7 +1100,10 @@ fn rivals(t: &mut Thought<'_>, mind: &mut Mind) -> (Vec<(i64, Rival)>, Option<i6
                 .get(&key)
                 .and_then(|p| p.bearing(&mind.seasons))
                 .map(|seen| {
+                    let kind = t.food.kinds.get(usize::from(seen.kind)).map(String::as_str);
+                    let room = shadow::arms_kj(rules, mind, kind.map(|k| (k, None)));
                     shadow::gather_at(mind, seen.best_kj, (stand, want))
+                        .with_room(room, want, mind)
                         .doubted(shadow::place_doubt(world, rules, mind, stand))
                 }),
             // Looking for food: what it believes a search gives an
@@ -1117,7 +1120,11 @@ fn rivals(t: &mut Thought<'_>, mind: &mut Mind) -> (Vec<(i64, Rival)>, Option<i6
                 .map(|hope| {
                     let burn = mind.effort_j.1 / 1000;
                     let rate = u64::try_from(hope).unwrap_or(0).saturating_add(burn);
-                    shadow::gather_at(mind, rate, (here, want))
+                    shadow::gather_at(mind, rate, (here, want)).with_room(
+                        shadow::arms_kj(rules, mind, None),
+                        want,
+                        mind,
+                    )
                 }),
         };
         if let Some(piece) = piece {
@@ -1391,7 +1398,7 @@ fn put_down(t: &mut Thought<'_>, mind: &mut Mind) -> Option<Offer> {
     let at_home = pooling::at_camp(rules, t.ties, here, mind);
     let laying = pooling::at_heap_walked_to(here, mind);
     if at_home
-        && (night || mind.doing == Doing::Home || laying || mind.doing == Doing::Home)
+        && (night || mind.doing == Doing::Home || laying)
         && let Some(decision) =
             pooling::put_down(world, rules, t.ties, (id, body, night), mind, t.news)
     {

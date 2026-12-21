@@ -145,9 +145,9 @@ mod look_tests;
 #[cfg(test)]
 mod no_way_home_tests;
 mod objective;
-mod others;
 #[cfg(test)]
 mod objective_tests;
+mod others;
 mod place;
 mod pooling;
 mod problems;

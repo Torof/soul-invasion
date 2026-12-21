@@ -103,9 +103,9 @@ impl Others {
             if tie == 0 {
                 continue;
             }
-            let seen = world
-                .body(c.who)
-                .filter(|b| b.condition().vitality.points() > 0 && within(b.pos(), here, out.reach));
+            let seen = world.body(c.who).filter(|b| {
+                b.condition().vitality.points() > 0 && within(b.pos(), here, out.reach)
+            });
             let other = if let Some(b) = seen {
                 Other {
                     who: c.who,
