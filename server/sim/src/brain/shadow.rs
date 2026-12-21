@@ -211,7 +211,7 @@ pub struct Shade {
     /// `H` taken up again after `R` in the winner: the game minutes before.
     pub resume_after: Option<u64>,
     /// Sequences weighed (all of them computed whole).
-    pub sequences: u8,
+    pub sequences: u32,
     /// Searches of a way made while weighing: must be 0.
     pub paths: u64,
 }
@@ -844,9 +844,16 @@ pub(super) enum First {
 }
 
 /// What it holds for [`open`]: its list (the goals of its course from the
-/// stage it is at, lot T2), the rivals offered, its home to walk to, and
-/// the goals that came back to its mind (lot T3).
-type Holds<'a> = (&'a [Goal], &'a [(i64, Rival)], Option<Pos>, &'a [Goal]);
+/// stage it is at, lot T2), the rivals offered, its home to walk to, the
+/// goals that came back to its mind (lot T3), and what its proposers
+/// offered at its last weighing.
+type Holds<'a> = (
+    &'a [Goal],
+    &'a [(i64, Rival)],
+    Option<Pos>,
+    &'a [Goal],
+    &'a [Goal],
+);
 
 /// The laws of a body at a thought, read once.
 struct Laws<'a> {
@@ -2670,7 +2677,7 @@ pub(super) fn open(
     rules: &Content,
     (id, body): (BodyId, &Body),
     mind: &Mind,
-    (held, rivals, home, recalled): Holds,
+    (held, rivals, home, recalled, offered_before): Holds,
     (answers, dark_of, night, ahead): (&[Piece], &dyn Fn() -> (i64, i64), Night, &Ahead),
 ) -> Weighed {
     let paths = mind.carte.cost.paths.get();
@@ -2680,20 +2687,28 @@ pub(super) fn open(
     // The new things: every rival offered, its home (walked to now) and
     // its own heaps eaten there as it remembers them when hungry, joining
     // one it weighs, giving, the nurse, and the goals come back to its
-    // mind; each one not already a goal of its list.
+    // mind; each one not already a goal of its list. What this thought
+    // brings (`true`: a goal come back to its mind, a rival its proposers
+    // did not offer at its last weighing, a thing seen) is placed at its
+    // best place in its list; what it knew already competes as the head
+    // of its list alone (as before lot T2).
     let mut fresh: Vec<Goal> = Vec::with_capacity(rivals.len() + recalled.len() + 4);
-    let add = |fresh: &mut Vec<Goal>, g: Goal| {
+    let mut brought: Vec<bool> = Vec::with_capacity(fresh.capacity());
+    let add = |fresh: &mut Vec<Goal>, brought: &mut Vec<bool>, g: Goal, new: bool| {
         if !held.iter().any(|h| h.same(&g)) && !fresh.iter().any(|f| f.same(&g)) {
             fresh.push(g);
+            brought.push(new);
         }
     };
     // The goals come back to its mind first, with their uses (lot T3,
     // [`super::rank`]).
     for g in recalled {
-        add(&mut fresh, *g);
+        add(&mut fresh, &mut brought, *g, true);
     }
     for (_, r) in rivals {
-        add(&mut fresh, Goal::of(First::Rival(r.step), r.piece));
+        let g = Goal::of(First::Rival(r.step), r.piece);
+        let new = !offered_before.iter().any(|o| o.same(&g));
+        add(&mut fresh, &mut brought, g, new);
     }
     let held_home = held
         .iter()
@@ -2702,7 +2717,9 @@ pub(super) fn open(
     if let Some(home) = home.filter(|_| held_home.is_none()) {
         add(
             &mut fresh,
+            &mut brought,
             Goal::of(First::Home, Piece::at(Kind::Endure, home, 0)),
+            false,
         );
     }
     if let Some(home) = home.or(held_home)
@@ -2711,10 +2728,12 @@ pub(super) fn open(
     {
         add(
             &mut fresh,
+            &mut brought,
             Goal::of(
                 First::Rival(Step::EatAtHearth),
                 Piece::at(Kind::EatHearth, home, mind.home_seen),
             ),
+            false,
         );
     }
     // Joining one it weighs (lot 4a, L3): the walk to where it believes
@@ -2728,7 +2747,9 @@ pub(super) fn open(
     {
         add(
             &mut fresh,
+            &mut brought,
             Goal::of(First::Join(o.who), Piece::at(Kind::Join, o.at, 0)),
+            false,
         );
     }
     // Giving (lot 4b): the food it carries handed to one it weighs, seen
@@ -2747,7 +2768,9 @@ pub(super) fn open(
             if kj > 0 {
                 add(
                     &mut fresh,
+                    &mut brought,
                     Goal::of(First::Give(o.who, false), Piece::give(o.at, o.who, kj, 0)),
+                    false,
                 );
             }
         }
@@ -2757,7 +2780,9 @@ pub(super) fn open(
     for (infant, nurse, at) in super::search::nurses_for(world, rules, (id, body), mind) {
         add(
             &mut fresh,
+            &mut brought,
             Goal::of(First::Give(nurse, true), Piece::give(at, infant, 0, 0)),
+            false,
         );
     }
     let offered = held
@@ -2967,10 +2992,15 @@ pub(super) fn open(
         }
         let placed_from = cands.len();
         for (n, new) in fresh.iter().enumerate().filter(|(n, _)| !used[*n]) {
-            for pos in 0..=current.len() {
+            // Known already: its list's head alone.
+            let places = if brought[n] { current.len() } else { 0 };
+            for pos in 0..=places {
                 let mut g = current.clone();
                 g.insert(pos, *new);
                 cands.push((g, Move::In(n)));
+            }
+            if !brought[n] {
+                continue;
             }
             for i in 0..current.len() {
                 let mut g = current.clone();
@@ -2983,7 +3013,11 @@ pub(super) fn open(
         // there, at the hours it may rest before it.
         let first_horizon = horizon_of(&projected);
         let mut refined: Vec<(Vec<Goal>, Move)> = Vec::new();
-        for (n, new) in fresh.iter().enumerate().filter(|(n, _)| !used[*n]) {
+        for (n, new) in fresh
+            .iter()
+            .enumerate()
+            .filter(|&(n, _)| !used[n] && brought[n])
+        {
             let best = (placed_from..cands.len())
                 .filter(|&k| cands[k].1 == Move::In(n))
                 .filter_map(|k| best_of(&projected[k], first_horizon).map(|(v, _)| (v, k)))
@@ -3040,15 +3074,23 @@ pub(super) fn open(
             }),
             _ => 0,
         };
-        // The best move, and whether it beats the course it has. Holding
-        // no goal, it has none to keep: a goal worth its staying is taken
-        // (as before lot T2, staying the last of its options).
+        // The best move, and whether it beats the course it has. A goal
+        // is held for what it brings: it leaves when its course without
+        // it is worth as much (ties leave; « on se met un objectif jusqu'à
+        // ce qu'il soit rempli »).
+        let leaves = |k: usize| matches!(cands[k].1, Move::Out(_) | Move::Stay);
         let best = (1..cands.len())
             .filter(|&k| values[k].is_some())
-            .max_by_key(|&k| (value(k).saturating_sub(margin(k)), usize::MAX - k));
+            .max_by_key(|&k| {
+                (
+                    value(k).saturating_sub(margin(k)),
+                    leaves(k),
+                    usize::MAX - k,
+                )
+            });
         if let Some(k) = best
             && (value(k) - v_cur > margin(k)
-                || (current.is_empty() && value(k) >= v_cur)
+                || (leaves(k) && value(k) >= v_cur)
                 || values[0].is_none())
         {
             match cands[k].1 {
@@ -3247,7 +3289,7 @@ pub(super) fn open(
             frozen,
             cut_nothing: false,
             resume_after: None,
-            sequences: u8::try_from(sequences).unwrap_or(u8::MAX),
+            sequences: u32::try_from(sequences).unwrap_or(u32::MAX),
             paths: mind.carte.cost.paths.get() - paths,
         },
         first,
@@ -3414,7 +3456,7 @@ mod tests {
             rules,
             (id, body),
             mind,
-            (&held, rivals, None, &[]),
+            (&held, rivals, None, &[], &[]),
             (
                 after,
                 &|| (0, 0),

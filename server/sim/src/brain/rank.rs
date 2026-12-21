@@ -788,7 +788,7 @@ fn keep_course(t: &Thought<'_>, mind: &mut Mind, weighed: &shadow::Weighed) {
             continue;
         }
         // Come back to its mind, or new.
-        if let Some(i) = mind.remembered.iter().position(|(r, _)| r.same(&g)) {
+        if let Some(i) = mind.remembered.iter().position(|(r, ..)| r.same(&g)) {
             mind.remembered.remove(i);
             mind.goal_tally.recalled += 1;
         } else {
@@ -798,7 +798,8 @@ fn keep_course(t: &Thought<'_>, mind: &mut Mind, weighed: &shadow::Weighed) {
     // What it held and no longer holds: a memory.
     for o in old {
         if !k.goals.iter().any(|(g, ..)| g.same(&o)) {
-            remember(mind, o, day);
+            let cued = cues(t, &o);
+            remember(mind, o, day, cued);
         }
     }
     // Its walk to its camp bed at the minute it sets off, unless its
@@ -860,18 +861,33 @@ fn keep_course(t: &Thought<'_>, mind: &mut Mind, weighed: &shadow::Weighed) {
 /// (lot T3; the plan « tenir les objectifs », § 2 point 6): its uses and
 /// the journée it was last used. Tonight's bed and its walk home are not
 /// kept: the night slept fills them, and its home is weighed again.
-fn remember(mind: &mut Mind, goal: shadow::Goal, day: u64) {
+/// `cued`: its cues as it weighed it last (lot T2, [`super::Cued`]).
+fn remember(mind: &mut Mind, goal: shadow::Goal, day: u64, cued: (bool, bool)) {
     if goal.first == First::Home || goal.piece.key.kind == SKind::Endure {
         return;
     }
     let day = u32::try_from(day).unwrap_or(u32::MAX);
     mind.goal_tally.dropped += 1;
-    if let Some((r, last)) = mind.remembered.iter_mut().find(|(r, _)| r.same(&goal)) {
+    if let Some((r, last, then)) = mind.remembered.iter_mut().find(|(r, ..)| r.same(&goal)) {
         r.uses = r.uses.max(goal.uses);
         *last = (*last).max(day);
+        *then = Some(cued);
         return;
     }
-    mind.remembered.push((goal, day));
+    mind.remembered.push((goal, day, Some(cued)));
+}
+
+/// A goal's cues at this thought (lot T2, the recall on a cue): the
+/// need it answers felt, its place in sight.
+fn cues(t: &Thought<'_>, goal: &shadow::Goal) -> (bool, bool) {
+    let needs = &t.rules.needs;
+    let felt = match goal.need() {
+        Some(0) => t.c.thirst_felt(needs) > 0,
+        Some(_) => t.c.felt_hunger(needs).felt(),
+        None => false,
+    };
+    let sight = super::sight_at(t.world, t.rules, t.here);
+    (felt, within(t.here, goal.piece.key.at, sight))
 }
 
 /// Yesterday's course (lot T3): its bed filled by the night slept, the
@@ -888,7 +904,8 @@ fn close_day(t: &Thought<'_>, mind: &mut Mind) {
         .skip(course.at)
         .filter_map(|s| s.goal(now_min))
     {
-        remember(mind, g, course.day);
+        let cued = cues(t, &g);
+        remember(mind, g, course.day, cued);
     }
 }
 
@@ -989,7 +1006,6 @@ fn filled(
 ) -> bool {
     let (world, rules, here) = (t.world, t.rules, t.here);
     let woke = mind.woke_now;
-    let drank = woke & super::Wake::Ate.bit() != 0;
     let at = stage.piece.map_or(here, |p| p.key.at);
     match stage.first {
         // Its rest ends where its next stage's minute has come.
@@ -1000,9 +1016,8 @@ fn filled(
         First::Join(who) => super::others::joined(world, rules, here, who),
         First::Give(..) => things < stage.things || here_now.0 < stage.base.0,
         First::Project => within(here, at, super::HOME_TILES),
-        First::Rival(Step::Thirst) => {
-            t.c.thirst.points() == 0 || (drank && t.c.thirst_felt(&rules.needs) == 0)
-        }
+        // Its state seen: its thirst gone, not a sip begun.
+        First::Rival(Step::Thirst) => t.c.thirst.points() == 0,
         First::Rival(
             Step::Hunger | Step::EatCarried | Step::EatAtHearth | Step::LookFood | Step::Take,
         ) => {
@@ -1693,15 +1708,20 @@ fn weigh_now(t: &mut Thought<'_>, mind: &mut Mind) -> shadow::Weighed {
         rules,
         (id, body),
         mind_r,
-        (&held, &rivals, to_home, &recalled),
+        (&held, &rivals, to_home, &recalled, &mind_r.offered),
         (&at_bed, &dark_of, night, &ahead),
     );
+    let offered = rivals
+        .iter()
+        .map(|(_, r)| shadow::Goal::of(First::Rival(r.step), r.piece))
+        .collect();
     // A drink not offered: its thirst, felt, keeps what its answer lacks
     // on its glance (lot S1, 15 December 2026).
     if let Some(lack) = unweighed {
         weighed.unweighed(0, lack);
     }
     weighed.glance = weighed.glance.answered(best_answers);
+    mind.offered = offered;
     // Where its course expects each it weighs (lot 4a, L4).
     mind.others_expected = others
         .list
@@ -1772,21 +1792,23 @@ fn recall(
     let mut out = Vec::new();
     let mut kept = Vec::new();
     let mut faded = 0;
-    for (g, last) in memories {
+    for (g, last, then) in memories {
         // In its course already: no memory apart.
         if held.iter().any(|h| h.same(&g)) {
             continue;
         }
-        // The cue: what it sees offers the same goal.
-        if let Some((_, r)) = rivals
-            .iter()
-            .find(|(_, r)| shadow::Goal::of(First::Rival(r.step), r.piece).same(&g))
-        {
+        let now = cues(t, &g);
+        // The thing seen anew: what it sees offers the same goal, and did
+        // not at its last weighing.
+        if let Some((_, r)) = rivals.iter().find(|(_, r)| {
+            let offer = shadow::Goal::of(First::Rival(r.step), r.piece);
+            offer.same(&g) && !mind.offered.iter().any(|o| o.same(&offer))
+        }) {
             out.push(shadow::Goal {
                 piece: r.piece,
                 ..g
             });
-            kept.push((g, last));
+            kept.push((g, last, Some(now)));
             continue;
         }
         let strength = super::carte::hold(g.uses, last, today).isqrt();
@@ -1795,11 +1817,14 @@ fn recall(
             faded += 1;
             continue;
         }
+        // Its other cues: its need felt anew, its place come into sight,
+        // or never weighed; then it is thought through as its will does.
+        let cued = then.is_none_or(|(felt, seen)| (now.0 && !felt) || (now.1 && !seen));
         let best = g.need().map_or(0, |n| in_mind[n]);
-        if super::willpower::recalls(rules, will, (w - best, strength)) {
+        if cued && super::willpower::recalls(rules, will, (w - best, strength)) {
             out.push(g);
         }
-        kept.push((g, last));
+        kept.push((g, last, Some(now)));
     }
     mind.remembered = kept;
     mind.goal_tally.faded += faded;

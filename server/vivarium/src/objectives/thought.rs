@@ -99,7 +99,7 @@ pub struct Thoughts {
     shadow_loop_again: u64,
     shadow_back_and_forth: u64,
     sequences: u64,
-    sequences_max: u8,
+    sequences_max: u32,
     paths: u64,
 }
 

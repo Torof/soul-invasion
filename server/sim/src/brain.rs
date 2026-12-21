@@ -1226,6 +1226,14 @@ pub struct Project {
     pub leader: Option<BodyId>,
 }
 
+/// What a memory's cues were when it was last weighed (lot T2, the
+/// recall on a cue): its need felt, its place in sight. `None`: never
+/// weighed yet (a goal just chosen). It comes back to its mind when the
+/// thought's departure touches it (its need felt anew, its place come
+/// into sight, the thing seen anew), never because a weighing happens
+/// (prospective memory, cued by the context: Einstein and `McDaniel` 2005).
+pub(super) type Cued = Option<(bool, bool)>;
+
 /// What a mind's list of goals did since its last thought (lot T2–T3, a
 /// measure): goals added, come back from its memory (recalled or cued),
 /// filled, dropped undone into its memory, faded from it; and how many it
@@ -4007,7 +4015,10 @@ pub struct Mind {
     /// The goals it did not do, kept as memories with the journée each
     /// was last used (lot T3, the list's forgetting; its project among
     /// them when its course does not hold it, [`Mind::project`]).
-    remembered: Vec<(shadow::Goal, u32)>,
+    remembered: Vec<(shadow::Goal, u32, Cued)>,
+    /// What its proposers offered at its last weighing: what a thought
+    /// brings is what they did not (lot T2, [`shadow::open`]).
+    offered: Vec<shadow::Goal>,
     /// What its list did since its last thought (a measure).
     goal_tally: GoalTally,
     /// The move drawn at nightfall, held for the dawn's fire.
@@ -4546,6 +4557,7 @@ impl Mind {
             wake_at: None,
             plan: None,
             remembered: Vec::new(),
+            offered: Vec::new(),
             goal_tally: GoalTally::default(),
             calling: None,
             reach: (0, 0),
@@ -5701,7 +5713,7 @@ impl Mind {
         self.course
             .iter()
             .flat_map(|c| c.stages.iter().map(|s| s.project))
-            .chain(self.remembered.iter().map(|(g, _)| g.project))
+            .chain(self.remembered.iter().map(|(g, ..)| g.project))
             .flatten()
             .next()
     }
@@ -5725,7 +5737,7 @@ impl Mind {
                 s.bed = true;
             }
         }
-        self.remembered.retain(|(g, _)| g.project.is_none());
+        self.remembered.retain(|(g, ..)| g.project.is_none());
         Some(project)
     }
 
@@ -5746,7 +5758,7 @@ impl Mind {
                 }
             }
         }
-        for (g, _) in &mut self.remembered {
+        for (g, ..) in &mut self.remembered {
             moves(&mut g.project, &mut g.piece);
         }
     }
@@ -23113,6 +23125,8 @@ fn begin_project(
             ..shadow::Goal::of(shadow::First::Project, shadow::Piece::project(to, per_day))
         },
         day,
+        // A choice just made: weighed at its next thought.
+        None,
     ));
     news.push(News::GoalSet {
         body: id,
@@ -38384,8 +38398,8 @@ mod tests {
         let held = mind
             .remembered
             .iter()
-            .find(|(g, _)| g.project.is_some())
-            .map(|(g, _)| (g.piece.key.kind, g.piece.key.at));
+            .find(|(g, ..)| g.project.is_some())
+            .map(|(g, ..)| (g.piece.key.kind, g.piece.key.at));
         assert_eq!(held, Some((ShadowKind::Project, to)));
         // Not there yet, it goes on; there, the project ends, and the word
         // it went on waits for a journée lived.
