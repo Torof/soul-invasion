@@ -611,6 +611,10 @@ pub(super) struct Weighed {
     pub(super) out: bool,
     /// A gathering won: the kilojoules its course gathers.
     pub(super) gather_kj: Option<u64>,
+    /// A search for food won: the way its legs go ([`Way::dir`]), the one
+    /// its course was weighed along (the search weighed from where it
+    /// stands, 22 December 2026).
+    pub(super) way: Option<u8>,
     /// The need its winner serves, if any.
     served: Option<usize>,
 }
@@ -2860,6 +2864,7 @@ pub(super) fn open(
         next,
         out: won.is_some_and(|c| !c.camp),
         gather_kj: won.and_then(|c| c.gather),
+        way: first_piece.and_then(|p| p.way).map(|w| w.dir),
         served,
     }
 }

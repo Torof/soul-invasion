@@ -681,7 +681,7 @@ fn weighed(t: &mut Thought<'_>, mind: &mut Mind) -> Option<Offer> {
                 Some(EatFrom::Gather) => Some(gather(t, mind)),
                 None => None,
             },
-            Step::LookFood => Some(look_for_food(t, mind)),
+            Step::LookFood => Some(look_for_food(t, mind, weighed.way)),
             Step::Hands => kept_way(t, mind),
             Step::Take => t.take.map(|(item, pos)| take(t, mind, item, pos)),
             Step::Look => super::look::chosen(t.world, t.rules, (t.id, t.here), mind, t.news)
@@ -779,7 +779,7 @@ fn gather(t: &mut Thought<'_>, mind: &mut Mind) -> Offer {
         };
         return Offer::of(decision).says(means);
     }
-    look_for_food(t, mind)
+    look_for_food(t, mind, None)
 }
 
 /// It walks to one it weighs (lot 4a, L3): behind it, it seen walking;
@@ -1011,13 +1011,14 @@ fn take_pieces(
     out
 }
 
-/// It looks for food where its weighing hoped some (lot 4a: the hunger
+/// It looks for food where its weighing hoped some, the way `way` its
+/// weighing chose when it weighed a search (lot 4a: the hunger
 /// rival's look, enacted as weighed).
-fn look_for_food(t: &mut Thought<'_>, mind: &mut Mind) -> Offer {
+fn look_for_food(t: &mut Thought<'_>, mind: &mut Mind, way: Option<u8>) -> Offer {
     let (world, rules, id, here) = (t.world, t.rules, t.id, t.here);
     let comings = mind.seasons.comings;
     let why = why_food(t);
-    let looks = go_looking(world, rules, id, here, mind, (t.seed, comings), why);
+    let looks = super::go_looking_way(world, rules, id, here, mind, (t.seed, comings), (why, way));
     Offer::of(looks).says(Means::LookForFood)
 }
 
@@ -1418,11 +1419,14 @@ fn rivals(t: &mut Thought<'_>, mind: &mut Mind) -> (Vec<(i64, Rival)>, Option<i6
     // believes a search gives nothing at all. Before (#582), a whole meal
     // at even odds, found at once a sight ahead.
     if looks {
-        // Leg after leg from where it stands, the way it would walk (the
-        // search's loop, 22 December 2026: [`super::search_course`]);
-        // before, a gathering where it stands at the net rate of a trip
-        // from its camp, read the same wherever it stood.
-        if let Some((rate, way)) = super::search_course(world, rules, (id, here), mind, t.seed) {
+        // Leg after leg from where it stands, each way it could walk a
+        // course of its own, the one weighing choosing among them as among
+        // any courses (the search weighed from where it stands, 22
+        // December 2026: [`super::search_courses`]; before, one way set
+        // before the weighing, outward on a trip). Before the search's
+        // loop, a gathering where it stands at the net rate of a trip from
+        // its camp, read the same wherever it stood.
+        for (rate, way) in super::search_courses(world, rules, (id, here), mind) {
             let want = shadow::want_kj(rules, body);
             let piece = shadow::gather_at(mind, rate, (here, want))
                 .with_room(shadow::arms_kj(rules, mind, None), want, mind)

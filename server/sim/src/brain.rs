@@ -20256,6 +20256,20 @@ fn go_looking(
     (seed, comings): (u64, u32),
     need: Why,
 ) -> Option<Decision> {
+    go_looking_way(world, rules, id, here, mind, (seed, comings), (need, None))
+}
+
+/// [`go_looking`], a search for food going the way `way` its weighing
+/// chose ([`explore_way`]); `None`, aimed unweighed.
+fn go_looking_way(
+    world: &World,
+    rules: &Content,
+    id: BodyId,
+    here: Pos,
+    mind: &mut Mind,
+    (seed, comings): (u64, u32),
+    (need, way): (Why, Option<u8>),
+) -> Option<Decision> {
     let (map, day, season) = (world.map(), today_u32(world), season_days(world));
     // At a leg's end it looks (lot 2 of « apprendre », 17 December 2026:
     // the spiral's look is a look, far as the land lets it see, counted).
@@ -20275,14 +20289,14 @@ fn go_looking(
     }
     let barred = mind.carte.obstacles();
     let open = |to: Pos| !barred.bars(map, (here, to), (day, season));
-    let leg = explore(
+    let leg = explore_way(
         map,
         rules,
         id,
         here,
         mind,
         (seed, today(world), comings),
-        (need, &open),
+        (need, &open, way),
     );
     if leg.is_none() {
         mind.doing = Doing::Nothing;
@@ -20338,7 +20352,9 @@ fn walks_day(mind: &mut Mind, day: u64) {
 /// 1.5 km out walked back to 60 m of its camp for its first leg. Looking for food (`Why::Hunger`, or
 /// `Why::Explore` going on with a trip), a leg after which it looks again
 /// found nothing worth going to: the land out to its end is known bare
-/// that way ([`Bare`]), and each leg that way starts beyond it.
+/// that way ([`Bare`]), and each leg that way starts beyond it. Its way
+/// unweighed: [`explore_way`] with none.
+#[cfg(test)]
 fn explore(
     map: &Map,
     rules: &Content,
@@ -20347,6 +20363,30 @@ fn explore(
     mind: &mut Mind,
     (seed, day, comings): (u64, u64, u32),
     (need, open): (Why, &dyn Fn(Pos) -> bool),
+) -> Option<Decision> {
+    explore_way(
+        map,
+        rules,
+        id,
+        here,
+        mind,
+        (seed, day, comings),
+        (need, open, None),
+    )
+}
+
+/// A leg of its looking (the spiral, the search for food): a search for
+/// food going the way `way` its weighing chose from where it stands
+/// ([`search_courses`]); `None`, toward the way it knows fewest places
+/// from its camp ([`search_aim`]), else the spiral.
+fn explore_way(
+    map: &Map,
+    rules: &Content,
+    id: BodyId,
+    here: Pos,
+    mind: &mut Mind,
+    (seed, day, comings): (u64, u64, u32),
+    (need, open, way): (Why, &dyn Fn(Pos) -> bool, Option<u8>),
 ) -> Option<Decision> {
     walks_day(mind, day);
     let reach = i32::try_from(
@@ -20371,26 +20411,17 @@ fn explore(
     let clamped = |p: Pos| Pos::new(p.x.clamp(0, w), p.y.clamp(0, h));
     // A leg aimed beyond an edge it saw: no land to find there.
     let past_edge = |mind: &Mind, aimed: Pos| mind.carte.beyond_edge(aimed, last);
-    // Going on with its trip (amended 25 November 2026, the project
-    // lead): it looks on from where it stands, outward, in its trip's
-    // direction (where it stands seen from its camp), beyond the land it
-    // knows bare that way; never a spiral round the camp again.
-    if for_food && mind.trip_from.is_some() {
-        let (cx, cy) = (here.x - camp.x, here.y - camp.y);
-        let dir = if (cx, cy) == (0, 0) {
-            first
-        } else {
-            octant(cx, cy)
-        };
-        // From where it stands, over the land it knows that way, to its
-        // first leg's end in land unseen (the search's loop, 22 December
-        // 2026: before, beyond how far out from its camp it knew the land
-        // bare that way).
-        if let Some(step) = first_unseen(map, rules, (id, here), mind, dir) {
-            let aimed = aimed_at(here, dir, i32::try_from(step).unwrap_or(i32::MAX));
-            if open(clamped(aimed)) && !past_edge(mind, aimed) {
-                return Some(leg_to(mind, (id, here), (dir, clamped(aimed)), need));
-            }
+    // The way its weighing chose from where it stands (the search weighed
+    // from where it stands, 22 December 2026): from where it stands, over
+    // the land it knows that way, to its first leg's end in land unseen.
+    // Before, on a trip, always the way it stood from its camp: each leg
+    // farther out (amended 25 November 2026, the trip's direction).
+    if let Some(dir) = way.filter(|_| for_food).map(usize::from)
+        && let Some(step) = first_unseen(map, rules, (id, here), mind, dir)
+    {
+        let aimed = aimed_at(here, dir, i32::try_from(step).unwrap_or(i32::MAX));
+        if open(clamped(aimed)) && !past_edge(mind, aimed) {
+            return Some(leg_to(mind, (id, here), (dir, clamped(aimed)), need));
         }
     }
     // Looking for food (O15, 4 December 2026): toward the way it knows
@@ -20536,7 +20567,7 @@ fn first_unseen(
 /// kilojoules a game hour ([`Mind::land_hope_kj`]: the land unseen
 /// believed as the land known, its bare places with the others, as its
 /// days of looking weigh it); its walks are the course's, leg after leg
-/// ([`search_course`], the search's loop, 22 December 2026: before, the
+/// ([`search_courses`], the search's loop, 22 December 2026: before, the
 /// net rate of a trip from its camp to a leg beyond what it knew that way
 /// and home, read the same wherever it stood). The day's search step is
 /// weighed by it (the search read in its belief of the land, 21 December
@@ -20546,38 +20577,41 @@ fn search_hope(rules: &Content, id: BodyId, mind: &Mind) -> i64 {
     i64::try_from(mind.land_hope_kj(rules, id)).unwrap_or(i64::MAX)
 }
 
-/// The search for food `id` would walk from `here` (the search's loop,
-/// 22 December 2026): its hope an hour ([`search_hope`]) and its way
-/// ([`shadow::Way`]): on with its trip, the way it stands from its camp;
-/// else the way it knows least ([`search_aim`]); from where it stands
-/// over the land it knows to its first leg in land unseen. None where it
-/// hopes nothing, or knows no land unseen that way.
-fn search_course(
+/// The searches for food `id` could walk from `here` (the search's loop,
+/// 22 December 2026): its hope an hour ([`search_hope`]) and, for each
+/// of the eight ways with land unseen before the map's edge or an edge of
+/// the land it saw, its way ([`shadow::Way`]): from where it stands over
+/// the land it knows that way to its first leg in land unseen. Each is a
+/// course the one weighing judges like any other (the search weighed
+/// from where it stands, 22 December 2026: before, on a trip the way it
+/// stood from its camp, else the way it knew fewest places from its
+/// camp, set before any weighing: leg after leg outward). Empty where it
+/// hopes nothing.
+fn search_courses(
     world: &World,
     rules: &Content,
     (id, here): (BodyId, Pos),
     mind: &Mind,
-    seed: u64,
-) -> Option<(u64, shadow::Way)> {
-    let (camp, day) = (mind.ways.home, today(world));
+) -> Vec<(u64, shadow::Way)> {
     let map = world.map();
-    let (cx, cy) = (here.x - camp.x, here.y - camp.y);
-    let on_trip = (mind.trip_from.is_some() && (cx, cy) != (0, 0))
-        .then(|| octant(cx, cy))
-        .filter(|&dir| first_unseen(map, rules, (id, here), mind, dir).is_some());
-    let dir = on_trip.unwrap_or_else(|| search_aim(map, rules, (id, here), mind, (seed, day)).0);
-    let cross = first_unseen(map, rules, (id, here), mind, dir)?;
     let rate = u64::try_from(search_hope(rules, id, mind)).unwrap_or(0);
-    (rate > 0).then(|| {
-        (
-            rate,
-            shadow::Way {
-                dir: u8::try_from(dir).unwrap_or(0),
-                sight: u32::try_from(leg_sight(map, rules, here)).unwrap_or(1),
-                cross,
-            },
-        )
-    })
+    if rate == 0 {
+        return Vec::new();
+    }
+    let sight = u32::try_from(leg_sight(map, rules, here)).unwrap_or(1);
+    (0..DIRECTIONS.len())
+        .filter_map(|dir| {
+            let cross = first_unseen(map, rules, (id, here), mind, dir)?;
+            Some((
+                rate,
+                shadow::Way {
+                    dir: u8::try_from(dir).unwrap_or(0),
+                    sight,
+                    cross,
+                },
+            ))
+        })
+        .collect()
 }
 
 /// The leg of a search for food from `from` the way `dir` to `target`:
@@ -21983,14 +22017,24 @@ fn mouth_share(returns: i64, (heads, young): (u64, u64), missing: u64) -> i64 {
 /// there lately as it heard the light returns at its fire each journée
 /// ([`Mind::home_share`]), as a tale of this evening beats a note of
 /// another season; nothing heard, its notes of any season ([`own_food`]);
-/// nothing at all, a full day, as a place whose food is unknown is
-/// weighed as home's. What was heard is not lowered again: the returns
+/// nothing at all, the land it does not know (home believed from what it
+/// saw and lived, 22 December 2026): a journée of the light gathered at
+/// what it hopes an hour of the land unseen gives ([`Mind::land_hope_kj`],
+/// the search's hope), as a place whose food is unknown is weighed as
+/// home's. A simplification, named: the whole light gathered, as the
+/// search's course imagines it. Before, a full day of need: knowing
+/// nothing of home counted as « home feeds me wholly ». What was heard is not lowered again: the returns
 /// heard are the land feeding those mouths. Before, what was heard came
 /// first, whatever its own notes said: home was read on yesterday's
 /// returns and the place on a day spent gathering there, two measures
 /// (the move wave of 19 December 2026: on 611 home read « under a day »
 /// in 36 % → 59 % of the weighings once the written pile left).
-fn stay_share(rules: &Content, mind: &Mind, mouths: (u64, u64)) -> i64 {
+fn stay_share(
+    world: &World,
+    rules: &Content,
+    (body, mind): (&Body, &Mind),
+    mouths: (u64, u64),
+) -> i64 {
     let home = mind.ways.home;
     let notes = |food: i64| mouth_share(food, mouths, missing_near(rules, mind, home));
     if let Some(food) = own_food_now(rules, mind, home) {
@@ -21998,7 +22042,17 @@ fn stay_share(rules: &Content, mind: &Mind, mouths: (u64, u64)) -> i64 {
     }
     match mind.home_share {
         (sum, weight, at) if weight > 0 && at == home => i64::try_from(sum / weight).unwrap_or(0),
-        _ => own_food(rules, mind, home).map_or(1000, notes),
+        _ => own_food(rules, mind, home).map_or_else(
+            || {
+                let light = 1_440
+                    * u64::from(rules.needs.night_from_percent.get(world.time().season))
+                    / 100;
+                let day = mind.land_hope_kj(rules, body.id()) * light / 60;
+                let need = need_kj_per_day(rules, body).max(1);
+                notes(i64::try_from(day * 1000 / need).unwrap_or(i64::MAX))
+            },
+            notes,
+        ),
     }
 }
 
@@ -22018,7 +22072,12 @@ fn place_delta(
     (to, told): (Pos, Told),
     ties: &worlds::Ties,
 ) -> (i64, i64, i64) {
-    let stay = stay_share(rules, mind, (ties.heads_home, ties.young_home));
+    let stay = stay_share(
+        world,
+        rules,
+        (body, mind),
+        (ties.heads_home, ties.young_home),
+    );
     let Some(holds) = told.holds else {
         return (told.rest, stay, stay);
     };
@@ -37138,7 +37197,8 @@ mod tests {
         brains.hear_shares(&world, &rules, &circles);
         let home = |brains: &Brains, id: u32| {
             let mind = &brains.minds[&BodyId(id)];
-            stay_share(&rules, mind, (4, 0))
+            let body = world.body(BodyId(id)).unwrap();
+            stay_share(&world, &rules, (body, mind), (4, 0))
         };
         for id in 1..=4 {
             assert_eq!(home(&brains, id), 800, "{id}: a gathering day at home");

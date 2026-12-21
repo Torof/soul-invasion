@@ -109,17 +109,25 @@ pub(super) fn notes(mind: &Mind, at: Pos, sides: (i32, i32), today: u32, season:
 }
 
 /// How much of its own memory of the place of `at` its age has taken, in
-/// percent (lot 3c; before, `doubt::own_doubt`): what the newest of its
-/// notes there lost of its weight ([`aged`]); 100 with no note. The doubt
-/// the day's weighing reads of a place it gathers at (D66): what it saw
-/// there is a fact, only its age weighs.
+/// percent (lot 3c; before, `doubt::own_doubt`): what the newest of what
+/// it saw or lived there lost of its weight ([`aged`]): its last look at
+/// the place itself, or its last journée gathering there; 100 when it
+/// never saw it itself. The doubt the day's weighing reads of a place it
+/// gathers at (D66): what it saw there is a fact, only its age weighs (a
+/// place seen, 22 December 2026: before, 100 with no journée lived there,
+/// a place seen this very hour weighed as likely as not).
 #[must_use]
 pub(super) fn forgotten(mind: &Mind, at: Pos, sides: (i32, i32), today: u32, season: u32) -> u8 {
     let n = notes(mind, at, sides, today, season);
-    if n.lived == 0 {
+    let lived = (n.lived > 0).then_some(n.last);
+    let looked = mind
+        .places
+        .get(&place_of(at, sides.0))
+        .and_then(|p| p.looked_day);
+    let Some(last) = lived.max(looked) else {
         return 100;
-    }
-    let age = u64::from(today.saturating_sub(n.last));
+    };
+    let age = u64::from(today.saturating_sub(last));
     let season = u64::from(season.max(1));
     u8::try_from(age * 100 / (season + age)).unwrap_or(100)
 }
