@@ -75,6 +75,8 @@ pub(super) struct Close {
     /// When and where the mind last saw it, its hunger as it showed (in
     /// thousandths of a point) and its size (lot 4a, [`super::others`]).
     pub(super) seen: Option<(u64, Pos, i64, u32)>,
+    /// Where it believed it was and went, and did not see it (lot 4a, L3).
+    pub(super) gone_from: Option<Pos>,
 }
 
 impl Close {
@@ -91,6 +93,7 @@ impl Close {
             born,
             at: None,
             seen: None,
+            gone_from: None,
         }
     }
 

@@ -19,7 +19,6 @@ fn the_rank_is_the_old_order_and_written() {
         Step::Weighed,
         Step::FeedYoung,
         Step::PutDown,
-        Step::Carer,
         Step::SearchKin,
         Step::Hands,
         Step::FirePlan,

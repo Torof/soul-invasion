@@ -236,6 +236,8 @@ pub enum Means {
     ByCarer,
     /// A young child walks to where it last saw its carer (O16).
     LookForCarer,
+    /// It walks to where it believes one it weighs is (lot 4a, L3).
+    Join,
     /// A gesture of a trial of its hands begun from a problem it lived.
     HandsProblem,
     /// A gesture of another trial of its hands.
@@ -293,6 +295,7 @@ impl Means {
                 (W::BeAt(Spot::ByCarer), R::CarerAway, S::Reflex)
             }
             M::LookForCarer => (W::BeAt(Spot::ByCarer), R::CarerAway, S::OwnMemory),
+            M::Join => (W::BeAt(Spot::ByCarer), R::KinAbsent, S::Weighed),
             M::HandsProblem => (W::Have(Thing::Made), R::Refusal, S::Trial),
             M::HandsTrial => (W::Have(Thing::Made), R::NoneFound, S::Trial),
             M::HandsKept => (W::Have(Thing::Made), R::NoneFound, S::KeptDeed),

@@ -43,6 +43,9 @@ pub(super) struct Other {
     pub(super) hunger: i64,
     /// Its size, per mille of a grown body's (its need with it).
     pub(super) size: u32,
+    /// Whether it believes it is at `at`: not where it went and did not
+    /// see it (lot 4a, L3), till it sees it again.
+    pub(super) known: bool,
 }
 
 impl Other {
@@ -114,18 +117,21 @@ impl Others {
                     since: 0,
                     hunger: i64::from(b.condition().hunger.points()) * 1000,
                     size: b.condition().size_permille,
+                    known: true,
                 }
             } else {
                 let Some((tick, pos, hunger, size)) = c.seen else {
                     continue;
                 };
+                let at = super::worlds::seen_at(mind, c.who).unwrap_or(pos);
                 Other {
                     who: c.who,
-                    at: super::worlds::seen_at(mind, c.who).unwrap_or(pos),
+                    at,
                     tie,
                     since: now.saturating_sub(tick) * 1_440 / per_day,
                     hunger,
                     size,
+                    known: c.gone_from != Some(at),
                 }
             };
             out.list.push(other);
@@ -135,7 +141,17 @@ impl Others {
 
     /// Whether it is with `o` standing at `pos`.
     pub(super) fn with(&self, o: &Other, pos: Pos) -> bool {
-        within(o.at, pos, self.reach)
+        o.known && within(o.at, pos, self.reach)
+    }
+
+    /// The lack of `o` alone it feels standing at `pos`, `elapsed`
+    /// minutes from now, as [`Others::felt`] reads it (lot 4a, L4).
+    pub(super) fn felt_of(&self, o: Other, pos: Pos, elapsed: u64) -> i64 {
+        Others {
+            list: vec![o],
+            ..self.clone()
+        }
+        .felt(pos, elapsed)
     }
 
     /// The lack of those apart it feels standing at `pos`, `elapsed`
@@ -160,11 +176,34 @@ impl Others {
     }
 }
 
+/// Where `mind` believes `who` is from `here`: where it sees it, else
+/// where it last saw it or knows it lives (lot 4a, L3); none where it went
+/// and did not see it.
+pub(super) fn believed_at(
+    world: &World,
+    rules: &Content,
+    here: Pos,
+    mind: &Mind,
+    who: BodyId,
+) -> Option<Pos> {
+    if let Some(b) = world.body(who).filter(|b| {
+        b.condition().vitality.points() > 0 && within(b.pos(), here, sight_at(world, rules, here))
+    }) {
+        return Some(b.pos());
+    }
+    let c = mind.own.iter().find(|c| c.who == who)?;
+    let (_, pos, _, _) = c.seen?;
+    let at = super::worlds::seen_at(mind, who).unwrap_or(pos);
+    (c.gone_from != Some(at)).then_some(at)
+}
+
 /// What `mind` keeps of each of its own it sees now (lot 4a): where and
-/// when, its hunger and its size as they show. Read at each thought.
-pub(super) fn see_own(world: &World, rules: &Content, here: Pos, mind: &mut Mind) {
+/// when, its hunger and its size as they show. Read at each thought. The
+/// ones it went to where it believed them and did not see there.
+pub(super) fn see_own(world: &World, rules: &Content, here: Pos, mind: &mut Mind) -> Vec<BodyId> {
+    let mut missed = Vec::new();
     if rules.needs.others.felt_as_hunger_permille == 0 {
-        return;
+        return missed;
     }
     let sight = sight_at(world, rules, here);
     let now = world.tick().0;
@@ -187,11 +226,34 @@ pub(super) fn see_own(world: &World, rules: &Content, here: Pos, mind: &mut Mind
         let nights = day.saturating_sub(since).saturating_sub(1).max(1);
         mind.absences.back_after(who, nights);
     }
+    // Where it believed one was and stands in sight of now, not seeing
+    // it: it believes it no longer is there (lot 4a, L3: arriving without
+    // seeing lowers the belief; no counter, no loop).
+    let believed: Vec<(usize, Pos)> = mind
+        .own
+        .iter()
+        .enumerate()
+        .filter_map(|(i, c)| {
+            let (_, pos, _, _) = c.seen?;
+            Some((i, super::worlds::seen_at(mind, c.who).unwrap_or(pos)))
+        })
+        .collect();
+    for (i, at) in believed {
+        let c = &mut mind.own[i];
+        let seen = world
+            .body(c.who)
+            .is_some_and(|b| b.condition().vitality.points() > 0 && within(b.pos(), here, sight));
+        if !seen && within(at, here, sight) && c.gone_from != Some(at) {
+            c.gone_from = Some(at);
+            missed.push(c.who);
+        }
+    }
     for c in &mut mind.own {
         if let Some(b) = world.body(c.who)
             && b.condition().vitality.points() > 0
             && within(b.pos(), here, sight)
         {
+            c.gone_from = None;
             let condition = b.condition();
             c.seen = Some((
                 now,
@@ -201,4 +263,88 @@ pub(super) fn see_own(world: &World, rules: &Content, here: Pos, mind: &mut Mind
             ));
         }
     }
+    missed
+}
+
+/// Between thoughts (lot 4a, L4; before, a young child's watch of its
+/// carer, `carer::glance`): one its last weighing weighed departs from
+/// where its course expected it (seen elsewhere, gone out of its sight,
+/// not there where it stands in sight of it); it wakes when the lack that
+/// adds over its course's next stretch (to its next thought, or an hour)
+/// passes what its course led the best other by (D66: the departure could
+/// change its weighing). A departure that does not becomes what it
+/// expects.
+pub(super) fn glance(
+    world: &World,
+    rules: &Content,
+    body: &Body,
+    mind: &mut Mind,
+    now: u64,
+) -> bool {
+    let here = body.pos();
+    let reach = sight_at(world, rules, here);
+    let mut departed: Vec<(usize, Option<Pos>)> = Vec::new();
+    for (i, &(who, at, seen_then)) in mind.others_expected.iter().enumerate() {
+        let seen = world
+            .body(who)
+            .filter(|b| b.condition().vitality.points() > 0 && within(b.pos(), here, reach))
+            .map(Body::pos);
+        let gone = match seen {
+            Some(p) => !within(p, at, reach),
+            None => seen_then || within(at, here, reach),
+        };
+        if gone {
+            departed.push((i, seen));
+        }
+    }
+    if departed.is_empty() {
+        return false;
+    }
+    let per_minute = (world.calendar().ticks_per_day() / 1_440).max(1);
+    let stretch = mind
+        .wake_at
+        .map_or(60, |w| w.saturating_sub(now) / per_minute)
+        .clamp(1, 1_440);
+    let lead = mind.need_glance.others_lead;
+    let price = mind.need_glance.apart_price;
+    let others = Others::of(world, rules, (body, mind));
+    let mut wake = false;
+    for &(i, _) in &departed {
+        let (who, _, _) = mind.others_expected[i];
+        let Some(o) = others.list.iter().find(|o| o.who == who) else {
+            continue;
+        };
+        // Apart from now on: its lack rising from here over the stretch.
+        let apart = Other {
+            known: false,
+            since: 0,
+            ..*o
+        };
+        let mut cost: i64 = 0;
+        let mut m = 0;
+        while m < stretch {
+            let dm = (stretch - m).min(60);
+            let felt = others.felt_of(apart, here, m + dm / 2);
+            cost = cost.saturating_add(
+                i64::try_from(i128::from(dm) * i128::from(price) * i128::from(felt) / 1_000_000)
+                    .unwrap_or(i64::MAX),
+            );
+            m += dm;
+        }
+        if cost > 0 && cost >= lead {
+            wake = true;
+        }
+    }
+    if wake {
+        mind.others_expected.clear();
+        return true;
+    }
+    for (i, seen) in departed {
+        let e = &mut mind.others_expected[i];
+        match seen {
+            Some(p) => (e.1, e.2) = (p, true),
+            None => e.2 = false,
+        }
+    }
+    false
 }

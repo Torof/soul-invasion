@@ -30,8 +30,6 @@
 //!   whole trip one thought). It looks around there, as at a thought: its
 //!   memory of what it sees is kept, nothing is decided (the look while
 //!   walking is the light brain's lot 5).
-//! - **Behind its carer**: a young child keeping to its carer it sees walks
-//!   behind her again when she sets off, with no thought ([`super::carer`]).
 //!
 //! The light brain's lot 4 (5 December 2026): a meal is also mouthful
 //! after mouthful from its hearth's reserve or the food at its feet.
@@ -62,10 +60,9 @@
 
 use super::cost::CornerEnd;
 use super::{
-    Aim, Bears, Decision, Doing, ELBOW_TILES, Land, Mind, PlaceKey, Target, Why, carer,
-    carried_believed, carried_food, carte, far, go_gather, handwork, kj_of_an_hour, load,
-    on_the_way, pays, place_of, place_open, place_side, pooling, read_place, seen_at_work,
-    too_dark, way_back, within,
+    Aim, Bears, Decision, Doing, ELBOW_TILES, Land, Mind, PlaceKey, Target, Why, carried_believed,
+    carried_food, carte, far, go_gather, handwork, kj_of_an_hour, load, on_the_way, pays, place_of,
+    place_open, place_side, pooling, read_place, seen_at_work, too_dark, way_back, within,
 };
 use crate::content::Content;
 use crate::{Body, BodyId, Intention, Pos, World};
@@ -83,8 +80,6 @@ pub(super) enum Going {
     Feed,
     /// Point after point of its walk by its map, for this reason.
     Leg(Why),
-    /// Behind its carer (a young child).
-    Follow,
     /// Thing after thing let go, laid down or taken up by its hands, and
     /// the gesture they were cleared for (lot E).
     Hands,
@@ -107,7 +102,6 @@ impl Going {
             Going::Lay => 2,
             Going::Feed => 3,
             Going::Leg(_) => 4,
-            Going::Follow => 5,
             Going::Hands => 6,
             Going::Look => 7,
         }
@@ -145,7 +139,7 @@ pub(super) fn ends_a_piece(going: Option<Going>, event: &crate::Event, doing: Do
         ) => matches!(doing, Doing::Gathering(_)),
         (Some(Going::Corner(_)), Event::BodyStopped { .. }) => matches!(doing, Doing::ToGather(_)),
         (Some(Going::Corner(Why::Hunger) | Going::Meal), Event::BodyAte { .. })
-        | (Some(Going::Leg(_) | Going::Follow | Going::Look), Event::BodyStopped { .. }) => true,
+        | (Some(Going::Leg(_) | Going::Look), Event::BodyStopped { .. }) => true,
         _ => false,
     }
 }
@@ -208,14 +202,6 @@ pub(super) fn piece(
             return pooling::feed_young(world, rules, land.ties, (id, body, here), mind);
         }
         Going::Leg(why) => leg(world, rules, (id, here), mind, why)?,
-        Going::Follow => {
-            if too_dark(world, rules, here) {
-                return None;
-            }
-            let fed = pooling::fed_by_hearth(world, rules, land.ties, body);
-            let in_camp = pooling::camp_reach(rules, land.ties, mind);
-            return carer::behind_again(world, rules, (id, body, here), &in_camp, mind, fed);
-        }
         Going::Hands => hands(world, rules, land, (id, body), mind)?,
         Going::Look => look(world, rules, land, (id, body), mind, !sated)?,
     };
@@ -344,7 +330,7 @@ fn look(
 }
 
 /// The steps a thought's walk passes through ([`super::Brains::think`]):
-/// a trunk's foot, its map's way, its carer's leash, a
+/// a trunk's foot, its map's way, a
 /// walk refused at its feet. Any changing it, `None`: it thinks.
 fn passes(
     world: &World,
@@ -358,10 +344,6 @@ fn passes(
     let d = super::beside_trunk(world, rules, here, decision);
     let d = super::by_known_way(world, rules, here, mind, d);
     let d = super::off_flames(world, rules, here, (mind, land.memory), d);
-    let leashed = carer::leashed(world, rules, (here, mind), Some(d.clone()))?;
-    if leashed != d {
-        return None;
-    }
     let kept = super::not_again(world, rules, (id, body), mind, d.clone())?;
     (kept == d).then_some(d)
 }
@@ -396,7 +378,6 @@ fn corner(
             body.work().is_some() || body.making().is_some(),
             CornerEnd::AtWork,
         ),
-        (mind.carer.called, CornerEnd::CarerCalled),
     ];
     if let Some(&(_, end)) = gates.iter().find(|(closed, _)| *closed) {
         return ended(mind, end);

@@ -68,6 +68,10 @@ pub enum Kind {
     Way,
     /// Its project: the walk toward the home it chose (decision lot 4).
     Project,
+    /// The walk to where it believes one it weighs is (lot 4a, L3): its
+    /// lack of it ended there, priced along the course by where it stands
+    /// ([`super::others::Others::felt`]).
+    Join,
     /// Nothing for now.
     Endure,
 }
@@ -85,6 +89,7 @@ impl Kind {
             Kind::Gesture => "gesture",
             Kind::Way => "way",
             Kind::Project => "project",
+            Kind::Join => "join",
             Kind::Endure => "endure",
         }
     }
@@ -363,6 +368,14 @@ pub(super) struct Glance {
     answer: [Option<i64>; 2],
     /// The tick its course expected the dark from, where it stands.
     dark_from: Option<u64>,
+    /// What its course led the best other by (lot 4a, L4): one it weighs
+    /// departing from where its course expected it wakes it when the lack
+    /// that adds over its course's next stretch passes it.
+    pub(super) others_lead: i64,
+    /// A minute of its lack of the others, felt as hunger is, at its
+    /// price ([`Laws::pass_hour`]'s): per thousandth of a point felt, in
+    /// millionths of a thousandth of a per mille of a day of need.
+    pub(super) apart_price: i64,
 }
 
 impl Default for Glance {
@@ -376,6 +389,8 @@ impl Default for Glance {
             tired_per_point: 0,
             answer: [None; 2],
             dark_from: None,
+            others_lead: i64::MAX,
+            apart_price: 0,
         }
     }
 }
@@ -551,6 +566,8 @@ pub(super) enum First {
     Home,
     /// It stays where it stands, resting (lot 3a).
     Stay,
+    /// It walks to where it believes this one it weighs is (lot 4a, L3).
+    Join(crate::BodyId),
 }
 
 /// The laws of a body at a thought, read once.
@@ -839,6 +856,9 @@ pub(super) fn held(world: &World, rules: &Content, food: &Food, body: &Body, min
         Doing::ToEat(_, at) => Some(Piece::at(Kind::Eat, at, u64::MAX)),
         // Its walk home (lot 3b): home is what it holds.
         Doing::Home => Some(Piece::at(Kind::Endure, mind.ways.home, 0)),
+        // Its walk to one it weighs (lot 4a, L3), where it believes it is.
+        Doing::Join(who) => super::others::believed_at(world, rules, here, mind, who)
+            .map(|at| Piece::at(Kind::Join, at, 0)),
         _ => None,
     };
     // Its project, held while nothing else is (decision lot 4): the walk
@@ -1251,7 +1271,7 @@ impl<'a> Laws<'a> {
                     s.value += p.gain * chance / 100;
                 }
             }
-            Kind::Project | Kind::Endure => {}
+            Kind::Project | Kind::Join | Kind::Endure => {}
         }
     }
 
@@ -1598,7 +1618,7 @@ pub(super) fn bound(
         Kind::EatHearth => food(piece.kj),
         Kind::Eat => food(u64::MAX),
         Kind::Way | Kind::Project | Kind::Wood => piece.gain,
-        Kind::Gesture | Kind::Endure => 0,
+        Kind::Gesture | Kind::Join | Kind::Endure => 0,
     };
     relief * (100 - i64::from(piece.doubt) / 2) / 100 - walk
 }
@@ -1934,6 +1954,25 @@ pub(super) fn open(
             0,
         ));
     }
+    // Joining one it weighs (lot 4a, L3): the walk to where it believes
+    // it is, one it is not with now. Its lack ends there, priced by the
+    // course itself; where it went and did not find it, it believes it no
+    // longer is ([`super::others::see_own`]): no option there.
+    for o in night
+        .others
+        .list
+        .iter()
+        .filter(|o| o.known && !night.others.with(o, here))
+    {
+        let holding = hold.is_some_and(|h| h.key.kind == Kind::Join && h.key.at == o.at);
+        if !holding {
+            options.push((
+                First::Join(o.who),
+                [Some(Piece::at(Kind::Join, o.at, 0)), None],
+                0,
+            ));
+        }
+    }
     options.push((First::Stay, [None, None], 0));
     let offered = options
         .iter()
@@ -1986,7 +2025,7 @@ pub(super) fn open(
         // an act, or after resting here an hour or more (« I rest, and
         // drink at nightfall »: its next act, the hour it rises for it);
         // its walk home stays what it is.
-        let acts = pieces[0].is_some_and(|p| p.key.kind != Kind::Endure);
+        let acts = pieces[0].is_some_and(|p| !matches!(p.key.kind, Kind::Endure | Kind::Join));
         let stays = options[i].0 == First::Stay;
         let mut seconds: Vec<Piece> = Vec::with_capacity(4);
         for need in 0..2 {
@@ -2188,7 +2227,13 @@ pub(super) fn open(
             / 60,
         answer: [None; 2],
         dark_from: None,
+        others_lead: i64::MAX,
+        apart_price: laws.minute * laws.need_percent / 10,
     };
+    // The others (lot 4a, L4): what its course led the best other by.
+    if let Some(b) = (0..options.len()).filter(|&i| i != win).map(value).max() {
+        glance.others_lead = (value(win) - b).max(0);
+    }
     for (need, lack) in glance.lack.iter_mut().take(2).enumerate() {
         if served == Some(need) {
             continue;
@@ -2217,6 +2262,7 @@ pub(super) fn open(
         First::Held => "continue",
         First::Home => "home",
         First::Stay => "stay",
+        First::Join(_) => "join",
     };
     Weighed {
         shade: Shade {

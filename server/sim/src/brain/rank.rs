@@ -32,8 +32,8 @@ use super::shadow::{self, First, Kind as SKind, Piece, Rival};
 use super::{
     Body, BodyId, Content, DarkFear, Decision, Doing, Food, Goal, GoalEnd, Going, Group, Intention,
     Land, Means, Mind, News, NightLived, Origin, Placed, Pos, RouteStep, Store, TripChoice, Turn,
-    Wake, Way, Why, World, at_place, barred_food_detour, carer, carried_food, carried_kj, carte,
-    causes, clear_line, dark, detour_step, end_goal, far, fears, feet_clear, fire, follow_or_wait,
+    Wake, Way, Why, World, at_place, barred_food_detour, carried_food, carried_kj, carte, causes,
+    clear_line, dark, detour_step, end_goal, far, fears, feet_clear, fire, follow_or_wait,
     food_to_go_for, found_again, go_for, go_looking, goal, goal_ends, group_turn, handwork,
     hears_camp, hollow_to_drink, home_ground, home_reason, home_walk_stopped, in_the_dark,
     keep_obstacle, knows_camp, light_left_umin, look_out, lost_in_the_dark, objective, on_the_way,
@@ -68,8 +68,6 @@ pub(super) enum Step {
     EatCarried,
     /// At its camp: what it lays at its hearth's reserve.
     PutDown,
-    /// A young child keeps to its carer.
-    Carer,
     /// Hungry: food seen, a place to gather, looking.
     Hunger,
     /// Its search for an absent kin.
@@ -109,7 +107,6 @@ impl Step {
             Step::EatAtHearth => "eat_at_hearth",
             Step::EatCarried => "eat_carried",
             Step::PutDown => "put_down",
-            Step::Carer => "carer",
             Step::Hunger => "hunger",
             Step::SearchKin => "search_kin",
             Step::Hands => "hands",
@@ -128,14 +125,13 @@ impl Step {
 /// [`Step::Weighed`] are what the one weighing does not weigh yet, read
 /// when it chose to stay; staying is the last line. It shrinks as each act
 /// leaves it for the weighing, and goes with the last one (lot 6).
-pub(super) const RANK: [Step; 11] = [
+pub(super) const RANK: [Step; 10] = [
     Step::Continue,
     Step::Asleep,
     Step::GoalHeld,
     Step::Weighed,
     Step::FeedYoung,
     Step::PutDown,
-    Step::Carer,
     Step::SearchKin,
     Step::Hands,
     Step::FirePlan,
@@ -381,7 +377,17 @@ pub(super) fn decide_own(
     let c = body.condition();
     let here = body.pos();
     stand_on(world, rules, (id, here), mind, news);
-    super::others::see_own(world, rules, here, mind);
+    // Where it went to join one and did not see it, it lost it (lot 4a,
+    // L3: a measure, as a young child's lost carer was).
+    for who in super::others::see_own(world, rules, here, mind) {
+        if mind.doing == Doing::Join(who) {
+            news.push(News::CarerLost {
+                body: id,
+                carer: who,
+                at: world.tick().0,
+            });
+        }
+    }
     let (_, hungry, asleep, _) = pasts(world, rules, id, Some(mind));
     if !asleep {
         fire::see_fires(world, rules, &ties.camps, here, mind);
@@ -491,7 +497,6 @@ fn propose(step: Step, t: &mut Thought<'_>, mind: &mut Mind) -> Option<Offer> {
         Step::EatAtHearth => eat_at_hearth(t, mind),
         Step::EatCarried => eat_carried(t, mind),
         Step::PutDown => put_down(t, mind),
-        Step::Carer => keep_to_carer(t, mind),
         Step::Hunger => hunger(t, mind),
         Step::SearchKin => search_kin(t, mind),
         Step::Hands => hands(t, mind),
@@ -627,6 +632,7 @@ fn weighed(t: &mut Thought<'_>, mind: &mut Mind) -> Option<Offer> {
     match weighed.first {
         First::Stay => None,
         First::Home => home_walk(t, mind),
+        First::Join(who) => Some(join(t, mind, who)),
         First::Held if body.making().is_some() => Some(Offer::of(None)),
         // Its project (decision lot 4): its walk toward the home it chose.
         First::Held if weighed.shade.first.kind == SKind::Project => {
@@ -642,6 +648,7 @@ fn weighed(t: &mut Thought<'_>, mind: &mut Mind) -> Option<Offer> {
             Some(Offer::of(decision).says(Means::Move))
         }
         First::Held => match mind.doing {
+            Doing::Join(who) => Some(join(t, mind, who)),
             Doing::Gathering(_) => Some(Offer::of(None)),
             Doing::ToDrink(_) => thirst(t, mind),
             Doing::ToEat(..) => hunger(t, mind),
@@ -760,6 +767,35 @@ fn gather(t: &mut Thought<'_>, mind: &mut Mind) -> Offer {
     look_for_food(t, mind)
 }
 
+/// It walks to one it weighs (lot 4a, L3): behind it, it seen walking;
+/// to it, seen standing; to where it believes it is, out of its sight.
+/// Before, a young child kept to its carer by a written step (`Carer`).
+fn join(t: &mut Thought<'_>, mind: &mut Mind, who: BodyId) -> Offer {
+    let (world, rules, id, here) = (t.world, t.rules, t.id, t.here);
+    let sight = super::sight_at(world, rules, here);
+    let seen = world
+        .body(who)
+        .filter(|b| b.condition().vitality.points() > 0 && within(b.pos(), here, sight));
+    let intention = match seen {
+        Some(b) if b.is_walking() => Intention::Follow {
+            body: id,
+            leader: who,
+            target: b.pos(),
+        },
+        Some(b) => Intention::move_to(id, b.pos()),
+        None => match super::others::believed_at(world, rules, here, mind, who) {
+            Some(at) => Intention::move_to(id, at),
+            None => return Offer::of(None),
+        },
+    };
+    mind.doing = Doing::Join(who);
+    Offer::of(Some(Decision {
+        intention,
+        why: Why::Carer,
+    }))
+    .says(Means::Join)
+}
+
 /// It looks for food where its weighing hoped some (lot 4a: the hunger
 /// rival's look, enacted as weighed).
 fn look_for_food(t: &mut Thought<'_>, mind: &mut Mind) -> Offer {
@@ -820,7 +856,7 @@ fn weigh_now(t: &mut Thought<'_>, mind: &mut Mind) -> shadow::Weighed {
     }
     // What it holds is weighed by night as by day (the evening one
     // weighing, 17 December 2026).
-    let hold = if mind.carer.called || t.asleep {
+    let hold = if t.asleep {
         None
     } else {
         shadow::held(world, rules, t.food, body, mind).piece()
@@ -910,6 +946,13 @@ fn weigh_now(t: &mut Thought<'_>, mind: &mut Mind) -> shadow::Weighed {
         weighed.unweighed(0, lack);
     }
     weighed.glance = weighed.glance.answered(best_answers);
+    // Where its course expects each it weighs (lot 4a, L4).
+    mind.others_expected = others
+        .list
+        .iter()
+        .filter(|o| o.known)
+        .map(|o| (o.who, o.at, o.since == 0))
+        .collect();
     weighed
 }
 
@@ -1410,29 +1453,6 @@ fn put_down(t: &mut Thought<'_>, mind: &mut Mind) -> Option<Offer> {
     }
     mind.laying_since = None;
     None
-}
-
-/// A young child keeps to its carer it sees, or looks for her where it
-/// last saw her (O16, amended 1 December 2026).
-fn keep_to_carer(t: &mut Thought<'_>, mind: &mut Mind) -> Option<Offer> {
-    let in_camp = pooling::camp_reach(t.rules, t.ties, mind);
-    match carer::turn(
-        t.world,
-        t.rules,
-        (t.id, t.body, t.here, t.camp),
-        &in_camp,
-        mind,
-        t.fed,
-        t.news,
-    ) {
-        Turn::Decide(decision) => Some(Offer::of(decision)),
-        Turn::Go => None,
-        // Home, by the rank's walk home (lot 3a).
-        Turn::Home => {
-            t.home_asked = true;
-            None
-        }
-    }
 }
 
 /// Hungry: food in its hand's reach, food it goes for, or a gathering;

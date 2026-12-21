@@ -106,9 +106,6 @@ mod acting;
 mod bed;
 mod belief;
 mod book;
-mod carer;
-#[cfg(test)]
-mod carer_tests;
 mod carry;
 mod carte;
 mod causes;
@@ -431,9 +428,9 @@ enum Doing {
     /// lying alone, or to the woman it gives it to (D56, amended 27
     /// November 2026).
     Search,
-    /// A young child walking behind its carer, to her, or to where it
-    /// last saw her (O16, amended 1 December 2026).
-    Carer(BodyId),
+    /// Walking to one it weighs, where it sees or believes it is (lot
+    /// 4a, L3; before, a young child behind its carer, O16).
+    Join(BodyId),
 }
 
 /// What its map answers to « can I get there, which way » (lot 3 of the
@@ -3938,6 +3935,9 @@ pub struct Mind {
     /// goal it holds.
     weighed: Option<shadow::Shade>,
     need_glance: shadow::Glance,
+    /// The others its last weighing weighed, where its course expected
+    /// each, and whether it saw it then (lot 4a, L4: [`others::glance`]).
+    others_expected: Vec<(BodyId, Pos, bool)>,
     /// Its eye on its walk (the attention lot, 17 December 2026): where
     /// it last looked from, and the burning tiles it met on its way.
     eye: eye::Eye,
@@ -4229,9 +4229,6 @@ pub struct Mind {
     absences: absences::Absences,
     /// Its objective slot (D60): the active one, those waiting.
     slot: objective::Slot,
-    /// A young child: what its eyes give of its carer (O16, amended 1
-    /// December 2026).
-    carer: carer::Carer,
     /// Its dependence count (the children's lot, 3 December 2026): who
     /// fed, carried and lay near it lately, and whom it fed.
     dependence: dependence::Count,
@@ -4417,6 +4414,7 @@ impl Mind {
             home_seen: 0,
             weighed: None,
             need_glance: shadow::Glance::default(),
+            others_expected: Vec::new(),
             eye: eye::Eye::default(),
             fire: fire::Kept::default(),
             light_umin: u64::MAX,
@@ -4509,7 +4507,6 @@ impl Mind {
             learner: Learner::default(),
             counts: Counts::default(),
             slot: objective::Slot::default(),
-            carer: carer::Carer::default(),
             dependence: dependence::Count::default(),
             bed: bed::Bed::default(),
             prints: counted::Prints::default(),
@@ -9218,8 +9215,8 @@ impl Brains {
             if mind.glance.is_some() {
                 glance(world, rules, groups, (id, body), mind, now);
             }
-            if mind.carer.watch.is_some() {
-                carer::glance(world, rules, body, mind);
+            if !mind.others_expected.is_empty() && others::glance(world, rules, body, mind, now) {
+                mind.wake(Wake::Glance);
             }
             if mind.due {
                 due.push(id);
@@ -9419,12 +9416,6 @@ impl Brains {
                 .map(|d| beside_trunk(world, rules, body.pos(), d))
                 .map(|d| by_known_way(world, rules, body.pos(), mind, d))
                 .map(|d| off_flames(world, rules, body.pos(), (mind, land.memory), d))
-                // A young child's own walk, as it will walk it (its map's
-                // way, the trunk beside its target), keeps it in its sight
-                // of its carer (O16; lot 3d of the mental map: before, the
-                // walk to the food was weighed, and its map's way set off
-                // the other way, out of its sight of her, every tick).
-                .and_then(|d| carer::leashed(world, rules, (body.pos(), mind), Some(d)))
                 .and_then(|d| not_again(world, rules, (id, body), mind, d))
                 // A danger met on its way, its walk kept: its walk is ordered
                 // again, weighed against what it sees burning now (the
@@ -14291,7 +14282,7 @@ fn doing_index(doing: Doing) -> usize {
         Doing::ToHands => 9,
         Doing::ToFeed(_) => 10,
         Doing::Search => 11,
-        Doing::Carer(_) => 12,
+        Doing::Join(_) => 12,
     }
 }
 
@@ -14685,11 +14676,6 @@ fn decide(
     mind: &mut Mind,
     seed: u64,
 ) -> Option<Decision> {
-    // A young child sees its carer standing: no walk of its own takes it
-    // out of its sight of her (O16, amended 1 December 2026), weighed on
-    // the walk as it will be taken ([`carer::leashed`], after the way its
-    // map gives, lot 3d).
-    mind.carer.leash = None;
     rank::decide_own(world, rules, land, id, mind, seed)
 }
 
@@ -16354,7 +16340,7 @@ fn by_known_way(
     };
     if matches!(
         mind.doing,
-        Doing::Home | Doing::ToPlace(_) | Doing::Carer(_) | Doing::Search | Doing::ToHeap(_)
+        Doing::Home | Doing::ToPlace(_) | Doing::Join(_) | Doing::Search | Doing::ToHeap(_)
     ) {
         return decision;
     }
@@ -20023,7 +20009,6 @@ fn hands_hold(
         || world.is_infant(body, rules)
         || too_dark(world, rules, here)
         || world.sleep_holds(body, rules) == Some(true)
-        || mind.carer.called
         || mind.doing == Doing::Home
         || matches!(
             mind.doing,
@@ -20034,7 +20019,6 @@ fn hands_hold(
         || body.work().is_some()
         || mind.search.is_some()
         || goal_ends(here, mind).is_some()
-        || carer::carer_of(world, rules, (body, mind), 0).is_some()
         || pooling::may_feed(world, rules, ties, (id, body, here), mind)
         || problems::moment_due(world, rules, (id, here, day), mind)
     {
@@ -20080,7 +20064,6 @@ fn look_on(
         || world.is_infant(body, rules)
         || too_dark(world, rules, here)
         || world.sleep_holds(body, rules) == Some(true)
-        || mind.carer.called
         || mind.blocked.is_some()
         || body.work().is_some()
         || mind.search.is_some()
@@ -20096,7 +20079,6 @@ fn look_on(
     mind.light_umin = light_left_umin(world, rules);
     mind.room_g = handwork::trip_room_g(world, rules, body, mind);
     if goal_ends(here, mind).is_some()
-        || carer::carer_of(world, rules, (body, mind), 0).is_some()
         || pooling::may_feed(world, rules, land.ties, (id, body, here), mind)
         || pooling::fed_by_hearth(world, rules, land.ties, body)
     {
@@ -29784,6 +29766,7 @@ mod tests {
                 kin: false,
                 at: Some(camp),
                 seen: None,
+                gone_from: None,
             })
             .to_vec();
         let mut ignorant = came_from(&world, &rules, camp, id);
@@ -33232,6 +33215,7 @@ mod tests {
             kin: false,
             at: Some(camp),
             seen: None,
+            gone_from: None,
         });
         let both = tie(&brains);
         assert_eq!(both.here.intimate, 0, "no help seen: no refuge");
@@ -33529,6 +33513,7 @@ mod tests {
                     born: o.born_day(),
                     at: Some(homes.get(&b).copied().unwrap_or(o.pos())),
                     seen: None,
+                    gone_from: None,
                 });
             }
         }
@@ -38501,6 +38486,7 @@ mod tests {
                 kin: kin && b == 2,
                 at: Some(Pos::new(5, 5)),
                 seen: None,
+                gone_from: None,
             })
             .collect();
         (world, rules, mind)
@@ -38635,6 +38621,7 @@ mod tests {
             born: 0,
             at: Some(camp),
             seen: None,
+            gone_from: None,
         }];
         (world, rules, brains, camp, Pos::new(camp.x + 5000, camp.y))
     }
@@ -38731,6 +38718,7 @@ mod tests {
             born: 0,
             at: Some(camp),
             seen: None,
+            gone_from: None,
         }));
         let known = ties_of((&world, &rules, &brains), to, &all, &stay);
         assert!(known.safety < seen.safety, "« us »: three left, not one");
@@ -38917,6 +38905,7 @@ mod tests {
                         kin: false,
                         at: Some(camp),
                         seen: None,
+                        gone_from: None,
                     });
                 }
             }
@@ -39014,6 +39003,7 @@ mod tests {
                 kin: false,
                 at: Some(camp),
                 seen: None,
+                gone_from: None,
             })
             .collect();
         let worth_of = |brains: &Brains| {
@@ -39074,6 +39064,7 @@ mod tests {
                     kin,
                     at: Some(to),
                     seen: None,
+                    gone_from: None,
                 })
                 .chain(std::iter::once(circle::Close {
                     peak: 900_000,
@@ -39086,6 +39077,7 @@ mod tests {
                     kin: true,
                     at: Some(camp),
                     seen: None,
+                    gone_from: None,
                 }))
                 .chain(others.iter().map(|&o| circle::Close {
                     peak: 0,
@@ -39098,6 +39090,7 @@ mod tests {
                     kin: false,
                     at: Some(camp),
                     seen: None,
+                    gone_from: None,
                 }))
                 .collect();
         }
@@ -39210,6 +39203,7 @@ mod tests {
             kin: true,
             at: Some(camp),
             seen: None,
+            gone_from: None,
         }];
         calling_at(&world, &mut brains, BodyId(1), to, 40);
         brains

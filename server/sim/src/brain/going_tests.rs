@@ -273,7 +273,6 @@ fn only_its_own_ends_go_on_with_no_thought() {
         &stopped,
         Doing::Home
     ));
-    assert!(ends_a_piece(Some(Going::Follow), &stopped, Doing::Nothing));
     assert!(!ends_a_piece(
         Some(Going::Leg(Why::Home)),
         &ate,

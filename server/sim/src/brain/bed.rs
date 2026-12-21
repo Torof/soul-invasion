@@ -622,11 +622,7 @@ pub(super) fn place(
         .bed
         .idea
         .unwrap_or_else(|| super::fire::camp_bed(mind).0);
-    let by_carer = mind
-        .carer
-        .watch
-        .is_some_and(|(_, w)| w == super::carer::Watch::Near);
-    let at_home = !by_carer && mind.blocked.is_none() && super::fire::at_home(mind, here);
+    let at_home = mind.blocked.is_none() && super::fire::at_home(mind, here);
     mind.bed.own = world
         .body(id)
         .map(|b| own_ones(world, rules, b, mind))
@@ -686,10 +682,9 @@ pub(super) fn place(
     // What the spot costs is the walk (the study, § b.3): from the fire
     // where it sits in the evening and lays its food, as it last saw it,
     // the nearest tile of its home's reach; or the flames; or, before
-    // both, its own lying; or, before all, the carer it keeps to, seen
-    // now (9 December 2026: D69's law, the young child lies by its figure;
-    // before, sought by the fire while she stood elsewhere, it walked to
-    // her in the dark from its spot and back).
+    // both, its own lying (lot 4a: a young child lies by its own as any
+    // body does, its lack of them priced in its bed's weighing; before, by
+    // its carer seen, a written watch).
     let anchor = at_home.then(|| {
         let reach = |p: Pos| {
             Pos::new(
@@ -697,15 +692,8 @@ pub(super) fn place(
                 p.y.clamp(home.y - HOME_TILES, home.y + HOME_TILES),
             )
         };
-        let now = world.tick().0;
-        let carer = mind
-            .carer
-            .seen
-            .filter(|&(_, _, t)| t == now)
-            .map(|(_, at, _)| at);
         let fire = reach(mind.fire_seen.unwrap_or(home));
-        carer
-            .or(by_own)
+        by_own
             .map(reach)
             .or(glow.filter(|_| mind.bed.warms))
             .unwrap_or(fire)
@@ -1435,6 +1423,7 @@ mod tests {
             born: 0,
             at: Some(there),
             seen: None,
+            gone_from: None,
         });
         choose_tonight(&w, &rules, (me, home), &mut mind);
         assert_eq!(mind.bed.idea, Some(there), "by its figure");
@@ -1491,6 +1480,7 @@ mod tests {
             born: 0,
             at: Some(fire),
             seen: None,
+            gone_from: None,
         });
         let with = |w: &World, mind: &Mind| {
             super::super::worth::with_own(w, &rules, (w.body(me).unwrap(), mind))
