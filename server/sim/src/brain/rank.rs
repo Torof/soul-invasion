@@ -801,9 +801,11 @@ fn keep_course(t: &Thought<'_>, mind: &mut Mind, weighed: &shadow::Weighed) {
             remember(mind, o, day);
         }
     }
-    let first = k.goals.first().map(|(g, ..)| g.first);
+    // Its walk to its camp bed at the minute it sets off, unless its
+    // course ends walking home already.
+    let last = k.goals.last().map(|(g, ..)| g.first);
     if let Some(leave) = k.leave
-        && first != Some(First::Home)
+        && last != Some(First::Home)
     {
         let home = shadow::Piece::at(SKind::Endure, mind.ways.home, 0);
         stages.push(shadow::Stage {

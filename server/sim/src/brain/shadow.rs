@@ -605,8 +605,8 @@ pub(super) struct Weighed {
     /// its course was weighed along (the search weighed from where it
     /// stands, 22 December 2026).
     pub(super) way: Option<u8>,
-    /// The need its winner serves, if any.
-    served: Option<usize>,
+    /// The needs (thirst, hunger) its winning course answers.
+    served: [bool; 2],
     /// The winning course whole (lot T1, the course held): what the thought
     /// keeps of it ([`Course`]).
     pub(super) kept: Kept,
@@ -816,9 +816,9 @@ impl Weighed {
     /// A need whose answer was not weighed (lot S1, 15 December 2026): it
     /// wakes the mind when its departure from what its course expected
     /// pays `lack`, what parted it from being weighed, unless the winner
-    /// serves it.
+    /// answers it.
     pub(super) fn unweighed(&mut self, need: usize, lack: i64) {
-        if self.served != Some(need) && self.glance.lack[need] == i64::MAX {
+        if !self.served[need] && self.glance.lack[need] == i64::MAX {
             self.glance.lack[need] = lack;
         }
     }
@@ -3165,8 +3165,10 @@ pub(super) fn open(
     });
     // The glance: what its course expects of its needs and fatigue along
     // its first stretch, and what the best answer to each lacked to win;
-    // none for the need the winner serves, or with no answer weighed.
-    let served = first_piece.and_then(|p| p.key.kind.need());
+    // none for a need its course answers (lot T2: a goal of its list, not
+    // its first alone; a list answering it in another order is the same
+    // answer, of no lack), or with no answer weighed.
+    let served = [0, 1].map(|need| current.iter().any(|g| g.need() == Some(need)));
     let span = next.unwrap_or(HOUR).max(1);
     let mut along = start;
     match first_piece {
@@ -3205,7 +3207,7 @@ pub(super) fn open(
         apart_price: laws.minute * laws.need_percent / 10,
     };
     for (need, lack) in glance.lack.iter_mut().take(2).enumerate() {
-        if served == Some(need) {
+        if served[need] {
             continue;
         }
         if let Some(l) = lacks[need] {
