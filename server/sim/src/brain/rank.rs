@@ -927,6 +927,8 @@ fn take_pieces(
     let mut out = Vec::new();
     let law = shadow::FoodLaw::of(world, rules, (body, &mind.soi), mind.loss_percent(rules));
     let point = u64::from(rules.needs.kj_per_hunger_point.max(1));
+    let need = super::need_kj_per_day(rules, body).max(1);
+    let reserve = mind.soi.reserve(rules, body);
     let per_day = world.calendar().ticks_per_day().max(1);
     let to_dawn = (per_day - world.tick().0 % per_day) * 1_440 / per_day;
     let rise = i64::from(rules.needs.hunger_per_day) * 1000 / 1_440;
@@ -961,23 +963,27 @@ fn take_pieces(
         // The layer's hunger at dawn as it believes it: seen now, else as
         // last seen, risen since at a body's pace.
         let seen_now = alive.filter(|b| within(b.pos(), here, sight));
-        let (hunger, size) = match (seen_now, close.and_then(|c| c.seen)) {
+        // Its fat as it saw its body thin (the block's pot: a meal's law
+        // for every eater, [`shadow::FoodLaw::kj_worth`]), kept as last seen.
+        let (hunger, size, thin) = match (seen_now, close.and_then(|c| c.seen)) {
             (Some(b), _) => (
                 i64::from(b.condition().hunger.points()) * 1000,
                 b.condition().size_permille,
+                super::others::shown(rules, b),
             ),
-            (None, Some((tick, _, h, size))) => {
+            (None, Some((tick, _, h, size, thin))) => {
                 let since = world.tick().0.saturating_sub(tick) * 1_440 / per_day;
-                (h + rise * i64::try_from(since).unwrap_or(0), size)
+                (h + rise * i64::try_from(since).unwrap_or(0), size, thin)
             }
-            (None, None) => (0, 1000),
+            (None, None) => (0, 1000, 0),
         };
+        let lean = thin.saturating_mul(reserve) / 100;
         let at_dawn = (hunger + rise * i64::try_from(to_dawn).unwrap_or(0)).clamp(0, 100_000);
         let their_point = (point * u64::from(size) / 1000).max(1);
         let lost = kj.min(u64::try_from(at_dawn).unwrap_or(0) * their_point / 1000);
-        let lost_points = i64::try_from(lost * 1000 / their_point).unwrap_or(i64::MAX);
+        let their_need = need * their_point / point;
         let felt_loss = if alive.is_some() {
-            law.day_left(law.day_felt(lost_points, 0)) * tie / 1000
+            law.kj_worth(lost, (their_point, their_need), lean) * tie / 1000
         } else {
             0
         };
@@ -1386,15 +1392,22 @@ fn rivals(t: &mut Thought<'_>, mind: &mut Mind) -> (Vec<(i64, Rival)>, Option<i6
             // in its belief of the land, 21 December 2026:
             // [`super::search_hope`]), as a gathering where it stands,
             // the burn of the gathering given back as the evening's
-            // weighing does, since the shadow's hours spend it. None
-            // where it hopes nothing. Before (#582), a whole meal at
+            // weighing does, since the shadow's hours spend it: offered
+            // whatever its sign, the one weighing judging its burn against
+            // the hunger it stills (the block's wake, 22 December 2026:
+            // before, none where its net hope was nothing or less, and a
+            // hungry body with no place worth a trip had no answer to its
+            // hunger to weigh, and sat till dusk). None where it believes
+            // a search gives nothing at all. Before (#582), a whole meal at
             // even odds, found at once a sight ahead.
             None => looks
                 .then(|| super::search_hope(world, rules, (id, here), mind, t.seed))
-                .filter(|&hope| hope > 0)
                 .map(|hope| {
-                    let burn = mind.effort_j.1 / 1000;
-                    let rate = u64::try_from(hope).unwrap_or(0).saturating_add(burn);
+                    let burn = i64::try_from(mind.effort_j.1 / 1000).unwrap_or(i64::MAX);
+                    u64::try_from(hope.saturating_add(burn)).unwrap_or(0)
+                })
+                .filter(|&rate| rate > 0)
+                .map(|rate| {
                     shadow::gather_at(mind, rate, (here, want)).with_room(
                         shadow::arms_kj(rules, mind, None),
                         want,

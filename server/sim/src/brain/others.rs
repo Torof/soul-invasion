@@ -43,6 +43,14 @@ pub(super) struct Other {
     pub(super) hunger: i64,
     /// Its size, per mille of a grown body's (its need with it).
     pub(super) size: u32,
+    /// Its fat lacking as the mind believes it, in millionths of a journée
+    /// of its own need (the block's pot, 22 December 2026): the thinness
+    /// its body showed when it last saw it ([`crate::Condition::exhaustion_felt`],
+    /// a child seen thin), of the reserve the mind believes of its own
+    /// body ([`super::soi::Soi::reserve`]). Simplifications, named: kept as
+    /// last seen, not imagined falling since; the reserve its own, in
+    /// shares of their need.
+    pub(super) lean: i64,
     /// Whether it believes it is at `at`: not where it went and did not
     /// see it (lot 4a, L3), till it sees it again.
     pub(super) known: bool,
@@ -89,6 +97,9 @@ impl Others {
         if scale == 0 {
             return out;
         }
+        // The fat a thinness shown lacks, of the reserve it believes.
+        let reserve = mind.soi.reserve(rules, body);
+        let thin_lean = |thin: i64| thin.saturating_mul(reserve) / 100;
         let here = body.pos();
         let now = world.tick().0;
         let per_day = world.calendar().ticks_per_day().max(1);
@@ -112,11 +123,12 @@ impl Others {
                     since: 0,
                     hunger: i64::from(b.condition().hunger.points()) * 1000,
                     size: b.condition().size_permille,
+                    lean: thin_lean(shown(rules, b)),
                     known: true,
                     bed: mind.bed_of(c.who, today, season).unwrap_or(b.pos()),
                 }
             } else {
-                let Some((tick, pos, hunger, size)) = c.seen else {
+                let Some((tick, pos, hunger, size, thin)) = c.seen else {
                     continue;
                 };
                 let at = super::worlds::seen_at(mind, c.who).unwrap_or(pos);
@@ -127,6 +139,7 @@ impl Others {
                     since: now.saturating_sub(tick) * 1_440 / per_day,
                     hunger,
                     size,
+                    lean: thin_lean(thin),
                     known: c.gone_from != Some(at),
                     bed: mind.bed_of(c.who, today, season).unwrap_or(at),
                 }
@@ -237,7 +250,7 @@ pub(super) fn believed_at(
         return Some(b.pos());
     }
     let c = mind.own.iter().find(|c| c.who == who)?;
-    let (_, pos, _, _) = c.seen?;
+    let (_, pos, _, _, _) = c.seen?;
     let at = super::worlds::seen_at(mind, who).unwrap_or(pos);
     (c.gone_from != Some(at)).then_some(at)
 }
@@ -288,7 +301,7 @@ pub(super) fn see_own(world: &World, rules: &Content, here: Pos, mind: &mut Mind
         .iter()
         .enumerate()
         .filter_map(|(i, c)| {
-            let (_, pos, _, _) = c.seen?;
+            let (_, pos, _, _, _) = c.seen?;
             Some((i, super::worlds::seen_at(mind, c.who).unwrap_or(pos)))
         })
         .collect();
@@ -314,10 +327,18 @@ pub(super) fn see_own(world: &World, rules: &Content, here: Pos, mind: &mut Mind
                 b.pos(),
                 i64::from(condition.hunger.points()) * 1000,
                 condition.size_permille,
+                shown(rules, b),
             ));
         }
     }
     missed
+}
+
+/// The thinness `b`'s body shows, as an eye reads it: the share of its fat
+/// spent, in thousandths of a point ([`crate::Condition::exhaustion_felt`];
+/// the block's pot, 22 December 2026: wasting is seen, a child seen thin).
+pub(super) fn shown(rules: &Content, b: &crate::Body) -> i64 {
+    i64::try_from(b.condition().exhaustion_felt(&rules.needs)).unwrap_or(0)
 }
 
 /// Between thoughts (lot 4a, L4; before, a young child's watch of its

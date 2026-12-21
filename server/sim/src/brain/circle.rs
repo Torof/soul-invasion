@@ -73,8 +73,10 @@ pub(super) struct Close {
     /// `None`: never seen living anywhere (met on a walk only).
     pub(super) at: Option<Pos>,
     /// When and where the mind last saw it, its hunger as it showed (in
-    /// thousandths of a point) and its size (lot 4a, [`super::others`]).
-    pub(super) seen: Option<(u64, Pos, i64, u32)>,
+    /// thousandths of a point), its size (lot 4a, [`super::others`]) and
+    /// the thinness its body showed (the share of its fat spent, in
+    /// thousandths of a point, [`super::others::shown`]).
+    pub(super) seen: Option<(u64, Pos, i64, u32, i64)>,
     /// Where it believed it was and went, and did not see it (lot 4a, L3).
     pub(super) gone_from: Option<Pos>,
     /// What was lived of food between them (lot 4b), in thousandths of an
