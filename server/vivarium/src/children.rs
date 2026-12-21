@@ -117,7 +117,18 @@ pub struct ChildrenProbe {
     /// 2026): the journée, the child, its mother, its age in thousandths
     /// of years.
     left: Vec<(i64, BodyId, BodyId, u64)>,
+    /// Each game hour (lot 4a, 22 December 2026, the !Kung/Hadza check):
+    /// the hours of young children (under `YOUNG_MILLI`) with a living
+    /// mother, and of them within her sight; the hours of their mothers,
+    /// and of them gathering out of sight of their camp.
+    young_hours: u64,
+    young_in_sight_hours: u64,
+    mother_hours: u64,
+    mother_gathering_out_hours: u64,
 }
+
+/// A young child of the hourly count: under 8 years.
+const YOUNG_MILLI: u64 = 8_000;
 
 fn tiles(a: Pos, b: Pos) -> i64 {
     i64::from((a.x - b.x).abs().max((a.y - b.y).abs()))
@@ -191,6 +202,39 @@ impl ChildrenProbe {
         }
         if tick % per_day == 2 {
             self.dawn(world, brains, content);
+        }
+        if tick % (per_day / 24).max(1) == 0 {
+            self.hour(world, brains, content);
+        }
+    }
+
+    /// One game hour's samples (lot 4a).
+    fn hour(&mut self, world: &World, brains: &Brains, content: &Content) {
+        let mut mothers: std::collections::BTreeSet<BodyId> = std::collections::BTreeSet::new();
+        for b in world.bodies().iter().filter(|b| alive(b)) {
+            if world.age_milli(b) >= YOUNG_MILLI {
+                continue;
+            }
+            let Some(m) = b.mother().and_then(|m| world.body(m)).filter(|m| alive(m)) else {
+                continue;
+            };
+            self.young_hours += 1;
+            let sight = i64::from(world.sight_tiles_at(b.pos(), content));
+            if tiles(m.pos(), b.pos()) <= sight {
+                self.young_in_sight_hours += 1;
+            }
+            mothers.insert(m.id());
+        }
+        for &m in &mothers {
+            let Some(body) = world.body(m) else { continue };
+            self.mother_hours += 1;
+            let Some(camp) = brains.mind(m).map(|mind| brains.hearth_camp(mind.home())) else {
+                continue;
+            };
+            let sight = i64::from(world.sight_tiles_at(camp, content));
+            if body.work().is_some() && tiles(body.pos(), camp) > sight {
+                self.mother_gathering_out_hours += 1;
+            }
         }
     }
 
@@ -367,6 +411,12 @@ impl ChildrenProbe {
             })
             .collect();
         json!({
+            "hours": {
+                "young": self.young_hours,
+                "young_in_sight_of_mother": self.young_in_sight_hours,
+                "mothers": self.mother_hours,
+                "mothers_gathering_out_of_camp": self.mother_gathering_out_hours,
+            },
             "near_tiles": NEAR_TILES,
             "bands": bands,
             "deaths": deaths,
