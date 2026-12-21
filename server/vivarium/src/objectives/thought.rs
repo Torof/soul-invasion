@@ -242,10 +242,7 @@ impl Thoughts {
             && a == id
             && a_day == day
             && b_day == day
-            && matches!(
-                how_b,
-                None | Some(ObjectiveEnd::Dropped | ObjectiveEnd::Replaced)
-            )
+            && matches!(how_b, None | Some(ObjectiveEnd::Dropped))
             && thread
                 .cause
                 .is_some_and(|(cause, when)| when == at && nothing_new(cause))

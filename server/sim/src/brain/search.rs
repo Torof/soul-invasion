@@ -924,7 +924,7 @@ impl Brains {
             Some(Stayed::Young)
         } else if mind.search.is_some() {
             Some(Stayed::Searching)
-        } else if mind.goal.is_some() {
+        } else if mind.project().is_some() {
             Some(Stayed::Goal)
         } else if plan.is_some_and(|plan| plan.moving) {
             Some(Stayed::Moving)

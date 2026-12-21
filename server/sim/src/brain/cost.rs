@@ -383,6 +383,13 @@ pub struct Cost {
     pub weighings: u64,
     /// The thoughts its held course's test ended with no weighing.
     pub tests: u64,
+    /// Its lists of goals (lot T2–T3): goals added, come back from memory
+    /// (recalled or cued), filled, dropped undone into memory, faded from
+    /// it.
+    pub goals: [u64; 5],
+    /// The goals a mind held, course and memory, at each weighing: how
+    /// many weighings held 0, 1, … 15, 16 or more.
+    pub goals_held: [u64; 17],
 }
 
 impl PartialEq for Cost {

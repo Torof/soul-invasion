@@ -181,6 +181,27 @@ impl CostProbe {
             s(self.step_ns),
             s(self.path_ns),
             s(self.probes_ns()),
+        ) + &self.goals_line()
+    }
+
+    /// Its lists of goals (lot T2–T3): what they did over the run, and
+    /// how many goals a mind held at a weighing, median and most.
+    fn goals_line(&self) -> String {
+        let [added, back, filled, dropped, faded] = self.brain.goals;
+        let held = &self.brain.goals_held;
+        let all: u64 = held.iter().sum();
+        let mut seen = 0;
+        let median = held
+            .iter()
+            .position(|&n| {
+                seen += n;
+                seen * 2 >= all.max(1)
+            })
+            .unwrap_or(0);
+        let most = held.iter().rposition(|&n| n > 0).unwrap_or(0);
+        format!(
+            "\ngoals: {added} added, {back} back from memory, {filled} filled, {dropped} dropped into memory, {faded} faded; held at a weighing: median {median}, most {most}{}",
+            if most == 16 { " or more" } else { "" }
         )
     }
 }

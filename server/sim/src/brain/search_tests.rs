@@ -873,7 +873,7 @@ fn a_grown_kin_who_misses_her_too_but_holds_a_goal_stops_nobody() {
     brains.fire_absent(&world, &rules, &[(CAMP, vec![husband, wife, child])]);
     put(&mut world, &rules, wife, FAR);
     next_day(&mut world);
-    brains.minds.get_mut(&husband).unwrap().goal = Some(super::HeldGoal {
+    let project = super::Project {
         to: super::GoalTo::Home(Pos::new(100, 100)),
         day: 0,
         load_kj: 0,
@@ -882,7 +882,17 @@ fn a_grown_kin_who_misses_her_too_but_holds_a_goal_stops_nobody() {
         per_day: 0,
         caller: None,
         leader: None,
-    });
+    };
+    brains.minds.get_mut(&husband).unwrap().remembered.push((
+        super::shadow::Goal {
+            project: Some(project),
+            ..super::shadow::Goal::of(
+                super::shadow::First::Project,
+                super::shadow::Piece::project(Pos::new(100, 100), 0),
+            )
+        },
+        0,
+    ));
     brains.sit_among(&[(CAMP, vec![husband, stranger, child])]);
     brains.fire_absent(&world, &rules, &[(CAMP, vec![husband, stranger, child])]);
     let told = steps(&mut brains);

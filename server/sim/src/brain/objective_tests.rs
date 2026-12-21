@@ -574,8 +574,10 @@ fn it_remembers_one_place_a_chunk_and_forgets_the_least_lately_lived() {
 #[test]
 fn a_slot_weighs_little_and_is_bounded() {
     use super::objective::{Objective, Quenched, Slot};
-    // One active and `waiting` waiting, `water_places` places: with the
-    // placeholders (3 and 6), under 600 bytes a mind, whatever the map.
+    // One active and those waiting while their felt root holds (lot T2:
+    // one for each felt root judged, thirst, hunger and fatigue; before,
+    // `objective.waiting`, 3), `water_places` places: with the
+    // placeholders (6), under 600 bytes a mind, whatever the map.
     let (slot, objective, place) = (
         size_of::<Slot>(),
         size_of::<Objective>(),
@@ -583,6 +585,6 @@ fn a_slot_weighs_little_and_is_bounded() {
     );
     println!("slot {slot} bytes, objective {objective}, place {place}");
     let p = ObjectiveSlot::placeholders();
-    let heap = objective * p.waiting as usize + place * p.water_places as usize;
+    let heap = objective * 3 + place * p.water_places as usize;
     assert!(slot + heap <= 600, "{slot} + {heap}");
 }

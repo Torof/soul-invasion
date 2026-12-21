@@ -502,7 +502,7 @@ impl Brains {
                     let nights = camp.filter(|&(k, _)| k == was).map_or(0, |(_, n)| n);
                     let own = call.is_some_and(|(.., to)| place_of(to, side) == home);
                     let followed = mind
-                        .goal
+                        .project()
                         .is_some_and(|g| g.caller.is_some_and(|c| callers.contains(&c)));
                     said.push(LearnStep::Moved {
                         belief: own || followed,

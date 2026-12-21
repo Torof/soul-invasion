@@ -15,7 +15,6 @@ fn the_rank_is_the_old_order_and_written() {
     // course held by the weighing's step.
     let old = [
         Step::Asleep,
-        Step::GoalHeld,
         Step::Weighed,
         Step::PutDown,
         Step::SearchKin,

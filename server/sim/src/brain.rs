@@ -1043,7 +1043,7 @@ impl Ways {
 
 /// A way a trial or a copy may move (D50): one of [`Ways`]' fields. The
 /// home is no longer tried (decision lot 4): a move is a project
-/// ([`HeldGoal`]).
+/// ([`Project`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Way {
     /// [`Ways::sleep_out`], flipped.
@@ -1186,8 +1186,9 @@ struct Discussed {
     leader: Option<BodyId>,
 }
 
-/// A project (D60, amended 21 December 2026, decision lot 4): a choice of
-/// the weighing held in the objective slot, at most one a mind. Born of
+/// A project (D60, amended 21 December 2026, decision lot 4; lot T2, 22
+/// December 2026: a goal of its list as any other, no longer held apart):
+/// a choice of the weighing, at most one a mind. Born of
 /// the choice to live at a new home, its root is what that choice served
 /// (the stay there weighed against here); it is a piece the day's weighing
 /// holds ([`shadow::Kind::Project`]): its walk is weighed against thirst,
@@ -1198,9 +1199,10 @@ struct Discussed {
 /// one is dropped. Nothing counts the days, nothing is put in that holds
 /// it: no verdict, no margin, no return written. Before, a home trial
 /// judged it after its season above a margin, a goal held it only beyond
-/// a day's walk, and the body said stop by its load or its thirst.
+/// a day's walk, and the body said stop by its load or its thirst. What
+/// it is, carried by its goal ([`shadow::Goal::project`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct HeldGoal {
+pub struct Project {
     /// What it is for.
     pub to: GoalTo,
     /// The day it was set.
@@ -1222,6 +1224,20 @@ pub struct HeldGoal {
     /// Whom it walks behind, the day of the fire that called it: its caller
     /// (itself when it called).
     pub leader: Option<BodyId>,
+}
+
+/// What a mind's list of goals did since its last thought (lot T2–T3, a
+/// measure): goals added, come back from its memory (recalled or cued),
+/// filled, dropped undone into its memory, faded from it; and how many it
+/// holds, course and memory, when it last weighed.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct GoalTally {
+    pub(crate) added: u64,
+    pub(crate) recalled: u64,
+    pub(crate) filled: u64,
+    pub(crate) dropped: u64,
+    pub(crate) faded: u64,
+    pub(crate) held: Option<u32>,
 }
 
 /// What a held goal is for (D56, amended 24 November 2026). Only the
@@ -1273,7 +1289,7 @@ struct Calling {
     gain: i64,
     /// What it tells of the place (food per mouth, 12 December 2026).
     told: Told,
-    /// What a journée sooner there is worth ([`HeldGoal::per_day`]).
+    /// What a journée sooner there is worth ([`Project::per_day`]).
     per_day: i64,
 }
 
@@ -1315,7 +1331,7 @@ pub struct Weighed {
     pub joined: bool,
     /// What a journée sooner there is worth to it, per mille of a day of
     /// need: its balance over the journées it expects to stay (decision
-    /// lot 4, [`HeldGoal::per_day`]).
+    /// lot 4, [`Project::per_day`]).
     pub per_day: i64,
     /// What the place itself is worth to it against staying, company and
     /// family aside (D56, amended 25 November 2026; lot D1: over its stay,
@@ -1543,7 +1559,7 @@ fn step_up(way: Way, _before: &Ways, after: &Ways) -> bool {
 
 /// `trial`, its days over, judged (D50): the will learns, the way kept or
 /// put back, the judgement held for the fire; the news. A home is no
-/// longer tried (decision lot 4): a move is a project ([`HeldGoal`]).
+/// longer tried (decision lot 4): a move is a project ([`Project`]).
 fn judge_due(
     rules: &Content,
     (id, day, now, per_year): (BodyId, u64, u64, u32),
@@ -3988,8 +4004,12 @@ pub struct Mind {
     wake_at: Option<u64>,
     /// What it said at the fire it will do today (D56), and how far it is.
     plan: Option<Plan>,
-    /// Its project, if any ([`HeldGoal`], decision lot 4).
-    goal: Option<HeldGoal>,
+    /// The goals it did not do, kept as memories with the journée each
+    /// was last used (lot T3, the list's forgetting; its project among
+    /// them when its course does not hold it, [`Mind::project`]).
+    remembered: Vec<(shadow::Goal, u32)>,
+    /// What its list did since its last thought (a measure).
+    goal_tally: GoalTally,
     /// The move drawn at nightfall, held for the dawn's fire.
     calling: Option<Calling>,
     /// Its reach (lot D1 of the moves): the tiles from home it gathered
@@ -4525,7 +4545,8 @@ impl Mind {
             unseen: Vec::new(),
             wake_at: None,
             plan: None,
-            goal: None,
+            remembered: Vec::new(),
+            goal_tally: GoalTally::default(),
             calling: None,
             reach: (0, 0),
             stay: place::Stay::new(home),
@@ -5671,7 +5692,63 @@ impl Mind {
     /// where it stands.
     #[must_use]
     pub fn holds_goal(&self) -> bool {
-        self.goal.is_some()
+        self.project().is_some()
+    }
+
+    /// Its project (decision lot 4; lot T2: a goal of its list, in its
+    /// course or its memory).
+    pub(crate) fn project(&self) -> Option<Project> {
+        self.course
+            .iter()
+            .flat_map(|c| c.stages.iter().map(|s| s.project))
+            .chain(self.remembered.iter().map(|(g, _)| g.project))
+            .flatten()
+            .next()
+    }
+
+    /// Its project taken out of its list, wherever it is.
+    fn take_project(&mut self) -> Option<Project> {
+        let project = self.project()?;
+        if let Some(c) = self.course.as_mut() {
+            let at = c.at;
+            let mut i = 0;
+            c.stages.retain(|s| {
+                let keep = s.project.is_none() || i <= at;
+                i += 1;
+                keep
+            });
+            for s in c.stages.iter_mut().filter(|s| s.project.is_some()) {
+                // The stage it was at: it rests till its next.
+                s.project = None;
+                s.piece = None;
+                s.first = shadow::First::Stay;
+                s.bed = true;
+            }
+        }
+        self.remembered.retain(|(g, _)| g.project.is_none());
+        Some(project)
+    }
+
+    /// Its project's home moved to `to` with its own (its bed at dawn).
+    fn project_moves(&mut self, from: Pos, to: Pos) {
+        let moves = |p: &mut Option<Project>, piece: &mut shadow::Piece| {
+            if let Some(g) = p.as_mut()
+                && g.to == GoalTo::Home(from)
+            {
+                g.to = GoalTo::Home(to);
+                piece.key.at = to;
+            }
+        };
+        if let Some(c) = self.course.as_mut() {
+            for s in &mut c.stages {
+                if let Some(piece) = s.piece.as_mut() {
+                    moves(&mut s.project, piece);
+                }
+            }
+        }
+        for (g, _) in &mut self.remembered {
+            moves(&mut g.project, &mut g.piece);
+        }
     }
 
     /// Its days of distress in a row (D50).
@@ -6724,7 +6801,7 @@ impl Mind {
                 e.1 += l.lived();
             }
             let mut kept = vec![place_of(self.ways.home, side)];
-            if let Some(g) = self.goal {
+            if let Some(g) = self.project() {
                 kept.push(place_of(g.from, side));
             }
             if !places.contains_key(&(place, grove))
@@ -9567,6 +9644,19 @@ impl Brains {
                         })
                 })
                 .map(|d| heeded(world, rules, body, (mind, land.memory), d));
+            let tally = std::mem::take(&mut mind.goal_tally);
+            for (sum, n) in self.cost.goals.iter_mut().zip([
+                tally.added,
+                tally.recalled,
+                tally.filled,
+                tally.dropped,
+                tally.faded,
+            ]) {
+                *sum += n;
+            }
+            if let Some(held) = tally.held {
+                self.cost.goals_held[usize::try_from(held).unwrap_or(16).min(16)] += 1;
+            }
             if mind.weighed.is_some() {
                 self.cost.weighings += 1;
             } else if mind.tests != tests {
@@ -10709,11 +10799,8 @@ impl Brains {
             let season = usize::from(season_of_day(world, u64::from(day)));
             if let Some(at) = bed::dawn(rules, mind, (day, season), (cold, showing, lay), mate) {
                 // A goal held for its home follows it.
-                if let Some(goal) = mind.goal.as_mut()
-                    && goal.to == GoalTo::Home(mind.ways.home)
-                {
-                    goal.to = GoalTo::Home(at);
-                }
+                let home = mind.ways.home;
+                mind.project_moves(home, at);
                 mind.ways.home = at;
             }
         }
@@ -14832,9 +14919,9 @@ fn settle_objective(
     decided: bool,
     news: &mut Vec<News>,
 ) {
-    let Some(slot) = &rules.needs.objective else {
+    if rules.needs.objective.is_none() {
         return;
-    };
+    }
     let c = body.condition();
     let felt = objective::Felt {
         thirst: c.thirst.points() > 0,
@@ -14849,8 +14936,7 @@ fn settle_objective(
         day: today_u32(world),
         per_day: world.calendar().ticks_per_day(),
     };
-    mind.slot
-        .settle(id, (felt, decided), slot.waiting as usize, at, news);
+    mind.slot.settle(id, (felt, decided), at, news);
 }
 
 /// The minds' shared land, borrowed for a turn: the plants placed, the
@@ -22978,7 +23064,7 @@ const REFERENCE_TILE_UMIN: u64 = 62_160;
 
 /// `id` goes to live at `to` (D56, amended 24 November 2026; decision lot
 /// 4, 21 December 2026): its home is there from now, and its project to
-/// live there begins, born of its weighing's choice ([`HeldGoal`]): what
+/// live there begins, born of its weighing's choice ([`Project`]): what
 /// a journée sooner there is worth (`per_day`), the home it leaves
 /// (`from`), whose word it went on and whom it walks behind. A project
 /// held before is dropped. Before, the home trial began, and a goal was
@@ -22994,7 +23080,7 @@ fn begin_project(
     let now = world.tick().0;
     let day = u32::try_from(today(world)).unwrap_or(u32::MAX);
     mind.ways.home = to;
-    if let Some(old) = mind.goal.take() {
+    if let Some(old) = mind.take_project() {
         news.push(News::GoalEnded {
             body: id,
             to: old.to,
@@ -23008,7 +23094,9 @@ fn begin_project(
     };
     let load_kj = carried_kj(world, rules, id);
     let tiles = u32::try_from(far(body.pos(), to).isqrt()).unwrap_or(u32::MAX);
-    mind.goal = Some(HeldGoal {
+    // A goal of its list (lot T2), read by the thought that chose it: it
+    // comes to its course by the recall's law (lot T3).
+    let project = Project {
         to: GoalTo::Home(to),
         day,
         load_kj,
@@ -23017,7 +23105,15 @@ fn begin_project(
         per_day,
         caller,
         leader,
-    });
+    };
+    mind.remembered.push((
+        shadow::Goal {
+            uses: 1,
+            project: Some(project),
+            ..shadow::Goal::of(shadow::First::Project, shadow::Piece::project(to, per_day))
+        },
+        day,
+    ));
     news.push(News::GoalSet {
         body: id,
         from,
@@ -23035,7 +23131,7 @@ fn begin_project(
 /// are answered by the day's weighing, against its walk: before, the body
 /// said stop by them (a rule written, decision v3 § 10 n° 12).
 fn goal_ends(here: Pos, mind: &Mind) -> Option<GoalEnd> {
-    let goal = mind.goal?;
+    let goal = mind.project()?;
     let GoalTo::Home(to) = goal.to;
     if mind.ways.home != to {
         return Some(GoalEnd::Dropped);
@@ -23054,7 +23150,7 @@ fn end_goal(
     end: GoalEnd,
     news: &mut Vec<News>,
 ) {
-    let Some(goal) = mind.goal.take() else {
+    let Some(goal) = mind.take_project() else {
         return;
     };
     news.push(News::GoalEnded {
@@ -23134,7 +23230,7 @@ fn project_walk(
     mind: &mut Mind,
     (now, news): (u64, &mut Vec<News>),
 ) -> Option<Decision> {
-    let goal = mind.goal?;
+    let goal = mind.project()?;
     let GoalTo::Home(to) = goal.to;
     let day = u32::try_from(today(world)).unwrap_or(u32::MAX);
     let leader = goal.leader.filter(|l| {
@@ -33359,12 +33455,12 @@ mod tests {
             let mind = &brains.minds[&id];
             assert_eq!(mind.ways.home, to);
             assert!(mind.calling.is_none() && mind.trial.is_none());
-            let goal = mind.goal.expect("its project");
+            let goal = mind.project().expect("its project");
             assert_eq!((goal.to, goal.from), (GoalTo::Home(to), camp));
             assert_eq!(goal.leader, Some(BodyId(1)));
             assert!(mind.plan.unwrap().moving);
         }
-        let joiner = brains.minds[&BodyId(2)].goal.unwrap();
+        let joiner = brains.minds[&BodyId(2)].project().unwrap();
         assert_eq!(joiner.caller, Some(BodyId(1)));
         assert!(joiner.per_day > 0, "{joiner:?}");
         let group = &brains.groups[&BodyId(1)];
@@ -34404,7 +34500,7 @@ mod tests {
             (
                 mind.ways.home,
                 mind.calling.is_some(),
-                mind.goal.is_some(),
+                mind.project().is_some(),
                 camp,
                 west,
             )
@@ -34614,7 +34710,7 @@ mod tests {
         );
         assert_eq!(brains.minds[&BodyId(3)].ways.home, to);
         assert_eq!(
-            brains.minds[&BodyId(3)].goal.unwrap().caller,
+            brains.minds[&BodyId(3)].project().unwrap().caller,
             Some(BodyId(1))
         );
     }
@@ -38275,7 +38371,7 @@ mod tests {
             "under a trial, it hears: {weighed:?}"
         );
         let mind = brains.minds.get_mut(&BodyId(2)).unwrap();
-        let goal = mind.goal.expect("its project");
+        let goal = mind.project().expect("its project");
         assert_eq!((goal.to, goal.from), (GoalTo::Home(to), camp));
         assert_eq!(
             (goal.caller, goal.leader),
@@ -38283,21 +38379,21 @@ mod tests {
         );
         assert!(goal.per_day > 0, "{goal:?}");
         assert_eq!(mind.ways.home, to);
-        // Away, with light left: the project is the piece it holds.
-        mind.light_umin = 600 * 1_000_000;
-        let body = world.body(BodyId(2)).unwrap();
-        let held = shadow::held(&world, &rules, &Food::default(), body, mind).piece();
-        assert_eq!(
-            held.map(|p| (p.key.kind, p.key.at)),
-            Some((ShadowKind::Project, to))
-        );
+        // A goal of its list (lot T2), in its memory till its course
+        // holds it.
+        let held = mind
+            .remembered
+            .iter()
+            .find(|(g, _)| g.project.is_some())
+            .map(|(g, _)| (g.piece.key.kind, g.piece.key.at));
+        assert_eq!(held, Some((ShadowKind::Project, to)));
         // Not there yet, it goes on; there, the project ends, and the word
         // it went on waits for a journée lived.
         assert_eq!(goal_ends(camp, mind), None);
         assert_eq!(goal_ends(to, mind), Some(GoalEnd::Arrived));
         let mut ended = Vec::new();
         end_goal((BodyId(2), 0, 5), mind, GoalEnd::Arrived, &mut ended);
-        assert!(mind.goal.is_none());
+        assert!(mind.project().is_none());
         assert_eq!(mind.word_lived, Some((BodyId(1), to, camp, 5)));
         // Its new home never slept at, the grove it stands in a journée
         // gathered: that grove graded against the home is nothing.

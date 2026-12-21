@@ -3,8 +3,11 @@
 //! tout le reste rentre dedans. Et ce sont des objectifs qui ont été
 //! créés par les personnes, non pas par nous").
 //!
-//! A mind holds **one objective active and a few waiting**
-//! (`objective.waiting`). An objective, in its smallest form: **what**
+//! A mind holds **one objective active, and those waiting while their
+//! felt root holds** (lot T2, 22 December 2026: before, at most
+//! `objective.waiting`, three; the goals themselves are its list,
+//! [`super::shadow::Course`], and as many come back to its mind as it
+//! recalls, lot T3). An objective, in its smallest form: **what**
 //! (a wanted state it can perceive: a feeling ceased, a thing had, a
 //! place stood on, [`Want`]), **for whom**, **because of what** (the felt
 //! thing at its root, [`Root`], or the objective it serves, its parent),
@@ -325,8 +328,6 @@ pub enum ObjectiveEnd {
     /// The wanted state came, for the one want read without a root: lying
     /// down for the night, it sleeps.
     Reached,
-    /// Pushed out of the waiting ones by something more pressing.
-    Replaced,
     /// The world refused its means, and it was let go at that thought.
     Refused,
     /// Let go by the cascade as written, with no root to judge it by.
@@ -627,13 +628,11 @@ impl Slot {
     }
 
     /// The thought is over: what it said is set in the slot. `decided`:
-    /// it asked its body something; `cap`: the content's
-    /// `objective.waiting`.
+    /// it asked its body something.
     pub(super) fn settle(
         &mut self,
         id: BodyId,
         (felt, decided): (Felt, bool),
-        cap: usize,
         at: Moment,
         news: &mut Vec<News>,
     ) {
@@ -663,7 +662,7 @@ impl Slot {
                 self.abed = felt.asleep;
             } else if !self.abed && self.active.is_none_or(|o| o.means != Means::FellAsleep) {
                 let said = Said::of(Means::FellAsleep, None);
-                self.take((said, id), (when, false), cap, &mut tell);
+                self.take((said, id), (when, false), &mut tell);
             }
         }
         // The one judge: the felt thing at the root ceased.
@@ -689,7 +688,6 @@ impl Slot {
             self.take(
                 (said, said.whom.unwrap_or(id)),
                 (at.now, refused),
-                cap,
                 &mut tell,
             );
         }
@@ -710,7 +708,6 @@ impl Slot {
         &mut self,
         (said, whom): (Said, BodyId),
         (now, refused): (u64, bool),
-        cap: usize,
         tell: &mut Teller<'_>,
     ) {
         let Said {
@@ -801,10 +798,6 @@ impl Slot {
                 from: now,
                 taken: 1 << (means as u8),
             });
-        }
-        while self.waiting.len() > cap {
-            let o = self.waiting.remove(0);
-            tell.end(o, ObjectiveEnd::Replaced, now);
         }
     }
 }
@@ -1097,7 +1090,7 @@ mod tests {
         let mut news = Vec::new();
         slot.begin();
         slot.say(Means::GatherStore);
-        slot.settle(ME, (Felt::default(), true), 3, at(10), &mut news);
+        slot.settle(ME, (Felt::default(), true), at(10), &mut news);
         assert_eq!(
             steps(&news),
             vec![(
@@ -1116,11 +1109,11 @@ mod tests {
         news.clear();
         slot.begin();
         slot.say(Means::GatherStore);
-        slot.settle(ME, (Felt::default(), true), 3, at(20), &mut news);
+        slot.settle(ME, (Felt::default(), true), at(20), &mut news);
         assert!(news.is_empty(), "told on change only");
         // A thought that asks nothing and says nothing: it holds.
         slot.begin();
-        slot.settle(ME, (Felt::default(), false), 3, at(30), &mut news);
+        slot.settle(ME, (Felt::default(), false), at(30), &mut news);
         assert!(news.is_empty(), "it holds, untold");
         assert_eq!(slot.active().map(|o| o.means), Some(Means::GatherStore));
     }
@@ -1130,15 +1123,15 @@ mod tests {
         let mut slot = Slot::default();
         let mut news = Vec::new();
         slot.say(Means::GatherStore);
-        slot.settle(ME, (Felt::default(), true), 3, at(0), &mut news);
+        slot.settle(ME, (Felt::default(), true), at(0), &mut news);
         slot.say(Means::ToKnownWater);
-        slot.settle(ME, (THIRSTY, true), 3, at(100), &mut news);
+        slot.settle(ME, (THIRSTY, true), at(100), &mut news);
         assert_eq!(slot.waiting().len(), 1);
         slot.say(Means::DrinkHere);
-        slot.settle(ME, (THIRSTY, true), 3, at(130), &mut news);
+        slot.settle(ME, (THIRSTY, true), at(130), &mut news);
         // It drank: the root ceased, and the gathering is resumed.
         slot.say(Means::GatherStore);
-        slot.settle(ME, (Felt::default(), true), 3, at(131), &mut news);
+        slot.settle(ME, (Felt::default(), true), at(131), &mut news);
         let told = steps(&news);
         assert_eq!(
             told[1],
@@ -1185,11 +1178,11 @@ mod tests {
         let mut slot = Slot::default();
         let mut news = Vec::new();
         slot.say(Means::GatherStore);
-        slot.settle(ME, (Felt::default(), true), 3, at(0), &mut news);
+        slot.settle(ME, (Felt::default(), true), at(0), &mut news);
         slot.say(Means::GoHome);
-        slot.settle(ME, (Felt::default(), true), 3, at(60), &mut news);
+        slot.settle(ME, (Felt::default(), true), at(60), &mut news);
         slot.say(Means::Idle);
-        slot.settle(ME, (Felt::default(), false), 3, at(90), &mut news);
+        slot.settle(ME, (Felt::default(), false), at(90), &mut news);
         let ends: Vec<_> = steps(&news)
             .into_iter()
             .filter_map(|(id, s)| match s {
@@ -1222,12 +1215,12 @@ mod tests {
         };
         slot.begin();
         slot.say_home(super::super::STOP_FULL);
-        slot.settle(ME, (Felt::default(), true), 3, at(0), &mut news);
+        slot.settle(ME, (Felt::default(), true), at(0), &mut news);
         // By night: another reason, another objective, its walk in the
         // dark weighed.
         slot.begin();
         slot.say_home(super::super::STOP_NIGHT);
-        slot.settle(ME, (Felt::default(), true), 3, at(60), &mut news);
+        slot.settle(ME, (Felt::default(), true), at(60), &mut news);
         assert_eq!(
             born(&news),
             vec![
@@ -1239,7 +1232,7 @@ mod tests {
     }
 
     #[test]
-    fn one_more_waiting_than_the_content_allows_pushes_the_oldest_out() {
+    fn what_waits_waits_while_its_felt_root_holds_no_number_pushes_it_out() {
         let mut slot = Slot::default();
         let mut news = Vec::new();
         let hungry = Felt {
@@ -1248,9 +1241,9 @@ mod tests {
             ..THIRSTY
         };
         slot.say(Means::GatherHungry);
-        slot.settle(ME, (hungry, true), 1, at(0), &mut news);
+        slot.settle(ME, (hungry, true), at(0), &mut news);
         slot.say(Means::ToKnownWater);
-        slot.settle(ME, (hungry, true), 1, at(10), &mut news);
+        slot.settle(ME, (hungry, true), at(10), &mut news);
         // Exhausted, it falls asleep on its way, with no thought.
         slot.asleep(20);
         slot.settle(
@@ -1262,22 +1255,16 @@ mod tests {
                 },
                 false,
             ),
-            1,
             at(50),
             &mut news,
         );
         assert_eq!(slot.active().map(|o| o.means), Some(Means::FellAsleep));
-        assert_eq!(slot.waiting().len(), 1, "the oldest was pushed out");
-        assert!(steps(&news).contains(&(
-            0,
-            ObjectiveStep::Ended {
-                how: ObjectiveEnd::Replaced,
-                cost_minutes: 10
-            }
-        )));
+        // Its hunger and its thirst both still felt, both wait (lot T2:
+        // before, one more than `objective.waiting` pushed the oldest out).
+        assert_eq!(slot.waiting().len(), 2, "both roots still felt");
         // The thirst waited from the tick it fell asleep, not from the
         // thought that noticed it.
-        assert_eq!(slot.waiting()[0].cost, 10);
+        assert_eq!(slot.waiting()[1].cost, 10);
     }
 
     #[test]
@@ -1289,14 +1276,14 @@ mod tests {
             ..Felt::default()
         };
         slot.say(Means::Sleep);
-        slot.settle(ME, (Felt::default(), true), 3, at(0), &mut news);
+        slot.settle(ME, (Felt::default(), true), at(0), &mut news);
         // Asleep at the next tick with no thought; a gauge moves in its
         // sleep; it thinks again at dawn.
         slot.asleep(1);
         slot.asleep(300);
-        slot.settle(ME, (asleep, false), 3, at(400), &mut news);
+        slot.settle(ME, (asleep, false), at(400), &mut news);
         slot.asleep(500);
-        slot.settle(ME, (asleep, false), 3, at(600), &mut news);
+        slot.settle(ME, (asleep, false), at(600), &mut news);
         assert_eq!(
             steps(&news)[1..],
             [(
@@ -1315,10 +1302,10 @@ mod tests {
         let mut slot = Slot::default();
         let mut news = Vec::new();
         slot.say(Means::GatherStore);
-        slot.settle(ME, (Felt::default(), true), 3, at(0), &mut news);
+        slot.settle(ME, (Felt::default(), true), at(0), &mut news);
         slot.refuse();
         slot.say(Means::GoHome);
-        slot.settle(ME, (Felt::default(), true), 3, at(40), &mut news);
+        slot.settle(ME, (Felt::default(), true), at(40), &mut news);
         assert!(steps(&news).contains(&(
             0,
             ObjectiveStep::Ended {
@@ -1338,14 +1325,13 @@ mod tests {
             cold: true,
             ..Felt::default()
         };
-        slot.settle(ME, (cold, true), 3, at(0), &mut news);
+        slot.settle(ME, (cold, true), at(0), &mut news);
         assert_eq!(slot.active().map(|o| o.means), Some(Means::Unlabelled));
-        slot.settle(ME, (cold, false), 3, at(5), &mut news);
+        slot.settle(ME, (cold, false), at(5), &mut news);
         assert!(!news.iter().any(|n| matches!(n, News::Unanswered { .. })));
         slot.settle(
             ME,
             (Felt::default(), false),
-            3,
             Moment {
                 now: 1500,
                 day: 1,
