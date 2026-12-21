@@ -2041,12 +2041,14 @@ impl FoodSearch {
                 count: 2 * one,
                 last: today,
                 lived: 0,
+                below: 0,
             },
             rate: soi::Known {
                 value: 1000,
                 count: one,
                 last: today,
                 lived: 0,
+                below: 0,
             },
         }
     }
@@ -2072,13 +2074,15 @@ impl FoodSearch {
     }
 }
 
-/// A leg of a search for food: its way, where it was walked from, and
-/// its end.
+/// A leg of a search for food: its way, where it was walked from, its
+/// end, and whether its end was lived ([`leg_found`]: a leg is one
+/// outcome, counted once).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Leg {
     dir: u8,
     from: Pos,
     to: Pos,
+    lived: bool,
 }
 
 /// What a body away from its camp chose (D53, D56, amended 25 November
@@ -20540,6 +20544,7 @@ fn explore_way(
         dir: u8::try_from(dir).expect("under eight"),
         from: here,
         to: target,
+        lived: false,
     });
     mind.doing = Doing::Exploring(need);
     Some(Decision {
@@ -20685,6 +20690,7 @@ fn leg_to(
         dir: u8::try_from(dir).expect("under eight"),
         from,
         to: target,
+        lived: false,
     });
     mind.doing = Doing::Exploring(need);
     Decision {
@@ -20700,7 +20706,9 @@ fn leg_to(
 /// ([`Bare`]); whatever it chooses next. Before, marked only when it
 /// looked on at once, by its way from the camp.
 fn leg_found(world: &World, rules: &Content, (id, here): (BodyId, Pos), mind: &mut Mind) {
-    let Some(leg) = mind.leg else {
+    // A leg's end is one outcome, counted once (before 22 December 2026,
+    // counted at every thought it had there).
+    let Some(leg) = mind.leg.filter(|l| !l.lived) else {
         return;
     };
     let reach = leg_sight(world.map(), rules, here);
@@ -20708,6 +20716,9 @@ fn leg_found(world: &World, rules: &Content, (id, here): (BodyId, Pos), mind: &m
         || !within(here, leg.to, reach)
     {
         return;
+    }
+    if let Some(l) = mind.leg.as_mut() {
+        l.lived = true;
     }
     mind.fade_bare(mind.ways.home, mind.seasons.comings);
     let walked = BareLeg {

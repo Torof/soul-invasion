@@ -1009,6 +1009,15 @@ impl Piece {
         self.kj
     }
 
+    /// The same piece, its kilojoules and its doubt as `now` reads them.
+    pub(super) fn believed_as(self, now: &Piece) -> Self {
+        Piece {
+            kj: now.kj,
+            doubt: now.doubt,
+            ..self
+        }
+    }
+
     /// The same gathering, `minutes` long.
     fn lasting(mut self, minutes: u64) -> Self {
         self.minutes = minutes;
@@ -2880,12 +2889,20 @@ pub(super) fn open(
         .max_by_key(|&i| (value(i), usize::MAX - i))
         .unwrap_or(0);
     // What it holds is the first option: to change, beat it by more than
-    // the doubt of the two (D66).
+    // the doubt of the two (D66), each weighing what its doubtful act
+    // brings its course: its value over the same course without its act,
+    // staying (22 December 2026: before, the whole course's value, night
+    // and day, whose size shielded a held search ~60 million against gaps
+    // of 5 to 30 million).
+    let stay_at = options.iter().position(|o| o.0 == First::Stay);
+    let gain = |i: usize| stay_at.map_or(0, |st| value(i).saturating_sub(value(st)).max(0));
+    let doubted = |a: usize, b: usize| {
+        (gain(a) * i64::from(options[a].2) + gain(b) * i64::from(options[b].2)) / 200
+    };
     let mut above = 0;
     if hold.is_some() && win != 0 {
         let (on, b) = (value(0), value(win));
-        let margin =
-            (on.abs() * i64::from(options[0].2) + b.abs() * i64::from(options[win].2)) / 200;
+        let margin = doubted(0, win);
         if b - on <= margin {
             win = 0;
         } else {
@@ -2895,14 +2912,12 @@ pub(super) fn open(
     // What it would take for its choice to change (lot T1): its value's
     // lead over each other option, the doubt of the two counted where what
     // it holds is one of them (D66); the least of them.
-    let doubt_of = |i: usize| i64::from(options[i].2);
     let lead = (0..options.len())
         .filter(|&i| i != win && best[i].is_some())
         .map(|i| {
             let gap = value(win).saturating_sub(value(i));
             if hold.is_some() && (win == 0 || i == 0) {
-                let margin =
-                    (value(win).abs() * doubt_of(win) + value(i).abs() * doubt_of(i)) / 200;
+                let margin = doubted(win, i);
                 if win == 0 { gap + margin } else { gap - margin }
             } else {
                 gap

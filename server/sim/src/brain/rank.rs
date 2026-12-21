@@ -1484,6 +1484,16 @@ fn weigh_now(t: &mut Thought<'_>, mind: &mut Mind) -> shadow::Weighed {
             .iter()
             .find(|(_, r)| r.step == Step::LookFood && r.piece.way_dir() == Some(d))
             .map(|(_, r)| r.piece),
+        // What it holds as it believes it now, the same act its proposers
+        // offer read now: its kilojoules and its doubt (22 December 2026:
+        // before, kept from the weighing that chose it); the plant in its
+        // hand is read from the plant ([`shadow::held`]).
+        None if !matches!(mind.doing, Doing::Gathering(_)) => hold.map(|h| {
+            rivals
+                .iter()
+                .find(|(_, r)| r.piece.key == h.key)
+                .map_or(h, |(_, r)| h.believed_as(&r.piece))
+        }),
         None => hold,
     };
     let (here, memory) = (t.here, &*t.memory);

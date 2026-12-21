@@ -121,6 +121,11 @@ pub struct Known {
     /// The occasions it lived since its last fire, in thousandths: what
     /// it tells there.
     pub lived: u64,
+    /// What it believes below its unit, in thousandths of it: an occasion
+    /// among many moves it by less than a unit, and is not lost (before 22
+    /// December 2026, the whole division cut it to nothing once a belief
+    /// rested on a few hundred occasions).
+    pub below: i64,
 }
 
 impl Known {
@@ -137,8 +142,12 @@ impl Known {
         }
         let count = self.aged(day);
         let total = count.saturating_add(weight);
-        let moved = i128::from(seen - self.value) * i128::from(weight) / i128::from(total.max(1));
-        self.value += i64::try_from(moved).unwrap_or(0);
+        let held = i128::from(self.value) * 1000 + i128::from(self.below);
+        let moved =
+            (i128::from(seen) * 1000 - held) * i128::from(weight) / i128::from(total.max(1));
+        let now = held + moved;
+        self.value = i64::try_from(now.div_euclid(1000)).unwrap_or(i64::MAX);
+        self.below = i64::try_from(now.rem_euclid(1000)).unwrap_or(0);
         self.count = total;
         self.last = day.0;
         true
@@ -413,6 +422,7 @@ impl Soi {
             count: if sick_half(i) { 0 } else { INNATE_COUNT },
             last: today,
             lived: 0,
+            below: 0,
         });
         Soi {
             known: Some(Box::new(known)),
@@ -443,6 +453,7 @@ impl Soi {
                 count,
                 last: 0,
                 lived: 0,
+                below: 0,
             }
         });
         Soi {
@@ -1203,6 +1214,7 @@ mod tests {
                 count: INNATE_COUNT,
                 last: day.0,
                 lived: 0,
+                below: 0,
             };
             k[THIRST + season].value
         };
@@ -1254,6 +1266,7 @@ mod tests {
             count: 3 * ONE,
             last: 0,
             lived: 0,
+            below: 0,
         };
         assert!(k.pool(2000, ONE, (0, 16)));
         assert_eq!((k.value, k.count), (1250, 4 * ONE));
