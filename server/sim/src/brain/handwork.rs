@@ -1571,21 +1571,31 @@ pub(super) fn see_needs(world: &World, rules: &Content, (here, day): (Pos, u32),
     }
 }
 
-/// Setting off home, what its hands' ways lack, weighed (the start kit,
-/// 20 December 2026; the law that takes wood for its fire, block 2, B3,
-/// extended to any material a known gesture needs): the next gesture of
-/// its ways within its hands' sight, or a detour by where it remembers a
-/// thing its walk back lacks ([`walk_back`], [`see_needs`]), one a
-/// journée, the way home's; each worth what its ways it keeps are worth
-/// now (the same count the weighing reads, [`super::causes::worth_of`]),
-/// against the walk of the detour. The decision, or `None`.
-pub(super) fn seek(
+/// Where it would fetch what its hands lack ([`seek_target`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum SeekAt {
+    /// The next gesture of its ways within its hands' sight.
+    Do(HandTarget, Deed),
+    /// A place it remembers a thing its walk back lacks at.
+    Place(Pos),
+}
+
+/// What its hands' ways lack, an option of its one weighing (lot 3b; the
+/// start kit, 20 December 2026: before, a passenger of its walk home,
+/// weighed there against the detour; the law that takes wood for its
+/// fire, block 2, B3, extended to any material a known gesture needs): the
+/// next gesture of its ways within its hands' sight, or where it remembers
+/// a thing its walk back lacks ([`walk_back`], [`see_needs`]), one a
+/// journée, nearest its way home; worth what the ways it keeps are worth
+/// now (the same count the weighing reads, [`super::causes::worth_of`]);
+/// the walk is the course's. Read without deciding: what, where, and the
+/// worth in per mille of its day of need.
+pub(super) fn seek_target(
     world: &World,
     rules: &Content,
     (id, here, camp): (BodyId, Pos, Pos),
-    mind: &mut Mind,
-    news: &mut Vec<News>,
-) -> Option<Decision> {
+    mind: &Mind,
+) -> Option<(SeekAt, Pos, i64)> {
     if !rules.needs.hands.on() || mind.ways.hands.is_empty() {
         return None;
     }
@@ -1618,22 +1628,6 @@ pub(super) fn seek(
         (&have, near),
         mind,
     );
-    let home = super::far(here, camp).isqrt();
-    let detour = |p: Pos| super::far(here, p).isqrt() + super::far(p, camp).isqrt() - home;
-    let paid = |tiles: i64| {
-        let c = body.condition();
-        super::worth::walk_cost(
-            (rules, &mind.soi),
-            (c.fatigue.points(), c.deep_points(&rules.needs)),
-            super::worth::walk_minutes(
-                world,
-                rules,
-                body,
-                u64::try_from(tiles.max(0)).unwrap_or(0),
-            ),
-            super::worth::m_per_hour(world, rules),
-        )
-    };
     if let Some(((target, deed), _)) = found {
         let at = match target {
             HandTarget::Item(_, pos) => pos,
@@ -1643,29 +1637,44 @@ pub(super) fn seek(
             | HandTarget::Break { at, .. } => at.tile(),
             _ => here,
         };
-        if worth <= paid(detour(at)) {
-            return None;
-        }
-        let decision = go_do(world, rules, (id, here), (target, deed), mind, news);
-        go_on_after(mind, &decision);
-        return Some(decision);
+        return Some((SeekAt::Do(target, deed), at, worth));
     }
-    let day = super::today_u32(world);
-    if mind.handwork.detoured == Some(day) {
+    if mind.handwork.detoured == Some(super::today_u32(world)) {
         return None;
     }
-    let (tiles, to) = mind
+    let home = super::far(here, camp).isqrt();
+    let detour = |p: Pos| super::far(here, p).isqrt() + super::far(p, camp).isqrt() - home;
+    let (_, to) = mind
         .handwork
         .where_seen
         .iter()
         .filter(|(k, _, _)| lacked.contains(k))
         .map(|&(_, p, _)| (detour(p), p))
         .min_by_key(|&(tiles, p)| (tiles, p.y, p.x))?;
-    if worth <= paid(tiles) {
-        return None;
+    Some((SeekAt::Place(to), to, worth))
+}
+
+/// Fetching what its hands lack, its weighing having chosen it
+/// ([`seek_target`]).
+pub(super) fn seek_do(
+    world: &World,
+    rules: &Content,
+    (id, here): (BodyId, Pos),
+    at: SeekAt,
+    mind: &mut Mind,
+    news: &mut Vec<News>,
+) -> Decision {
+    match at {
+        SeekAt::Do(target, deed) => {
+            let decision = go_do(world, rules, (id, here), (target, deed), mind, news);
+            go_on_after(mind, &decision);
+            decision
+        }
+        SeekAt::Place(to) => {
+            mind.handwork.detoured = Some(super::today_u32(world));
+            to_wood(id, to, mind)
+        }
     }
-    mind.handwork.detoured = Some(day);
-    Some(to_wood(id, to, mind))
 }
 
 fn material_index(rules: &Content, id: &str) -> Option<u16> {
@@ -8022,6 +8031,19 @@ mod tests {
             matches!(decision.intention, Intention::PutIn { item, into, .. } if item == nuts && into == hollow),
             "{decision:?}"
         );
+    }
+
+    /// What its hands seek, as its weighing's option would act it (lot
+    /// 3b, [`seek_target`]).
+    fn seek(
+        world: &World,
+        rules: &Content,
+        (id, here, camp): (BodyId, Pos, Pos),
+        mind: &mut Mind,
+        news: &mut Vec<News>,
+    ) -> Option<Decision> {
+        let (at, _, _) = seek_target(world, rules, (id, here, camp), mind)?;
+        Some(seek_do(world, rules, (id, here), at, mind, news))
     }
 
     #[test]

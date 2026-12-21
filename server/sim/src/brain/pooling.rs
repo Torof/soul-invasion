@@ -304,24 +304,6 @@ pub(super) fn laid_kj(world: &World, rules: &Content, here: Pos, mind: &Mind) ->
         .sum()
 }
 
-/// [`laid_kj`] of the heaps its eyes reach from `here` alone, as they lie
-/// now: its store as it is seen where it stands (21 December 2026, the
-/// project lead: « On calcule pas dans sa tête ce qu'il y a à la réserve
-/// au préalable quand on est en train de cueillir »). Out of sight of
-/// its camp, none: a trip ends on what it carries, its room, the light
-/// and the places against the walk (the central place, Orians and
-/// Pearson 1979); back at its camp, it sees its heaps and its want, and
-/// sets off again or not.
-pub(super) fn seen_laid_kj(world: &World, rules: &Content, here: Pos, mind: &Mind) -> u64 {
-    if !on(rules) {
-        return 0;
-    }
-    own_heaps_read(world, rules, here, mind, false)
-        .iter()
-        .filter_map(|h| Some(mind.stores.kj_of(h.material?, h.grams)))
-        .sum()
-}
-
 /// [`laid_kj`] of the heaps lying where `at` holds (decision lot 2: what
 /// it would leave going to live elsewhere), with the food lying in the
 /// hollows it laid there as it last saw it (D57, amended 20 December
@@ -815,14 +797,11 @@ pub(super) fn put_down(
         .filter_map(|item| heap(world, rules, item))
         .collect();
     let total: u64 = carried.iter().map(|h| h.kj).sum();
-    // Its store counts what it laid (amended 25 November 2026, then 18
-    // December 2026): short of it, it keeps nothing on itself, its arms
-    // free to fetch the rest; reached, its store at most.
-    let keep = if store_short(world, rules, ties, (id, body), mind) {
-        0
-    } else {
-        total.min(mind.stores.wanted())
-    };
+    // It keeps nothing on itself: a written step until lot 6 (lot 3b,
+    // 22 December 2026: before, its reserve wanted at most once its store
+    // was met; the reserve is gone, the worth of what it carries is
+    // weighed out there, [`super::shadow::Ahead`]).
+    let keep = 0;
     if total <= keep {
         return None;
     }
@@ -901,23 +880,6 @@ pub(super) fn put_down(
         intention: Intention::move_to(id, tile),
         why,
     })
-}
-
-/// Whether a body's store is short of what it wants (D58, amended 25
-/// November 2026, then 18 December 2026): what it carries and what it
-/// laid that it believes still lies there ([`laid_kj`]), against its
-/// stock way. Never without laying, nor for a child fed by others by age.
-pub(super) fn store_short(
-    world: &World,
-    rules: &Content,
-    ties: &mut Ties,
-    (id, body): (BodyId, &Body),
-    mind: &mut Mind,
-) -> bool {
-    on(rules)
-        && !fed_by_hearth(world, rules, ties, body)
-        && super::carried_believed(world, rules, id, mind) + laid_kj(world, rules, body.pos(), mind)
-            < mind.stores.wanted()
 }
 
 /// The hunger bar (D58, amended 25 November 2026; the project lead:
@@ -1249,14 +1211,11 @@ mod tests {
     }
 
     #[test]
-    fn the_store_is_read_where_it_is_seen_and_the_trip_reads_none_out_of_sight() {
-        // D58, amended 21 December 2026 (the project lead: « On calcule
-        // pas dans sa tête ce qu'il y a à la réserve au préalable quand on
-        // est en train de cueillir »): a gatherer lays an armful at her
-        // bed; out gathering beyond her sight of it, her store reads none
-        // of it (her trip ends on what she carries), while the meal she
-        // remembers at home still reads it as she last saw it; back at
-        // her bed, she sees it as it lies: taken while she was away, none.
+    fn the_heap_laid_is_remembered_out_of_sight_as_she_last_saw_it() {
+        // D58, amended 21 December 2026: a gatherer lays an armful at her
+        // bed; out of her sight of it, the meal she remembers at home
+        // still reads it as she last saw it, taken meanwhile or not (lot
+        // 3b: the trip's reading of it where seen went with the reserve).
         let rules = laying();
         let bed = Pos::new(5, 5);
         let map = Map::filled(400, 16, Terrain::Grass).with_camp(5, 5);
@@ -1290,22 +1249,15 @@ mod tests {
         let corner = Pos::new(390, 5);
         assert!(super::super::sight_at(&world, &rules, corner) < 385);
         let mind = &brains.minds[&mother];
-        let at_home = seen_laid_kj(&world, &rules, bed, mind);
+        let at_home = laid_kj(&world, &rules, bed, mind);
         assert!(at_home > 0, "at her bed she sees her heap");
-        assert_eq!(at_home, laid_kj(&world, &rules, bed, mind));
-        assert_eq!(
-            seen_laid_kj(&world, &rules, corner, mind),
-            0,
-            "out of sight"
-        );
         assert_eq!(laid_kj(&world, &rules, corner, mind), at_home, "remembered");
         // Taken while she is away (the world's own taking): from the
-        // corner she still believes it there; at her bed she sees it gone.
+        // corner she still believes it there.
         world.queue(Intention::PickUp { body: other, item });
         world.step(&rules, &mut Vec::new());
         let mind = &brains.minds[&mother];
         assert_eq!(laid_kj(&world, &rules, corner, mind), at_home);
-        assert_eq!(seen_laid_kj(&world, &rules, bed, mind), 0, "seen gone");
     }
 
     #[test]

@@ -39,8 +39,8 @@ use std::collections::BTreeMap;
 use std::time::Instant;
 
 use super::{
-    Brains, Decision, Doing, GroupEnd, HOME_TILES, Mind, News, TripChoice, Turn, Why, far,
-    place_centre, place_side, plan_done, sight_at, today, today_u32, within,
+    Brains, Decision, Doing, GroupEnd, HOME_TILES, Mind, News, Turn, Why, far, place_centre,
+    place_side, plan_done, sight_at, today_u32, within,
 };
 use crate::content::Content;
 use crate::map::Pos;
@@ -1394,25 +1394,6 @@ pub(super) fn see_kin(world: &World, rules: &Content, here: Pos, mind: &mut Mind
     }
 }
 
-/// Carrying an infant found home, or taking an infant it cannot feed to
-/// a woman nursing at its own fire, it goes home: its choice of the day,
-/// as one out who chose to turn back ([`TripChoice::Home`]).
-pub(super) fn homeward(world: &World, here: Pos, mind: &mut Mind) {
-    // Taking an infant to a woman nursing at its own fire is going home
-    // (9 December 2026: on seed 611 a hungry carrier, the search set, kept
-    // gathering 3 km away three journées until the infant died).
-    let home = match mind.search.map(|s| s.stage) {
-        Some(Stage::Home(_)) => true,
-        Some(Stage::ToNurse(_, _, fire)) => {
-            !within(here, fire, HOME_TILES) && within(mind.ways.home, fire, 2 * HOME_TILES)
-        }
-        _ => false,
-    };
-    if home && !super::fire::at_home(mind, here) {
-        mind.out = Some((today(world), TripChoice::Home));
-    }
-}
-
 /// A searcher at its turn: by day it walks to the place, and what it
 /// saw of the absent on its way ends the search; by a body dead it
 /// fetches an infant lying alone, carries it home and, showing no milk,
@@ -1554,14 +1535,8 @@ pub(super) fn turn(
         }
         mind.search = Some(search);
         if !super::fire::at_home(mind, here) {
-            // Its choice of the day from now on: it thinks again with it.
-            let home = Some((today(world), TripChoice::Home));
-            if mind.out != home {
-                mind.out = home;
-                mind.wake(super::Wake::Search);
-                return Turn::Decide(None);
-            }
-            return Turn::Go;
+            // It asks home (lot 3b: before, its choice of the day home).
+            return Turn::Home;
         }
         tell(news, SearchStep::InfantHome { infant });
         // Its own milk it feels (O21); another's it sees, an infant at
@@ -1646,30 +1621,6 @@ pub(super) fn turn(
         return walk(mind, at);
     }
     end(mind)
-}
-
-/// Whether `mind` walks its search (to the place, or to an infant or a
-/// woman nursing): its walk sets no hour of the outing and weighs no turn
-/// of a trip. A search open while it does something else (gathering,
-/// hungry, far from where it looks) is no walk of the search: its evening
-/// bell rings as anyone's (9 December 2026; the project lead, of a mother
-/// who gathered seven nights far from her camp while her child was back
-/// at the hearth: « que la recherche ne coupe l'heure du retour que
-/// pendant qu'elle marche vraiment vers l'enfant »).
-pub(super) fn walking(mind: &Mind) -> bool {
-    mind.search.is_some() && mind.doing == Doing::Search
-}
-
-/// Whether `mind` walks to the place of its search, or takes an infant
-/// to a woman it knows nursing: at night it lies down where it stands,
-/// and goes on with the day. A search open while it does something else
-/// lays it down no more than anyone (9 December 2026, [`walking`]).
-pub(super) fn halts_at_night(mind: &Mind) -> bool {
-    mind.search.is_some_and(|s| match s.stage {
-        Stage::Going => mind.doing == Doing::Search,
-        Stage::ToNurse(..) => true,
-        _ => false,
-    })
 }
 
 /// How much a parent `p`, with `mind`, is moved for its own child `who`,

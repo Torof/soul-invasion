@@ -63,9 +63,9 @@
 use super::cost::CornerEnd;
 use super::{
     Aim, Bears, Decision, Doing, ELBOW_TILES, Land, Mind, PlaceKey, Target, Why, carer,
-    carried_believed, carried_food, carte, clock, far, go_gather, handwork, kj_of_an_hour, load,
-    on_the_way, pays, place_centre, place_of, place_open, place_side, pooling, read_place,
-    seen_at_work, store, today, too_dark, way_back, within,
+    carried_believed, carried_food, carte, far, go_gather, handwork, kj_of_an_hour, load,
+    on_the_way, pays, place_of, place_open, place_side, pooling, read_place, seen_at_work,
+    too_dark, way_back, within,
 };
 use crate::content::Content;
 use crate::{Body, BodyId, Intention, Pos, World};
@@ -119,13 +119,7 @@ impl Going {
 /// ([`super::objective`], step 2 of the core refound, 7 December 2026:
 /// before, it was guessed after the decision from its order and what the
 /// mind was about).
-pub(super) fn set_going(
-    world: &World,
-    rules: &Content,
-    (id, here): (BodyId, Pos),
-    mind: &mut Mind,
-    decision: Option<&Decision>,
-) {
+pub(super) fn set_going(world: &World, here: Pos, mind: &mut Mind, decision: Option<&Decision>) {
     // The activity its decision chose, as the decision wrote it in its
     // objective slot ([`super::objective`]); none without a decision.
     mind.going = decision.and_then(|d| mind.slot.chosen(d));
@@ -134,38 +128,6 @@ pub(super) fn set_going(
         Some(&Intention::Eat { item, .. }) => lying_at_feet(world, here, item),
         _ => None,
     };
-    // Going elsewhere for it, it sets its hour from there (step 3 of the
-    // core refound, [`clock::going_to`]): « en fait je vais aller
-    // ailleurs ».
-    if let Some(to) = mind.going.and_then(|g| where_to(rules, here, mind, g))
-        && let Some(body) = world.body(id)
-    {
-        clock::going_to(world, rules, body, mind, to);
-    }
-}
-
-/// Where the activity `going` takes the body, for the hour it sets
-/// itself ([`clock`]): its corner, the place or spot its walk goes to, or
-/// where it stands for a search; `None` for an activity at hand or a walk
-/// home.
-fn where_to(rules: &Content, here: Pos, mind: &Mind, going: Going) -> Option<Pos> {
-    match going {
-        Going::Corner(_) => Some(
-            mind.corner
-                .map_or(here, |c| place_centre(c.key, place_side(rules))),
-        ),
-        Going::Leg(why) if !matches!(why, Why::Home | Why::Night) => {
-            match mind.carte.walk.as_ref().map(|w| w.goal) {
-                Some(carte::Goal::Place(key)) => Some(place_centre(key, place_side(rules))),
-                Some(carte::Goal::Spot(spot)) => Some(spot),
-                _ => None,
-            }
-        }
-        Going::Look => Some(here),
-        Going::Leg(_) | Going::Meal | Going::Lay | Going::Feed | Going::Follow | Going::Hands => {
-            None
-        }
-    }
 }
 
 /// Whether `event`, heard by a mind whose body goes on with `going`, ends
@@ -209,24 +171,6 @@ pub(super) fn piece(
     let sated = !body.condition().can_eat(&rules.needs);
     if body.condition().asleep || mind.lost_dark.is_some() {
         return ended(mind, CornerEnd::AsleepOrResting);
-    }
-    // Past the hour it set itself for its outing and not yet weighed (the
-    // glance rang it asleep or in the dark), a piece of an activity out
-    // there is a thought ([`clock`]); a walk home, its carer, its hearth or
-    // its hands, none.
-    let out_there = matches!(going, Going::Corner(_) | Going::Meal | Going::Look)
-        || matches!(going, Going::Leg(why) if !matches!(why, Why::Home | Why::Night));
-    if out_there
-        && mind
-            .clock
-            .is_some_and(|c| !c.answered && world.tick().0 >= c.at)
-    {
-        return ended(mind, CornerEnd::HourOut);
-    }
-    // A search's leg ends elsewhere: its hour is set from there (step 3
-    // of the core refound, [`clock::going_to`]); come, it thinks.
-    if going == Going::Look {
-        clock::going_to(world, rules, body, mind, here);
     }
     let decision = match going {
         Going::Corner(why) => corner(world, rules, land, (id, body), mind, why, sated)?,
@@ -463,10 +407,6 @@ fn corner(
     if world.sleep_holds(body, rules) == Some(true) {
         return ended(mind, CornerEnd::Sleep);
     }
-    let day = today(world);
-    if mind.turned_home(day) {
-        return ended(mind, CornerEnd::GoingHome);
-    }
     if pooling::fed_by_hearth(world, rules, land.ties, body) {
         return ended(mind, CornerEnd::FedByHearth);
     }
@@ -482,15 +422,12 @@ fn corner(
         return ended(mind, CornerEnd::NoRoom);
     }
     if !to_eat {
-        // What it will eat and its store met, it gathers no more (as its
-        // thought reads it, [`store::to_gather`]).
-        store::refresh_store(world, rules, id, mind);
-        let wanted = store::to_gather(rules, body, mind);
-        let carried = carried_believed(world, rules, id, mind);
-        // Its heaps read where it sees them (D58, amended 21 December
-        // 2026, [`pooling::seen_laid_kj`]).
-        let full = carried >= wanted
-            || carried + pooling::seen_laid_kj(world, rules, here, mind) >= wanted;
+        // What its weighing gathers met, it gathers no more (lot 3b: the
+        // course that won gathers while it is worth it,
+        // [`super::shadow::Weighed::gather_kj`]; before, a store wanted).
+        let full = mind
+            .gather_kj
+            .is_some_and(|kj| carried_believed(world, rules, id, mind) >= kj);
         if full && !on_the_way(world, land.groups, id, mind) {
             return ended(mind, CornerEnd::StoreMet);
         }

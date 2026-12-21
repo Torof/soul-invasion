@@ -241,10 +241,10 @@ mod tests {
         let (rules, mut world, mut brains, id) = valley();
         let hunger = rules.needs.problems.kind_of("hunger").unwrap();
         let line = i32::try_from(rules.needs.problems.walk_tiles).unwrap();
-        // Without the act it wants no reserve.
+        // Without the act, what it carries is worth no journée ahead (lot
+        // 3b: before, it wanted no reserve).
         let mind = brains.minds.get_mut(&id).unwrap();
-        super::super::store::refresh_store(&world, &rules, id, mind);
-        assert_eq!(super::super::store::wanted_now(&rules, mind), 0);
+        assert_eq!(super::super::store::keep_days(&rules, mind), 0);
         // Eaten a few steps from where hunger called: nothing lived.
         ate(&world, &rules, &mut brains, id, line - 1);
         assert!(!brains.minds[&id].carries(hunger));
@@ -256,12 +256,11 @@ mod tests {
         let mind = brains.minds.get_mut(&id).unwrap();
         assert!(mind.carries(hunger));
         assert!(mind.trial.is_some_and(|t| t.way == Way::Hands));
-        // The draw gave « carry home and lay »: held for the trial, it
-        // wants a reserve.
+        // The draw gave « carry home and lay »: held for the trial, what
+        // it carries is worth the journées it keeps.
         mind.handwork.carry = Some(false);
         assert!(holds(&rules, mind));
-        super::super::store::refresh_store(&world, &rules, id, mind);
-        assert!(super::super::store::wanted_now(&rules, mind) > 0);
+        assert!(super::super::store::keep_days(&rules, mind) > 0);
         // Hunger come far from all food it knows, eaten where it stood,
         // before it laid anything: nothing new, nothing judged.
         let _ = brains.news();

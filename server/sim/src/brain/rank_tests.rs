@@ -9,9 +9,10 @@ use super::rank::{RANK, RANK_ORIGIN, Step};
 fn the_rank_is_the_old_order_and_written() {
     // The old `decide_own`, top to bottom; since lot P1 of the thought,
     // thirst, eating at its hearth or carried and hunger are one group
-    // weighed by sequences where thirst stood.
+    // weighed by sequences where thirst stood; since lot 3b, the evening's
+    // written steps (the trip, the store, going on, lying down, the ways
+    // home) are gone into the weighing.
     let old = [
-        Step::Trip,
         Step::Continue,
         Step::Asleep,
         Step::GoalHeld,
@@ -22,11 +23,6 @@ fn the_rank_is_the_old_order_and_written() {
         Step::SearchKin,
         Step::Hands,
         Step::FirePlan,
-        Step::GatherStore,
-        Step::TripOn,
-        Step::LieDown,
-        Step::WayHome,
-        Step::HomeByDay,
         Step::Stay,
     ];
     assert_eq!(RANK, old);

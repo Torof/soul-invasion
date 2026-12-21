@@ -200,6 +200,18 @@ fn my_fire(
     (here, camp, lying): (Pos, Pos, bool),
     mind: &mut Mind,
 ) -> Option<(Pos, ItemId, bool, u16)> {
+    let fire = fire_seen(world, rules, (here, camp, lying), mind)?;
+    mind.fire.held = Some(fire.0);
+    Some(fire)
+}
+
+/// Its fire as [`my_fire`] reads it, without holding it.
+fn fire_seen(
+    world: &World,
+    rules: &Content,
+    (here, camp, lying): (Pos, Pos, bool),
+    mind: &Mind,
+) -> Option<(Pos, ItemId, bool, u16)> {
     let home = |p: Pos| by_home(p, camp);
     let held = if let Some(at) = mind
         .fire
@@ -213,14 +225,12 @@ fn my_fire(
         } else {
             mind.bed.spot_at().unwrap_or(camp)
         };
-        let at = world
+        world
             .burning_seen_from(here, rules)
             .into_iter()
             .map(|g| g.at)
             .filter(|&p| home(p) && fire_on(world, p).is_some())
-            .min_by_key(|&p| (far(p, bed), p.y, p.x))?;
-        mind.fire.held = Some(at);
-        at
+            .min_by_key(|&p| (far(p, bed), p.y, p.x))?
     };
     let (item, flames, pieces) = fire_on(world, held)?;
     Some((held, item, flames, pieces))
@@ -263,7 +273,7 @@ fn wood_carried(world: &World, body: &Body) -> Vec<ItemId> {
 fn to_nightfall(world: &World, mind: &Mind, night: bool) -> (u64, u64) {
     let per_day = world.calendar().ticks_per_day().max(1);
     let per_minute = (per_day / 1_440).max(1);
-    let (left, whole) = super::weigh::night_ahead(world, mind);
+    let (left, whole) = super::dark::night_ahead(world, mind);
     let day = per_day.saturating_sub(whole);
     let now = world.tick().0;
     let ticks = if night {
@@ -391,22 +401,6 @@ pub(super) fn left_at(
     nights_worth(world, rules, mind, flames)
 }
 
-/// The cost of `minutes` of walk and work, in per mille of its day.
-fn cost(world: &World, rules: &Content, (body, mind): (&Body, &Mind), minutes: u64) -> i64 {
-    let c = body.condition();
-    super::worth::walk_cost(
-        (rules, &mind.soi),
-        (c.fatigue.points(), c.deep_points(&rules.needs)),
-        minutes,
-        super::worth::m_per_hour(world, rules),
-    )
-}
-
-/// The walk of `tiles` (straight, in tiles) in minutes at its pace.
-fn walk(world: &World, rules: &Content, body: &Body, tiles: i64) -> u64 {
-    super::worth::walk_minutes(world, rules, body, u64::try_from(tiles).unwrap_or(0))
-}
-
 /// Home with wood it took for its fire: each branch still in its arms
 /// told, its grams and how far it carried it (a measure).
 fn brought(
@@ -435,63 +429,94 @@ fn brought(
     }
 }
 
-/// Laying a branch on its fire, weighed against bearing it (block 2, lot
-/// L3): at home, by night lying down or woken, or idle by day. Its fire
-/// seen is noted ([`Kept::seen`]), and the warmth it feels by flames. The
-/// decision that sets it about it: a step to a branch, a taking up, a
-/// step to the fire, the laying; `None` when bearing it is worth more.
-pub(super) fn tend(
+/// What it perceives of its fire at its home, at each thought there (lot
+/// 3b: before, read by the laying of a branch, [`tend_target`], at the
+/// steps that called it): the wood it brought home told, its fire seen
+/// alive or out and the wood by it, the warmth it feels by flames lying.
+pub(super) fn look_home(
     world: &World,
     rules: &Content,
-    (id, here, camp, seed): (BodyId, Pos, Pos, u64),
+    (id, here, camp): (BodyId, Pos, Pos),
     mind: &mut Mind,
     news: &mut Vec<News>,
-) -> Option<Decision> {
-    let body = world.body(id)?;
-    let night = world.is_night(rules);
+) {
+    let Some(body) = world.body(id) else {
+        return;
+    };
     let carried = wood_carried(world, body);
     brought(world, (id, here), &carried, mind, news);
     // Its fire still in its kit: none lit to hold yet.
     if world.holds_kit_fire(id) {
-        return None;
+        return;
     }
-    let Some((at, on, flames, pieces)) = my_fire(world, rules, (here, camp, body.is_lying()), mind)
+    let Some((at, _, flames, _)) = my_fire(world, rules, (here, camp, body.is_lying()), mind)
     else {
-        // A fire still in its kit is not lit yet: none to see.
         if let Some(seen) = mind.fire.seen.as_mut()
-            && !world.holds_kit_fire(id)
             && (seen.at.x - here.x).abs() <= HOME_TILES
             && (seen.at.y - here.y).abs() <= HOME_TILES
         {
             seen.alive = false;
         }
-        return None;
+        return;
     };
     let near = i32::try_from(rules.needs.hands.near_tiles).unwrap_or(4);
-    let lying = wood_lying(world, (at, near, here));
-    let stack = u16::try_from(lying.len()).unwrap_or(u16::MAX);
+    let stack = u16::try_from(wood_lying(world, (at, near, here)).len()).unwrap_or(u16::MAX);
     mind.fire.seen = Some(Seen {
         at,
         alive: true,
         stack,
     });
-    if night && flames && body.is_lying() {
+    if world.is_night(rules) && flames && body.is_lying() {
         mind.fire.felt = Some(u16::try_from(world.warmth_permille(id)).unwrap_or(1000));
     }
+}
+
+/// A branch to lay on its fire ([`tend_target`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct Tend {
+    branch: ItemId,
+    fetch: Option<Pos>,
+    on: ItemId,
+    at: Pos,
+}
+
+/// Laying a branch on its fire, an option of its one weighing (lot 3b;
+/// block 2, lot L3: before, weighed against its walk and gesture by the
+/// steps that lay down at home, idle at home, or leave it by day): its
+/// fire in embers, the branch it lays one it carries, else the nearest
+/// lying by the fire or by itself, worth the nights of fire a branch on
+/// embers gives ([`branch_worth`]); the walk and the gesture are the
+/// course's (the warmth of its bed left while it is up, no longer priced:
+/// a simplification, named). Read without deciding: the branch, where it
+/// goes first, and the worth in per mille of its day of need.
+pub(super) fn tend_target(
+    world: &World,
+    rules: &Content,
+    (id, here, camp, seed): (BodyId, Pos, Pos, u64),
+    mind: &Mind,
+) -> Option<(Tend, Pos, i64)> {
+    let body = world.body(id)?;
+    if world.holds_kit_fire(id) {
+        return None;
+    }
+    let night = world.is_night(rules);
+    let (at, on, flames, pieces) = fire_seen(world, rules, (here, camp, body.is_lying()), mind)?;
     // What it knows: a branch laid on embers gives flames again. In
     // flames, its fire needs nothing yet.
     feeding(rules)?;
     if flames {
         return None;
     }
+    let carried = wood_carried(world, body);
+    let near = i32::try_from(rules.needs.hands.near_tiles).unwrap_or(4);
+    let lying = wood_lying(world, (at, near, here));
+    let stack = u16::try_from(lying.len()).unwrap_or(u16::MAX);
     let fire = Fire {
         flames,
         pieces,
         wood: stack.saturating_add(u16::try_from(carried.len()).unwrap_or(0)),
         own: super::whose::fire_owned(world, id, at),
     };
-    // The branch it lays: one it carries, else the nearest lying by the
-    // fire or by itself.
     let room = body
         .capacity_g(&rules.movement)
         .saturating_sub(body.load_g());
@@ -510,28 +535,33 @@ pub(super) fn tend(
         (item, Some(p))
     };
     let worth = branch_worth(world, rules, (id, seed, night), mind, fire);
-    if worth <= 0 {
-        return None;
-    }
-    let tiles = fetch.map_or(far(here, at).isqrt(), |p| {
-        far(here, p).isqrt() + far(p, at).isqrt()
-    });
-    let walk_min = walk(world, rules, body, tiles);
-    let gesture = u64::from(rules.needs.hands.gesture_minutes);
-    let mut price = cost(world, rules, (body, mind), walk_min + gesture);
-    if night && body.is_lying() {
-        // Its bed's warmth left while it is up: a small stake, not a thing
-        // held, counted as it is (decision lot 2; before, a loss).
-        let felt = u64::from(world.warmth_permille(id));
-        price += priced(
-            rules,
-            mind,
-            cold_per_minute(world, rules, mind) * (walk_min + gesture) * felt / 1000,
-        );
-    }
-    if worth <= price {
-        return None;
-    }
+    (worth > 0).then_some((
+        Tend {
+            branch,
+            fetch,
+            on,
+            at,
+        },
+        fetch.unwrap_or(at),
+        worth,
+    ))
+}
+
+/// Laying the branch its weighing chose ([`tend_target`]).
+pub(super) fn tend_do(
+    world: &World,
+    rules: &Content,
+    (id, here): (BodyId, Pos),
+    tend: Tend,
+    mind: &mut Mind,
+    news: &mut Vec<News>,
+) -> Option<Decision> {
+    let Tend {
+        branch,
+        fetch,
+        on,
+        at,
+    } = tend;
     let decision = set_about(
         world,
         rules,
@@ -612,33 +642,37 @@ fn by_home(p: Pos, camp: Pos) -> bool {
     (p.x - camp.x).abs() <= HOME_TILES && (p.y - camp.y).abs() <= HOME_TILES
 }
 
-/// Taking that wood (block 2, B3), weighed as it sets off home: a branch
-/// within its hands' sight, or a detour by a place it remembers wood at,
-/// worth more than its walk. Its fire as it last saw it alive, at its
-/// home: a dead or unknown fire, or one at a home it left, makes wood
-/// worth nothing. The decision, or `None`.
-pub(super) fn gather(
+/// Where it would take wood for its fire ([`wood_target`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum WoodAt {
+    /// A branch lying within its hands' sight.
+    Lying(ItemId, Pos),
+    /// A place it remembers wood at.
+    Place(PlaceKey),
+}
+
+/// Wood for its fire, an option of its one weighing (lot 3b; block 2, B3:
+/// before, a passenger of its walk home, weighed there against the walk's
+/// detour): a branch within its hands' sight its arms can take, else the
+/// place it remembers wood at nearest its way home (one a journée), worth
+/// one more branch at its fire tonight ([`night_worth`]); its walk there
+/// and to its bed is the course's. Its fire as it last saw it alive, at
+/// its home: a dead or unknown fire, or one at a home it left, makes wood
+/// worth nothing. Read without deciding: where, and the worth in per
+/// mille of its day of need.
+pub(super) fn wood_target(
     world: &World,
     rules: &Content,
     (id, here, camp, seed): (BodyId, Pos, Pos, u64),
-    mind: &mut Mind,
-    news: &mut Vec<News>,
-) -> Option<Decision> {
-    // Its fire: the one it sees burn now ([`my_fire`], as [`tend`] reads
-    // it), else the one it last saw alive (block 2, lot L4). Before, the
-    // fire last seen alone was read: seen out, a fire burning again since
-    // was not its fire (trial 5, seed 611). Its fire is at its home, as
-    // [`my_fire`] holds it (L3); before, one remembered alive at a home it
-    // left was fed from the new one every journée (trial 7, seed 733: 86 %
-    // of the wood taken home).
+    mind: &Mind,
+) -> Option<(WoodAt, Pos, i64)> {
     let body = world.body(id)?;
-    let burns = my_fire(world, rules, (here, camp, body.is_lying()), mind).is_some();
+    let burns = fire_seen(world, rules, (here, camp, body.is_lying()), mind).is_some();
     let known = mind.fire.seen.filter(|s| s.alive && by_home(s.at, camp));
     if !burns && known.is_none() {
         return None;
     }
     let carried = wood_carried(world, body);
-    mind.fire.wood.retain(|w| carried.contains(w));
     let fire = Fire {
         flames: true,
         pieces: 1,
@@ -653,7 +687,6 @@ pub(super) fn gather(
     if worth <= 0 {
         return None;
     }
-    let home = far(here, camp).isqrt();
     // The wood it sees, as it sees plants; what its arms can still take.
     let room = body
         .capacity_g(&rules.movement)
@@ -663,15 +696,41 @@ pub(super) fn gather(
         .iter()
         .find(|(item, _, g)| *g <= room && !handwork::too_heavy_for(world, mind, *item))
     {
-        let detour = far(here, p).isqrt() + far(p, camp).isqrt() - home;
-        if worth
-            > cost(
-                world,
-                rules,
-                (body, mind),
-                walk(world, rules, body, detour.max(0)),
-            )
-        {
+        return Some((WoodAt::Lying(item, p), p, worth));
+    }
+    // A place it remembers wood at, by its walk's detour: one a journée.
+    if mind.fire.detoured == Some(super::today_u32(world)) {
+        return None;
+    }
+    let side = place_side(rules);
+    let here_key = super::place_of(here, side);
+    let home = far(here, camp).isqrt();
+    let (_, key) = mind
+        .places
+        .iter()
+        .filter(|(key, p)| **key != here_key && p.wood.is_some_and(|(n, _)| n > 0))
+        .map(|(&key, _)| {
+            let c = place_centre(key, side);
+            (far(here, c).isqrt() + far(c, camp).isqrt() - home, key)
+        })
+        .min_by_key(|&(detour, key)| (detour, key))?;
+    Some((WoodAt::Place(key), place_centre(key, side), worth))
+}
+
+/// Taking the wood its weighing chose ([`wood_target`]).
+pub(super) fn take_wood(
+    world: &World,
+    rules: &Content,
+    (id, here): (BodyId, Pos),
+    at: WoodAt,
+    mind: &mut Mind,
+    news: &mut Vec<News>,
+) -> Option<Decision> {
+    let body = world.body(id)?;
+    let carried = wood_carried(world, body);
+    mind.fire.wood.retain(|w| carried.contains(w));
+    match at {
+        WoodAt::Lying(item, p) => {
             mind.fire.wood.push(item);
             mind.fire.taken.push((item, p));
             news.push(News::Fire {
@@ -695,44 +754,22 @@ pub(super) fn gather(
                 news,
             );
             then(world, mind, &decision);
-            return Some(decision);
+            Some(decision)
         }
-        return None;
+        WoodAt::Place(key) => {
+            mind.fire.detoured = Some(super::today_u32(world));
+            news.push(News::Fire {
+                body: id,
+                act: FireAct::ToWood,
+                at: world.tick().0,
+            });
+            Some(handwork::to_wood(
+                id,
+                place_centre(key, place_side(rules)),
+                mind,
+            ))
+        }
     }
-    // A place it remembers wood at, by its walk's detour: one a journée.
-    let day = super::today_u32(world);
-    if mind.fire.detoured == Some(day) {
-        return None;
-    }
-    let side = place_side(rules);
-    let here_key = super::place_of(here, side);
-    let best = mind
-        .places
-        .iter()
-        .filter(|(key, p)| **key != here_key && p.wood.is_some_and(|(n, _)| n > 0))
-        .map(|(&key, _)| {
-            let c = place_centre(key, side);
-            (far(here, c).isqrt() + far(c, camp).isqrt() - home, key)
-        })
-        .min_by_key(|&(detour, key)| (detour, key))?;
-    let (detour, key): (i64, PlaceKey) = best;
-    if worth
-        <= cost(
-            world,
-            rules,
-            (body, mind),
-            walk(world, rules, body, detour.max(0)),
-        )
-    {
-        return None;
-    }
-    mind.fire.detoured = Some(day);
-    news.push(News::Fire {
-        body: id,
-        act: FireAct::ToWood,
-        at: world.tick().0,
-    });
-    Some(handwork::to_wood(id, place_centre(key, side), mind))
 }
 
 /// The worth of one more branch at its fire tonight, from where it is by
@@ -750,7 +787,7 @@ fn night_worth(
     }
     let (flames, _, _) = branch_minutes(rules, seed, id);
     let per_minute = (world.calendar().ticks_per_day() / 1_440).max(1);
-    let (left, _) = super::weigh::night_ahead(world, mind);
+    let (left, _) = super::dark::night_ahead(world, mind);
     let night_left = left / per_minute;
     let covered = flames * u64::from(fire.wood);
     let felt = u64::from(mind.fire.felt.unwrap_or(1000));

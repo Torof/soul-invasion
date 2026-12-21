@@ -4,7 +4,7 @@
 
 use super::going::{Going, ends_a_piece};
 use super::{
-    Aim, Bears, Brains, Closed, Decision, Doing, Place, Seen, Wake, Why, carte, clock, place_of,
+    Aim, Bears, Brains, Closed, Decision, Doing, Place, Seen, Wake, Why, carte, place_of,
     place_side, set_off,
 };
 use crate::content::Content;
@@ -125,7 +125,7 @@ fn a_walk_home_by_its_map_is_one_thought_and_its_legs_are_walked_with_none() {
         why: Why::Home,
     };
     mind.doing = Doing::Home;
-    super::going::set_going(&world, &rules, (id, here), mind, Some(&decision));
+    super::going::set_going(&world, here, mind, Some(&decision));
     assert_eq!(mind.going, Some(Going::Leg(Why::Home)));
     world.queue(decision.intention);
     let before = thoughts(&brains);
@@ -280,84 +280,6 @@ fn only_its_own_ends_go_on_with_no_thought() {
         Doing::Home
     ));
     assert!(!ends_a_piece(None, &stopped, Doing::Home));
-}
-
-#[test]
-fn away_from_its_camp_it_sets_its_hour_once_and_it_rings_then() {
-    // Step 3 of the core refound (7 December 2026): setting off, a body
-    // sets its own hour, the light's end less its walk home and its
-    // margin; the glance at the sky rings it once. At its camp, none.
-    let mut rules = rules();
-    rules.needs = ron::from_str(include_str!("../../../../content/needs.ron")).unwrap();
-    rules.needs.carte = crate::content::Carte::placeholders();
-    assert!(rules.needs.trips.is_some());
-    let map = Map::filled(256, 256, Terrain::Grass).with_camp(5, 5);
-    let mut world = World::empty(Calendar::new(1, 7200).unwrap(), map);
-    let here = Pos::new(200, 200);
-    let id = world.spawn_body(here);
-    let mut brains = Brains::new(7);
-    brains.adopt_at(&world, &rules, id, Pos::new(5, 5));
-    let per_day = world.calendar().ticks_per_day();
-    world.tick.0 = per_day / 5;
-    let night = per_day * u64::from(rules.needs.night_from_percent.get(world.time().season)) / 100;
-    let body = world.body(id).unwrap();
-    let mind = brains.minds.get_mut(&id).unwrap();
-    let clock = clock::reckon(&world, &rules, body, mind, here).expect("an hour away");
-    assert!(
-        clock.at > world.tick().0 && clock.at < night,
-        "{}",
-        clock.at
-    );
-    assert!(
-        clock::reckon(&world, &rules, body, mind, Pos::new(5, 5)).is_none(),
-        "at its camp"
-    );
-    // Its margin from its returns, each a share of its walk: the cautious
-    // leave at the worst, the bold at the middle, so earlier and later;
-    // a walk twice as long, a margin twice as long (the scalar property).
-    // Its walk there guessed (no way it lived), its margin from its
-    // guessed returns; its walk home with that doubt is what the hour
-    // reads (the way home is the way lived, 17 December 2026).
-    let (way, guess) = mind.way_home(&rules, here);
-    assert!(guess, "never walked there");
-    for (ticks, walk) in [(0, 1000), (6, 1000), (60, 1000), (600, 1000)] {
-        clock::overran(&mut mind.guessed, ticks, walk);
-    }
-    assert_eq!(mind.guessed, vec![0, 6, 60, 600]);
-    assert!(mind.overruns.is_empty(), "no return by a way it lived");
-    mind.will = 0;
-    assert_eq!(clock::margin_ticks(mind, 1000, true), 600);
-    assert_eq!(clock::margin_ticks(mind, 2000, true), 1200);
-    assert_eq!(clock::margin_ticks(mind, 1000, false), 0);
-    let cautious = clock::reckon(&world, &rules, body, mind, here).unwrap().at;
-    assert_eq!(
-        mind.walk_home(&rules, here),
-        way + clock::margin_ticks(mind, way, true)
-    );
-    mind.will = 100;
-    assert_eq!(clock::margin_ticks(mind, 1000, true), 6);
-    let bold = clock::reckon(&world, &rules, body, mind, here).unwrap().at;
-    assert!(
-        cautious < bold && bold <= clock.at,
-        "{cautious} {bold} {}",
-        clock.at
-    );
-    let walk = clock::walk_ticks(&world, &rules, body, mind.walk_home(&rules, here));
-    let dusk = world.tick().0
-        + world
-            .light_left_ticks_at(here, &rules)
-            .unwrap_or_else(|| super::light_left_ticks(&world, &rules));
-    assert_eq!(bold, dusk - walk);
-    // Its last eight returns only.
-    for _ in 0..clock::RETURNS_KEPT {
-        clock::overran(&mut mind.guessed, 5, 10);
-    }
-    assert_eq!(mind.guessed, vec![500; clock::RETURNS_KEPT]);
-    // The glance rings once, at the hour.
-    mind.clock = Some(clock);
-    assert!(!clock::ring(mind, clock.at - 1));
-    assert!(clock::ring(mind, clock.at));
-    assert!(!clock::ring(mind, clock.at + 1), "once");
 }
 
 /// Lot C of the wakes: open grass 600 tiles wide, the camp at its middle,

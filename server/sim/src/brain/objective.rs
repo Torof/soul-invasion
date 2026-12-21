@@ -167,7 +167,7 @@ pub enum Origin {
     Written,
     /// Chosen by its own weighing (D61: gain, cost and risk read from its
     /// own beliefs and notes), not by an order we wrote: where it gathers
-    /// (`place_to_gather`), its trip's plans (`weigh::plans`), the move
+    /// (`place_to_gather`), its trip's plans (`dark::plans`), the move
     /// (`weigh_move`, its push), the search for its kin, the walk home
     /// in the dark (the dark weighed, G1a).
     Weighed,

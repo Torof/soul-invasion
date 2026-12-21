@@ -29,25 +29,7 @@ use crate::content::{Content, Exertion, SPENT_POINT};
 use crate::map::Pos;
 use crate::{Body, BodyId, World};
 
-use super::{Mind, need_kj_per_day, paced_cm, tile_umin, within};
-
-/// A choice's worth, in per mille of a day of need (D61).
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub(super) struct Worth {
-    /// What it hopes to gain.
-    pub gain: i64,
-    /// What it will cost.
-    pub cost: i64,
-    /// What it risks (nothing yet: fear comes next).
-    pub risk: i64,
-}
-
-impl Worth {
-    /// Its gain less its cost less its risk.
-    pub fn value(self) -> i64 {
-        self.gain - self.cost - self.risk
-    }
-}
+use super::{Mind, paced_cm, tile_umin, within};
 
 /// Who a body would sleep with, as it knows it: the others within the
 /// fire's reach, and what its own apart lack it tonight.
@@ -263,91 +245,6 @@ pub(super) fn walk_cost(
     let per_hour = u64::from(worth.walk_permille_per_hour) * 100
         + u64::from(worth.tired_permille_per_hour) * u64::from(start + end) / 2;
     i64::try_from(minutes * per_hour / 6_000).unwrap_or(i64::MAX)
-}
-
-/// The deep fatigue `body` will wake with after tonight's sleep: what it
-/// has now, asleep through a night as long as the last it lived
-/// (`night_ticks`, K8, 2 December 2026; before, the season's read on the
-/// calendar), by the law it knows ([`crate::content::Tiredness::spend`],
-/// ten minutes a step).
-pub(super) fn rested(world: &World, rules: &Content, body: &Body, night_ticks: u64) -> u32 {
-    let Some(tiredness) = &rules.needs.tiredness else {
-        return 0;
-    };
-    let per_day = world.calendar().ticks_per_day();
-    let step = per_day / 144;
-    let mut spent = body.condition().felt_spent(&rules.needs);
-    let mut gut = body.condition().gut_j;
-    let passed = rules.needs.gut_j_per_hour() / 6
-        * u64::from(body.condition().size_permille.min(1000))
-        / 1000;
-    for _ in 0..(144 * night_ticks / per_day.max(1)).min(144) {
-        let fed = rules.needs.fed(gut);
-        tiredness.spend(
-            &rules.needs,
-            &mut spent,
-            Exertion::Rest { asleep: true, fed },
-            step,
-            per_day,
-        );
-        gut = gut.saturating_sub(passed);
-    }
-    u32::try_from(spent.deep / SPENT_POINT).unwrap_or(100)
-}
-
-/// What the trip's choice weighs, staying out against going home (D61):
-/// both options' worth and the fatigue it feels.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub(super) struct TripWorth {
-    /// Going home now.
-    pub home: Worth,
-    /// Staying out (or going on) tonight, home after a night's rest.
-    pub out: Worth,
-    /// The fatigue it feels now, 0 to 100.
-    pub felt: u32,
-}
-
-/// The worth of going home now and of staying out tonight for `body` at
-/// `here`, `home_tiles` from its home (D61). The walk home costs what it
-/// costs now, or after tonight's rest ([`walk_cost`], [`rested`]); the
-/// night is worth what it would lack it, here and at home by one reading
-/// ([`night_here`]);
-/// the food it sees (`food_kj`, an hour of the best plant in sight) by
-/// `worth.food_percent`. The walk back from farther after going on is not
-/// counted, nor the food hoped beyond: the objective's piece.
-pub(super) fn trip_worth(
-    world: &World,
-    rules: &Content,
-    (id, body, here): (BodyId, &Body, Pos),
-    mind: &Mind,
-    (home_tiles, food_kj): (u64, Option<u64>),
-) -> TripWorth {
-    let c = body.condition();
-    let (sleep, tired) = (c.fatigue.points(), c.deep_points(&rules.needs));
-    let minutes = walk_minutes(world, rules, body, home_tiles);
-    let mut trip = TripWorth {
-        felt: rules.needs.worth.felt(sleep, tired),
-        ..TripWorth::default()
-    };
-    let speed = m_per_hour(world, rules);
-    trip.home.cost = walk_now_cost(world, rules, body, mind, home_tiles);
-    let rest = rested(world, rules, body, mind.sky.night_ticks());
-    trip.out.cost = walk_cost((rules, &mind.soi), (0, rest), minutes, speed);
-    if weighs_ties(rules) {
-        let out = night_here(world, rules, (id, mind), here);
-        let at_home = night_here(world, rules, (id, mind), mind.ways.home);
-        let lack = |night| i64::try_from(night_ties(rules, mind.sociable, night)).unwrap_or(0);
-        trip.out.gain -= lack(out);
-        trip.home.gain -= lack(at_home);
-    }
-    let food = u64::from(rules.needs.worth.food_percent);
-    if food > 0
-        && let Some(kj) = food_kj
-    {
-        let need = need_kj_per_day(rules, body).max(1);
-        trip.out.gain += i64::try_from(kj * 1000 / need * food / 100).unwrap_or(0);
-    }
-    trip
 }
 
 /// What a walk of `tiles` set off now costs `body`, in per mille of a day

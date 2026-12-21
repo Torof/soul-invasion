@@ -561,7 +561,7 @@ mod tests {
 
     #[test]
     fn the_shadow_counts_where_it_would_have_chosen_otherwise_and_its_own_loops() {
-        let store = shade(ShadowKind::Store, ShadowKind::Drink, Moment::Continue);
+        let store = shade(ShadowKind::Eat, ShadowKind::Drink, Moment::Continue);
         let drink = shade(ShadowKind::Drink, ShadowKind::Drink, Moment::SetAside);
         let json = counted(&[
             &[shaded(Wake::Need, store, 1500)],

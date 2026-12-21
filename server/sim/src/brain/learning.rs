@@ -1120,7 +1120,7 @@ pub(super) fn perceive_beast(
 /// What `body` reads of a body a beast killed, lying at `at`: the scene
 /// ([`perceive_beast`]), and « far from its camp » judged by itself, from
 /// its own camp, as it weighs a night out
-/// ([`super::weigh::night_far`]): its walk home from the body, at its
+/// ([`super::dark::night_far`]): its walk home from the body, at its
 /// pace, is `lost.far_minutes` or more (C3 of the inventory of whispers,
 /// 6 December 2026: before, read once from the world's nearest
 /// campement fire at the dead's pace, the same for every seer, even of a
@@ -1135,7 +1135,7 @@ pub(super) fn seer_reads(
     scene
         .iter()
         .map(|&clue| match clue {
-            Clue::Walk(_) => Clue::Walk(u8::from(super::weigh::night_far(
+            Clue::Walk(_) => Clue::Walk(u8::from(super::dark::night_far(
                 world,
                 rules,
                 (body, at, mind.ways.home),
@@ -1151,7 +1151,7 @@ pub(super) fn seer_reads(
 /// reads of that death (`clues`, [`seer_reads`]), of a death's
 /// gravity. Then the chain of every mark: noticing, cross-checking, a
 /// belief told at the fire and taken; its weight is the one weighing's
-/// risk of a night out ([`super::weigh::night_out_risk`]). Nothing when
+/// risk of a night out ([`super::dark::night_out_risk`]). Nothing when
 /// the content's `learning.beast` is absent.
 pub(super) fn beast_mark(
     world: &World,

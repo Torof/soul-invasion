@@ -574,7 +574,7 @@ impl Brains {
     /// `beasts.camp_tiles` of the home its mind holds) and lived the night
     /// through counts a good occasion of its fear of the beasts, in the
     /// circumstances it accuses if they held where it lay
-    /// ([`super::weigh::accuses`]: alone, far, under trees, the moon,
+    /// ([`super::dark::accuses`]: alone, far, under trees, the moon,
     /// the season). Nothing unless the fears are counted.
     pub(super) fn fears_at_dawn(&mut self, world: &World, rules: &Content) {
         if !on(rules) {
@@ -608,20 +608,20 @@ impl Brains {
                 continue;
             }
             let alone = super::worth::night_here(world, rules, (b.id(), mind), here).others == 0;
-            let far = super::weigh::night_far(world, rules, (b, here, camp), mind);
+            let far = super::dark::night_far(world, rules, (b, here, camp), mind);
             occasion(
                 world,
                 rules,
                 (b.id(), mind, &self.memory),
                 (kind, false, 0),
                 |suspects| {
-                    let out = super::weigh::Out {
+                    let out = super::dark::Out {
                         walk: None,
                         alone,
                         far,
                         woods: world.map().get(here) == Some(crate::map::Terrain::Forest),
                     };
-                    super::weigh::accuses(world, rules, suspects, out)
+                    super::dark::accuses(world, rules, suspects, out)
                 },
                 &mut news,
             );

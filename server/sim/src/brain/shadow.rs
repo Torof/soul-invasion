@@ -59,8 +59,9 @@ pub enum Kind {
     EatHearth,
     /// Gather to eat, or eat food lying there.
     Eat,
-    /// Gather for its store.
-    Store,
+    /// Take wood for its fire, worth its nights of fire laid at its camp
+    /// bed tonight (lot 3b: before, a passenger of the walk home).
+    Wood,
     /// The gesture its hands are at.
     Gesture,
     /// The next act of a way of doing it keeps (lot 1 of « apprendre »).
@@ -80,7 +81,7 @@ impl Kind {
             Kind::EatCarried => "eat_carried",
             Kind::EatHearth => "eat_hearth",
             Kind::Eat => "eat",
-            Kind::Store => "store",
+            Kind::Wood => "wood",
             Kind::Gesture => "gesture",
             Kind::Way => "way",
             Kind::Project => "project",
@@ -231,6 +232,10 @@ pub(super) struct Piece {
     /// A way of doing: what its count says it is worth, in thousandths of
     /// a per mille of a day of need, signed (lot 1 of « apprendre »).
     gain: i64,
+    /// A gathering: the most minutes it can go on, by what its arms take
+    /// and the light left (lot 3b: weighed at its lengths); else
+    /// `minutes`.
+    most: u64,
 }
 
 impl Piece {
@@ -244,6 +249,7 @@ impl Piece {
             done: 0,
             doubt: 0,
             gain: 0,
+            most: 0,
         }
     }
 
@@ -264,8 +270,18 @@ impl Piece {
         Piece {
             minutes,
             stop: minutes,
+            most: minutes,
             gain: gain.saturating_mul(1000),
             ..Piece::at(Kind::Way, at, 0)
+        }
+    }
+
+    /// Wood for its fire at `at`, worth `gain` per mille of a day of need
+    /// laid at its camp bed tonight ([`super::fire::wood_target`], lot 3b).
+    pub(super) fn wood(at: Pos, gain: i64) -> Self {
+        Piece {
+            gain: gain.saturating_mul(1000),
+            ..Piece::at(Kind::Wood, at, 0)
         }
     }
 
@@ -305,33 +321,56 @@ impl Held {
     }
 }
 
-/// The glance between thoughts (N3 § 3.6, point 4): at its last thought,
-/// its thirst and hunger, what the best answer to each lacked to win, and
-/// what a point more of hunger adds to its answer, in thousandths of a per
-/// mille (a drink's, by its law: [`ThirstLaw::relief`]). A need rising
-/// wakes the mind when what its answer gained meanwhile pays what it
-/// lacked. The price of time moving meanwhile is not followed (a
-/// simplification, named).
+/// The glance between thoughts: the wake law (lot 3b; the plan's « un but
+/// porte ce qu'il attend ; une surprise le réveille »). The course it
+/// chose expects its thirst, its hunger and the fatigue it feels to move
+/// by its body as it believes it ([`super::soi`]) along its first act, and
+/// the dark to fall where its course puts it when its light ends. A
+/// thought comes when what it perceives departs from that: a need or its
+/// fatigue past what the course foresaw, by what that departure is worth
+/// against the course's lead over the best course that answers it (what
+/// that answer lacked to win); the dark seen before the course expected
+/// it ([`Glance::dark_early`]). A need rising as foreseen wakes nothing:
+/// the course priced it. Before, a need woke the mind when it rose since
+/// the thought by what its answer lacked, foreseen or not, fatigue was not
+/// glanced at, and the hour a body set itself for its outing rang
+/// (`returns::ring`).
 ///
-/// With them, the bound its best answer to each need had then
-/// ([`bound`]), for the eye on its walk (the attention lot, 17 December
-/// 2026, [`super::eye`]): an answer it sees on its way wakes it when its
-/// bound now beats that one's by what it lacked.
+/// With them, the bound its best answer to each need had then ([`bound`]),
+/// for the eye on its walk (the attention lot, 17 December 2026,
+/// [`super::eye`]): an answer it sees on its way wakes it when its bound
+/// now beats that one's by what it lacked: a thing seen the course did not
+/// count.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct Glance {
-    at: [u32; 2],
-    lack: [i64; 2],
+    /// Its thirst, hunger and fatigue felt at its thought, in points, and
+    /// the tick of the thought.
+    at: [u32; 3],
+    tick: u64,
+    /// What its course expected each to move by a game minute, in
+    /// thousandths of a point.
+    rate: [i64; 3],
+    lack: [i64; 3],
     hunger_per_point: i64,
+    /// What a point of fatigue felt costs its course, in thousandths of a
+    /// per mille of a day of need: paid over the light left (D61).
+    tired_per_point: i64,
     answer: [Option<i64>; 2],
+    /// The tick its course expected the dark from, where it stands.
+    dark_from: Option<u64>,
 }
 
 impl Default for Glance {
     fn default() -> Self {
         Glance {
-            at: [0; 2],
-            lack: [i64::MAX; 2],
+            at: [0; 3],
+            tick: 0,
+            rate: [0; 3],
+            lack: [i64::MAX; 3],
             hunger_per_point: 0,
+            tired_per_point: 0,
             answer: [None; 2],
+            dark_from: None,
         }
     }
 }
@@ -359,17 +398,43 @@ impl Glance {
         }
     }
 
-    /// Whether its needs now (thirst, hunger) wake it, a drink at a thirst
-    /// of `p` points relieving `thirst_relief(p)`.
-    pub(super) fn wakes(&self, now: [u32; 2], thirst_relief: impl Fn(u32) -> i64) -> bool {
-        let gain = |i: usize| {
-            if i == 0 {
-                thirst_relief(now[0]) - thirst_relief(self.at[0])
-            } else {
-                i64::from(now[1] - self.at[1]) * self.hunger_per_point
+    /// Whether the dark it sees now at `tick` came before its course
+    /// expected it: the light lower than expected. With no course, any dark
+    /// falling is news.
+    pub(super) fn dark_early(&self, tick: u64) -> bool {
+        self.dark_from.is_none_or(|from| tick < from)
+    }
+
+    /// Whether what it feels now (thirst, hunger, fatigue felt, in points)
+    /// at `tick`, a game minute being `per_minute` ticks, departs from what
+    /// its course expected by what the course's lead over its answer was,
+    /// a drink at a thirst of `p` points relieving `thirst_relief(p)`.
+    pub(super) fn wakes(
+        &self,
+        (now, tick, per_minute): ([u32; 3], u64, u64),
+        thirst_relief: impl Fn(u32) -> i64,
+    ) -> bool {
+        let elapsed =
+            i64::try_from(tick.saturating_sub(self.tick) / per_minute.max(1)).unwrap_or(i64::MAX);
+        (0..3).any(|i| {
+            if self.lack[i] == i64::MAX {
+                return false;
             }
-        };
-        (0..2).any(|i| self.lack[i] != i64::MAX && now[i] > self.at[i] && gain(i) >= self.lack[i])
+            let expected = (i64::from(self.at[i]) * 1000 + self.rate[i] * elapsed).max(0);
+            let past = i64::from(now[i]) * 1000 - expected;
+            if past <= 0 {
+                return false;
+            }
+            let worth = match i {
+                0 => {
+                    let then = u32::try_from(expected / 1000).unwrap_or(u32::MAX);
+                    thirst_relief(now[0]) - thirst_relief(then)
+                }
+                1 => past * self.hunger_per_point / 1000,
+                _ => past * self.tired_per_point / 1000,
+            };
+            worth > 0 && worth >= self.lack[i]
+        })
     }
 }
 
@@ -384,14 +449,55 @@ pub(super) fn thirst_relief(
     ThirstLaw::of(world, rules, (Some(soi), 0), loss).relief(i64::from(points) * 1000)
 }
 
-/// Where tonight's plan sleeps (lot P3 of the thought, the night weighed
-/// in the group): its bed, home or where it lies out, by its evening's
-/// plans ([`super::weigh::plans`]), and the warmth it believes it finds
-/// there, in thousandths of the night's cold its fires spare it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) struct Night {
-    pub(super) bed: Pos,
-    pub(super) warmth: u32,
+/// Tonight's beds (lot 3b, the bed in the weighing): its camp bed, when
+/// it knows a way there ([`super::bed::tonight`]), and the night it
+/// believes a bed at any point brings ([`Night::at`]). Each course ends at
+/// one of them: its camp bed, or where its act leaves it.
+#[derive(Clone, Copy)]
+pub(super) struct Night<'a> {
+    pub(super) bed: Option<Pos>,
+    /// The night a bed at a point brings, as its head believes it: the
+    /// warmth it believes there, in thousandths of the night's cold
+    /// spared, and what the night there costs beside the cold, its company
+    /// and its own apart and the fears that accuse a night lying there,
+    /// in thousandths of a per mille of its day of need.
+    pub(super) at: &'a dyn Fn(Pos) -> (u32, i64),
+}
+
+/// What it believes of the journées ahead, for the food it carries to its
+/// bed (lot 3b, [`Laws::carried_worth`]): what the places it knows bearing
+/// now give an hour, with the journées it believes their crop still bears
+/// (its crops lived, [`super::CropsLived`]); its lean season known, the
+/// journées a run of them gave nothing it knew; the journées it believes
+/// the food it carries keeps; its patience's half-value, in journées.
+#[derive(Debug, Clone, Default)]
+pub(super) struct Ahead {
+    pub(super) bearing: Vec<(u64, u32)>,
+    pub(super) lean_days: u32,
+    pub(super) keep_days: u32,
+    pub(super) half_days: u64,
+}
+
+impl Ahead {
+    /// What the places it knows give in journée `d` from now, kJ an hour:
+    /// the best whose crop it believes still bears then; `None` when it
+    /// believes none does.
+    fn rate(&self, d: u32) -> Option<u64> {
+        self.bearing
+            .iter()
+            .filter(|&&(_, left)| left > d)
+            .map(|&(kj, _)| kj)
+            .max()
+    }
+
+    /// The journée the last crop it knows bearing ends, as it believes.
+    fn last(&self) -> u32 {
+        self.bearing
+            .iter()
+            .map(|&(_, left)| left)
+            .max()
+            .unwrap_or(0)
+    }
 }
 
 /// What the weighing chose: the counters, what to do first, the glance
@@ -401,19 +507,23 @@ pub(super) struct Weighed {
     pub(super) shade: Shade,
     pub(super) first: First,
     pub(super) glance: Glance,
-    /// Staying: the game minutes from now its course sets off for its
-    /// bed, when that is later than now.
-    pub(super) leave: Option<u64>,
+    /// The game minutes from now its course's next act comes (the act's
+    /// end, its setting off for its bed, the fall of the night where it
+    /// rests): a thought then, its own next step, no hour written.
+    pub(super) next: Option<u64>,
+    /// Its course lies out tonight, not at its camp bed.
+    pub(super) out: bool,
+    /// A gathering won: the kilojoules its course gathers.
+    pub(super) gather_kj: Option<u64>,
     /// The need its winner serves, if any.
     served: Option<usize>,
 }
 
 impl Weighed {
     /// A need whose answer was not weighed (lot S1, 15 December 2026): it
-    /// wakes the mind when what its answer gained pays `lack`, what parted
-    /// it from being weighed, unless the winner serves it. Before, a need
-    /// with no answer weighed never woke it: a thirst under its line at the
-    /// last thought rose unseen through a long gathering.
+    /// wakes the mind when its departure from what its course expected
+    /// pays `lack`, what parted it from being weighed, unless the winner
+    /// serves it.
     pub(super) fn unweighed(&mut self, need: usize, lack: i64) {
         if self.served != Some(need) && self.glance.lack[need] == i64::MAX {
             self.glance.lack[need] = lack;
@@ -468,20 +578,27 @@ struct Laws<'a> {
     fever: i64,
     /// Its fears of a walk in the dark, by its caution, in per mille of
     /// its day of need, by the unit of their count (D, 15 December 2026,
-    /// [`super::weigh::fear_parts`]): by the walk, and by the night (a walk
+    /// [`super::dark::fear_parts`]): by the walk, and by the night (a walk
     /// pays its share of the night in the dark); read once, when a walk
     /// first reaches past the light.
     dark: std::cell::OnceCell<(i64, i64)>,
     dark_of: &'a dyn Fn() -> (i64, i64),
     mind: &'a Mind,
     rules: &'a Content,
-    /// Where tonight's plan sleeps, and its warmth there.
-    night: Night,
+    /// Tonight's beds, and the night each brings.
+    night: Night<'a>,
+    /// What it believes of the journées ahead, for the food it carries.
+    ahead: &'a Ahead,
     /// The night's cold of the season, points a day out of every warmth,
     /// and a point's relief, points a day (D66's price of the cold).
     cold_rise: i64,
     cold_relief: i64,
 }
+
+/// The slice a course's time is priced by, in game minutes (lot 3b; a
+/// step of the reckoning, réglé: the same hour a gathering is weighed at
+/// its lengths by).
+const HOUR: u64 = 60;
 
 /// How a minute is spent, for its fatigue.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -509,7 +626,9 @@ struct State {
     fat_owed: i64,
     carried: u64,
     share: u64,
-    store_left: u64,
+    /// The wood it carries for its fire, worth its nights laid at its camp
+    /// bed tonight, in thousandths of a per mille of a day of need.
+    wood: i64,
     /// What it lacks at the thought and has not relieved yet: thirst in
     /// thousandths of a point, hunger in kilojoules. A sequence relieves
     /// what is lacking now; what its needs rise meanwhile is the price of
@@ -527,6 +646,8 @@ struct State {
     /// What it eats in the sequence so far, in kilojoules: its stomach
     /// fuller by it ([`super::soi::Soi::stomach_room_kj`]).
     ate_kj: u64,
+    /// Its needs are as the dawn leaves them ([`Laws::after`]).
+    dawn: bool,
     /// Thousandths of a per mille of a day of need.
     value: i64,
 }
@@ -546,14 +667,15 @@ fn crop_of(rules: &Content, kind: &str, gives: Option<&str>) -> Option<usize> {
         .position(|c| c.on == kind && gives.is_none_or(|g| g == c.gives))
 }
 
-/// The gathering piece of the plant `kind` at `at`: its rate and its end.
+/// The gathering piece of the plant `kind` at `at`: its rate and its end
+/// (what it wants: its hunger), and the most it can go on, by its arms.
 pub(super) fn gather(
     rules: &Content,
     mind: &Mind,
     (kind, gives): (&str, Option<&str>),
-    (at, store, want_kj): (Pos, bool, u64),
+    (at, want_kj): (Pos, u64),
 ) -> Piece {
-    gather_at(mind, kj_per_hour(rules, kind, gives), (at, store, want_kj)).with_room(
+    gather_at(mind, kj_per_hour(rules, kind, gives), (at, want_kj)).with_room(
         crop_of(rules, kind, gives)
             .and_then(|i| rules.material(&rules.crops[i].gives)?.food)
             .map_or(u64::MAX, |f| {
@@ -565,15 +687,15 @@ pub(super) fn gather(
 }
 
 /// A gathering at `kj` an hour at `at`, until what it wants, by the light
-/// left.
-pub(super) fn gather_at(mind: &Mind, kj: u64, (at, store, want_kj): (Pos, bool, u64)) -> Piece {
-    let minutes = (want_kj * 60)
-        .checked_div(kj)
-        .unwrap_or(0)
-        .min(mind.light_umin / 1_000_000);
+/// left; the most it can go on, the light left (lot 3b: what it carries
+/// beyond its hunger is weighed, [`Laws::carried_worth`]; before, the
+/// written reserve, `Stores::wanted`).
+pub(super) fn gather_at(mind: &Mind, kj: u64, (at, want_kj): (Pos, u64)) -> Piece {
+    let light = mind.light_umin / 1_000_000;
+    let minutes = (want_kj * 60).checked_div(kj).unwrap_or(0).min(light);
     Piece {
         key: Key {
-            kind: if store { Kind::Store } else { Kind::Eat },
+            kind: Kind::Eat,
             at,
         },
         minutes,
@@ -582,41 +704,49 @@ pub(super) fn gather_at(mind: &Mind, kj: u64, (at, store, want_kj): (Pos, bool, 
         done: 0,
         doubt: 0,
         gain: 0,
+        most: if kj == 0 { minutes } else { light },
     }
 }
 
 impl Piece {
     /// Its minutes bounded by what its arms take (`room_kj`).
     fn with_room(mut self, room_kj: u64, want_kj: u64, mind: &Mind) -> Self {
+        let light = mind.light_umin / 1_000_000;
         self.minutes = (want_kj.min(room_kj) * 60)
             .checked_div(self.kj)
             .unwrap_or(0)
-            .min(mind.light_umin / 1_000_000);
+            .min(light);
         self.stop = self.minutes;
+        self.most = (room_kj.saturating_mul(60))
+            .checked_div(self.kj)
+            .unwrap_or(0)
+            .min(light)
+            .max(self.minutes);
         self
+    }
+
+    /// The same gathering, `minutes` long.
+    fn lasting(mut self, minutes: u64) -> Self {
+        self.minutes = minutes;
+        self.stop = self.stop.min(minutes);
+        self
+    }
+
+    /// A gathering it may go on with past its hunger.
+    fn lengthens(&self) -> bool {
+        self.key.kind == Kind::Eat && self.kj != u64::MAX && self.kj > 0 && self.most > self.minutes
     }
 }
 
-/// What it wants of a gathering: its hunger, or its store.
-pub(super) fn want_kj(rules: &Content, body: &Body, store: bool, home_seen: (u64, u64)) -> u64 {
-    if store {
-        home_seen.1
-    } else {
-        u64::from(body.condition().hunger.points()) * u64::from(rules.needs.kj_per_hunger_point)
-    }
+/// What it wants of a gathering to eat: its hunger.
+pub(super) fn want_kj(rules: &Content, body: &Body) -> u64 {
+    u64::from(body.condition().hunger.points()) * u64::from(rules.needs.kj_per_hunger_point)
 }
 
 /// What `id` holds before its thought, as a piece the weighing weighs:
-/// the gathering, the gesture, a walk to gather, drink or eat. `store`:
-/// what it does is for its store.
-pub(super) fn held(
-    world: &World,
-    rules: &Content,
-    food: &Food,
-    body: &Body,
-    mind: &Mind,
-    store: bool,
-) -> Held {
+/// the gathering, the gesture, a walk to gather, drink or eat, its walk
+/// home.
+pub(super) fn held(world: &World, rules: &Content, food: &Food, body: &Body, mind: &Mind) -> Held {
     let now = world.tick().0;
     let per_minute = (world.calendar().ticks_per_day() / 1_440).max(1);
     let here = body.pos();
@@ -637,10 +767,10 @@ pub(super) fn held(
                 done: full.saturating_sub(left),
                 doubt: 0,
                 gain: 0,
+                most: left,
             }),
         };
     }
-    let home_seen = mind.home_seen;
     let piece = match mind.doing {
         Doing::Gathering(aim) => {
             let Some(work) = body.work() else {
@@ -652,7 +782,7 @@ pub(super) fn held(
                     rules,
                     mind,
                     (kind, Some(&*work.gives)),
-                    (here, store, want_kj(rules, body, store, home_seen)),
+                    (here, want_kj(rules, body)),
                 );
                 // The plant in hand, seen: what it still bears.
                 if let Some(crop) = work.crop
@@ -673,12 +803,14 @@ pub(super) fn held(
                     rules,
                     mind,
                     (kind, None),
-                    (aim.at.tile(), store, want_kj(rules, body, store, home_seen)),
+                    (aim.at.tile(), want_kj(rules, body)),
                 )
             })
             .map(|p| p.doubted(place_doubt(world, rules, mind, p.key.at))),
         Doing::ToDrink(place) => Some(Piece::at(Kind::Drink, place.stand, 0)),
         Doing::ToEat(_, at) => Some(Piece::at(Kind::Eat, at, u64::MAX)),
+        // Its walk home (lot 3b): home is what it holds.
+        Doing::Home => Some(Piece::at(Kind::Endure, mind.ways.home, 0)),
         _ => None,
     };
     // Its project, held while nothing else is (decision lot 4): the walk
@@ -716,7 +848,7 @@ impl<'a> Laws<'a> {
         body: &Body,
         mind: &'a Mind,
         offered_kj_per_hour: Option<u64>,
-        (dark_of, night): (&'a dyn Fn() -> (i64, i64), Night),
+        (dark_of, night, ahead): (&'a dyn Fn() -> (i64, i64), Night<'a>, &'a Ahead),
     ) -> Self {
         let need = need_kj_per_day(rules, body).max(1);
         let season = world.time().season;
@@ -757,6 +889,7 @@ impl<'a> Laws<'a> {
             hunger_per_day: i64::from(n.hunger_per_day.max(1)),
             fever: mind.soi.fever(rules, body),
             night,
+            ahead,
             cold_rise: i64::from(mind.soi.night_cold(rules, season)),
             cold_relief: i64::from(mind.soi.cold_relief(rules)),
         }
@@ -774,14 +907,9 @@ impl<'a> Laws<'a> {
         minutes * self.cold_rise * out * 1000 / (1_440 * self.cold_relief)
     }
 
-    /// The warmth it believes at `at` for the night: its bed's there, none
-    /// elsewhere.
+    /// The warmth it believes at `at` for the night ([`Night::at`]).
     fn warmth_at(&self, at: Pos) -> u32 {
-        if at == self.night.bed {
-            self.night.warmth
-        } else {
-            0
-        }
+        (self.night.at)(at).0
     }
 
     /// Its minutes of night between `from` and `to`.
@@ -799,6 +927,19 @@ impl<'a> Laws<'a> {
     /// its own curve, the two summed; an effort is paid at the fatigue it
     /// feels, and its fatigues move by its body's law.
     fn pass(&self, s: &mut State, m: u64, spend: Spend) {
+        // Priced hour by hour (lot 3b: before, a long pass was priced at
+        // its midpoint, and a whole day's stay weighed about a tenth more
+        // than its hours priced one by one).
+        let mut left = m;
+        while left > 0 {
+            let hour = left.min(HOUR);
+            self.pass_hour(s, hour, spend);
+            left -= hour;
+        }
+    }
+
+    /// At most an hour passes ([`Laws::pass`]).
+    fn pass_hour(&self, s: &mut State, m: u64, spend: Spend) {
         if m == 0 {
             return;
         }
@@ -921,10 +1062,10 @@ impl<'a> Laws<'a> {
     /// It walks to `to`: the straight line times its learnt detour, at its
     /// pace, its energy as it felt it. Its minutes past the light left are
     /// priced as the evening's plans price the walk home
-    /// ([`super::weigh::plans`]): its fears of the walk, by its caution,
+    /// ([`super::dark::plans`]): its fears of the walk, by its caution,
     /// by the unit of their count (D, 15 December 2026): the dark's whole,
     /// the beasts' in the share of the night those minutes are
-    /// ([`super::weigh::dark_share`]). Without the beliefs, nothing: the
+    /// ([`super::dark::dark_share`]). Without the beliefs, nothing: the
     /// ignorant make the error.
     fn walk(&self, world: &World, rules: &Content, body: &Body, s: &mut State, to: Pos) {
         let tiles = self.tiles(s.pos, to);
@@ -947,7 +1088,7 @@ impl<'a> Laws<'a> {
         if dark_min > 0 {
             let (by_walk, by_night) = *self.dark.get_or_init(self.dark_of);
             s.value -=
-                by_walk * 1000 + by_night * super::weigh::dark_share(world, self.mind, dark_min);
+                by_walk * 1000 + by_night * super::dark::dark_share(world, self.mind, dark_min);
             // Walking in the night, no fire warms it.
             s.value -= self.cold(i64::try_from(dark_min).unwrap_or(0), 0);
         }
@@ -1039,15 +1180,15 @@ impl<'a> Laws<'a> {
             Kind::Eat => {
                 let minutes = minutes.min(self.light_min.saturating_sub(s.min));
                 self.pass(s, minutes, Spend::Gather);
-                self.eat(body, s, p.kj * minutes / 60, chance);
+                // What it eats of it, at its chance; the rest it carries
+                // (lot 3b: before, gathered past its hunger was worth
+                // nothing, or the written reserve's kilojoules).
+                let gathered = p.kj * minutes / 60 * u64::try_from(chance).unwrap_or(0) / 100;
+                let eaten = self.eat(body, s, gathered, 100);
+                s.carried = s.carried.saturating_add(gathered - eaten.min(gathered));
             }
-            Kind::Store => {
-                let minutes = minutes.min(self.light_min.saturating_sub(s.min));
-                self.pass(s, minutes, Spend::Gather);
-                let kj = (p.kj * minutes / 60).min(s.store_left);
-                s.store_left -= kj;
-                let permille = i64::try_from(kj * 1_000_000 / self.need).unwrap_or(i64::MAX);
-                s.value += permille * chance / 100;
+            Kind::Wood => {
+                s.wood = s.wood.saturating_add(p.gain * chance / 100);
             }
             Kind::Gesture => {
                 let m = if part == Part::Again {
@@ -1178,7 +1319,19 @@ impl<'a> Laws<'a> {
                 let night = dawn.saturating_sub(t.min);
                 self.pass(&mut t, night, Spend::Usual);
             }
-            self.piece(ctx, &mut t, p, Part::Whole);
+            // What it carries it eats in its bed, wherever that is.
+            let p = if p.key.kind == Kind::EatCarried {
+                Piece {
+                    key: Key {
+                        kind: Kind::EatCarried,
+                        at: t.pos,
+                    },
+                    ..*p
+                }
+            } else {
+                *p
+            };
+            self.piece(ctx, &mut t, &p, Part::Whole);
             // And back where its usual life goes on, as every sequence.
             self.walk(ctx.0, ctx.1, ctx.2, &mut t, s.pos);
             // Its answer costs the need felt each minute till it is
@@ -1199,6 +1352,7 @@ impl<'a> Laws<'a> {
                 s.thirst_owed = t.thirst_owed;
                 s.hunger_owed = t.hunger_owed;
                 s.hunger = t.hunger;
+                s.dawn |= s.min >= self.light_min;
                 s.ate_kj = t.ate_kj;
                 s.urgency = t.urgency;
                 s.fat_owed = t.fat_owed;
@@ -1237,18 +1391,19 @@ impl<'a> Laws<'a> {
         }
     }
 
-    /// At the horizon: the fatigue it ends with, paid over the light its
-    /// day still holds (D61's weights).
+    /// At the horizon, in its bed (where the course ends it: its camp
+    /// bed, or where its act left it): the night there till dawn, as its
+    /// head believes it (lot 3b: the cold at the warmth it believes there,
+    /// its company and its own apart, the fears that accuse a night lying
+    /// there, [`Night::at`]); its wood laid at its camp bed; the fatigue it
+    /// ends with, paid over the light its day still holds (D61's weights).
     fn end(&self, s: &mut State, horizon: u64) {
-        // The night after the horizon, till dawn: where it stands if the
-        // night has fallen, else in its bed, where every sequence ends it.
         let dawn = self.light_min + 1_440 - self.day_light.min(1_440);
-        let at = if horizon >= self.light_min {
-            s.pos
-        } else {
-            self.night.bed
-        };
-        s.value -= self.cold(self.night_minutes(horizon, dawn), self.warmth_at(at));
+        let (warmth, night) = (self.night.at)(s.pos);
+        s.value -= self.cold(self.night_minutes(horizon, dawn), warmth) + night;
+        if self.night.bed == Some(s.pos) {
+            s.value += s.wood;
+        }
         if self.tiredness.is_none() {
             return;
         }
@@ -1261,6 +1416,96 @@ impl<'a> Laws<'a> {
         };
         let left = i64::try_from(left).unwrap_or(0);
         s.value -= left * self.tired_permille_per_hour * 1000 * self.felt(s) / 100 / 60;
+    }
+
+    /// What the food it carries to its bed is worth (lot 3b; the plan's
+    /// horizon law, « jusqu'à la prochaine réponse de chaque besoin »):
+    /// the hunger its head expects there at dawn, by its body as it
+    /// believes it through the night, eaten at once rather than answered by
+    /// the land (its next answer at dawn, [`Laws::after`]'s price: the walk
+    /// and the gathering, the hunger felt meanwhile); then, each journée
+    /// after while it believes the food keeps, its expected shortfall: its
+    /// day's eating less what the places it knows give in that journée by
+    /// its beliefs (their crops as it lived them; after the last it knows
+    /// ends, nothing, for as many journées as its lean season known),
+    /// felt as hunger, and what the land does give, the gathering minutes
+    /// the food spares; each journée discounted by its patience (a journée
+    /// `half_days` ahead worth half, Ainslie). Before, the written reserve
+    /// (`Stores::wanted`) and a gathering for it worth its kilojoules.
+    /// Read from its beliefs only: what it does not know is worth nothing
+    /// (a lean season never lived is not foreseen).
+    fn carried_worth(&self, ctx: (&World, &Content, &Body), s: &State, answers: &[Piece]) -> i64 {
+        let mut left = s.carried;
+        if left == 0 {
+            return 0;
+        }
+        let need = self.need;
+        let kj_point = u64::try_from(self.kj_per_point).unwrap_or(1).max(1);
+        // Its hunger at dawn, its body resting through the night.
+        let dawn = self.light_min + 1_440 - self.day_light.min(1_440);
+        let mut t = *s;
+        if t.min < dawn && !s.dawn {
+            let gap = dawn - t.min;
+            self.pass(&mut t, gap, Spend::Rest);
+        }
+        let appetite = u64::try_from(t.hunger.max(0)).unwrap_or(0) * kj_point / 1000;
+        let eaten = left.min(appetite);
+        let mut worth = 0;
+        if eaten > 0 {
+            // Its next answer at dawn: the land's (the food it would gather
+            // or look for), its walk there and back, its minutes, the
+            // hunger felt till it is answered.
+            let land = answers.iter().find(|p| p.key.kind == Kind::Eat).map(|p| {
+                let mut u = t;
+                u.value = 0;
+                u.hunger_owed = eaten;
+                u.carried = 0;
+                self.piece(ctx, &mut u, p, Part::Whole);
+                self.walk(ctx.0, ctx.1, ctx.2, &mut u, t.pos);
+                let minutes = i64::try_from(u.min - t.min).unwrap_or(0);
+                (minutes * self.minute - u.value).max(0)
+            });
+            let unanswered = || {
+                let owed = i64::try_from(eaten * 1000 / kj_point).unwrap_or(i64::MAX);
+                self.food.day_left(self.food.day_felt(owed, 0))
+            };
+            worth += land.unwrap_or_else(unanswered);
+            left -= eaten;
+        }
+        let a = self.ahead;
+        let last = a.last();
+        let half = i64::try_from(a.half_days.max(1)).unwrap_or(i64::MAX);
+        for d in 1..a.keep_days {
+            if left == 0 {
+                break;
+            }
+            let rate = a.rate(d);
+            // What the land gives that journée as it believes: none past
+            // the last crop it knows, for its lean season known; past that
+            // it knows nothing, and counts nothing.
+            if rate.is_none() && d > last.saturating_add(a.lean_days) {
+                break;
+            }
+            let rate = rate.unwrap_or(0);
+            let gives = rate * self.day_light / 60;
+            let short = need.saturating_sub(gives).min(left);
+            let mut day = 0;
+            if short > 0 {
+                let owed = i64::try_from(short * 1000 / kj_point).unwrap_or(i64::MAX);
+                day += self.food.day_left(self.food.day_felt(owed, 0));
+                left -= short;
+            }
+            // What the land gives, the food spares its gathering minutes.
+            let spared = left.min(need - short.min(need)).min(gives);
+            if spared > 0 && rate > 0 {
+                let minutes = i64::try_from(spared * 60 / rate).unwrap_or(0);
+                day += minutes * self.minute;
+                left -= spared;
+            }
+            let d = i64::from(d);
+            worth += day * half / (half + d);
+        }
+        worth
     }
 }
 
@@ -1296,8 +1541,7 @@ pub(super) fn bound(
         Kind::EatCarried => food(carried),
         Kind::EatHearth => food(piece.kj),
         Kind::Eat => food(u64::MAX),
-        Kind::Store => i64::try_from(mind.home_seen.1 * 1_000_000 / need).unwrap_or(0),
-        Kind::Way | Kind::Project => piece.gain,
+        Kind::Way | Kind::Project | Kind::Wood => piece.gain,
         Kind::Gesture | Kind::Endure => 0,
     };
     relief * (100 - i64::from(piece.doubt) / 2) / 100 - walk
@@ -1599,16 +1843,27 @@ pub(super) fn open(
     (id, body): (BodyId, &Body),
     mind: &Mind,
     (hold, rivals, home): (Option<Piece>, &[(i64, Rival)], Option<Pos>),
-    (answers, dark_of, night): (&[Piece], &dyn Fn() -> (i64, i64), Night),
+    (answers, dark_of, night, ahead): (&[Piece], &dyn Fn() -> (i64, i64), Night, &Ahead),
 ) -> Weighed {
     let paths = mind.carte.cost.paths.get();
     let here = body.pos();
+    let c = body.condition();
+    let hungry = c.felt_hunger(&rules.needs).felt() && !c.full(&rules.needs);
+    let home_meal = |home: Pos| {
+        (hungry && mind.home_seen > 0).then(|| Piece::at(Kind::EatHearth, home, mind.home_seen))
+    };
     // The options: what it holds, every rival offered, its home (walked to
     // now, its own heaps eaten there as it remembers them when hungry),
-    // and staying here.
+    // and staying here. Its walk home held is its home (lot 3b).
+    let holds_home = hold.is_some_and(|h| h.key.kind == Kind::Endure);
     let mut options: Vec<(First, [Option<Piece>; 2], u8)> = Vec::with_capacity(rivals.len() + 3);
     if let Some(h) = hold {
-        options.push((First::Held, [Some(h), None], h.doubt));
+        let meal = if holds_home {
+            home_meal(h.key.at)
+        } else {
+            None
+        };
+        options.push((First::Held, [Some(h), meal], h.doubt));
     }
     for (_, r) in rivals {
         if hold.is_some_and(|h| h.key == r.piece.key) {
@@ -1616,14 +1871,10 @@ pub(super) fn open(
         }
         options.push((First::Rival(r.step), [Some(r.piece), None], r.piece.doubt));
     }
-    let c = body.condition();
-    let hungry = c.felt_hunger(&rules.needs).felt() && !c.full(&rules.needs);
-    if let Some(home) = home {
-        let meal = (hungry && mind.home_seen.0 > 0)
-            .then(|| Piece::at(Kind::EatHearth, home, mind.home_seen.0));
+    if let Some(home) = home.filter(|_| !holds_home) {
         options.push((
             First::Home,
-            [Some(Piece::at(Kind::Endure, home, 0)), meal],
+            [Some(Piece::at(Kind::Endure, home, 0)), home_meal(home)],
             0,
         ));
     }
@@ -1631,13 +1882,10 @@ pub(super) fn open(
     let offered = options
         .iter()
         .filter_map(|(_, p, _)| p[0])
-        .filter(|p| {
-            matches!(p.key.kind, Kind::Store)
-                || (p.key.kind == Kind::Eat && p.kj != u64::MAX && p.minutes > 0)
-        })
+        .filter(|p| p.key.kind == Kind::Eat && p.kj != u64::MAX && p.minutes > 0)
         .map(|p| p.kj)
         .max();
-    let laws = Laws::of(world, rules, body, mind, offered, (dark_of, night));
+    let laws = Laws::of(world, rules, body, mind, offered, (dark_of, night, ahead));
     let start = State {
         min: 0,
         pos: here,
@@ -1647,59 +1895,142 @@ pub(super) fn open(
         urgency: mind.soi.lean(rules, body) * 1000,
         fat_owed: mind.soi.lean(rules, body) * 1000,
         carried: carried_kj(world, rules, id),
-        share: mind.home_seen.0,
-        store_left: mind.home_seen.1,
+        share: mind.home_seen,
+        wood: 0,
         thirst_owed: i64::from(c.thirst.points()) * 1000,
         hunger_owed: u64::from(c.hunger.points()) * u64::from(rules.needs.kj_per_hunger_point),
         spent: c.felt_spent(&rules.needs),
         sleep: c.fatigue.points(),
         fed: rules.needs.fed(c.gut_j),
         ate_kj: 0,
+        dawn: false,
         value: 0,
     };
     let ctx = (world, rules, body);
-    let bed = laws.night.bed;
-    // Each option's act, then each departure for its bed: the minute it
-    // sets off with each course.
-    let mut courses: Vec<(usize, Option<u64>, State)> = Vec::with_capacity(options.len() * 3);
+    // Falling asleep where it rests, felt (the body's sleep law now).
+    let drowsy = !c.asleep && world.sleep_holds(body, rules) == Some(true);
+    // Each option's act at each of its lengths (a gathering, till its
+    // hunger is met, then an hour more each time, to what its arms take or
+    // the light: lot 3b); then the best answer it knows to each need the
+    // act does not serve (a second act: « gather, then drink »); then its
+    // bed: where the act leaves it, or its camp bed at each departure.
+    let mut courses: Vec<Course> = Vec::with_capacity(options.len() * 8);
     for (i, (_, pieces, _)) in options.iter().enumerate() {
-        let mut s = start;
-        for p in pieces.iter().flatten() {
-            laws.piece(ctx, &mut s, p, Part::Whole);
+        let mut lengths = vec![None];
+        if let Some(p) = pieces[0].filter(Piece::lengthens) {
+            let mut m = p.minutes + HOUR;
+            while m < p.most {
+                lengths.push(Some(m));
+                m += HOUR;
+            }
+            lengths.push(Some(p.most));
         }
-        if s.pos == bed {
-            courses.push((i, None, s));
-            continue;
-        }
-        let walk = worth::walk_minutes(world, rules, body, laws.tiles(s.pos, bed));
-        let mut leaves = vec![s.min];
-        for at in [laws.light_min.saturating_sub(walk), laws.light_min] {
-            if at > s.min && !leaves.contains(&at) {
-                leaves.push(at);
+        let served = pieces[0].and_then(|p| p.key.kind.need());
+        // The best answer it knows to each other need, by its bound: after
+        // an act, or after resting here an hour or more (« I rest, and
+        // drink at nightfall »: its next act, the hour it rises for it);
+        // its walk home stays what it is.
+        let acts = pieces[0].is_some_and(|p| p.key.kind != Kind::Endure);
+        let stays = options[i].0 == First::Stay;
+        let mut seconds: Vec<Piece> = Vec::with_capacity(4);
+        for need in 0..2 {
+            if served == Some(need) || !(acts || stays) {
+                continue;
+            }
+            if let Some((_, r)) = rivals.iter().find(|(_, r)| {
+                r.piece.key.kind.need() == Some(need)
+                    && pieces[0].is_none_or(|p| p.key != r.piece.key)
+            }) {
+                seconds.push(r.piece);
             }
         }
-        for at in leaves {
-            let mut t = s;
-            laws.rest_to(&mut t, at);
-            laws.walk(world, rules, body, &mut t, bed);
-            courses.push((i, Some(at), t));
+        // After an act, the wood and the things its hands lack it would
+        // fetch on its way (« gather, then pick up wood »): the acts that
+        // were passengers of its walk home.
+        if acts {
+            for step in [Step::Wood, Step::Seek] {
+                if options[i].0 == First::Rival(step) {
+                    continue;
+                }
+                if let Some((_, r)) = rivals.iter().find(|(_, r)| r.step == step) {
+                    seconds.push(r.piece);
+                }
+            }
+        }
+        for len in lengths {
+            let first = pieces[0].map(|p| len.map_or(p, |l| p.lasting(l)));
+            let mut s = start;
+            for p in [first, pieces[1]].iter().flatten() {
+                laws.piece(ctx, &mut s, p, Part::Whole);
+            }
+            let gather = first
+                .filter(|p| p.key.kind == Kind::Eat && p.kj != u64::MAX)
+                .map(|p| p.kj * p.minutes / 60);
+            let mut ends = vec![(s.min, s)];
+            for p in &seconds {
+                if stays {
+                    let mut at = HOUR;
+                    while at < laws.light_min {
+                        let mut t = s;
+                        laws.rest_to(&mut t, at);
+                        laws.piece(ctx, &mut t, p, Part::Whole);
+                        ends.push((at, t));
+                        at += HOUR;
+                    }
+                } else {
+                    let mut t = s;
+                    laws.piece(ctx, &mut t, p, Part::Whole);
+                    ends.push((s.min, t));
+                }
+            }
+            for (act, s) in ends {
+                let course = |leave, camp, s| Course {
+                    option: i,
+                    leave,
+                    camp,
+                    act,
+                    gather,
+                    s,
+                };
+                courses.push(course(None, night.bed == Some(s.pos), s));
+                let Some(bed) = night.bed.filter(|&b| b != s.pos) else {
+                    continue;
+                };
+                let walk = worth::walk_minutes(world, rules, body, laws.tiles(s.pos, bed));
+                let mut leaves = vec![s.min];
+                // Drowsy, as its body tells it, a rest is its sleep: it
+                // sets off for its bed at its act's end or not at all.
+                for at in [laws.light_min.saturating_sub(walk), laws.light_min] {
+                    if at > s.min && !leaves.contains(&at) && !drowsy {
+                        leaves.push(at);
+                    }
+                }
+                for at in leaves {
+                    let mut t = s;
+                    laws.rest_to(&mut t, at);
+                    laws.walk(world, rules, body, &mut t, bed);
+                    courses.push(course(Some(at), true, t));
+                }
+            }
         }
     }
     // One horizon: tonight's bed, the night falling.
     let horizon = courses
         .iter()
-        .map(|(_, _, s)| s.min)
+        .map(|c| c.s.min)
         .max()
         .unwrap_or(0)
         .max(laws.light_min)
         .max(1);
-    let mut best: Vec<Option<(i64, Option<u64>)>> = vec![None; options.len()];
-    for (i, leave, s) in &mut courses {
+    let mut best: Vec<Option<(i64, usize)>> = vec![None; options.len()];
+    for (k, course) in courses.iter_mut().enumerate() {
+        let s = &mut course.s;
         laws.rest_to(s, horizon);
         laws.end(s, horizon);
         laws.after(ctx, s, answers);
-        if best[*i].is_none_or(|(b, _)| s.value > b) {
-            best[*i] = Some((s.value, *leave));
+        s.value += laws.carried_worth(ctx, s, answers);
+        if best[course.option].is_none_or(|(b, _)| s.value > b) {
+            best[course.option] = Some((s.value, k));
         }
     }
     let value = |i: usize| best[i].map_or(i64::MIN, |(v, _)| v);
@@ -1719,7 +2050,15 @@ pub(super) fn open(
             above = b - on - margin;
         }
     }
-    let (first, pieces, _) = options[win];
+    let won = best[win].map(|(_, k)| &courses[k]);
+    let (mut first, pieces, _) = options[win];
+    // Staying, its course sets off for its camp bed now: it walks home.
+    if first == First::Stay
+        && won.is_some_and(|c| c.camp && c.leave == Some(0))
+        && night.bed.is_some_and(|b| b != here)
+    {
+        first = First::Home;
+    }
     let first_piece = pieces[0];
     // What it does first, for the counters.
     let first_key = first_piece.map_or(
@@ -1742,16 +2081,59 @@ pub(super) fn open(
         _ => false,
     };
     let frozen = first == First::Stay && rivals.iter().any(|(_, r)| answers_felt(&r.piece));
-    // The glance: what the best answer to each need lacked to win; none
-    // for the need the winner serves, or with no answer weighed.
+    // Its course's next act: the act's end, its setting off for its bed,
+    // the fall of the night where it rests; its own, not an hour written.
+    let next = won.and_then(|c| {
+        [
+            Some(c.act),
+            c.leave,
+            (c.act < laws.light_min).then_some(laws.light_min),
+        ]
+        .into_iter()
+        .flatten()
+        .filter(|&m| m > 0)
+        .min()
+    });
+    // The glance: what its course expects of its needs and fatigue along
+    // its first stretch, and what the best answer to each lacked to win;
+    // none for the need the winner serves, or with no answer weighed.
     let served = first_piece.and_then(|p| p.key.kind.need());
+    let span = next.unwrap_or(HOUR).max(1);
+    let mut along = start;
+    match first_piece {
+        Some(p) if p.key.kind != Kind::Endure && p.key.kind != Kind::Project => {
+            laws.piece(
+                ctx,
+                &mut along,
+                &p.lasting(p.minutes.min(span)),
+                Part::Whole,
+            );
+        }
+        _ => laws.rest_to(&mut along, span),
+    }
+    let minutes = i64::try_from(along.min.max(1)).unwrap_or(1);
+    let felt = |s: &State| laws.felt(s) * 1000;
     let mut glance = Glance {
-        at: [c.thirst.points(), c.hunger.points()],
-        lack: [i64::MAX; 2],
+        at: [
+            c.thirst.points(),
+            c.hunger.points(),
+            u32::try_from(laws.felt(&start)).unwrap_or(0),
+        ],
+        tick: world.tick().0,
+        rate: [
+            (along.thirst - start.thirst) / minutes,
+            (along.hunger - start.hunger) / minutes,
+            (felt(&along) - felt(&start)) / minutes,
+        ],
+        lack: [i64::MAX; 3],
         hunger_per_point: laws.hunger_per_point(start.urgency),
+        tired_per_point: laws.tired_permille_per_hour * 1000 / 100
+            * i64::try_from(laws.light_min).unwrap_or(0)
+            / 60,
         answer: [None; 2],
+        dark_from: None,
     };
-    for (need, lack) in glance.lack.iter_mut().enumerate() {
+    for (need, lack) in glance.lack.iter_mut().take(2).enumerate() {
         if served == Some(need) {
             continue;
         }
@@ -1763,12 +2145,17 @@ pub(super) fn open(
             *lack = (value(win) - b).max(0);
         }
     }
-    // Staying, it thinks again when it sets off for its bed, as its course
-    // chose: its own next act, not an hour written.
-    let leave = (first == First::Stay)
-        .then(|| best[win].and_then(|(_, leave)| leave))
-        .flatten()
-        .filter(|&m| m > 0);
+    // Fatigue: what its course led the best course that rests by.
+    if first != First::Stay
+        && let Some(stay) = options.iter().position(|o| o.0 == First::Stay)
+    {
+        glance.lack[2] = (value(win) - value(stay)).max(0);
+    }
+    // The dark: where its course stands at the light's end, expected then.
+    if !super::too_dark(world, rules, here) {
+        let per_minute = (world.calendar().ticks_per_day() / 1_440).max(1);
+        glance.dark_from = Some(world.tick().0 + laws.light_min * per_minute);
+    }
     let step = match first {
         First::Rival(step) => step.name(),
         First::Held => "continue",
@@ -1793,9 +2180,23 @@ pub(super) fn open(
         },
         first,
         glance,
-        leave,
+        next,
+        out: won.is_some_and(|c| !c.camp),
+        gather_kj: won.and_then(|c| c.gather),
         served,
     }
+}
+
+/// A course weighed ([`open`]): its option, when it sets off for its camp
+/// bed, whether it sleeps there, the minute its act ends, what its
+/// gathering gathers, its state at the horizon.
+struct Course {
+    option: usize,
+    leave: Option<u64>,
+    camp: bool,
+    act: u64,
+    gather: Option<u64>,
+    s: State,
 }
 
 /// The point `part.0` of `part.1` parts of the straight line from `from`
@@ -1855,7 +2256,7 @@ mod tests {
         let mut brains = super::super::Brains::new(7);
         let camp = world.bodies[0].pos();
         brains.adopt_at(&world, &rules, id, camp);
-        brains.minds.get_mut(&id).expect("its mind").home_seen = (0, 10_000);
+        brains.minds.get_mut(&id).expect("its mind").home_seen = 10_000;
         (world, rules, brains, id)
     }
 
@@ -1888,9 +2289,10 @@ mod tests {
                 after,
                 &|| (0, 0),
                 Night {
-                    bed: mind.ways.home,
-                    warmth: 0,
+                    bed: Some(mind.ways.home),
+                    at: &|_| (0, 0),
                 },
+                &Ahead::default(),
             ),
         )
     }
@@ -1928,12 +2330,12 @@ mod tests {
         assert_eq!(first, First::Stay, "{shade:?}");
     }
 
-    /// Gathering for its store here, two hours of it left at a plant
-    /// giving 600 kJ an hour.
+    /// Gathering here, two hours of it left at a plant giving 600 kJ an
+    /// hour (lot 3b: before, for its store).
     fn gathering(at: Pos) -> Piece {
         Piece {
             key: Key {
-                kind: Kind::Store,
+                kind: Kind::Eat,
                 at,
             },
             minutes: 120,
@@ -1942,6 +2344,7 @@ mod tests {
             done: 0,
             doubt: 0,
             gain: 0,
+            most: 120,
         }
     }
 

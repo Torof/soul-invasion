@@ -4,11 +4,10 @@
 //! it sleeps tonight is one idea weighed at each thought, food counts once
 //! where it arrives, and a need met at night is one act held to its end.
 
-use super::{Brains, DrinkingPlace, Food, Mind, News, TripChoice, today, trip_turn, walk_permille};
+use super::{Brains, DrinkingPlace, walk_permille};
 use crate::content::Content;
 use crate::map::{Map, Terrain};
-use crate::memory::Store;
-use crate::{Event, Gauge, ItemId, Pos, World};
+use crate::{Event, Gauge, Pos, World};
 
 /// The real needs, with the mental map.
 fn rules() -> Content {
@@ -103,46 +102,4 @@ fn a_thirsty_body_set_off_to_drink_at_nightfall_drinks_and_sleeps_at_camp_within
     assert!(at_camp(at), "at its camp: {at:?}");
     assert!(t <= hour, "within the hour: {t} ticks, an hour {hour}");
     assert_eq!(left, 1, "one walk to the water and back, no loop");
-}
-
-#[test]
-fn far_out_at_its_hour_with_food_in_sight_it_picks_it_up_and_goes_home() {
-    // 300 tiles out, its hour come with the light enough for its walk,
-    // food lying in its sight, its store not met: the food is worth one
-    // count where it arrives, picked up either way; its night at home
-    // wins, and its walk home is due. The next thought holds the idea.
-    let (mut world, rules, mut brains) = by_the_pond(Pos::new(320, 30));
-    let id = world.bodies[0].id();
-    world.tick.0 = world.calendar().ticks_per_day() * 55 / 100;
-    world.bodies[0].condition.hunger = Gauge::at(40);
-    let mut mind: Mind = brains.minds.remove(&id).unwrap();
-    mind.food.insert(ItemId(1), (Pos::new(322, 31), 500));
-    let mut food = Food::default();
-    food.refresh(&world, &rules);
-    let turn = |world: &World, mind: &mut Mind| {
-        let body = world.body(id).unwrap();
-        let mut news = Vec::new();
-        trip_turn(
-            world,
-            &rules,
-            (id, body, body.pos()),
-            mind,
-            (&food, true, (0, 4_000), true),
-            (&Store::new(), &mut news),
-        );
-        news
-    };
-    turn(&world, &mut mind);
-    let mut c = mind.clock.expect("its hour set");
-    c.at = world.tick().0;
-    mind.clock = Some(c);
-    turn(&world, &mut mind);
-    let day = today(&world);
-    assert_eq!(mind.out, Some((day, TripChoice::Home)));
-    assert!(mind.turned_home(day), "its walk home is due");
-    let news = turn(&world, &mut mind);
-    assert!(
-        !news.iter().any(|n| matches!(n, News::Turned { .. })),
-        "held: {news:?}"
-    );
 }

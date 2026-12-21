@@ -2,12 +2,10 @@
 //! (21 December 2026; the project lead: « on ne souffle pas, on enlève
 //! des règles écrites on ne les ajoute pas… Et on avance »), in one
 //! small world each: a body across a river from its camp, its search of
-//! a way round given up, weighs its night with no walk home; a body
-//! that turned home by day, hungry by a ripe bramble, gathers it.
+//! a way round given up, knows no way home; a body walking home by day,
+//! hungry by a ripe bramble, gathers it.
 
-use super::{
-    Brains, Doing, Store, TripChoice, Why, clear_line, clock, place_of, place_side, today, weigh,
-};
+use super::{Brains, Doing, Why, clear_line};
 use crate::content::Content;
 use crate::crops::tests::{body_by, run_to, valley_with};
 use crate::map::{Map, Terrain};
@@ -45,27 +43,9 @@ fn no_way_home_known_is_weighed_as_such_and_hunger_is_heard_on_the_way_home() {
     assert!(guess.is_some(), "a way home believed: its guess");
     mind.give_up(camp);
     assert_eq!(mind.home_way(&world, &rules, here), None, "no way known");
-    let body = world.body(id).unwrap().clone();
-    let plans = |home_tiles| {
-        weigh::plans(
-            &world,
-            &rules,
-            (id, &body, here, camp),
-            &mind,
-            &Store::new(),
-            weigh::Seen {
-                sighted: false,
-                wanted_kj: 0,
-                hearth_kj: 0,
-                home_tiles,
-                room_kj: u64::MAX,
-            },
-        )
-    };
-    assert!(plans(guess).home.is_some(), "with its guess, home weighed");
-    let lost = plans(mind.home_way(&world, &rules, here));
-    assert!(lost.home.is_none(), "no way known, no plan home");
-    assert_ne!(lost.chosen(Some(true)), weigh::Plan::Home);
+    // Lot 3b: its night is weighed by the one weighing's beds (the camp
+    // bed only with a way home, [`super::shadow::Night`]); the evening's
+    // plans (`weigh::plans`) are gone.
 
     // 2. Turned home by day, hungry by a ripe bramble: its hunger rivals
     // its walk home in the one weighing, and it gathers.
@@ -92,18 +72,8 @@ fn no_way_home_known_is_weighed_as_such_and_hunger_is_heard_on_the_way_home() {
     let mut brains = Brains::new(7);
     brains.adopt_at(&world, &rules, id, camp);
     brains.adopt_at(&world, &rules, spouse, camp);
-    let day = today(&world);
-    {
-        let mind = brains.minds.get_mut(&id).unwrap();
-        mind.out = Some((day, TripChoice::Home));
-        mind.clock = Some(clock::Clock {
-            at: world.tick().0,
-            key: place_of(at, place_side(&rules)),
-            day,
-            rung: true,
-            answered: true,
-        });
-    }
+    // Its walk home held (lot 3b: before, its hour home answered).
+    brains.minds.get_mut(&id).unwrap().doing = Doing::Home;
     let mut decided = Vec::new();
     let mut events = Vec::new();
     for _ in 0..30 {
@@ -120,12 +90,6 @@ fn no_way_home_known_is_weighed_as_such_and_hunger_is_heard_on_the_way_home() {
         }
     }
     let mind = &brains.minds[&id];
-    assert!(
-        mind.turned_home(day),
-        "its walk home due: {:?} {:?} {decided:?}",
-        mind.out,
-        mind.clock
-    );
     // It walks to the plant it chose to gather, for its hunger.
     assert!(
         matches!(mind.doing, Doing::ToGather(_) | Doing::Gathering(_))

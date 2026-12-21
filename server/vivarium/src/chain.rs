@@ -571,7 +571,6 @@ impl Chain {
             let c = match choice {
                 TripChoice::Home => 0,
                 TripChoice::Stay => 1,
-                TripChoice::On => 2,
             };
             self.turns[w][c] += 1;
         }

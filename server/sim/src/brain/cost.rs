@@ -222,15 +222,13 @@ pub const LOOKS: [&str; 6] = [
 /// [`Cost::corner_ends`]'s order: the piece's own reading
 /// (the brain's `going` module) refused the next plant for the first of these, or a
 /// thought was woken by something else while it gathered (`woken`).
-pub const CORNER_ENDS: [&str; 20] = [
+pub const CORNER_ENDS: [&str; 18] = [
     "asleep_or_resting",
-    "hour_out",
     "hunger",
     "at_work",
     "carer_called",
     "dark",
     "sleep",
-    "going_home",
     "fed_by_hearth",
     "no_room",
     "store_met",
@@ -250,13 +248,11 @@ pub const CORNER_ENDS: [&str; 20] = [
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum CornerEnd {
     AsleepOrResting,
-    HourOut,
     Hunger,
     AtWork,
     CarerCalled,
     Dark,
     Sleep,
-    GoingHome,
     FedByHearth,
     NoRoom,
     StoreMet,

@@ -220,7 +220,7 @@ pub(super) fn tonight(mind: &Mind) -> (Pos, u32) {
 /// camp bed or its home, D64), the
 /// place whose night is worth most: the night's cold the fires it knows
 /// spare it there ([`super::fire::warmth_at`], priced as D66 prices the
-/// cold felt, [`super::weigh::night_cold_ahead`]), and the company and
+/// cold felt, [`super::dark::night_cold_ahead`]), and the company and
 /// family it would lack lying there (D61's weights,
 /// [`super::worth::night_ties`] of [`super::worth::night_here`]). The
 /// place it holds is left only for one better by more than what it
@@ -236,7 +236,7 @@ pub(super) fn choose_tonight(
     let Some(body) = world.body(id) else {
         return;
     };
-    let cold = super::weigh::night_cold_ahead(world, rules, mind);
+    let cold = super::dark::night_cold_ahead(world, rules, mind);
     let worth = |c: Pos| -> i64 {
         let warm = i64::from(super::fire::warmth_at(mind, c).min(1000));
         let night = super::worth::night_here(world, rules, (id, mind), c);
@@ -1504,11 +1504,11 @@ mod tests {
         let mut mind = Mind::new(tile);
         mind.will = 0;
         for over in [0, 50, 100, 200] {
-            super::super::clock::overran(&mut mind.overruns, over, 1000);
+            super::super::returns::overran(&mut mind.overruns, over, 1000);
         }
-        assert_eq!(super::super::clock::margin_ticks(&mind, 600, false), 120);
-        assert_eq!(super::super::clock::margin_ticks(&mind, 1200, false), 240);
-        assert_eq!(super::super::clock::margin_ticks(&mind, 600, true), 0);
+        assert_eq!(super::super::returns::margin_ticks(&mind, 600, false), 120);
+        assert_eq!(super::super::returns::margin_ticks(&mind, 1200, false), 240);
+        assert_eq!(super::super::returns::margin_ticks(&mind, 600, true), 0);
     }
 
     #[test]

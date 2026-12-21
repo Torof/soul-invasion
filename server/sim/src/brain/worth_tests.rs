@@ -1,11 +1,8 @@
 //! What a choice is worth (D61): the frame at zero changes nothing; the
-//! fatigue's weight sends the tired to sleep where they are; the judge
 //! weighs the same costs and lacks; the body tires with effort and rests.
 
 use super::worth::{self, Night};
-use super::{
-    Food, HeardDays, Judged, Mind, News, Trial, TripChoice, Way, judge, past_no_return, trip_turn,
-};
+use super::{HeardDays, Judged, Mind, Trial, Way, judge, past_no_return};
 use crate::content::{Content, Exertion, SPENT_POINT, Spent, Tiredness, Trips, Worth};
 use crate::map::{Map, Terrain};
 use crate::{Calendar, Gauge, Intention, Pos, World};
@@ -49,79 +46,6 @@ fn far_out(rules: &Content, tiles: i32) -> World {
     }
     assert!(!world.is_night(rules));
     world
-}
-
-/// The trip's choice of the body of `world` in the state `(sleep,
-/// tired)`, with its seed `seed`: what it chose, its chance, its balance.
-fn turned(
-    world: &mut World,
-    rules: &Content,
-    (sleep, tired): (u32, u32),
-    _seed: u64,
-) -> (TripChoice, u32, i64) {
-    world.bodies[0].condition.fatigue = Gauge::at(sleep);
-    world.bodies[0].condition.weariness = Gauge::at(tired);
-    let body = &world.bodies[0];
-    let id = body.id();
-    let mut mind = Mind::new(Pos::new(5, 5));
-    // It lived the season's night before (K8, 2 December 2026).
-    let per_day = world.calendar().ticks_per_day();
-    let light = per_day * u64::from(rules.needs.night_from_percent.get(world.time().season)) / 100;
-    mind.sky.lightened(0);
-    mind.sky.darkened(light);
-    mind.sky.lightened(per_day);
-    let mut food = Food::default();
-    food.refresh(world, rules);
-    let mut news = Vec::new();
-    trip_turn(
-        world,
-        rules,
-        (id, body, body.pos()),
-        &mut mind,
-        (&food, false, (0, u64::MAX), true),
-        (&crate::memory::Store::new(), &mut news),
-    );
-    match news[..] {
-        [
-            News::Turned {
-                choice,
-                chance,
-                balance,
-                ..
-            },
-        ] => (choice, chance, balance),
-        ref other => panic!("{other:?}"),
-    }
-}
-
-#[test]
-fn far_from_home_the_tired_sleep_where_they_are_and_the_rested_walk_home() {
-    // D61, the fatigue's weight, read by the one weighing (5 December
-    // 2026): the same walk costs more to a tired body; after a night it
-    // walks it rested. The night refills the store of the tired only fed
-    // (Ivy 1991): it has had its evening meal. No dice: the same state
-    // gives the same choice whatever the seed.
-    let mut rules = rules(Worth::placeholders());
-    rules.needs.gut_kj_per_hour = 500;
-    let mut world = far_out(&rules, 400);
-    world.bodies[0].condition.gut_j = 4_000_000;
-    // Its liver full of that meal (lot 1d: its lack is deep fatigue too).
-    world.bodies[0].condition.sugar_lack_j = 0;
-    let (rested_choice, _, rested) = turned(&mut world, &rules, (40, 0), 1);
-    let (tired_choice, _, tired) = turned(&mut world, &rules, (40, 90), 1);
-    let (drowsy_choice, _, drowsy) = turned(&mut world, &rules, (98, 0), 1);
-    assert_eq!(rested_choice, TripChoice::Home, "rested: {rested}");
-    assert!(rested <= 0, "{rested}");
-    assert!(tired > 0 && tired_choice == TripChoice::Stay, "{tired}");
-    assert!(drowsy > 0 && drowsy_choice == TripChoice::Stay, "{drowsy}");
-    // Nearer home, the same fatigue weighs less.
-    let mut near = far_out(&rules, 250);
-    near.bodies[0].condition.gut_j = 4_000_000;
-    let (_, _, nearer) = turned(&mut near, &rules, (40, 90), 1);
-    assert!(nearer < tired, "{nearer} against {tired}");
-    for seed in 0..20 {
-        assert_eq!(turned(&mut world, &rules, (40, 90), seed).0, tired_choice);
-    }
 }
 
 #[test]

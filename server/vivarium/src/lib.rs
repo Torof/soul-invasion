@@ -682,8 +682,8 @@ pub struct Person {
     pub will_start: Option<u8>,
     /// Its ways at the end of the run, or at its death (D50).
     pub ways: Option<Ways>,
-    /// The reserve it wanted then, kJ, by its own beliefs of what food
-    /// keeps and what it eats (O11, 3 December 2026).
+    /// What its weighed gathering gathered into its arms then, kJ (lot
+    /// 3b, 22 December 2026: before, the reserve it wanted).
     pub stock_kj: u64,
     /// Its sociability, 0 to 100 (D53, amended 24 November 2026), once a
     /// night of it was felt.
@@ -2145,11 +2145,10 @@ pub struct WaysInUse {
     pub minds: u32,
     /// How many sleep out.
     pub sleep_out: u32,
-    /// The median of the reserve the living want (O11: learnt, no longer
-    /// the way `stock_kj`).
+    /// The median of what the living's weighed gathering gathers (lot
+    /// 3b: before, the reserve they wanted).
     pub median_stock_kj: u64,
-    /// The quartiles of the reserve wanted: the first, the median, the
-    /// third.
+    /// Its quartiles: the first, the median, the third.
     pub stock_kj_quartiles: [u64; 3],
     /// The camp: the median home (median x, median y).
     pub camp: Option<Pos>,
@@ -3660,7 +3659,7 @@ pub fn run_watched(
                         person.thoughts = mind.thoughts();
                         person.will = Some(mind.will());
                         person.ways = Some(*mind.ways());
-                        person.stock_kj = mind.stores().wanted();
+                        person.stock_kj = mind.gather_kj().unwrap_or(0);
                     }
                 }
                 Event::BodyAte {
@@ -3827,7 +3826,7 @@ pub fn run_watched(
                 person.thoughts = mind.thoughts();
                 person.will = Some(mind.will());
                 person.ways = Some(*mind.ways());
-                person.stock_kj = mind.stores().wanted();
+                person.stock_kj = mind.gather_kj().unwrap_or(0);
                 // --- the food carried home (25 November 2026) ---
                 carried.dying((&world, &brains, content), body.id());
                 // --- end of the food carried home ---
@@ -4517,7 +4516,7 @@ pub fn run_watched(
             person.will = Some(mind.will());
             person.will_start.get_or_insert(mind.will());
             person.ways = Some(*mind.ways());
-            person.stock_kj = mind.stores().wanted();
+            person.stock_kj = mind.gather_kj().unwrap_or(0);
             person.believes = mind.believes().collect();
         }
         person.thoughts = brains
@@ -4940,7 +4939,7 @@ fn ways_in_use_of(
             grades[grades.len() - 1],
         ]
     });
-    let mut stocks: Vec<u64> = minds.iter().map(|m| m.stores().wanted()).collect();
+    let mut stocks: Vec<u64> = minds.iter().map(|m| m.gather_kj().unwrap_or(0)).collect();
     stocks.sort_unstable();
     let ways: Vec<Ways> = minds.iter().map(|m| *m.ways()).collect();
     if ways.is_empty() {
@@ -7929,14 +7928,12 @@ fn effort_json(m: &sim::brain::EffortMeasure) -> serde_json::Value {
 /// The reserve learnt (O11, 3 December 2026), as `stores` in the JSON.
 fn stores_json(m: &sim::brain::StoresMeasure) -> serde_json::Value {
     use serde_json::json;
-    let median = m.wanted.get(m.wanted.len() / 2).copied();
     json!({
         "minds": m.minds,
         "keeps": {"kit": m.keeps[0], "told": m.keeps[1], "lived": m.keeps[2]},
         "keep_error_permille_mean": m.keep_error_permille,
         "need": {"kit": m.need[0], "lived": m.need[1]},
         "need_error_permille_mean": m.need_error_permille,
-        "wanted_kj_median": median,
         "rotted": m.learnt.rotted,
         "ate_good": m.learnt.ate_good,
         "told": m.learnt.told,

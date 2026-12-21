@@ -1,15 +1,13 @@
 //! The falling light (17 December 2026; the project lead: « On peut ajouter
 //! la peur du noir… Il y a des gens qui ont plus peur que d'autres, ça va
 //! jouer en fonction du niveau de courage »): the fear read from the light
-//! where a body stands, the twilight's cold, gathering that stops when the
-//! next minute no longer pays, and the hunger felt while waiting, in one
-//! small world.
+//! where a body stands and lowered by a fire's light, in one small world
+//! (lot 3b: the hour set to leave and the evening's plans gone, the one
+//! weighing prices the dark on each course).
 
-use super::{Bears, Brains, Mind, Place, Seen, clock, place_of, place_side, walk_permille, weigh};
 use crate::content::Content;
 use crate::map::{Map, Terrain};
-use crate::memory::Store;
-use crate::{Gauge, Pos, World};
+use crate::{Pos, World};
 
 /// The real content, with fire and the real needs.
 fn rules() -> Content {
@@ -18,39 +16,6 @@ fn rules() -> Content {
         .unwrap();
     rules.needs = ron::from_str(include_str!("../../../../content/needs.ron")).unwrap();
     rules
-}
-
-/// A gatherer at `at`, its camp at `camp`, of `will`, believing the fire
-/// at `fire` alive, knowing a bush bearing where it stands.
-fn gatherer(world: &World, rules: &Content, (at, camp, fire): (Pos, Pos, Pos), will: u8) -> Mind {
-    let id = world.bodies().iter().find(|b| b.pos() == at).unwrap().id();
-    let mut brains = Brains::new(7);
-    brains.adopt_at(world, rules, id, camp);
-    let mut mind = brains.minds.remove(&id).unwrap();
-    mind.will = will;
-    mind.walk_kilotile = walk_permille(world, rules, world.body(id).unwrap(), &mind.effort, 1000);
-    mind.fire.alive.push((fire, 1));
-    mind.fire.felt = Some(1000);
-    mind.seasons.kinds = vec![(
-        1,
-        Some(Bears {
-            crop: 0,
-            year: 1,
-            kj: 900,
-            per_hour_g: 100,
-        }),
-        1,
-    )];
-    let mut place = Place::default();
-    place.kinds.push(Seen {
-        kind: 1,
-        plants: 1,
-        holding: 1,
-        best_kj: 900,
-        looked: None,
-    });
-    mind.places.insert(place_of(at, place_side(rules)), place);
-    mind
 }
 
 #[test]
@@ -63,8 +28,8 @@ fn the_timid_leave_the_bush_sooner_a_fire_lowers_the_fear_and_a_hungry_wait_cost
     let per_day = world.calendar().ticks_per_day();
     let minute = per_day / 1440;
     let dusk = per_day * u64::from(rules.needs.night_from_percent.get(world.time().season)) / 100;
-    let (camp, fire, bush) = (Pos::new(20, 30), Pos::new(21, 30), Pos::new(120, 30));
-    let timid_id = world.spawn_body(bush);
+    let (fire, bush) = (Pos::new(21, 30), Pos::new(120, 30));
+    world.spawn_body(bush);
     // The fear is read from the light: none by day, whole at its dark.
     world.tick.0 = per_day / 2;
     assert_eq!(world.dark_fear_permille(bush, &rules), 0, "by day");
@@ -82,49 +47,7 @@ fn the_timid_leave_the_bush_sooner_a_fire_lowers_the_fear_and_a_hungry_wait_cost
     let by_fire = world.dark_fear_ahead(Pos::new(22, 30), &rules, evening, true);
     let away = world.dark_fear_ahead(bush, &rules, evening, true);
     assert!(by_fire < away, "by the fire {by_fire}, at the bush {away}");
-    // Two gatherers at a bush 100 m out, alike but for their will, a fire
-    // believed at their camp:
-    // each leaves when a minute more there gives less than the fear and
-    // the cold it would then feel arriving rather than by the fire. Both
-    // leave before their walk home meets the dark; the timid sooner.
-    let timid = gatherer(&world, &rules, (bush, camp, fire), 0);
-    let mut bold = timid.clone();
-    bold.will = 100;
-    let body = |at: Pos| world.bodies().iter().find(|b| b.pos() == at).unwrap();
-    let at = |mind: &Mind, here: Pos| {
-        clock::reckon(&world, &rules, body(here), mind, here)
-            .expect("an hour set")
-            .at
-    };
-    let mut no_fire = timid.clone();
-    no_fire.fire.alive.clear();
-    let last = at(&no_fire, bush);
-    let (t, b) = (at(&timid, bush), at(&bold, bush));
-    assert!(t < b, "the timid at {t}, the bold at {b}");
-    assert!(b <= last, "the bold at {b}, its dark's limit {last}");
-    // Hungry, its hearth holding food: home gives the meal at its arrival,
-    // lying here at dawn; the wait costs.
-    world.tick.0 = dusk - 30 * minute;
-    world.bodies[0].condition.hunger = Gauge::at(60);
-    let mut timid = timid;
-    timid.light_umin = super::light_left_umin(&world, &rules);
-    let body = world.body(timid_id).unwrap();
-    let seen = weigh::Seen {
-        sighted: false,
-        wanted_kj: 0,
-        hearth_kj: 3_000,
-        home_tiles: Some(100),
-        room_kj: u64::MAX,
-    };
-    let plans = weigh::plans(
-        &world,
-        &rules,
-        (timid_id, body, bush, camp),
-        &timid,
-        &Store::new(),
-        seen,
-    );
-    let (home, lie) = (plans.parts[0].unwrap(), plans.parts[3].unwrap());
-    assert!(lie.hunger < home.hunger, "lie {lie:?}, home {home:?}");
-    assert!(home.hunger < 0, "it waits its walk home");
+    // Lot 3b: the hour set to leave the bush (`clock::reckon`) and the
+    // evening's plans (`weigh::plans`) are gone; the one weighing prices
+    // the fear of the dark and the night's bed on each course.
 }

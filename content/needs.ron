@@ -2653,6 +2653,15 @@
         // (0.7 to 1.3 times). Absent: exactly the truth. Never a deliberate
         // error: a tribe of a hundred thousand years knows its seasons.
         starting_spread_permille: Some((700, 1300)),
+        // The lean season remembered (lot 3b, 22 December 2026): a founder
+        // remembers its people's hungry stretch in a row, as a share of the
+        // cycle in thousandths, scaled by the calendar's cycle and off the
+        // truth by its own spread above. 167: about two months of twelve,
+        // the late winter and spring lean season of temperate foragers
+        // (Speth and Spielmann 1983 name the season; its length is not
+        // confirmed there): « réglé, to verify ». Absent: no lean season in
+        // the kit.
+        lean_year_permille: Some(167),
     ),
     // The search for an absent kin (D56, amended 27 November 2026): at the
     // dawn's fire a spouse, a parent or a child out longer than it is known

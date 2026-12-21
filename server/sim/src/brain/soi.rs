@@ -1035,7 +1035,7 @@ impl Soi {
 /// it.
 pub(super) fn dark_span(world: &World, mind: &Mind) -> (u64, u64) {
     let per_minute = (world.calendar().ticks_per_day() / 1_440).max(1);
-    let (left, whole) = super::weigh::night_ahead(world, mind);
+    let (left, whole) = super::dark::night_ahead(world, mind);
     let light = (mind.light_umin / 1_000_000).saturating_mul(per_minute);
     if light > 0 {
         (light, light.saturating_add(whole))

@@ -323,7 +323,6 @@ impl FatigueProbe {
                     let c = &mut self.choices[match choice {
                         TripChoice::Home => 0,
                         TripChoice::Stay => 1,
-                        TripChoice::On => 2,
                     }];
                     c.count += 1;
                     c.balance += balance;

@@ -2841,6 +2841,13 @@ pub struct Learning {
     /// drawn for it between the two, in thousandths. Absent: exactly.
     #[serde(default)]
     pub starting_spread_permille: Option<(u32, u32)>,
+    /// The lean season a founder remembers, as a share of the cycle in
+    /// thousandths (lot 3b, 22 December 2026): the hungry journées its
+    /// people's past lived in a row, scaled by the calendar's cycle and
+    /// off the truth by its own spread. « Réglé, to verify ». Absent: no
+    /// lean season in the kit.
+    #[serde(default)]
+    pub lean_year_permille: Option<u32>,
     /// The fears of the night learnt by their count (P, the night weighed,
     /// 12 December 2026; the project lead's yes of 8 December): the
     /// beliefs of the dark (`lost`) and of the beasts (`beast`) weigh the
@@ -3202,6 +3209,7 @@ impl Learning {
                 },
             ],
             starting_spread_permille: Some((700, 1300)),
+            lean_year_permille: Some(167),
             fears: None,
         }
     }
@@ -3361,6 +3369,7 @@ impl Learning {
             || self
                 .starting_spread_permille
                 .is_some_and(|(low, high)| low == 0 || low > high || high > 10_000)
+            || self.lean_year_permille.is_some_and(|p| p > 1000)
         {
             return Err(ContentError::Needs(
                 "learning: clues of CLUES once each with a kind of CLUE_KINDS; episodes_kept 1 to 64; \
@@ -3370,7 +3379,8 @@ impl Learning {
                  each with a kind of CLUE_KINDS (the illness's kind where both note one), \
                  unlived_copy_credit 1 to 100, loaded_percent to 100, woods_permille to 1000; \
                  starting: suspects each a CLUES name and a value it takes, strength low to high \
-                 to 100; starting_spread_permille low 1 to high, high at most 10,000",
+                 to 100; starting_spread_permille low 1 to high, high at most 10,000; lean_year_permille at \
+                 most 1000",
             ));
         }
         Ok(())
