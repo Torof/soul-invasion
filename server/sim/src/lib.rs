@@ -1306,21 +1306,27 @@ struct Goal {
 
 /// The ground as a walk heeding what burns reads it (block 4, 16
 /// December 2026): the ground's own, and `heed` more on each tile of
-/// `burning`, as a dearer ground ([`World::plan_heeded`]).
+/// `burning`, as a dearer ground ([`World::plan_heeded`]); or, with no
+/// `heed` (`None`), each tile of `burning` but the one it stands on
+/// (`own`) as ground it does not step onto, an obstacle as a trunk is
+/// (the walk that found no weighed way, [`World::plan_kept_how`]).
 struct Heeding<'a, 'g> {
     ground: &'a ground::FootLookup<'g>,
     burning: &'a BTreeSet<Pos>,
-    heed: u32,
+    heed: Option<u32>,
+    own: Pos,
 }
 
 impl map::Footing for Heeding<'_, '_> {
     fn cost_at(&self, pos: Pos) -> Option<u32> {
         let cost = self.ground.cost_at(pos)?;
-        Some(if self.burning.contains(&pos) {
-            cost.saturating_add(self.heed)
-        } else {
-            cost
-        })
+        if !self.burning.contains(&pos) {
+            return Some(cost);
+        }
+        match self.heed {
+            Some(heed) => Some(cost.saturating_add(heed)),
+            None => (pos == self.own).then_some(cost),
+        }
     }
 
     fn barred(&self, pos: Pos) -> bool {
@@ -7650,18 +7656,6 @@ impl World {
                 in_sight,
             });
         }
-        // A way that did not weigh what burns and would end standing on a
-        // tile the body sees burning is not walked (23 December 2026): it
-        // is given up as one that cannot set off, and its mind learns of
-        // it as of any way barred. A way that passes such a tile and ends
-        // beyond is walked as ever (any leg crossing one given up, at
-        // first: a body by its fire whose far target lay across it was
-        // refused at every tick); so is one that weighed the fire and
-        // crosses it by choice ([`World::plan_heeded`]).
-        if how != "heeded" && self.ends_on_burning(index, &plan) {
-            self.cannot_set_off(index, target, ordered, rules, events);
-            return work;
-        }
         let walk_speed = rules.movement.walk_speed_cm_per_s;
         let walks = |route: Vec<FinePos>| Event::BodyWalks {
             body: id,
@@ -7784,25 +7778,6 @@ impl World {
         }
     }
 
-    /// Does `plan` end the walk of the body at `index` standing on a tile
-    /// it sees burning (what its plan read, [`Body::burning_weighed`])? A
-    /// way that passes such a tile and ends beyond does not count, nor
-    /// the tile it stands on: it may always step off.
-    fn ends_on_burning(&self, index: usize, plan: &Plan) -> bool {
-        let body = &self.bodies[index];
-        let route = match plan {
-            Plan::Path(route)
-            | Plan::Past(route)
-            | Plan::Skirt(route, _)
-            | Plan::Straight(route, _) => route,
-            Plan::GiveUp => return false,
-        };
-        route.last().is_some_and(|end| {
-            let end = end.tile();
-            end != body.at.tile() && body.burning_seen.contains(&end)
-        })
-    }
-
     /// How a body standing where it is sets off toward `target`
     /// ([`World::set_off`]), and the tiles its searches expanded: a way
     /// in sight to the target; else straight on while nothing in sight
@@ -7848,18 +7823,42 @@ impl World {
         // A walk that heeds what burns, something seen burning: its own
         // search, the burning tiles priced as dearer ground (block 4, 16
         // December 2026), never read back nor kept (the fires change by
-        // the minute). No way found, the walk as ever.
-        if body.heed > 0
-            && !body.burning_seen.is_empty()
-            && let Some((plan, work)) = Self::plan_heeded(
+        // the minute). No way found, a target beyond its sight among them
+        // (23 December 2026): the walk as ever, over the ground where a
+        // tile it sees burning is an obstacle as any in its sight, gone
+        // round, never crossed nor ended on.
+        if body.heed > 0 && !body.burning_seen.is_empty() {
+            if let Some((plan, work)) = Self::plan_heeded(
                 &ground,
                 body.at,
                 (target, sight),
                 (&body.burning_seen, body.heed),
                 rules,
-            )
-        {
-            return (plan, work, "heeded");
+            ) {
+                return (plan, work, "heeded");
+            }
+            let round = Heeding {
+                ground: &ground,
+                burning: &body.burning_seen,
+                heed: None,
+                own: tile,
+            };
+            let budget = rules.movement.path_budget_tiles;
+            let mask = ground::walkable_mask(|t| rules.movement.cost(t));
+            let (plan, work) = self.plan_searched_on(
+                &round,
+                (body.at, body.skirted, &body.went),
+                (target, sight),
+                (
+                    |to| {
+                        Map::search_by(&round, (tile, to), (sight, budget), || {
+                            ground.may_join(tile, to, sight, mask)
+                        })
+                    },
+                    rules.movement.skirts_per_order,
+                ),
+            );
+            return (plan, work, "round");
         }
         if let Some((plan, work)) = Self::straight_step_on(&ground, body.at, (target, sight), rules)
         {
@@ -7879,7 +7878,10 @@ impl World {
             &ground,
             (body.at, body.skirted, &body.went),
             (target, sight),
-            (rules, WAY_WALK),
+            (
+                |to| self.way_searched(&ground, (tile, to), sight, (rules, WAY_WALK)),
+                rules.movement.skirts_per_order,
+            ),
         );
         drop(ground);
         self.plans.keep(key, &plan, work);
@@ -7893,10 +7895,9 @@ impl World {
     /// where each tile of `burning` costs `heed` more ([`Heeding`]), pulled
     /// taut over the same ground. The way round costs less than the step
     /// into the flames, it goes round; else it crosses. `None` when no way
-    /// is found, a target beyond its sight among them: the walk as ever,
-    /// which [`World::set_off`] does not let end on a tile seen burning
-    /// ([`World::ends_on_burning`]): a fire on that line is passed, not
-    /// gone round.
+    /// is found, a target beyond its sight among them: the walk as ever
+    /// over the ground where a tile seen burning is an obstacle
+    /// ([`World::plan_kept_how`]).
     fn plan_heeded(
         ground: &ground::FootLookup<'_>,
         from: FinePos,
@@ -7915,7 +7916,8 @@ impl World {
         let heeding = Heeding {
             ground,
             burning,
-            heed: heed.min(bound),
+            heed: Some(heed.min(bound)),
+            own: tile,
         };
         let mask = ground::walkable_mask(|t| rules.movement.cost(t));
         let (path, work) = Map::search_by(&heeding, (tile, target), (sight, budget), || {
@@ -7945,7 +7947,12 @@ impl World {
                     &ground,
                     (from, Skirted::Not, &[]),
                     (target, sight),
-                    (rules, WAY_LEASH),
+                    (
+                        |to| {
+                            self.way_searched(&ground, (from.tile(), to), sight, (rules, WAY_LEASH))
+                        },
+                        rules.movement.skirts_per_order,
+                    ),
                 )
             })
             .0;
@@ -8026,29 +8033,34 @@ impl World {
         sight: i32,
         rules: &Content,
     ) -> (Plan, u32) {
+        let ground = self.foot(rules);
         self.plan_searched_on(
-            &self.foot(rules),
+            &ground,
             (from, skirted, went),
             (target, sight),
-            (rules, WAY_WALK),
+            (
+                |to| self.way_searched(&ground, (from.tile(), to), sight, (rules, WAY_WALK)),
+                rules.movement.skirts_per_order,
+            ),
         )
     }
 
-    /// [`World::plan_searched`] over `ground`, read for this plan;
-    /// `asker` counts who asked its searches ([`World::way_searched`]).
+    /// [`World::plan_searched`] over `ground`, read for this plan; `way`
+    /// searches a way over that ground from where it stands to a tile
+    /// ([`World::way_searched`], or a search of its own for a ground no
+    /// kept answer holds for).
     fn plan_searched_on(
         &self,
-        ground: &ground::FootLookup<'_>,
+        ground: &impl map::Footing,
         (from, skirted, went): (FinePos, Skirted, &[Pos]),
         (target, sight): (Pos, i32),
-        (rules, asker): (&Content, usize),
+        (way, skirts): (impl Fn(Pos) -> ground::WayAnswer, u32),
     ) -> (Plan, u32) {
-        let movement = &rules.movement;
         let tile = from.tile();
         // Before an A*'s first tiles are past, the pre-test by the chunks'
         // pieces (D32): a target no walkable ground joins within the
         // square is refused, the whole budget counted.
-        let (path, mut work) = self.way_searched(ground, (tile, target), sight, (rules, asker));
+        let (path, mut work) = way(target);
         if let Some(path) = path {
             return (Plan::Path(Map::pull_by(ground, from, &path)), work);
         }
@@ -8071,7 +8083,7 @@ impl World {
         if !seen(target)
             && let Some(past) = self.map.past_obstacle(end, target.centre(), sight, open)
         {
-            let (path, spent) = self.way_searched(ground, (tile, past), sight, (rules, asker));
+            let (path, spent) = way(past);
             work += spent;
             if let Some(path) = path.filter(|p| !p.is_empty()) {
                 return (Plan::Past(Map::pull_by(ground, from, &path)), work);
@@ -8082,7 +8094,7 @@ impl World {
         // a tile a leg of this order began or ended on (it never circles);
         // the legs spent, it stops and says so (D54).
         let legs = went.len().saturating_sub(1);
-        if legs >= usize::try_from(movement.skirts_per_order).unwrap_or(usize::MAX) {
+        if legs >= usize::try_from(skirts).unwrap_or(usize::MAX) {
             return (Plan::GiveUp, work);
         }
         let near = u64::from(MM_PER_TILE.unsigned_abs()) * 3 / 2;

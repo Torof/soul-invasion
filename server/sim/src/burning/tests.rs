@@ -892,9 +892,39 @@ fn a_straight_leg_ending_on_a_tile_seen_burning_is_not_walked() {
     // flames.
     assert_eq!(walked(fire.x, 1000, minutes(2)), (false, true, here));
     assert!(walked(fire.x, 0, minutes(2)).0);
-    // The strip goes on two tiles past the fire: the way passes the
-    // burning tile and ends beyond, and is walked (in a few ticks it has
-    // left its tile).
-    let (_, refused, at) = walked(fire.x + 2, 1000, 5);
-    assert!(!refused && at != here, "{at:?}");
+    // The strip goes on two tiles past the fire, which bars it whole: the
+    // walk that heeds does not cross what it sees burning.
+    assert_eq!(walked(fire.x + 2, 1000, minutes(2)), (false, true, here));
+}
+
+#[test]
+fn a_straight_walk_to_a_far_target_goes_round_a_fire_seen_on_its_line() {
+    let rules = rules();
+    // A ford all over, nothing to burn but the branch: a target beyond
+    // its sight, a fire two tiles ahead on the straight line to it.
+    let (here, fire) = (Pos::new(5, 20), Pos::new(7, 20));
+    let walked = |heed: u32| {
+        let mut w = world_of(Terrain::Ford, 400);
+        let body = w.spawn_body(here);
+        let sight = i32::try_from(w.sight_tiles_at(here, &rules)).unwrap();
+        let far = Pos::new(here.x + sight + 5, here.y);
+        let branch = w.spawn_item("branch", 1500, fire);
+        assert!(w.set_burning(branch, &rules));
+        w.queue(Intention::MoveTo {
+            body,
+            target: far,
+            heed,
+        });
+        let mut events = Vec::new();
+        let mut on_fire = false;
+        for _ in 0..minutes(90) {
+            w.step(&rules, &mut events);
+            on_fire |= w.body(body).unwrap().pos() == fire;
+        }
+        (on_fire, w.body(body).unwrap().pos() == far)
+    };
+    // Heeding what burns, it never stands on the burning tile and
+    // arrives; heeding nothing, it walks through it.
+    assert_eq!(walked(1000), (false, true));
+    assert!(walked(0).0);
 }
