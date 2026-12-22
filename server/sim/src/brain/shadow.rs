@@ -1519,7 +1519,7 @@ impl<'a> ThirstLaw<'a> {
 ///   power, Price et al. 1983; at the top, its own death), as thirst's
 ///   ([`ThirstLaw`]): the minutes of light of its whole road without food,
 ///   from a full reserve to its death (the reserve spent, then its
-///   vitality falling by `starving_per_day`), sum to its own death. Left
+///   last reserve, its muscle and its last fat), sum to its own death. Left
 ///   at the horizon, the share of that road the food it still lacks would
 ///   walk back. Before (E, 15 December 2026), its death was priced only
 ///   past the fat its body held, and nothing before.
@@ -2488,13 +2488,18 @@ mod tests {
         assert!(at(100, 0, 0), "a day's room: a minute");
         assert!(!at(100, 500_000, 0), "half stilled by its ketosis");
         assert!(!at(1, 0, 10), "a tenth of its fat spent: little");
+        // Model B (23 December 2026): its road without food is longer (17
+        // journées of fat, 12 of last reserve), so its death is spread over
+        // more minutes: its exhaustion alone weighs a minute of work from
+        // about half its fat spent (two fifths, on lot 1d's 5 journées).
+        assert!(!at(1, 1_000_000, 40), "two fifths spent: not yet");
         assert!(
-            at(1, 1_000_000, 40),
-            "two fifths spent, whatever its ketosis"
+            at(1, 1_000_000, 60),
+            "three fifths spent, whatever its ketosis"
         );
         // Lot 1a (21 December 2026): its head reads only what it feels;
         // full (no room left today), it feels no hunger, whatever its fat.
-        assert!(!at(0, 0, 40), "full: two fifths spent, nothing felt");
+        assert!(!at(0, 0, 60), "full: three fifths spent, nothing felt");
     }
 
     #[test]
@@ -2509,7 +2514,7 @@ mod tests {
         let soi = super::super::soi::Soi::innate(&world, &rules);
         let law = FoodLaw::of(&world, &rules, (body, &soi), 200);
         assert!(law.priced());
-        let starve = 100 * 1_000_000 / i64::from(rules.needs.starving_per_day.max(1));
+        let starve = soi.starve(&rules);
         let end = law.reserve + starve;
         let (mut lean, mut sum) = (0, 0_i64);
         while lean < end {

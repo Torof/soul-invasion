@@ -889,8 +889,6 @@ pub struct Needs {
     pub fatigue_per_day_awake: u32,
     /// Fatigue falls this much per day asleep.
     pub rest_per_day_asleep: u32,
-    /// Vitality lost per day once the fat reserve is spent.
-    pub starving_per_day: u32,
     /// Vitality lost per day while cold is at its maximum.
     pub freezing_per_day: u32,
     /// Vitality regained per day when fed, warm enough and rested.
@@ -910,6 +908,31 @@ pub struct Needs {
     /// The body's clock when absent: `reserve_kj` as it is, as before.
     #[serde(default)]
     pub reserve_clock: Clock,
+    /// A thinning body burns less (model B, 23 December 2026): what its
+    /// resting burn has lost, in percent, once it has spent
+    /// `thrift_at_spent_permille` of its fat (Keys et al. 1950; Dulloo and
+    /// Jacquet 1998: the economy follows the fat lost); a straight line
+    /// from a full reserve to there (réglé), and no further beyond. 0 when
+    /// absent: a body burns the same at any fat.
+    #[serde(default)]
+    pub thrift_percent: u32,
+    /// The share of its fat spent, in thousandths, at which a body's
+    /// thrift is whole. 1000 when absent.
+    #[serde(default = "permille_1000")]
+    pub thrift_at_spent_permille: u32,
+    /// The muscle a grown man can still burn, in kilojoules (model B): a
+    /// third of his lean mass (Dulloo and Jacquet 1999), to a body's size.
+    /// With `last_fat_kj` its last reserve, spent once the fat above the
+    /// healthy floor (`reserve_kj`) is, and whose end is its death. 0 when
+    /// absent.
+    #[serde(default)]
+    pub muscle_kj: u32,
+    /// The fat a grown man keeps under the healthy floor, in kilojoules
+    /// (model B; Friedl et al. 1994, Dulloo and Jacquet 1999): burnt at
+    /// the end with the muscle, to a body's own fat (its age and sex, as
+    /// `reserve_kj`). 0 when absent.
+    #[serde(default)]
+    pub last_fat_kj: u32,
     /// Under this share of its reserve, in percent, a body is thin. 50
     /// when absent.
     #[serde(default = "percent_50")]
@@ -6421,7 +6444,10 @@ impl Ages {
 
     /// The fat reserve of a body `age_milli` thousandths of a year old, of
     /// `sex`, in thousandths of a grown man's: its size by age, and a
-    /// woman's own share (D47, amended 25 November 2026).
+    /// woman's own share (D47, amended 25 November 2026). A child's fat
+    /// goes with its need, a simplification, named, to revisit (model B,
+    /// 23 December 2026: a real child of five to ten holds half as many
+    /// days of its need as a grown body).
     #[must_use]
     pub fn reserve_permille(&self, age_milli: u64, sex: Sex) -> u32 {
         self.scaled_permille(age_milli, sex, self.woman_reserve_percent)
@@ -6607,10 +6633,13 @@ impl Needs {
             || self.weak_percent > self.thin_percent
             || self.thin_percent > 100
             || !(1..=100).contains(&self.weak_pace_percent)
+            || self.thrift_percent >= 100
+            || !(1..=1000).contains(&self.thrift_at_spent_permille)
         {
             return Err(ContentError::Needs(
                 "reserve_kj is positive, a stomach kept with a gut, \
-                 weak_percent at most thin_percent at most 100, weak_pace_percent 1 to 100",
+                 weak_percent at most thin_percent at most 100, weak_pace_percent 1 to 100, \
+                 thrift_percent under 100, thrift_at_spent_permille 1 to 1000",
             ));
         }
         Ok(())
@@ -6626,6 +6655,28 @@ impl Needs {
     #[must_use]
     pub fn reserve_j(&self) -> u64 {
         u64::from(self.reserve_kj) * 1000
+    }
+
+    /// The last reserve of a body of `size_permille` (thousandths of a
+    /// grown man) whose fat is `reserve_ppm` millionths of his, in joules
+    /// (model B, 23 December 2026): its muscle to its size, and its fat
+    /// under the healthy floor to its own fat. In life the two are burnt
+    /// along with the fat from the first days and end together (Dulloo and
+    /// Jacquet 1999); here they follow it, a simplification, named.
+    #[must_use]
+    pub fn last_reserve_j(&self, size_permille: u32, reserve_ppm: u32) -> u64 {
+        u64::from(self.muscle_kj) * u64::from(size_permille.min(1000))
+            + u64::from(self.last_fat_kj) * u64::from(reserve_ppm) / 1000
+    }
+
+    /// What the resting burn of a body that spent `spent_ppm` millionths
+    /// of its fat has lost, in millionths (model B): a straight line
+    /// (réglé) from nothing at a full reserve to `thrift_percent` at
+    /// `thrift_at_spent_permille` spent, and no further.
+    #[must_use]
+    pub fn thrift_ppm(&self, spent_ppm: u64) -> u64 {
+        let whole = u64::from(self.thrift_at_spent_permille.max(1)) * 1000;
+        u64::from(self.thrift_percent) * 10_000 * spent_ppm.min(whole) / whole
     }
 
     /// The fat reserve's scale on a world of `calendar`, in millionths of
@@ -7334,7 +7385,6 @@ impl Content {
             ("cold_relief_per_day", needs.cold_relief_per_day),
             ("fatigue_per_day_awake", needs.fatigue_per_day_awake),
             ("rest_per_day_asleep", needs.rest_per_day_asleep),
-            ("starving_per_day", needs.starving_per_day),
             ("freezing_per_day", needs.freezing_per_day),
             ("vitality_regain_per_day", needs.vitality_regain_per_day),
             ("kj_per_hunger_point", needs.kj_per_hunger_point),
@@ -7342,6 +7392,13 @@ impl Content {
             at_most("needs.ron", field, value, MILLION)?;
         }
         at_most("needs.ron", "reserve_kj", needs.reserve_kj, 1000 * MILLION)?;
+        at_most("needs.ron", "muscle_kj", needs.muscle_kj, 1000 * MILLION)?;
+        at_most(
+            "needs.ron",
+            "last_fat_kj",
+            needs.last_fat_kj,
+            1000 * MILLION,
+        )?;
         at_most("needs.ron", "stomach_g", needs.stomach_g, MILLION)?;
         let ages = &needs.ages;
         // The young's pace in percent as the need (the children's lot).
@@ -7834,11 +7891,12 @@ pub const SAMPLE_NEEDS: &str = r"(
     cold_relief_per_day: 600,
     fatigue_per_day_awake: 120,
     rest_per_day_asleep: 300,
-    starving_per_day: 100,
     freezing_per_day: 400,
     vitality_regain_per_day: 50,
     kj_per_hunger_point: 25,
     reserve_kj: 3300,
+    // A day of its need between its fat spent and its death.
+    muscle_kj: 825,
     carte: (landmarks: 128, routes: 128),
 )";
 

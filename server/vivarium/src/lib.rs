@@ -3833,8 +3833,15 @@ pub fn run_watched(
         // The brain lets a mind go once its body's vitality is under a
         // point, a little before the body dies: what it thought is read
         // now, or its page would say 0 (audit of 20 November 2026, F8).
+        // A body dying of hunger keeps its vitality to its end (model B,
+        // 23 December 2026): it is read on the last of its last reserve,
+        // under a hundredth of a journée of its need left to burn.
         for body in world.bodies() {
-            if body.condition().vitality.points() == 0
+            let c = body.condition();
+            let last_left = c.last_reserve_j(&content.needs).saturating_sub(c.wasted_j);
+            let starving = c.reserve_left_j(&content.needs) == 0
+                && last_left * 100 < c.need_j_per_day(&content.needs);
+            if (c.vitality.points() == 0 || starving)
                 && let Some(mind) = brains.mind(body.id())
             {
                 let person = people.entry(body.id()).or_default();
@@ -4637,8 +4644,8 @@ pub fn run_watched(
         ("cold a day of night", needs.cold_per_day_at_night),
         ("fatigue a day awake", needs.fatigue_per_day_awake),
         (
-            "vitality lost a day starving, the fat reserve spent",
-            needs.starving_per_day,
+            "last reserve after the fat (muscle and last fat), kJ",
+            needs.muscle_kj + needs.last_fat_kj,
         ),
         ("fat reserve, kJ", needs.reserve_kj),
         (
@@ -8302,6 +8309,11 @@ mod tests {
         let settings = Settings { days: 8, ..small() };
         let mut content = content().clone();
         content.needs.reserve_kj = 60_000;
+        // A tenth of a journée of last reserve after the fat and no thrift
+        // (model B, 23 December 2026): the short fat, as before.
+        content.needs.muscle_kj = 1_000;
+        content.needs.last_fat_kj = 0;
+        content.needs.thrift_percent = 0;
         // The whole need burnt at rest, as before 1 December 2026 (D61):
         // sitting on the bare patch no longer saves the reserve.
         content.needs.rest_burn_percent = 100;

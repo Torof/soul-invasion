@@ -141,42 +141,55 @@
 // cold_relief_per_day:     600 — four hours of daylight undo it.
 // fatigue_per_day_awake:   120 — twenty hours awake fill the gauge.
 // rest_per_day_asleep:     300 — eight hours of sleep empty it.
-// starving_per_day:        100 — once the reserve is spent, a day kills
-//                          (lot 3, 16 November 2026).
 // freezing_per_day:        400 — six hours at full cold kill: a summer
 //                          night outside hurts but does not kill.
 // vitality_regain_per_day: 50 — two days fed, warm and rested to heal.
 // kj_per_hunger_point:     100 — the gauge is a day's 10,000 kJ: a meal of
 //                          hazelnuts (300 g, 7,800 kJ) relieves 78 points,
 //                          a handful of berries (100 g, 250 kJ) 2.
-// reserve_kj:              300000 — a grown adult's fat is 10 to 15 kg,
-//                          300 to 500 MJ: six to eight weeks without
-//                          food (decided 22 November 2026, D46 amended;
-//                          it was 60,000, six days, from 16 November).
-//                          The real body's: the game's follows the clock
-//                          below. Thin and weak stay in percent of the
-//                          reserve.
-// reserve_clock:           Season — each store of the body is measured on
-//                          the clock of its own real time (lot 1d, 22
-//                          December 2026; D09, D46). The fat empties in
-//                          weeks and refills over months: a season's
-//                          affair. Its size in the game is the real one
-//                          times a game season over a real one, 16
-//                          journées over 91.25 days: 52.6 MJ for a grown
-//                          man, 73.6 for a woman (140 %). Without food a
-//                          man's is spent in some 6 journées, a woman's in
-//                          some 10: the real share of a season (46 to 73
-//                          days in the 1981 hunger strikes), 5.7 times
-//                          shorter than a real body's days, named. A lean
-//                          season short a tenth of the need takes 30 % of
-//                          it, as in life (2 to 5 kg of 10 to 20 in a
-//                          forager's lean season). The stomach empties at
-//                          its steady rate (gut_kj_per_hour): a woman a third
-//                          full, her stomach kept full, refills it to 80 %
-//                          in some 7 journées (some 6 real weeks at the
-//                          gut's ceiling, as a real body would); found
-//                          food sets the rest. Absent: the
-//                          body's clock, reserve_kj as it is.
+// reserve_kj:              172000 — the fat a lean forager can burn (model
+//                          B, 23 December 2026; D09, D46): a Hadza man
+//                          weighs 50.9 kg and carries 6.9 kg of fat
+//                          (Pontzer et al. 2012; 6.7 kg in Pontzer et al.
+//                          2018), a healthy man does not go under 2.5 kg
+//                          (Friedl et al. 1994), and a kilo holds 39.4 MJ:
+//                          4.4 kg, 17 journées of his need. It was 300,000
+//                          (a 70 kg Westerner's 10 to 15 kg, 22 November
+//                          2026) and 60,000 before (16 November). Thin and
+//                          weak stay in percent of the reserve.
+// reserve_clock:           Body — the fat is energy, on the scale of the
+//                          food and of the day's need: a journée is lived
+//                          as a real day (D09). Lot 1d (22 December 2026)
+//                          had put it on the season's clock (Season: the
+//                          size times a game season over a real one, 52.6
+//                          MJ for a man), which left it 5.7 times too
+//                          small for what stays on the body's clock, an
+//                          illness or three bad journées. The lean season
+//                          of the game is short and deep, a compression
+//                          the world carries, named.
+// thrift_percent:          40 — a thinning body burns less: its resting
+//                          burn has fallen by 40 % once two thirds of its
+// thrift_at_spent_permille: 667  fat are spent (Keys et al. 1950, the
+//                          Minnesota men at 24 weeks; Dulloo and Jacquet
+//                          1998: the economy follows the fat lost). The
+//                          straight line from a full reserve to there is
+//                          réglé; no further fall beyond.
+// muscle_kj:               60000 — the last reserve, spent once the fat
+// last_fat_kj:             59000   above is: a third of the lean mass can
+//                          go (Dulloo and Jacquet 1999: some 14 kg of a
+//                          Hadza man's 44, at 4.3 MJ a kilo), to a body's
+//                          size; and the 1.5 kg of fat under the healthy
+//                          floor (Friedl et al. 1994; about 1 kg is left
+//                          at death, Elia 1991), to a body's own fat (a
+//                          woman's floor in proportion, no source). Its
+//                          end is the body's death, some 18 journées of a
+//                          lying man's burn after his fat: a whole fast
+//                          kills in some 45 journées (57 to 73 real days
+//                          in the 1981 hunger strikes). In life muscle and
+//                          fat are burnt together and end together; here
+//                          one after the other, a simplification, named.
+//                          Before, a day killed once the fat was spent
+//                          (starving_per_day, lot 3, 16 November 2026).
 // thin_percent:            50 — thin under half its reserve: whole pace
 //                          above it (lot S2, 16 December 2026: the lean
 //                          tissue, the muscle, is spent mostly once the
@@ -224,12 +237,15 @@
     cold_relief_per_day: 600,
     fatigue_per_day_awake: 120,
     rest_per_day_asleep: 300,
-    starving_per_day: 100,
     freezing_per_day: 400,
     vitality_regain_per_day: 50,
     kj_per_hunger_point: 100,
-    reserve_kj: 300000,
-    reserve_clock: Season,
+    reserve_kj: 172000,
+    reserve_clock: Body,
+    thrift_percent: 40,
+    thrift_at_spent_permille: 667,
+    muscle_kj: 60000,
+    last_fat_kj: 59000,
     thin_percent: 50,
     weak_percent: 20,
     weak_pace_percent: 70,
@@ -245,7 +261,11 @@
     // alone is not her size: 140 % of a man's of her age (the project
     // lead, 25 November 2026: women carry more fat than men, to live
     // through a lean season and bear children; forager women hold some
-    // 1.3 to 1.6 times men's fat by weight). A woman nursing
+    // 1.3 to 1.6 times men's fat by weight). A child's fat goes with its
+    // need, as many journées as a grown body's: a simplification, named,
+    // to revisit (model B, 23 December 2026: a real child of five to ten
+    // is the leanest of its life, 6 to 12 days of its need against 17,
+    // and the under-fives die first in famines). A woman nursing
     // needs 25 % more, and her infant burns nothing of its own; weaned at
     // two, it walks and gathers for itself. A child's pace grows with its
     // legs (the children's lot, 3 December 2026, no step at an age): a
