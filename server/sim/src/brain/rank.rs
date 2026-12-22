@@ -943,30 +943,27 @@ fn weigh_now(t: &mut Thought<'_>, mind: &mut Mind, store: bool) -> Option<shadow
     } else {
         hold.map_or(t.here, |h| h.key.at)
     };
-    let mut after = answers(t, mind, life);
-    // The food it would gather or look for answers its hunger after
-    // another answer too, as its rival offers it (lot S1, 15 December
-    // 2026): before, a drink left its hunger to the closed form while a
-    // meal found its water at hand, and a thirsty body at the water went
-    // to eat first, again and again.
-    if let Some((_, r)) = rivals.iter().find(|(_, r)| r.piece.key.kind == SKind::Eat) {
-        after.push(r.piece);
-    }
-    // The evening's plans' price of the dark: its fears of a walk in the
-    // dark read once as it perceives it here, by the unit of their count,
-    // by its caution (D, 15 December 2026: one reading of beliefs,
-    // [`weigh::fear_parts`]; before, the dark's belief by the walk and the
-    // beasts' read as a night lying here).
-    let dark_of = || {
-        // Learnt by its count, being lost costs it the night out it would
-        // lie against its night at home, as the evening's plans weigh them
-        // (their values read after their own risks: a simplification,
-        // named).
-        let lost_price = match &plans {
-            Some(p) if super::fears::on(rules) => p.home.map_or(0, |h| (h - p.lie).max(0)),
-            _ => 0,
+    // The price of the dark: its fears of a walk in the dark, read of the
+    // walk a list makes, by the end of it farthest from its bed, wherever
+    // it starts (the projection, 23 December 2026), by the unit of their
+    // count, by its caution (D, 15 December 2026: one reading of beliefs,
+    // [`weigh::fear_parts`]). Before, they were read once a thought of one
+    // walk, home from where it stood: at its camp that walk is none, and
+    // every walk into the night from there paid no fear.
+    let dark_of = |end: Pos| {
+        // Learnt by its count, being lost costs it the night it would lie
+        // out at that end, out of every warmth, against its night in its
+        // bed: the cold of each and its fears lying there.
+        let lost_price = if super::fears::on(rules) {
+            let cold = weigh::night_cold_ahead(world, rules, mind);
+            let risk =
+                |at| weigh::night_out_risk(world, rules, (id, body, at, home), mind, memory, None);
+            let in_bed = cold * i64::from(1000_u32.saturating_sub(night.warmth)) / 1000;
+            (cold + risk(end) - in_bed - risk(night.bed)).max(0)
+        } else {
+            0
         };
-        let out = weigh::walk_out(world, rules, (id, body, here, home), mind);
+        let out = weigh::walk_out_by(world, rules, (id, body, here, home), mind, end);
         let (walk, night) = weigh::fear_parts(world, rules, mind, memory, (&out, lost_price));
         let caution = weigh::caution_percent(rules, mind.will);
         (walk * caution / 100, night * caution / 100)
@@ -986,7 +983,7 @@ fn weigh_now(t: &mut Thought<'_>, mind: &mut Mind, store: bool) -> Option<shadow
         (id, body),
         mind,
         (hold, &rivals),
-        (life, &after, &dark_of, night),
+        (life, &dark_of, night),
     ) else {
         // Nothing held and nothing offered yet: its thirst, felt, keeps
         // what its answer lacks on its glance, and its rise wakes the
@@ -1019,14 +1016,10 @@ fn open_now(
     t: &Thought<'_>,
     mind: &Mind,
     (hold, rivals, night): (Option<Piece>, &[(i64, Rival)], shadow::Night),
-    (dark_of, away, home_tiles): (&dyn Fn() -> (i64, i64), bool, u64),
+    (dark_of, away, home_tiles): (&dyn Fn(Pos) -> (i64, i64), bool, u64),
 ) -> (shadow::Open, bool, u8, bool) {
     let (world, rules, id, body, here) = (t.world, t.rules, t.id, t.body, t.here);
     let home = mind.ways.home;
-    let mut at_bed = answers(t, mind, night.bed);
-    if let Some((_, r)) = rivals.iter().find(|(_, r)| r.piece.key.kind == SKind::Eat) {
-        at_bed.push(r.piece);
-    }
     let to_home = (!fire::at_home(mind, here)).then_some(home);
     let open = shadow::open(
         world,
@@ -1034,7 +1027,7 @@ fn open_now(
         (id, body),
         mind,
         (hold, rivals, to_home),
-        (&at_bed, dark_of, night),
+        (dark_of, night),
     );
     let tiles = if night.bed == here {
         0
@@ -1060,40 +1053,6 @@ pub(super) fn known_water(world: &World, rules: &Content, mind: &Mind, from: Pos
         .filter(|place| !mind.barred(world, rules, (from, place.stand)))
         .min_by_key(|place| (far(place.stand, from), place.stand.y, place.stand.x))
         .map(|place| place.stand)
-}
-
-/// What answers its needs from `life`, where its usual life goes on, as
-/// the group's proposers would answer them there, by its own map and
-/// beliefs only ([`shadow::weigh`]'s horizon): thirst, the water in its
-/// hands, else the nearest it knows open from there; hunger, what it
-/// carries, then its hearth's share when `life` is its camp; the food it
-/// would gather or look for is its hunger's rival, added by
-/// [`weigh_now`].
-fn answers(t: &Thought<'_>, mind: &Mind, life: Pos) -> Vec<Piece> {
-    let (world, rules, id) = (t.world, t.rules, t.id);
-    let mut out = Vec::with_capacity(3);
-    if t.c.thirst.points() > 0 {
-        if !world.water_carried(id, rules).is_empty()
-            || (life == t.here && water_by(world.map(), life).is_some())
-        {
-            out.push(Piece::at(SKind::Drink, life, 0));
-        } else if let Some(at) = known_water(world, rules, mind, life) {
-            out.push(Piece::at(SKind::Drink, at, 0));
-        }
-    }
-    // Its stomach full, felt, it is offered no meal (lot 1d follow-up).
-    if t.c.felt_hunger(&rules.needs).felt() && !t.c.full(&rules.needs) {
-        if carried_food(world, rules, id).is_some() {
-            let carried = carried_kj(world, rules, id);
-            out.push(Piece::at(SKind::EatCarried, life, carried));
-        }
-        if t.home_seen.0 > 0
-            && let Some(at) = pooling::hearth_meal_at(world, rules, t.ties, (t.body, life), mind)
-        {
-            out.push(Piece::at(SKind::EatHearth, at, t.home_seen.0));
-        }
-    }
-    out
 }
 
 /// The bound of its best answer to each need (thirst, hunger), for its
@@ -1125,7 +1084,13 @@ fn rivals(t: &mut Thought<'_>, mind: &mut Mind) -> (Vec<(i64, Rival)>, Option<i6
     let mut out: Vec<(i64, Rival)> = Vec::with_capacity(4);
     let offer = |out: &mut Vec<(i64, Rival)>, mind: &Mind, step, piece: Piece| {
         let b = shadow::bound((world, rules), body, mind, &piece, carried);
-        if b > 0 {
+        // An answer is weighed against what staying costs, its walk in the
+        // weighing (the projection, 23 December 2026: before, an answer
+        // whose walk cost more than it relieved was not offered); what
+        // relieves nothing where it stands has nothing to weigh.
+        let mut near = piece;
+        near.key.at = here;
+        if b > 0 || shadow::bound((world, rules), body, mind, &near, carried) > 0 {
             out.push((b, Rival { step, piece }));
         }
     };
@@ -1219,6 +1184,7 @@ fn rivals(t: &mut Thought<'_>, mind: &mut Mind) -> (Vec<(i64, Rival)>, Option<i6
                 None
             };
             let want = shadow::want_kj(rules, body, false, t.home_seen);
+            let burn_kj = mind.effort_j.1 / 1000;
             let piece = match goal {
                 Some(Goal::Plant(target)) => {
                     t.food.kinds.get(usize::from(target.aim.kind)).map(|kind| {
@@ -1240,15 +1206,20 @@ fn rivals(t: &mut Thought<'_>, mind: &mut Mind) -> (Vec<(i64, Rival)>, Option<i6
                 // in its belief of the land, 21 December 2026:
                 // [`super::search_hope`]), as a gathering where it stands,
                 // the burn of the gathering given back as the evening's
-                // weighing does, since the shadow's hours spend it. None
-                // where it hopes nothing. Before (#582), a whole meal at
-                // even odds, found at once a sight ahead.
+                // weighing does, since the shadow's hours spend it. A
+                // search it believes gives less than it burns is weighed
+                // too, against what staying costs (the projection, 23
+                // December 2026: before, offered only with a net hope
+                // above zero, and a hungry body in a lean land was offered
+                // nothing); none where it believes it gives nothing at all.
+                // Before (#582), a whole meal at even odds, found at once a
+                // sight ahead.
                 None => looks
                     .then(|| super::search_hope(world, rules, (id, here), mind, t.seed))
-                    .filter(|&hope| hope > 0)
-                    .map(|hope| {
-                        let burn = mind.effort_j.1 / 1000;
-                        let rate = u64::try_from(hope).unwrap_or(0).saturating_add(burn);
+                    .map(|hope| hope.saturating_add(i64::try_from(burn_kj).unwrap_or(0)))
+                    .filter(|&rate| rate > 0)
+                    .map(|rate| {
+                        let rate = u64::try_from(rate).unwrap_or(0);
                         shadow::gather_at(mind, rate, (here, false, want))
                     }),
             };

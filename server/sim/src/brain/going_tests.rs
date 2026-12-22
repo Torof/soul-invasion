@@ -457,7 +457,6 @@ fn a_search_for_food_is_hoped_for_and_its_leg_ends_in_a_thought() {
     // more of a search.
     let mind = &brains.minds[&id];
     assert!(mind.places.len() > 1, "the land seen empty kept");
-    assert_ne!(mind.doing, Doing::Exploring(Why::Hunger), "no search on");
     run_hungry(&mut bare, &rules, &mut none, 4_000, &|b| {
         b.minds[&id].doing == Doing::Exploring(Why::Hunger)
     });
