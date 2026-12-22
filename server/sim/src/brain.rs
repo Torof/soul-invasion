@@ -27131,6 +27131,37 @@ mod tests {
     }
 
     #[test]
+    fn a_leg_that_brought_it_no_nearer_home_is_no_part_of_its_return() {
+        // The edge (22 December 2026): set off home, turned to something
+        // else where the way home it believes is no shorter than as it
+        // set off, then home under that other doing: nothing was
+        // expected of that return, and nothing is kept of it (before:
+        // the leg's ticks as a share of one tick, a walk home believed a
+        // hundred times its length).
+        let rules = carte_rules();
+        let map = Map::filled(300, 300, Terrain::Grass);
+        let home = Pos::new(40, 40);
+        let mut world = World::empty(Calendar::new(1, 7200).unwrap(), map);
+        let id = world.spawn_body(home);
+        let mut mind = Mind::new(home);
+        let homeward = |world: &mut World, mind: &mut Mind, (p, now): (Pos, u64)| {
+            world.bodies[0].at = p.centre();
+            clock::homeward(world, &rules, world.body(id).unwrap(), mind, now);
+        };
+        mind.doing = Doing::Home;
+        homeward(&mut world, &mut mind, (Pos::new(140, 40), 1_000));
+        mind.doing = Doing::Nothing;
+        homeward(&mut world, &mut mind, (Pos::new(240, 40), 1_500));
+        homeward(&mut world, &mut mind, (home, 2_000));
+        assert!(mind.homeward.is_none(), "home");
+        assert!(mind.overruns.is_empty(), "{:?}", mind.overruns);
+        assert!(mind.guessed.is_empty(), "{:?}", mind.guessed);
+        // A return with nothing expected is a share of nothing.
+        clock::overran(&mut mind.overruns, 500, 0);
+        assert!(mind.overruns.is_empty(), "{:?}", mind.overruns);
+    }
+
+    #[test]
     fn a_walk_by_its_map_is_never_shorter_than_the_straight_line() {
         // The real law (6 December 2026): its ways are counted leg by
         // leg in whole tiles, rounded down; a way of many legs came out
