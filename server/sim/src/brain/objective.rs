@@ -639,6 +639,26 @@ impl Slot {
         }
     }
 
+    /// Whether its list ended, as it can see or feel (weigh on news, 23
+    /// December 2026): it holds no objective, or only to stay; the felt
+    /// thing at its objective's root ceased (the slot's one judge); or it
+    /// stands at its camp, `home`, that its objective wanted to be at.
+    pub(super) fn ended(&self, felt: Felt, home: bool) -> Option<super::cost::News> {
+        use super::cost::News;
+        let Some(o) = self.active else {
+            return Some(News::NoObjective);
+        };
+        if matches!(o.means, Means::Idle | Means::StayOut) {
+            Some(News::Staying)
+        } else if o.root.judged() && !felt.has(o.root) {
+            Some(News::Ceased)
+        } else if home && matches!(o.want, Want::BeAt(Spot::Camp | Spot::Bed)) {
+            Some(News::AtCamp)
+        } else {
+            None
+        }
+    }
+
     /// The active objective.
     pub(super) fn active(&self) -> Option<&Objective> {
         self.active.as_ref()

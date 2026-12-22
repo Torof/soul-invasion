@@ -173,10 +173,85 @@ impl Wake {
 
     /// Its bit in a mind's [`Woke`].
     #[must_use]
-    pub(super) fn bit(self) -> u32 {
+    pub(super) const fn bit(self) -> u32 {
         1 << (self as u32)
     }
 }
+
+/// The news a weighing answers (weigh on news, 23 December 2026), each
+/// with the kind of news it is ([`NEWS_KINDS`]): its list ended or is
+/// empty; an act did not give what it promised; an answer to a need came
+/// within its sight or its hands; a need grew by enough to pay what its
+/// answer lacked; the hour it foresaw for its course came; its body, the
+/// sky or the others spoke.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum News {
+    /// List ended: it holds no objective.
+    NoObjective,
+    /// List ended: it only stays.
+    Staying,
+    /// List ended: the felt thing at its objective's root ceased.
+    Ceased,
+    /// List ended: it stands at the camp its objective wanted to be at.
+    AtCamp,
+    /// List ended: its activity at hand is done (a meal, laying down,
+    /// feeding, its hands).
+    Done,
+    /// List ended: what it held ordered nothing.
+    NothingOrdered,
+    /// Promise missed: the world refused its act.
+    Refused,
+    /// Promise missed: its activity found no next piece (its corner, its
+    /// walk short of its end, its carer, its search).
+    NoNextPiece,
+    /// Promise missed: it stopped short of where its walk went.
+    StoppedShort,
+    /// Promise missed: what it held could not go on.
+    CannotGoOn,
+    /// At hand: an answer seen on its walk.
+    SeenWalking,
+    /// At hand: an answer seen at an act's end.
+    SeenAtEnd,
+    /// At hand: an answer in its hands.
+    InHands,
+    /// A need grown by enough to pay what its answer lacked.
+    Need,
+    /// The hour it foresaw for its course came, the course not ended.
+    Foreseen,
+    /// Its body, the sky or the others: the dawn, the dark, sleep, its
+    /// own hour, its hearth, its carer, a search.
+    BodyOrSky,
+}
+
+/// The names of [`News`]'s cases, in their order.
+pub const NEWS: [&str; 16] = [
+    "no_objective",
+    "staying",
+    "ceased",
+    "at_camp",
+    "activity_done",
+    "nothing_ordered",
+    "refused",
+    "no_next_piece",
+    "stopped_short",
+    "cannot_go_on",
+    "seen_walking",
+    "seen_at_act_end",
+    "in_hands",
+    "need",
+    "foreseen_hour",
+    "body_or_sky",
+];
+
+/// The kinds of news, and the cases of [`NEWS`] each holds (from, to).
+pub const NEWS_KINDS: [(&str, usize, usize); 6] = [
+    ("list_ended", 0, 6),
+    ("promise_missed", 6, 10),
+    ("at_hand", 10, 13),
+    ("need", 13, 14),
+    ("foreseen_hour", 14, 15),
+    ("body_or_sky", 15, 16),
+];
 
 /// The causes a mind was woken by since its last thought, as bits.
 pub(super) type Woke = u32;
@@ -353,6 +428,13 @@ pub struct Cost {
     /// The pieces of an activity a body did with no thought (the light
     /// brain, lot 3), by kind ([`PIECES`]'s order).
     pub pieces: [u64; 8],
+    /// The weighings, by the news that asked for each ([`NEWS`]'s order;
+    /// weigh on news, 23 December 2026): the thoughts that weighed its
+    /// course again. An act's end that was no news is not one.
+    pub weighings: [u64; 16],
+    /// The acts' ends that were no news: what it held went on with no
+    /// weighing (weigh on news, 23 December 2026).
+    pub held: u64,
     /// The thoughts woken by a stop while it looked for something (lot C
     /// of the wakes, 6 December 2026): the legs of a search that were
     /// thoughts, not pieces.
@@ -396,7 +478,7 @@ impl PartialEq for Cost {
             self.changed,
             self.same,
             self.mind_ticks,
-            self.pieces,
+            (self.pieces, self.weighings, self.held),
             self.explore_arrivals,
             (self.looks, self.looks_unplaced, self.corner_plants),
             (self.corner_ends, self.corner_ends_plants, self.arrived_by),
@@ -405,7 +487,7 @@ impl PartialEq for Cost {
             other.changed,
             other.same,
             other.mind_ticks,
-            other.pieces,
+            (other.pieces, other.weighings, other.held),
             other.explore_arrivals,
             (other.looks, other.looks_unplaced, other.corner_plants),
             (

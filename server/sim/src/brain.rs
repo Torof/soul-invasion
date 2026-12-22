@@ -180,8 +180,8 @@ pub use carte::{
 pub use causes::{Cause, CountStep, Counted, Counts, Felt, Tally};
 pub use circle::{CirclesHeld, OwnHeld};
 pub use cost::{
-    AGES, ARRIVED_DOING, CORNER_ENDS, CORNER_PLANTS_MAX, Cost, LOOKS, PIECES, Parts, Wake,
-    age_group,
+    AGES, ARRIVED_DOING, CORNER_ENDS, CORNER_PLANTS_MAX, Cost, LOOKS, NEWS, NEWS_KINDS, PIECES,
+    Parts, Wake, age_group,
 };
 pub use deaths::DeathLearnt;
 pub use dependence::{Bond, Count as DependenceCount, Giver};
@@ -3922,6 +3922,28 @@ pub struct Mind {
     /// one without a thought, or, seeing none, it thinks, woken by this
     /// cause ([`going::piece`]).
     go_on: Option<Wake>,
+    /// Its course held: the rank is read at an act's end that is no news,
+    /// its weighings not made again (weigh on news, 23 December 2026;
+    /// [`rank`]). Set for the read only.
+    holding: bool,
+    /// What its last weighing answered within its group: what it holds
+    /// goes on through it at an act's end ([`rank::Kept`]).
+    kept: Option<rank::Kept>,
+    /// An act did not give what it promised since its last thought: the
+    /// world refused it, a piece of its activity found no next one, or
+    /// what it held could not go on. News: it weighs.
+    missed: Option<cost::News>,
+    /// Its list ended at its last read: it ordered nothing. News.
+    list_ended: Option<cost::News>,
+    /// The hour it foresaw for its course at its last weighing: when, by
+    /// what it believes of its body ([`soi`]), a need will have grown
+    /// enough to pay what its answer lacked. Come, it weighs.
+    foreseen: Option<u64>,
+    /// Its foreseen hour came since its last thought.
+    foreseen_rang: bool,
+    /// What answered a need in its hands at its last weighing: (water,
+    /// food) ([`eye::in_hands`]).
+    in_hands: [bool; 2],
     /// The place it chose to gather at and what it expected of it then,
     /// the trip's worth by its memory (the light brain, lot 3): what it
     /// sees there on arrival is judged against it.
@@ -4479,6 +4501,13 @@ impl Mind {
             doing: Doing::Nothing,
             going: None,
             go_on: None,
+            holding: false,
+            kept: None,
+            missed: None,
+            list_ended: None,
+            foreseen: None,
+            foreseen_rang: false,
+            in_hands: [false; 2],
             expected: None,
             eating: None,
             past: (false, false, false, false),
@@ -4625,6 +4654,22 @@ impl Mind {
             self.woke |= why.bit();
         }
         self.due = true;
+    }
+
+    /// Its hours at `now`: the time it set itself rings; and the hour
+    /// it foresaw for its course ([`foresee`]): come, the course not
+    /// ended, it weighs; `asleep`, it foresees nothing.
+    fn hours_due(&mut self, now: u64, asleep: bool) {
+        if self.wake_at.is_some_and(|tick| now >= tick) {
+            self.wake(Wake::Timer);
+        }
+        if asleep {
+            self.foreseen = None;
+        } else if self.foreseen.is_some_and(|tick| now >= tick) {
+            self.foreseen = None;
+            self.foreseen_rang = true;
+            self.wake(Wake::Timer);
+        }
     }
 
     /// `why` woke it, for a thought at tick `at` (now, or later: the
@@ -9307,9 +9352,9 @@ impl Brains {
                     mind.slot.asleep(now);
                 }
             }
-            if mind.wake_at.is_some_and(|tick| now >= tick) {
-                mind.wake(Wake::Timer);
-            }
+            // The time it set itself, and the hour it foresaw for its
+            // course (weigh on news, 23 December 2026).
+            mind.hours_due(now, body.condition().asleep);
             // The hour it set itself for its outing (step 3 of the core
             // refound): a glance at the sky, a thought when it comes; its
             // walk home as it lives it, no thought.
@@ -9470,7 +9515,14 @@ impl Brains {
             mind.corner_run = (0, None);
             mind.going = None;
             mind.thoughts += 1;
-            let why = cost::cause(std::mem::take(&mut mind.woke));
+            let woke = std::mem::take(&mut mind.woke);
+            let why = cost::cause(woke);
+            // An act's end alone woke it (weigh on news, 23 December
+            // 2026): what it knew in its sight before it looks, for its
+            // eye ([`eye::wakes`]).
+            let other = woke & !ACT_ENDS;
+            let act_end = woke != 0 && other == 0;
+            let seen_before = act_end.then(|| eye::known(world, rules, body.pos(), mind));
             self.cost.thoughts[why as usize][age_group(world.age_milli(body))] += 1;
             if why == Wake::Arrived {
                 self.cost.arrived_by[doing_index(mind.doing)] += 1;
@@ -9507,11 +9559,36 @@ impl Brains {
             // The gesture it is at (lot P0 of the thought, a measure).
             let making = body.making().map(|m| m.until.0);
             mind.weighed = None;
-            mind.pesee = self.weigh_open;
-            // Its glance is set by its weighing ([`rank`]); with none, no
-            // need rising can change what it does.
-            mind.need_glance = shadow::Glance::default();
+            // Weigh on news (23 December 2026): an act's end is a test of
+            // what the act promised; no news, what it holds goes on with
+            // no weighing ([`news_of`]).
+            let news = news_of(
+                world,
+                rules,
+                (id, body),
+                mind,
+                (other, woke),
+                seen_before.as_ref(),
+            );
+            let infant = world.is_infant(body, rules);
+            mind.holding = news.is_none();
+            mind.pesee = self.weigh_open && !mind.holding;
+            (mind.missed, mind.list_ended, mind.foreseen_rang) = (None, None, false);
+            match news {
+                Some(_) if infant => {}
+                Some(cause) => {
+                    self.cost.weighings[cause as usize] += 1;
+                    // Its glance is set by its weighing ([`rank`]); with
+                    // none, no need rising can change what it does.
+                    mind.need_glance = shadow::Glance::default();
+                    mind.in_hands = eye::in_hands(world, rules, (id, body));
+                    mind.foreseen = None;
+                    mind.kept = None;
+                }
+                None => self.cost.held += 1,
+            }
             let decision = decide_with_arms(world, rules, &mut land, (id, body), mind, self.seed);
+            let held = std::mem::take(&mut mind.holding);
             // The place a body takes, and its spot (D70).
             let decision = bed::place(
                 world,
@@ -9547,6 +9624,19 @@ impl Brains {
                 })
                 .map(|d| heeded(world, rules, body, (mind, land.memory), d));
             let now = world.tick().0;
+            if held {
+                // What it held could not go on, or its list ended with
+                // nothing ordered: news, it weighs at its next turn.
+                let ended = decision.is_none() && idle_awake(body, mind);
+                if mind.missed.is_some() || ended {
+                    if mind.missed.is_none() {
+                        mind.list_ended = Some(cost::News::NothingOrdered);
+                    }
+                    mind.wake(Wake::Again);
+                }
+            } else if !infant {
+                mind.foreseen = foresee(world, rules, body, mind);
+            }
             if let Some(shadowing) = self.count_thoughts {
                 let shadow = if shadowing {
                     mind.weighed.map_or(Shadowed::Outside, Shadowed::Weighed)
@@ -9896,6 +9986,30 @@ impl Brains {
                     mind.corner_run = (0, None);
                 }
                 mind.going = None;
+                // Its activity found no next piece (weigh on news, 23
+                // December 2026): a walk come to its last point did what
+                // it promised, and what it was for follows; an activity at
+                // hand done, its list ended; anything else did not give
+                // what it promised.
+                let came = matches!(going, Some(going::Going::Leg(_)))
+                    && mind.stopped
+                    && mind.blocked.is_none()
+                    && !too_dark(world, rules, body.pos())
+                    && mind.carte.walk.as_ref().is_some_and(|w| {
+                        w.next + 1 >= w.points.len()
+                            && w.point()
+                                .is_some_and(|p| within(body.pos(), p, ELBOW_TILES))
+                    });
+                match going {
+                    _ if came => {}
+                    Some(
+                        going::Going::Meal
+                        | going::Going::Lay
+                        | going::Going::Feed
+                        | going::Going::Hands,
+                    ) => mind.list_ended = Some(cost::News::Done),
+                    _ => mind.missed = Some(cost::News::NoNextPiece),
+                }
                 mind.wake(wake);
                 due.push(id);
             }
@@ -13749,6 +13863,9 @@ impl Brains {
                 {
                     mind.stopped = true;
                 }
+                // The world refused its act: it did not give what it
+                // promised (weigh on news, 23 December 2026).
+                mind.missed = mind.missed.or((heard && refuses(event)).then_some(REFUSED));
                 if let Event::MoveRefused { target, .. } = event
                     && heard
                 {
@@ -13799,6 +13916,162 @@ impl Brains {
             }
         }
     }
+}
+
+/// The news of an act the world refused.
+const REFUSED: cost::News = cost::News::Refused;
+
+/// Whether `event` is the world refusing a body's act, or undoing what it
+/// held (food spoiling in its hands).
+fn refuses(event: &Event) -> bool {
+    matches!(
+        event,
+        Event::BodyBlocked { .. }
+            | Event::MoveRefused { .. }
+            | Event::DrinkRefused { .. }
+            | Event::ActRefused { .. }
+            | Event::GatherRefused { .. }
+            | Event::GestureRefused { .. }
+            | Event::Spoiled { .. }
+    )
+}
+
+/// The causes of a wake that are an act's end: it stopped, it ate or
+/// drank, its gathering stopped, its hands did.
+const ACT_ENDS: u32 =
+    Wake::Arrived.bit() | Wake::Ate.bit() | Wake::Gathered.bit() | Wake::Hands.bit();
+
+/// The news a thought answers, or `None`: an act's end that is no news,
+/// what it holds goes on with no weighing (weigh on news, 23 December
+/// 2026; the model `modele-une-pesee-sous-couches-2026-12-23.md`, § 2.4
+/// and § 2.6; Miller, Galanter and Pribram 1960: test, act, test again).
+/// `other`: what woke it beside an act's end, of all that `woke` it.
+///
+/// An act's end is a test of what the act promised. It weighs when:
+/// - its list ended: what its objective wanted is there, or it holds none;
+/// - the act did not give what it promised: the world refused it, it
+///   stopped short of where its walk went, its activity found no next
+///   piece;
+/// - an answer to a need came within its sight or its hands, that could
+///   change what it weighed ([`eye`]);
+/// - a need grew by enough to pay what its answer lacked (its glance),
+///   or the hour it foresaw for its course came ([`foresee`]);
+/// - its body, the sky or the others spoke (every other wake).
+fn news_of(
+    world: &World,
+    rules: &Content,
+    (id, body): (BodyId, &Body),
+    mind: &Mind,
+    (other, woke): (u32, u32),
+    seen_before: Option<&eye::Known>,
+) -> Option<cost::News> {
+    use cost::News;
+    let here = body.pos();
+    if other & Wake::Need.bit() != 0 {
+        return Some(News::Need);
+    }
+    if other & Wake::Seen.bit() != 0 {
+        return Some(News::SeenWalking);
+    }
+    if let Some(missed) = mind.missed {
+        return Some(missed);
+    }
+    if other & (Wake::Blocked.bit() | Wake::Refused.bit()) != 0 {
+        return Some(News::Refused);
+    }
+    if mind.foreseen_rang {
+        return Some(News::Foreseen);
+    }
+    if let Some(ended) = mind.list_ended {
+        return Some(ended);
+    }
+    if other != 0 || woke == 0 {
+        return Some(News::BodyOrSky);
+    }
+    // Stopped short of where its walk went.
+    if mind.stopped
+        && let Some(Intention::MoveTo { target, .. }) = mind.told
+        && !within(here, target, 1)
+        && !mind
+            .carte
+            .walk
+            .as_ref()
+            .and_then(carte::Walk::point)
+            .is_some_and(|p| within(here, p, ELBOW_TILES))
+    {
+        return Some(News::StoppedShort);
+    }
+    if let Some(ended) = mind
+        .slot
+        .ended(felt_of(rules, body, mind), fire::at_home(mind, here))
+    {
+        return Some(ended);
+    }
+    if seen_before.is_some_and(|before| eye::wakes(world, rules, (id, body), mind, before)) {
+        return Some(News::SeenAtEnd);
+    }
+    if eye::at_hand(world, rules, (id, body), mind) {
+        return Some(News::InHands);
+    }
+    None
+}
+
+/// Awake with no act under way and no hour set: its body does nothing.
+fn idle_awake(body: &Body, mind: &Mind) -> bool {
+    !body.condition().asleep
+        && !body.is_walking()
+        && !body.is_pausing()
+        && body.work().is_none()
+        && body.making().is_none()
+        && mind.resting.is_none()
+        && mind.wake_at.is_none()
+}
+
+/// The hour it foresees for the course it just weighed (weigh on news, 23
+/// December 2026: every course, staying included, has an end the person
+/// foresees; « jusqu'à ce que ma faim revienne »): when, by what it
+/// believes of its body ([`soi`]: its thirst's rise a journée, its
+/// hunger's course), a need will have grown enough to pay what its answer
+/// lacked at this weighing, the inequality of its glance
+/// ([`shadow::Glance::points_to_pay`]) read ahead; a point of its gauge
+/// at least. `None`: no answer was weighed for a need, or none pays within
+/// a journée: the light's next turn wakes it first. No number of ours.
+fn foresee(world: &World, rules: &Content, body: &Body, mind: &Mind) -> Option<u64> {
+    if body.condition().asleep {
+        return None;
+    }
+    let loss = mind.loss_percent(rules);
+    let at = mind.need_glance.at();
+    let [thirst, hunger] = mind
+        .need_glance
+        .points_to_pay(|p| shadow::thirst_relief(world, rules, (&mind.soi, p), loss));
+    let thirst = thirst.and_then(|p| {
+        let a_day = u64::try_from(mind.soi.thirst_day(world, rules)).ok()?;
+        (a_day > 0).then(|| u64::from(p - at[0]) * 1000 * 1_440 / a_day)
+    });
+    let hunger = hunger.and_then(|p| {
+        let form = mind.soi.hunger_form(world, rules, body);
+        let gut = mind.soi.gut_felt(rules, body);
+        let burn = form.burn(None);
+        let wanted = i64::from(p - at[1]) * 1000;
+        let pays = |m: u64| form.rise(&gut, m, burn).0 >= wanted;
+        if !pays(1_440) {
+            return None;
+        }
+        let (mut low, mut high) = (0, 1_440);
+        while high - low > 1 {
+            let half = u64::midpoint(low, high);
+            if pays(half) {
+                high = half;
+            } else {
+                low = half;
+            }
+        }
+        Some(high)
+    });
+    let minutes = [thirst, hunger].into_iter().flatten().min()?.max(1);
+    let per_minute = (world.calendar().ticks_per_day() / 1_440).max(1);
+    Some(world.tick().0 + minutes * per_minute)
 }
 
 /// What an event a body hears wakes it by, for the measure of the
@@ -14746,15 +15019,7 @@ fn settle_objective(
     let Some(slot) = &rules.needs.objective else {
         return;
     };
-    let c = body.condition();
-    let felt = objective::Felt {
-        thirst: c.thirst.points() > 0,
-        hunger: c.felt_hunger(&rules.needs).felt(),
-        thirsty: mind.past.0,
-        hungry: mind.past.1,
-        asleep: c.asleep,
-        cold: c.cold.is_full(),
-    };
+    let felt = felt_of(rules, body, mind);
     let at = objective::Moment {
         now: world.tick().0,
         day: today_u32(world),
@@ -14762,6 +15027,19 @@ fn settle_objective(
     };
     mind.slot
         .settle(id, (felt, decided), slot.waiting as usize, at, news);
+}
+
+/// What its body feels, as its objective slot reads it.
+fn felt_of(rules: &Content, body: &Body, mind: &Mind) -> objective::Felt {
+    let c = body.condition();
+    objective::Felt {
+        thirst: c.thirst.points() > 0,
+        hunger: c.felt_hunger(&rules.needs).felt(),
+        thirsty: mind.past.0,
+        hungry: mind.past.1,
+        asleep: c.asleep,
+        cold: c.cold.is_full(),
+    }
 }
 
 /// The minds' shared land, borrowed for a turn: the plants placed, the

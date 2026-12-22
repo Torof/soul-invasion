@@ -9,7 +9,7 @@
 
 use serde_json::{Value, json};
 use sim::World;
-use sim::brain::{AGES, Cost, PIECES, Wake};
+use sim::brain::{AGES, Cost, NEWS, NEWS_KINDS, PIECES, Wake};
 
 /// The run's cost, gathered tick by tick.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -103,11 +103,29 @@ impl CostProbe {
             .map(|(name, k)| ((*name).to_owned(), json!(k)))
             .collect();
         let pieces_all: u64 = self.brain.pieces.iter().sum();
+        let weighings: serde_json::Map<String, Value> = NEWS_KINDS
+            .iter()
+            .map(|&(name, from, to)| {
+                let k: u64 = self.brain.weighings[from..to].iter().sum();
+                (name.to_owned(), json!(k))
+            })
+            .collect();
+        let weighings_detail: serde_json::Map<String, Value> = NEWS
+            .iter()
+            .zip(self.brain.weighings)
+            .map(|(name, k)| ((*name).to_owned(), json!(k)))
+            .collect();
+        let weighings_all: u64 = self.brain.weighings.iter().sum();
         let n = self.brain.nanos;
         json!({
             "thoughts": total,
             "pieces": pieces,
             "pieces_per_person_day": pieces_all as f64 / days,
+            "weighings": weighings_all,
+            "weighings_per_person_day": weighings_all as f64 / days,
+            "weighings_by_news": weighings,
+            "weighings_by_news_detail": weighings_detail,
+            "held_act_ends": self.brain.held,
             "person_days": self.person_days_all(),
             "thoughts_per_person_day": total as f64 / days,
             "by_wake": by_wake,

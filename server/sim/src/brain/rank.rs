@@ -500,7 +500,7 @@ pub(super) fn decide_own(
             // by it: a need rising wakes it only when it would change what
             // the weighing chooses (lot P2 of the thought; before, a point
             // of rise woke it, a stand-in).
-            if !weighed_yet && !t.asleep {
+            if !weighed_yet && !t.asleep && !mind.holding {
                 let store = matches!(
                     mind.slot.active().map(|o| o.means),
                     Some(Means::GatherStore)
@@ -647,7 +647,9 @@ fn propose(step: Step, t: &mut Thought<'_>, mind: &mut Mind) -> Option<Offer> {
 /// the evening one weighing, 17 December 2026); its walk home due when
 /// the idea is home and its hour came ([`Mind::turned_home`]).
 fn trip(t: &mut Thought<'_>, mind: &mut Mind) -> Option<Offer> {
-    if !t.asleep {
+    // Its course held, tonight's idea is the one it holds (weigh on news,
+    // 23 December 2026): weighed again on news only.
+    if !t.asleep && !mind.holding {
         let away = !pooling::at_camp(t.rules, t.ties, t.here, mind);
         t.tonight = trip_turn(
             t.world,
@@ -778,12 +780,45 @@ fn weighed(t: &mut Thought<'_>, mind: &mut Mind) -> Option<Offer> {
         mind.slot.active().map(|o| o.means),
         Some(Means::GatherStore)
     );
-    let weighed = weigh_now(t, mind, store)?;
-    mind.weighed = Some(weighed.shade);
-    mind.need_glance = weighed.glance;
-    mind.held_at = weighed.plan;
+    // Its course held (weigh on news, 23 December 2026): an act's end that
+    // is no news weighs nothing; what its last weighing answered goes on
+    // through its proposer, as when the weighing answers « held ».
+    let kept = if mind.holding {
+        t.fed = pooling::fed_by_hearth(t.world, t.rules, t.ties, t.body);
+        mind.kept?
+    } else {
+        mind.kept = None;
+        let weighed = weigh_now(t, mind, store)?;
+        mind.weighed = Some(weighed.shade);
+        mind.need_glance = weighed.glance;
+        mind.held_at = weighed.plan;
+        let kept = Kept {
+            first: weighed.first,
+            project: weighed.shade.first.kind == SKind::Project,
+        };
+        mind.kept = Some(kept);
+        kept
+    };
+    let offer = weighed_first(t, mind, kept, store);
+    // What it held could not go on: news.
+    if mind.holding && offer.is_none() && matches!(kept.first, First::Rival(_)) {
+        mind.missed = Some(super::cost::News::CannotGoOn);
+    }
+    offer
+}
+
+/// What a weighing answered within its group, kept: its winner's first
+/// step, and whether what it held was its project.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct Kept {
+    first: First,
+    project: bool,
+}
+
+/// The winner's first step, done through its proposer ([`weighed`]).
+fn weighed_first(t: &mut Thought<'_>, mind: &mut Mind, kept: Kept, store: bool) -> Option<Offer> {
     let body = t.body;
-    match weighed.first {
+    match kept.first {
         // Nothing beats its evening: home tonight, it sets off or goes on
         // home (lot P3: before, the rank's steps after the weighing
         // decided it).
@@ -791,7 +826,7 @@ fn weighed(t: &mut Thought<'_>, mind: &mut Mind) -> Option<Offer> {
         First::Nothing => None,
         First::Held if body.making().is_some() => Some(Offer::of(None)),
         // Its project (decision lot 4): its walk toward the home it chose.
-        First::Held if weighed.shade.first.kind == SKind::Project => {
+        First::Held if kept.project => {
             let (world, rules, id, here, now) = (t.world, t.rules, t.id, t.here, t.now);
             let decision = super::project_walk(
                 world,

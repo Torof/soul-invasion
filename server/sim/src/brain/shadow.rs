@@ -435,6 +435,45 @@ impl Glance {
         }
     }
 
+    /// Whether an answer to `need` come to its hands, of bound `now`,
+    /// would change what it weighed (weigh on news, 23 December 2026: one
+    /// law with [`Glance::seen_wakes`]): `new`, it had no such answer when
+    /// it weighed, and the answer is worth something; else it beats the
+    /// bound its best answer had by what that answer lacked.
+    pub(super) fn at_hand_wakes(&self, need: usize, now: i64, new: bool) -> bool {
+        (new && now > 0) || self.seen_wakes(need, now)
+    }
+
+    /// The points each need (thirst, hunger) has to reach for what its
+    /// answer gained to pay what it lacked at the weighing, a point at
+    /// least (the gauge's grain); `None`, no answer weighed, or the gauge
+    /// cannot rise so far. The same inequality as [`Glance::wakes`], read
+    /// ahead (weigh on news, 23 December 2026: the hour it foresees).
+    pub(super) fn points_to_pay(&self, thirst_relief: impl Fn(u32) -> i64) -> [Option<u32>; 2] {
+        let thirst = (self.lack[0] != i64::MAX)
+            .then(|| {
+                (self.at[0] + 1..=crate::GAUGE_MAX)
+                    .find(|&p| thirst_relief(p) - thirst_relief(self.at[0]) >= self.lack[0])
+            })
+            .flatten();
+        let hunger = (self.lack[1] != i64::MAX && self.hunger_per_point > 0)
+            .then(|| {
+                let lack = self.lack[1].max(0);
+                let n = (lack + self.hunger_per_point - 1) / self.hunger_per_point;
+                u32::try_from(n.max(1))
+                    .ok()
+                    .map(|n| self.at[1].saturating_add(n))
+                    .filter(|&p| p <= crate::GAUGE_MAX)
+            })
+            .flatten();
+        [thirst, hunger]
+    }
+
+    /// Its needs (thirst, hunger) at the weighing.
+    pub(super) fn at(&self) -> [u32; 2] {
+        self.at
+    }
+
     /// Whether its needs now (thirst, hunger) wake it, a drink at a thirst
     /// of `p` points relieving `thirst_relief(p)`.
     pub(super) fn wakes(&self, now: [u32; 2], thirst_relief: impl Fn(u32) -> i64) -> bool {
@@ -2536,5 +2575,36 @@ mod tests {
         assert!(law.relief(law.reserve / 2, day) > law.relief(law.reserve / 10, day));
         let whole = law.relief(end, end);
         assert!((whole - law.death).abs() * 100 < law.death, "{whole}");
+    }
+
+    /// The hour it foresees reads its glance's own inequality ahead
+    /// (weigh on news, 23 December 2026): the points a need has to reach
+    /// for its answer to pay what it lacked, a point at least; none with
+    /// no answer weighed, or past the top of its gauge. An answer come to
+    /// its hands wakes it when it had none, or by what the last lacked.
+    #[test]
+    fn the_glance_read_ahead_and_an_answer_come_to_hand() {
+        let glance = Glance {
+            at: [10, 40],
+            lack: [3_000, 0],
+            hunger_per_point: 500,
+            answer: [Some(1_000), None],
+        };
+        // A drink relieves a thousand a point: three points pay 3000.
+        let relief = |p: u32| i64::from(p) * 1_000;
+        assert_eq!(glance.points_to_pay(relief), [Some(13), Some(41)]);
+        let far = Glance {
+            lack: [i64::MAX, 40_000],
+            ..glance
+        };
+        // No answer weighed for its thirst; its hunger cannot rise 80
+        // points from 40.
+        assert_eq!(far.points_to_pay(relief), [None, None]);
+        // In its hands: one it did not hold, worth something; or one that
+        // beats its last answer by what it lacked.
+        assert!(glance.at_hand_wakes(1, 1, true));
+        assert!(!glance.at_hand_wakes(1, 0, true));
+        assert!(!glance.at_hand_wakes(0, 3_999, false));
+        assert!(glance.at_hand_wakes(0, 4_000, false));
     }
 }
