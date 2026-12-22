@@ -9509,7 +9509,11 @@ mod tests {
         for (&id, person) in &report.people {
             let home = report.camps[usize::from(person.tribe)];
             assert!(far(person.born_at.unwrap(), home) <= 3, "born by its camp");
-            assert!(person.death.is_none(), "nobody dies in four days");
+            assert!(
+                person.death.is_none(),
+                "nobody dies in four days: {id:?} {:?} {person:?}",
+                person.death
+            );
             // Its home is its camp (1 December 2026: where it stands at
             // the run's end no longer tells, since the dawn's twilight is
             // light enough to go looking before the sun is up). The

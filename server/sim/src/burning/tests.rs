@@ -630,7 +630,7 @@ fn a_fire_warms_by_the_square_of_the_distance() {
     run(&mut w, &rules, minutes(1200));
     let branch = w.spawn_item("branch", 1500, Pos::new(10, 10));
     w.set_burning(branch, &rules);
-    run(&mut w, &rules, minutes(5));
+    run(&mut w, &rules, minutes(2));
     let (one, two, five) = (
         w.warmth_permille(one),
         w.warmth_permille(two),
@@ -855,4 +855,39 @@ fn a_thing_caught_lying_in_a_fire_has_no_cold_end_and_burns_the_hand_that_takes_
         "the hand burnt at once"
     );
     assert!(!w.body(body).unwrap().has(lying), "and let go");
+}
+
+#[test]
+fn a_straight_leg_ending_on_a_tile_seen_burning_is_not_walked() {
+    let rules = rules();
+    // Two tiles of grass in the rock, a fire on the second: no way leads
+    // to a target in the rock beyond, and the straight walk toward it
+    // ends on the burning tile, the last ground before the rock.
+    let (here, fire, beyond) = (Pos::new(2, 2), Pos::new(3, 2), Pos::new(6, 2));
+    let walked = |heed: u32| {
+        let mut map = Map::filled(8, 8, Terrain::Rock);
+        map.set(here, Terrain::Grass);
+        map.set(fire, Terrain::Grass);
+        let mut w = World::empty(calendar(), map);
+        let body = w.spawn_body(here);
+        let branch = w.spawn_item("branch", 1500, fire);
+        assert!(w.set_burning(branch, &rules));
+        w.queue(Intention::MoveTo {
+            body,
+            target: beyond,
+            heed,
+        });
+        let events = run(&mut w, &rules, minutes(2));
+        let burnt = events
+            .iter()
+            .any(|e| matches!(e, Event::Burnt { body: b, .. } if *b == body));
+        let refused = events
+            .iter()
+            .any(|e| matches!(e, Event::MoveRefused { body: b, .. } if *b == body));
+        (burnt, refused, w.body(body).unwrap().pos())
+    };
+    // A walk that heeds what burns gives the leg up where it stands; one
+    // that heeds nothing walks into the flames.
+    assert_eq!(walked(1000), (false, true, here));
+    assert!(walked(0).0);
 }

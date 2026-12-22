@@ -77,6 +77,7 @@ fn no_way_home_known_is_weighed_as_such_and_hunger_is_heard_on_the_way_home() {
     let b = world.bodies.iter_mut().find(|b| b.id() == id).unwrap();
     b.condition.deficit_j = u64::from(hunger) * u64::from(rules.needs.kj_per_hunger_point) * 1000;
     b.condition.hunger = Gauge::at(hunger);
+    b.condition.press_at(hunger);
     let at = world.body(id).unwrap().pos();
     // Its camp a short walk off on open ground.
     let camp = (20..60)

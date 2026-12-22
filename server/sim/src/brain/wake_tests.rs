@@ -284,6 +284,7 @@ fn a_parent_judges_its_day_at_the_camp_by_the_children_it_sees() {
     // The one away is hungry; the one by its mother is not.
     let away_body = world.bodies.iter_mut().find(|b| b.id() == away).unwrap();
     away_body.condition.hunger = crate::Gauge::at(super::TEST_HUNGER);
+    away_body.condition.press_at(super::TEST_HUNGER);
     assert!(!super::kin_fed(&world, &rules, &brains.minds, &brains.ties)[&mother]);
     rules.needs.temperance.kin_seen = true;
     assert!(super::kin_fed(&world, &rules, &brains.minds, &brains.ties)[&mother]);

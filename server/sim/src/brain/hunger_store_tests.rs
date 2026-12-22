@@ -64,8 +64,10 @@ fn hunger_sends_one_to_gather_and_to_stay_and_gather_whether_it_wants_a_store_or
     assert_eq!(store::wanted_now(&rules, &mind), 0);
     let body = |world: &World| world.body(id).unwrap().clone();
     world.bodies[0].condition.hunger = Gauge::at(0);
+    world.bodies[0].condition.press_at(0);
     assert_eq!(store::to_gather(&rules, &body(&world), &mind), 0);
     world.bodies[0].condition.hunger = Gauge::at(60);
+    world.bodies[0].condition.press_at(60);
     assert_eq!(
         store::to_gather(&rules, &body(&world), &mind),
         60 * u64::from(rules.needs.kj_per_hunger_point)
@@ -108,5 +110,6 @@ fn hunger_sends_one_to_gather_and_to_stay_and_gather_whether_it_wants_a_store_or
     let storing = plans(&world, 5_000);
     assert!(gathered(&storing) > eaten, "{} ‰", gathered(&storing));
     world.bodies[0].condition.hunger = Gauge::at(0);
+    world.bodies[0].condition.press_at(0);
     assert!(plans(&world, 0).stay.is_none(), "sated, no store");
 }

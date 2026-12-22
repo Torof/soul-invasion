@@ -77,8 +77,9 @@ const SLEEP_UP: usize = 20; // per mille of the law's pace, awake
 const SLEEP_DOWN: usize = 21; // per mille of the law's pace, asleep
 const TIRES: usize = 22; // short, deep: per mille of the species' form
 const RESTORES: usize = 24; // short, deep: per mille of the species' form
+const PRESS: usize = 26; // per mille of the form's course: how fast its hunger hardens
 /// How many beliefs.
-pub const BELIEFS: usize = 26;
+pub const BELIEFS: usize = 27;
 /// Their names, for the measure.
 pub const NAMES: [&str; BELIEFS] = [
     "thirst_spring",
@@ -107,6 +108,7 @@ pub const NAMES: [&str; BELIEFS] = [
     "tires_deep",
     "restores_short",
     "restores_deep",
+    "press",
 ];
 
 /// One counted belief of its body.
@@ -268,11 +270,85 @@ impl HungerForm {
     }
 }
 
+/// Its pressing hunger's course as it believes it (felt hunger, 23
+/// December 2026): the species' form of the law its body runs
+/// ([`crate::Condition::hunger_felt`]) times the factor it lived. What its
+/// liver lacks hardens on the species' curve
+/// ([`crate::content::Needs::liver_empties`]) while its stomach is empty;
+/// what its stomach passes fills it back; the food its stomach holds
+/// stills it at once. Simplified, said: the body clock's part is not
+/// forecast.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct PressForm<'a> {
+    needs: &'a crate::content::Needs,
+    /// Its liver's store whole, joules, to its size.
+    liver_j: i64,
+    passes_j_per_hour: i64,
+    /// Per mille of the form's course.
+    factor: i64,
+}
+
+impl PressForm<'_> {
+    /// What its liver lacks, joules, feeling `signal` millionths of it
+    /// press with its gut at `g`.
+    pub(super) fn lack(&self, signal: u64, g: &Gut) -> i64 {
+        let felt = i128::from(signal.min(1_000_000)) * i128::from(self.liver_j) / 1_000_000;
+        i64::try_from(felt).unwrap_or(0) + g.held_j.clamp(0, self.liver_j)
+    }
+
+    /// Its pressing hunger lacking `lack` joules with its gut at `g`,
+    /// thousandths of a point, before its ketosis and its thirst.
+    pub(super) fn level(&self, lack: i64, g: &Gut) -> i64 {
+        let net = (lack - g.held_j.max(0)).clamp(0, self.liver_j);
+        i64::try_from(i128::from(net) * 100_000 / i128::from(self.liver_j.max(1))).unwrap_or(0)
+    }
+
+    /// What its liver lacks after `minutes` with nothing eaten, from
+    /// `lack` joules with its gut at `g`.
+    pub(super) fn after(&self, lack: i64, g: &Gut, minutes: u64) -> i64 {
+        let whole = self.liver_j.max(1);
+        let mut left = i64::try_from(minutes).unwrap_or(i64::MAX);
+        let mut lack = lack.clamp(0, whole);
+        if g.held_j > 0 && self.passes_j_per_hour > 0 {
+            let rate = i128::from(self.passes_j_per_hour);
+            let empty = (i128::from(g.held_j) * 60 + rate - 1) / rate;
+            let flow = i64::try_from(empty).unwrap_or(i64::MAX).min(left);
+            let passed = (rate * i128::from(flow) / 60).min(i128::from(g.held_j));
+            lack = (lack - i64::try_from(passed).unwrap_or(i64::MAX)).max(0);
+            left -= flow;
+        }
+        while left > 0 && lack < whole {
+            let ppm = u64::try_from(i128::from(lack) * 1_000_000 / i128::from(whole)).unwrap_or(0);
+            let (slope, end) = self.needs.liver_stretch(ppm);
+            // Joules a minute, in thousandths.
+            let rate =
+                i128::from(whole) * i128::from(slope) * i128::from(self.factor) / 1_000_000 / 1_440;
+            if rate <= 0 {
+                break;
+            }
+            let end_j = (i128::from(whole) * i128::from(end) / 1_000_000).max(i128::from(lack) + 1);
+            let to_end = ((end_j - i128::from(lack)) * 1000 + rate - 1) / rate;
+            let step = i128::from(left).min(to_end);
+            lack = i64::try_from((i128::from(lack) + rate * step / 1000).min(end_j))
+                .unwrap_or(whole)
+                .min(whole);
+            if step >= to_end {
+                lack = i64::try_from(end_j).unwrap_or(whole).min(whole);
+            }
+            left -= i64::try_from(step).unwrap_or(left);
+        }
+        lack
+    }
+}
+
 /// Its body felt at a game minute.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 struct Look {
     thirst: u64,
     hunger: u64,
+    /// Its liver's signal, millionths
+    /// ([`crate::Condition::liver_signal_ppm`]).
+    press: u64,
     sleep: u64,
     cold: u64,
     deficit: u64,
@@ -512,6 +588,20 @@ impl Soi {
             gain: i64::try_from(crate::satiety_gain_ppm((100_000 - felt) * 10)).unwrap_or(0),
             factor: self.half(rules, HUNGER, body).max(0),
             stomach: n.stomach_g > 0,
+        }
+    }
+
+    /// Its pressing hunger's course as it believes it (the form,
+    /// [`PressForm`]): the species' liver to its size, its stomach's pace
+    /// as it believes it, at the factor it lived.
+    pub(super) fn press_form<'a>(&self, rules: &'a Content, body: &Body) -> PressForm<'a> {
+        let n = &rules.needs;
+        let size = i64::from(body.condition().size_permille.min(1000));
+        PressForm {
+            needs: n,
+            liver_j: (i64::from(n.liver_kj) * size).max(1),
+            passes_j_per_hour: self.half(rules, PASSES, body).max(0),
+            factor: self.v(rules, PRESS).max(0),
         }
     }
 
@@ -761,6 +851,7 @@ impl Soi {
         let now = Look {
             thirst: c.thirst.0,
             hunger: c.hunger.0,
+            press: c.liver_signal_ppm(n),
             sleep: c.fatigue.0,
             cold: c.cold.0,
             deficit: c.deficit_j,
@@ -838,6 +929,25 @@ impl Soi {
             let i = HUNGER + usize::from(now.sick);
             let felt = i128::from(now.hunger) - i128::from(was.hunger);
             add(i, felt, hunger_expected);
+        }
+        // Its pressing hunger's course felt over the form's, awake (asleep
+        // it is not felt), a meal set aside.
+        if !was.asleep
+            && !now.asleep
+            && now.press >= was.press
+            && was.press < 1_000_000
+            && (was.press > 0 || was.gut_g == 0)
+            && ate.0 == 0
+            && body.carried_by().is_none()
+        {
+            let expected = n.liver_stretch(was.press).0 / 1_440;
+            if expected > 0 {
+                add(
+                    PRESS,
+                    i128::from(now.press - was.press),
+                    i128::from(expected),
+                );
+            }
         }
         // Thinner: its deficit grown, its fat felt.
         if now.deficit > was.deficit && now.fat > was.fat {

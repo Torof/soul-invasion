@@ -115,6 +115,7 @@ fn far_out_at_its_hour_with_food_in_sight_it_picks_it_up_and_goes_home() {
     let id = world.bodies[0].id();
     world.tick.0 = world.calendar().ticks_per_day() * 55 / 100;
     world.bodies[0].condition.hunger = Gauge::at(40);
+    world.bodies[0].condition.press_at(40);
     let mut mind: Mind = brains.minds.remove(&id).unwrap();
     mind.food.insert(ItemId(1), (Pos::new(322, 31), 500));
     let mut food = Food::default();

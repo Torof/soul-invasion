@@ -9938,6 +9938,13 @@ mod tests {
         b.condition.deficit_j =
             u64::from(points) * u64::from(rules.needs.kj_per_hunger_point) * 1000;
         b.condition.hunger = crate::Gauge::at(points);
+        b.condition.press_at(points);
+        // At dawn the body clock holds its pressing hunger under its top
+        // (felt hunger, 23 December 2026): a test's hungry body is one
+        // whose fat is spent enough to weigh a minute of its work.
+        if points >= crate::brain::TEST_HUNGER {
+            b.condition.deficit_j = b.condition.reserve_j(&rules.needs) * 3 / 5;
+        }
     }
 
     #[test]

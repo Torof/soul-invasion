@@ -1157,6 +1157,7 @@ mod tests {
         body.condition.deficit_j =
             u64::from(points) * u64::from(rules.needs.kj_per_hunger_point) * 1000;
         body.condition.hunger = Gauge::at(points);
+        body.condition.press_at(points);
         body.condition.thirst = Gauge::at(0);
     }
 
@@ -1315,8 +1316,13 @@ mod tests {
         // her child, who saw it laid, does not eat it (the interim rule
         // (b)), nor does the neighbour who saw it: the child hungry, she
         // hands it a handful of her heap. Her bed moved a few steps, she
-        // still eats her heap when hungry.
-        let rules = laying();
+        // still eats her heap when hungry. The body clock and the ketosis
+        // are set aside (felt hunger, 23 December 2026: a pressing hunger
+        // at its top is an empty liver, which the clock holds under its
+        // top at dawn and the ketosis starts to still at once).
+        let mut rules = laying();
+        rules.needs.hunger_clock.swing_percent = 0;
+        rules.needs.ketosis_days = 0;
         let bed = Pos::new(5, 5);
         let (mut world, mut brains, ids) = field(
             &rules,

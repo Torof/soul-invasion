@@ -106,6 +106,7 @@ fn the_timid_leave_the_bush_sooner_a_fire_lowers_the_fear_and_a_hungry_wait_cost
     // lying here at dawn; the wait costs.
     world.tick.0 = dusk - 30 * minute;
     world.bodies[0].condition.hunger = Gauge::at(60);
+    world.bodies[0].condition.press_at(60);
     let mut timid = timid;
     timid.light_umin = super::light_left_umin(&world, &rules);
     let body = world.body(timid_id).unwrap();

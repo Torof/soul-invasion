@@ -1085,7 +1085,7 @@ impl Brains {
                         care
                     },
                 );
-                let hunger = u64::from(world.body(p)?.condition().hunger.points());
+                let hunger = u64::from(world.body(p)?.condition().pressing_points(&rules.needs));
                 (care > hunger).then(|| (care - hunger, p))
             })
             .max_by_key(|&(moved, p)| (moved, std::cmp::Reverse(p)))
@@ -1158,9 +1158,9 @@ impl Brains {
                                 .min(100)
                         })
                     });
-                    let hunger = world
-                        .body(p)
-                        .map_or(100, |b| u64::from(b.condition().hunger.points()));
+                    let hunger = world.body(p).map_or(100, |b| {
+                        u64::from(b.condition().pressing_points(&rules.needs))
+                    });
                     (care, hunger)
                 };
                 by.sort_by_key(|&(tie, p)| {

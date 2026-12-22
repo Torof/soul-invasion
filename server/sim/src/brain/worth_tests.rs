@@ -397,6 +397,7 @@ fn a_walk_in_the_world_tires_by_its_metres_and_a_meal_fills_the_gut() {
     world.bodies[0].route.clear();
     world.bodies[0].goal = None;
     world.bodies[0].condition.hunger = Gauge::at(50);
+    world.bodies[0].condition.press_at(50);
     world.bodies[0].condition.deficit_j = 2_000_000;
     world.queue(Intention::Eat {
         body: id,
@@ -651,6 +652,7 @@ fn sat_to_rest_it_gets_up_when_a_need_presses_and_never_sits_again_at_once() {
         .is_some_and(|d| d.why == super::Why::Rest)
     );
     world.bodies[0].condition.hunger = Gauge::at(100);
+    world.bodies[0].condition.press_at(100);
     world.bodies[0].condition.thirst = Gauge::at(100);
     world.bodies[0].condition.tiredness = Gauge::at(40);
     let body = world.bodies[0].clone();

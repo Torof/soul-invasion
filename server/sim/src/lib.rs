@@ -249,7 +249,12 @@ pub enum Death {
 /// and 3), as it would change the price of every food.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct FeltHunger {
-    /// The day's hunger ([`Condition::hunger_felt`]).
+    /// Its appetite, the room it has to eat (its hunger gauge,
+    /// [`Condition::room_j`]): what bounds a meal and what eating what is
+    /// at hand reads (felt hunger, 23 December 2026).
+    pub appetite: u64,
+    /// The pressing hunger, the need to seek food
+    /// ([`Condition::hunger_felt`]); none asleep.
     pub day: u64,
     /// Its fat spent as felt ([`Condition::exhaustion_felt`]).
     pub fat: u64,
@@ -259,7 +264,7 @@ impl FeltHunger {
     /// Whether it feels any hunger at all.
     #[must_use]
     pub fn felt(self) -> bool {
-        self.day > 0 || self.fat > 0
+        self.appetite > 0 || self.day > 0 || self.fat > 0
     }
 }
 
@@ -361,6 +366,11 @@ pub struct Condition {
     /// for a nursing woman. Derived, never stored.
     #[serde(skip, default = "permille_1000")]
     pub burn_permille: u32,
+    /// What the body clock's hour makes of its hunger felt, in thousandths
+    /// ([`content::HungerClock::permille`]). Derived each tick, never
+    /// stored.
+    #[serde(skip, default = "permille_1000")]
+    pub clock_permille: u32,
     /// Its pace from its age, and from the infant it carries (D56), in
     /// percent. Derived, never stored.
     #[serde(skip, default = "percent_100")]
@@ -687,6 +697,7 @@ impl Condition {
             size_permille: 1000,
             reserve_ppm: 1_000_000,
             burn_permille: 1000,
+            clock_permille: 1000,
             age_pace_percent: 100,
             sick: None,
             immune: Immunity::default(),
@@ -972,24 +983,78 @@ impl Condition {
         u64::from(needs.liver_kj) * u64::from(self.size_permille.min(1000))
     }
 
-    /// The day's hunger as it feels it, in thousandths of a point (0 to
-    /// 100,000; lot S2, 16 December 2026): what its stomach can still take
-    /// (its hunger gauge, [`Condition::room_j`]: food eaten stills it
-    /// at once, Cummings et al. 2001), stilled by its ketosis (Cahill 2006;
-    /// Johnstone 2015: in a fast, hunger falls after the first days) and by
-    /// its thirst felt (Adolph 1947: thirst cuts the appetite), each in
-    /// proportion. Before, the gauge alone, full from a day without food to
-    /// its death.
+    /// The pressing hunger as its body signals it, in thousandths of a
+    /// point (0 to 100,000; felt hunger, 23 December 2026): the need to
+    /// seek food, apart from its appetite (its hunger gauge,
+    /// [`Condition::room_j`], which bounds a meal). It follows what its
+    /// liver's store of sugar lacks beyond what the food in its gut will
+    /// give back (food eaten stills it at once, Cummings et al. 2001), so
+    /// nothing presses while a meal passes; then the liver empties on its
+    /// measured curve ([`content::Needs::liver_empties`], Rothman et al.
+    /// 1991): about a third after a night, two thirds on the first evening
+    /// without food, whole on the second day. The body clock moves it
+    /// ([`content::Needs::hunger_clock`], Scheer et al. 2013); its ketosis
+    /// dulls it (Cahill 2006; hunger is still high at 48 hours and falls
+    /// from the second to the fifth day, Solianik et al. 2016, Johnstone
+    /// 2007) toward its ordinary level before a meal, never to nothing
+    /// ([`content::Needs::hunger_dulled_floor_percent`]), and its thirst
+    /// felt cuts it (Adolph 1947), each in proportion.
+    ///
+    /// **A stand-in, named (réglé):** that the feeling follows the liver's
+    /// sugar is not measured (one measure against, Stubbs et al. 1993; one
+    /// weak for, Pannacciulli et al. 2007). What is measured is the
+    /// result, a hunger that hardens over one to two days; the liver is
+    /// the one slow store the body already keeps, and its times fall
+    /// close. Before, the gauge itself (an appetite: at its top an hour
+    /// after the stomach empties, every night and every morning). Without
+    /// a liver in the content, the gauge as before.
     #[must_use]
     pub fn hunger_felt(&self, needs: &content::Needs) -> u64 {
-        let room = self.hunger.0 / (GAUGE_SCALE / 1000);
-        let ketosis = 1_000_000 - u64::from(self.ketosis.min(1_000_000));
+        let whole = self.liver_j(needs);
+        let level = if whole == 0 {
+            self.hunger.0 / (GAUGE_SCALE / 1000)
+        } else {
+            let lack = self.sugar_lack_j.saturating_sub(self.gut_j).min(whole);
+            100_000 * lack / whole * u64::from(self.clock_permille) / 1000
+        };
+        let ketosis = 1_000_000 - needs.dulled_ppm(self.ketosis);
         let thirst = 100_000 - self.thirst_felt(needs).min(100_000);
-        room.min(100_000) * ketosis / 1_000_000 * thirst / 100_000
+        level.min(100_000) * ketosis / 1_000_000 * thirst / 100_000
     }
 
-    /// A tick passes for its liver (lot S2, 16 December 2026): its brain
-    /// draws its sugar (the content's `brain_kj_per_day`, to what it
+    /// A test's hungry body: its liver lacking `points` hundredths of a
+    /// grown body's store to its size, so that its pressing hunger stands
+    /// where the test sets its appetite (felt hunger, 23 December 2026:
+    /// before, the gauge was both).
+    #[cfg(test)]
+    pub(crate) fn press_at(&mut self, points: u32) {
+        self.sugar_lack_j = 16 * u64::from(self.size_permille.min(1000)) * u64::from(points);
+    }
+
+    /// Its liver's signal, in millionths: the share of its store that
+    /// neither its liver nor the food in its gut fills, before the body
+    /// clock, its ketosis and its thirst ([`Condition::hunger_felt`]):
+    /// what its head learns the course of.
+    #[must_use]
+    pub fn liver_signal_ppm(&self, needs: &content::Needs) -> u64 {
+        let whole = self.liver_j(needs).max(1);
+        self.sugar_lack_j.saturating_sub(self.gut_j).min(whole) * 1_000_000 / whole
+    }
+
+    /// Its pressing hunger in whole points ([`Condition::hunger_felt`]):
+    /// what the sleep law and the head's glance read; none once it is
+    /// [`sated`](Self::sated), as [`Condition::felt_hunger`].
+    #[must_use]
+    pub fn pressing_points(&self, needs: &content::Needs) -> u32 {
+        if self.sated() {
+            return 0;
+        }
+        u32::try_from(self.hunger_felt(needs) / 1000).unwrap_or(100)
+    }
+
+    /// A tick passes for its liver (lot S2, 16 December 2026; felt hunger,
+    /// 23 December 2026): it gives its sugar on its measured curve
+    /// ([`content::Needs::liver_draw_ppm_per_day`], to what the body
     /// burns), the remainders carried over the day as its burn's; with its
     /// liver empty, what it `burnt` this tick raises its ketosis, whole
     /// once it has burnt `ketosis_days` of its need so (Cahill 2006); its
@@ -1001,7 +1066,9 @@ impl Condition {
         if whole == 0 {
             return;
         }
-        let rate = u64::from(needs.brain_kj_per_day) * u64::from(self.burn_permille);
+        let lack_ppm = self.sugar_lack_j.min(whole) * 1_000_000 / whole;
+        let rate = u64::from(needs.liver_kj) * needs.liver_draw_ppm_per_day(lack_ppm) / 1_000_000
+            * u64::from(self.burn_permille);
         let draw = rate * tick / per_day - rate * tick.saturating_sub(1) / per_day;
         let empty = self.sugar_lack_j >= whole;
         self.sugar_lack_j = (self.sugar_lack_j + draw).min(whole);
@@ -1054,17 +1121,23 @@ impl Condition {
         !self.sated() && !self.full(needs)
     }
 
-    /// The one hunger it feels ([`FeltHunger`], lot 1a): its day's hunger
-    /// and its fat spent as felt, both still once it is
-    /// [`sated`](Self::sated). A full stomach stills neither (lot 1d
-    /// follow-up).
+    /// The hunger it feels ([`FeltHunger`], lot 1a; felt hunger, 23
+    /// December 2026): its appetite, its pressing hunger and its fat spent
+    /// as felt, all still once it is [`sated`](Self::sated). A full
+    /// stomach stills none (lot 1d follow-up). Asleep, the lack grows but
+    /// its pressing hunger is not felt.
     #[must_use]
     pub fn felt_hunger(&self, needs: &content::Needs) -> FeltHunger {
         if self.sated() {
             return FeltHunger::default();
         }
         FeltHunger {
-            day: self.hunger_felt(needs),
+            appetite: self.hunger.0 / (GAUGE_SCALE / 1000),
+            day: if self.asleep {
+                0
+            } else {
+                self.hunger_felt(needs)
+            },
             fat: self.exhaustion_felt(needs),
         }
     }
@@ -5574,6 +5647,12 @@ impl World {
             sleep.hour_milli(self.time().tick_of_day, per_day, dusk_tick)
         });
         let mut at_hour = needs.sleep.as_ref().map(|sleep| sleep.at_hour(hour));
+        // The body clock's part of the hunger felt (felt hunger, 23
+        // December 2026); none without the clock.
+        let clock = needs
+            .sleep
+            .as_ref()
+            .map_or(1000, |_| needs.hunger_clock.permille(hour));
         // Size, burn and pace follow the age, which moves once a day,
         // and what changed among the bodies since (`grow_due`).
         if day_start {
@@ -5624,6 +5703,7 @@ impl World {
                 Some(carriers[at].1)
             });
             let c = &mut body.condition;
+            c.clock_permille = clock;
             // What it burns this tick, in joules: whole, the remainders
             // carried over the day, so a day burns its need exactly. An
             // infant nursed burns nothing of its own: its carrier does.
@@ -5761,7 +5841,11 @@ impl World {
                 // One law, the same by day and by night (D34, amended 1
                 // December 2026): the pressure against the body clock's
                 // thresholds, raised by what keeps the body awake.
-                let need = sleep.need_of(c.hunger.points(), c.thirst_felt(needs), c.cold.points());
+                let need = sleep.need_of(
+                    c.pressing_points(needs),
+                    c.thirst_felt(needs),
+                    c.cold.points(),
+                );
                 c.fatigue = Gauge(sleep.pressure(
                     c.fatigue.0,
                     u64::from(GAUGE_MAX) * GAUGE_SCALE,
@@ -7566,6 +7650,15 @@ impl World {
                 in_sight,
             });
         }
+        // A way that did not weigh what burns is not walked onto a tile
+        // the body sees burning (23 December 2026): the leg is given up as
+        // one that cannot set off, whatever the plan, and its mind learns
+        // of it as of any way barred. A way that weighed the fire and
+        // crosses it by choice ([`World::plan_heeded`]) is walked.
+        if how != "heeded" && self.onto_burning(index, &plan) {
+            self.cannot_set_off(index, target, ordered, rules, events);
+            return work;
+        }
         let walk_speed = rules.movement.walk_speed_cm_per_s;
         let walks = |route: Vec<FinePos>| Event::BodyWalks {
             body: id,
@@ -7640,17 +7733,7 @@ impl World {
                     .iter()
                     .all(|p| squared_mm(*p, from) < quarter * quarter)
                 {
-                    self.bodies[index].skirted = Skirted::Not;
-                    self.bodies[index].went.clear();
-                    if ordered {
-                        events.push(Event::MoveRefused {
-                            body: id,
-                            target,
-                            reason: self.blockage(from, target.centre(), rules),
-                        });
-                    } else {
-                        self.blocked(index, target, rules, events);
-                    }
+                    self.cannot_set_off(index, target, ordered, rules, events);
                     return work;
                 }
                 let end = *route.last().expect("a walk");
@@ -7670,6 +7753,57 @@ impl World {
             }
         }
         work
+    }
+
+    /// The body at `index` cannot set off toward `target`: a new order is
+    /// refused, saying what it sees barring its way; a body looking again
+    /// stops for good ([`World::blocked`]).
+    fn cannot_set_off(
+        &mut self,
+        index: usize,
+        target: Pos,
+        ordered: bool,
+        rules: &Content,
+        events: &mut Vec<Event>,
+    ) {
+        let body = &mut self.bodies[index];
+        body.skirted = Skirted::Not;
+        body.went.clear();
+        let (id, from) = (body.id, body.at);
+        if ordered {
+            events.push(Event::MoveRefused {
+                body: id,
+                target,
+                reason: self.blockage(from, target.centre(), rules),
+            });
+        } else {
+            self.blocked(index, target, rules, events);
+        }
+    }
+
+    /// Does `plan` take the body at `index` onto a tile it sees burning
+    /// (what its plan read, [`Body::burning_weighed`]), any leg of it?
+    /// The tile it stands on does not count: it may always step off.
+    fn onto_burning(&self, index: usize, plan: &Plan) -> bool {
+        let body = &self.bodies[index];
+        if body.burning_seen.is_empty() {
+            return false;
+        }
+        let route = match plan {
+            Plan::Path(route)
+            | Plan::Past(route)
+            | Plan::Skirt(route, _)
+            | Plan::Straight(route, _) => route,
+            Plan::GiveUp => return false,
+        };
+        let own = body.at.tile();
+        let free = |p: Pos| p == own || !body.burning_seen.contains(&p);
+        let mut from = body.at;
+        route.iter().any(|&to| {
+            let clear = line_clear(from, to, free);
+            from = to;
+            !clear
+        })
     }
 
     /// How a body standing where it is sets off toward `target`
@@ -7762,8 +7896,9 @@ impl World {
     /// where each tile of `burning` costs `heed` more ([`Heeding`]), pulled
     /// taut over the same ground. The way round costs less than the step
     /// into the flames, it goes round; else it crosses. `None` when no way
-    /// is found, a target beyond its sight among them (the walk as ever,
-    /// straight on: a fire on that line is not gone round, a leftover).
+    /// is found, a target beyond its sight among them: the walk as ever,
+    /// which [`World::set_off`] does not let step onto a tile seen burning
+    /// ([`World::onto_burning`]).
     fn plan_heeded(
         ground: &ground::FootLookup<'_>,
         from: FinePos,
@@ -8365,7 +8500,11 @@ impl World {
         needs: &content::Needs,
     ) -> bool {
         let c = &body.condition;
-        let need = hour.need_of(c.hunger.points(), c.thirst_felt(needs), c.cold.points());
+        let need = hour.need_of(
+            c.pressing_points(needs),
+            c.thirst_felt(needs),
+            c.cold.points(),
+        );
         c.fatigue.0 / (GAUGE_SCALE / 10) >= hour.onset_tenths(false, need)
     }
 
@@ -12014,15 +12153,16 @@ mod tests {
         assert_eq!(c.weariness.points(), 0);
         assert_eq!((c.deep_points(n), c.pace_percent(n)), (20, 98));
         // A meal: the gut passes 680 kJ an hour into it, full again in
-        // some 2 h 30.
+        // some 2 h 30 (felt hunger, 23 December 2026: the liver gives
+        // less as it empties, so a little sooner than before).
         let mut w = fed_world();
         w.bodies[0].condition.sugar_lack_j = w.bodies[0].condition.liver_j(n);
         w.bodies[0].condition.gut_j = 3_750_000;
         w.bodies[0].condition.gut_g = 1_500;
         let mut events = Vec::new();
-        w.advance(100, &rules, &mut events);
-        assert!(condition(&w).deep_points(n) > 0, "not yet at 2 h 24");
-        w.advance(10, &rules, &mut events);
+        w.advance(90, &rules, &mut events);
+        assert!(condition(&w).deep_points(n) > 0, "not yet at 2 h 10");
+        w.advance(20, &rules, &mut events);
         assert_eq!(condition(&w).deep_points(n), 0, "full again at 2 h 38");
     }
 
@@ -12685,17 +12825,20 @@ mod tests {
     fn hunger_has_two_signals_the_days_fading_in_a_fast_exhaustion_rising_and_strength_from_thin() {
         // Lot S2 (16 December 2026): the liver feeds the brain and empties
         // without food; with it empty, what the body burns raises its
-        // ketosis, which stills the day's hunger; exhaustion is the share
-        // of the fat spent; the pace is whole above thin, then falls in a
-        // straight line through the point of weakness. The sample: 825 kJ
-        // a day, a reserve of 3,300 (four days); a liver of 400 kJ that
-        // its brain's 400 a day empties in a day; ketosis whole after one
-        // day of need burnt with the liver empty.
+        // ketosis, which stills the pressing hunger; exhaustion is the
+        // share of the fat spent; the pace is whole above thin, then falls
+        // in a straight line through the point of weakness. Felt hunger
+        // (23 December 2026): the pressing hunger follows what the liver
+        // lacks, apart from the appetite (before, the test asserted the
+        // gauge felt whole). The sample: 825 kJ a day, a reserve of 3,300
+        // (four days); a liver of 400 kJ that empties in a day, a straight
+        // line; ketosis whole after one day of need burnt with the liver
+        // empty.
         let mut w = fed_world();
         let mut rules = without_thirst();
         rules.needs.cold_per_day_at_night = 0;
         rules.needs.liver_kj = 400;
-        rules.needs.brain_kj_per_day = 400;
+        rules.needs.liver_empties = vec![(24, 1000)];
         rules.needs.ketosis_days = 1;
         let n = rules.needs.clone();
         let mut events = Vec::new();
@@ -12703,11 +12846,12 @@ mod tests {
         let c = condition(&w);
         assert_eq!(c.sugar_lack_j, c.liver_j(&n) / 2, "half its liver drawn");
         assert_eq!(c.ketosis, 0);
-        assert_eq!(
-            c.hunger_felt(&n),
-            c.hunger.0 / 1000,
-            "the room it has, felt whole"
+        assert!(
+            (45_000..=55_000).contains(&c.hunger_felt(&n)),
+            "half its liver lacking presses half, the body clock's part aside: {}",
+            c.hunger_felt(&n)
         );
+        assert!(c.hunger.points() > 0, "its appetite apart");
         w.advance(500, &rules, &mut events);
         assert_eq!(
             condition(&w).sugar_lack_j,
@@ -12717,12 +12861,20 @@ mod tests {
         w.advance(500, &rules, &mut events);
         let c = condition(&w);
         assert!((400_000..=600_000).contains(&c.ketosis), "{}", c.ketosis);
-        assert!(c.hunger_felt(&n) < c.hunger.0 / 1000 * 6 / 10, "fading");
+        assert!(
+            (60_000..=80_000).contains(&c.hunger_felt(&n)),
+            "fading: {}",
+            c.hunger_felt(&n)
+        );
         assert_eq!(c.fat_pace_percent(&n), 100, "not yet thin");
         w.advance(500, &rules, &mut events);
         let c = condition(&w);
         assert_eq!(c.ketosis, 1_000_000, "whole");
-        assert_eq!(c.hunger_felt(&n), 0, "the day's hunger gone");
+        assert!(
+            (45_000..=56_000).contains(&c.hunger_felt(&n)),
+            "the pressing hunger dulled to its floor, never gone: {}",
+            c.hunger_felt(&n)
+        );
         assert!(c.hunger.points() > 0, "though it could eat");
         assert_eq!(c.exhaustion_felt(&n), 50_000, "half its fat spent");
         assert_eq!(c.fat_pace_percent(&n), 100, "at thin, whole");

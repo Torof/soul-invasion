@@ -995,9 +995,12 @@ fn weigh_now(t: &mut Thought<'_>, mind: &mut Mind, store: bool) -> Option<shadow
         // without a thought while its thirst rose).
         if let Some(lack) = unweighed {
             let c = body.condition();
-            mind.need_glance =
-                shadow::Glance::lacking([c.thirst.points(), c.hunger.points()], 0, lack)
-                    .answered(best_answers);
+            mind.need_glance = shadow::Glance::lacking(
+                [c.thirst.points(), c.pressing_points(&rules.needs)],
+                0,
+                lack,
+            )
+            .answered(best_answers);
         }
         return None;
     };

@@ -92,6 +92,7 @@ fn run_to(
         for body in &mut world.bodies {
             body.condition.thirst = Gauge::at(0);
             body.condition.hunger = Gauge::at(0);
+            body.condition.press_at(0);
         }
         for (body, decision) in brains.think(world, rules, &events) {
             if body == id {
@@ -198,6 +199,7 @@ fn a_hungry_body_eats_what_it_carries_mouthful_after_mouthful_with_one_thought()
     // Hungry: its body's deficit, as hunger is read from it.
     world.bodies[0].condition.deficit_j = 60 * u64::from(rules.needs.kj_per_hunger_point) * 1000;
     world.bodies[0].condition.hunger = Gauge::at(60);
+    world.bodies[0].condition.press_at(60);
     let (mut events, mut eaten, mut meal) = (Vec::new(), 0, None);
     for _ in 0..600 {
         events.clear();
@@ -390,6 +392,7 @@ fn run_hungry(
         for body in &mut world.bodies {
             body.condition.thirst = Gauge::at(0);
             body.condition.hunger = Gauge::at(super::TEST_HUNGER + 10);
+            body.condition.press_at(super::TEST_HUNGER + 10);
             body.condition.fatigue = Gauge::at(0);
         }
         for (_, decision) in brains.think(world, rules, &events) {
@@ -481,6 +484,7 @@ fn a_find_on_its_search_wakes_its_thought() {
     world.teleport(id, to, &rules, &mut Vec::new());
     for body in &mut world.bodies {
         body.condition.hunger = Gauge::at(super::TEST_HUNGER + 10);
+        body.condition.press_at(super::TEST_HUNGER + 10);
     }
     let stop = |brains: &mut Brains| {
         let mind = brains.minds.get_mut(&id).unwrap();

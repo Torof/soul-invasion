@@ -725,16 +725,64 @@ fn percent_20() -> u32 {
     20
 }
 
+/// The body's daily rhythm on its hunger felt ([`Needs::hunger_clock`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HungerClock {
+    /// The body clock's hour of the least hunger.
+    pub low_hour: u32,
+    /// The body clock's hour of the most.
+    pub high_hour: u32,
+    /// From the least to the most, in percent of the mean.
+    pub swing_percent: u32,
+}
+
+impl Default for HungerClock {
+    fn default() -> Self {
+        Self {
+            low_hour: 8,
+            high_hour: 20,
+            swing_percent: 17,
+        }
+    }
+}
+
+impl HungerClock {
+    /// What the hour makes of a hunger felt, in thousandths, at the body
+    /// clock's `hour_milli` (0 to 24,000): the mean less half the swing at
+    /// the low hour, more at the high one, a straight line between.
+    #[must_use]
+    pub fn permille(&self, hour_milli: u64) -> u32 {
+        let low = u64::from(self.low_hour % 24) * 1000;
+        let high = u64::from(self.high_hour % 24) * 1000;
+        let half = u64::from(self.swing_percent.min(200)) * 5;
+        let up = (high + 24_000 - low) % 24_000;
+        let since = (hour_milli % 24_000 + 24_000 - low) % 24_000;
+        if up == 0 {
+            return 1000;
+        }
+        let risen = if since <= up {
+            2 * half * since / up
+        } else {
+            2 * half * (24_000 - since) / (24_000 - up)
+        };
+        u32::try_from(1000 - half + risen).unwrap_or(1000)
+    }
+}
+
 fn liver_kj_1600() -> u32 {
     1600
 }
 
-fn brain_kj_1920() -> u32 {
-    1920
+fn liver_empties_rothman() -> Vec<(u32, u32)> {
+    vec![(22, 667), (46, 1000)]
 }
 
 fn days_2() -> u32 {
     2
+}
+
+fn percent_56() -> u32 {
+    56
 }
 
 fn percent_70() -> u32 {
@@ -858,24 +906,47 @@ pub struct Needs {
     pub stomach_g: u32,
     /// The liver's store of sugar, full, in kilojoules for a grown body,
     /// to its size (lot S2, 16 December 2026): what feeds the brain
-    /// between meals, refilled by what the gut passes on, spent in about a
-    /// day without food (Cahill 2006). Apart from the muscles' store, which
-    /// only effort spends ([`Tiredness::store_kj`]). The day's hunger reads
-    /// it with the gut ([`crate::Condition::hunger_felt`]). 1,600 when
-    /// absent.
+    /// between meals, refilled by what the gut passes on, spent in about
+    /// two days without food ([`Needs::liver_empties`]). Apart from the
+    /// muscles' store, which only effort spends ([`Tiredness::store_kj`]).
+    /// The pressing hunger reads it with the gut
+    /// ([`crate::Condition::hunger_felt`]). 1,600 when absent.
     #[serde(default = "liver_kj_1600")]
     pub liver_kj: u32,
-    /// The sugar the brain draws from the liver a day, in kilojoules for a
-    /// grown body, to what it burns (lot S2; Cahill 2006). 1,920 when
-    /// absent.
-    #[serde(default = "brain_kj_1920")]
-    pub brain_kj_per_day: u32,
+    /// How the liver's store of sugar empties without food (felt hunger,
+    /// 23 December 2026): the hours fasted and the thousandths of the
+    /// store gone by then, the measured points (Rothman et al. 1991: two
+    /// thirds gone at 22 hours, empty near 46; a third overnight follows).
+    /// The body reads it from its liver's state, never from a clock: the
+    /// rate is the slope of the stretch its store stands in, to what it
+    /// burns. The straight lines between the points are réglé. Before, the
+    /// brain drew it in a straight line in 20 hours (`brain_kj_per_day`).
+    /// Rothman's points when absent.
+    #[serde(default = "liver_empties_rothman")]
+    pub liver_empties: Vec<(u32, u32)>,
+    /// The body's daily rhythm on the hunger it feels (felt hunger, 23
+    /// December 2026; Scheer, Morris and Shea 2013: lowest near 8, highest
+    /// near 20, whatever the last meal, 17 % apart). On the body clock of
+    /// the sleep law ([`Sleep::hour_milli`]); the straight lines between
+    /// the two hours are réglé. Scheer's when absent.
+    #[serde(default)]
+    pub hunger_clock: HungerClock,
     /// The days of its own need a body burns with its liver empty for its
     /// ketosis to be whole (lot S2; Cahill 2006: ketosis sets in over two
     /// to three days of fasting, the liver empty after the first). 2 when
     /// absent; 0: no ketosis.
     #[serde(default = "days_2")]
     pub ketosis_days: u32,
+    /// What is left of the pressing hunger felt when its ketosis is whole,
+    /// in percent: the dulling lowers it from its peak toward the ordinary
+    /// level before a meal, never to nothing (Solianik et al. 2016: 43 of
+    /// 100 before the fast against 77 at 48 hours, 43/77; Bollinger and
+    /// Lappalainen et al. 1990 in Johnstone 2007: hunger in a fast is back
+    /// at its level of before on the fourth to fifth day). The measured
+    /// spread is 56 to 100 (no fall at all in Silverstone's and
+    /// Johnstone's obese fasters). 56 when absent.
+    #[serde(default = "percent_56")]
+    pub hunger_dulled_floor_percent: u32,
     /// Cold rises this much per day of night, without warmth.
     pub cold_per_day_at_night: u32,
     /// The night's cold by season, in percent of `cold_per_day_at_night`:
@@ -6565,6 +6636,42 @@ impl Needs {
     #[must_use]
     pub fn gut_j_per_hour(&self) -> u64 {
         u64::from(self.gut_kj_per_hour) * 1000
+    }
+
+    /// What the liver gives a day, in millionths of its whole store, with
+    /// `lack_ppm` of it gone, and the share gone where that stretch ends
+    /// ([`Needs::liver_empties`]): the slope of the stretch its store
+    /// stands in; past the last point, the last stretch's.
+    #[must_use]
+    pub fn liver_stretch(&self, lack_ppm: u64) -> (u64, u64) {
+        let (mut hour, mut gone) = (0u64, 0u64);
+        let mut slope = 0;
+        for &(h, g) in &self.liver_empties {
+            let (h, g) = (u64::from(h), u64::from(g) * 1000);
+            if h > hour && g > gone {
+                slope = (g - gone) * 24 / (h - hour);
+                if lack_ppm < g {
+                    return (slope, g);
+                }
+                (hour, gone) = (h, g);
+            }
+        }
+        (slope, 1_000_000)
+    }
+
+    /// The share of its pressing hunger a body's `ketosis` (millionths)
+    /// stills, in millionths: none without it, all but
+    /// [`Needs::hunger_dulled_floor_percent`] once it is whole.
+    #[must_use]
+    pub fn dulled_ppm(&self, ketosis: u32) -> u64 {
+        let most = u64::from(100 - self.hunger_dulled_floor_percent.min(100));
+        u64::from(ketosis.min(1_000_000)) * most / 100
+    }
+
+    /// [`Needs::liver_stretch`]'s slope.
+    #[must_use]
+    pub fn liver_draw_ppm_per_day(&self, lack_ppm: u64) -> u64 {
+        self.liver_stretch(lack_ppm).0
     }
 
     /// Checks the fat reserve's values (lot 3).
