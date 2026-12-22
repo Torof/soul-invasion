@@ -9,7 +9,7 @@
 
 use serde_json::{Value, json};
 use sim::World;
-use sim::brain::{AGES, Cost, NEWS, NEWS_KINDS, PIECES, Wake};
+use sim::brain::{AGES, Cost, DONE, NEWS, NEWS_KINDS, PIECES, Wake};
 
 /// The run's cost, gathered tick by tick.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -53,6 +53,30 @@ impl CostProbe {
         self.loop_ns
             .saturating_sub(self.step_ns)
             .saturating_sub(self.think_ns)
+    }
+
+    /// The held list's measure (weighing step 2, 23 December 2026;
+    /// [`sim::brain::Chain`]).
+    fn held_list(&self) -> Value {
+        json!({
+            "activity_done": DONE
+                .iter()
+                .zip(self.brain.chain.done)
+                .map(|(name, [weighed, next])| {
+                    ((*name).to_owned(), json!({ "weighed": weighed, "next_went": next }))
+                })
+                .collect::<serde_json::Map<String, Value>>(),
+            "need_ceased": {
+                "weighed": self.brain.chain.ceased[0],
+                "next_went": self.brain.chain.ceased[1],
+            },
+            "gathering_on": {
+                "in_its_grove": self.brain.chain.grove[0],
+                "elsewhere_or_nothing": self.brain.chain.grove[1],
+                "other_news_first": self.brain.chain.grove[2],
+            },
+            "came_back": self.brain.chain.recalled,
+        })
     }
 
     /// The report's `meta.timing.brain`.
@@ -126,6 +150,7 @@ impl CostProbe {
             "weighings_by_news": weighings,
             "weighings_by_news_detail": weighings_detail,
             "held_act_ends": self.brain.held,
+            "held_list": self.held_list(),
             "person_days": self.person_days_all(),
             "thoughts_per_person_day": total as f64 / days,
             "by_wake": by_wake,

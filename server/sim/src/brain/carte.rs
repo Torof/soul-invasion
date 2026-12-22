@@ -2868,7 +2868,7 @@ pub(super) fn near_box(at: Pos, sight: i32, (a, b): (Pos, Pos)) -> bool {
 /// fifty times a month ago (before 6 December 2026's first tour, the
 /// uses alone: every new route or obstacle, used once, went first and
 /// the full maps forgot all they learnt, 58,087 routes in a run).
-fn hold(times: u32, day: u32, today: u32) -> u64 {
+pub(super) fn hold(times: u32, day: u32, today: u32) -> u64 {
     let age = u64::from(today.saturating_sub(day));
     u64::from(times).pow(2).saturating_mul(1_000_000) / (1 + age)
 }

@@ -223,6 +223,32 @@ pub enum News {
     BodyOrSky,
 }
 
+/// The activities at hand a body ends by the state its objective wanted,
+/// in the order of [`Chain::done`]: its meal, laying down, feeding, its
+/// hands, and a corner left its arms full, its store met or its hunger
+/// sated.
+pub const DONE: [&str; 5] = ["meal", "lay", "feed", "hands", "corner_filled"];
+
+/// The held list's measure (weighing step 2, 23 December 2026): at an
+/// act's end, the state its first objective wanted seen, whether the
+/// next objective of its list went with no weighing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Chain {
+    /// The activities done ([`DONE`]'s order): weighed (nothing after
+    /// it in its list, or other news), and the next gone by itself.
+    pub done: [[u64; 2]; 5],
+    /// The needs ceased, the same two ways.
+    pub ceased: [u64; 2],
+    /// The corners that gave no next plant, their objective's state not
+    /// seen: its gathering went on in its grove with no weighing; its
+    /// proposer answered elsewhere or nothing (news); other news weighed
+    /// first.
+    pub grove: [u64; 3],
+    /// The objectives not done that came back to a mind at a weighing
+    /// and were taken.
+    pub recalled: u64,
+}
+
 /// The names of [`News`]'s cases, in their order.
 pub const NEWS: [&str; 16] = [
     "no_objective",
@@ -435,6 +461,9 @@ pub struct Cost {
     /// The acts' ends that were no news: what it held went on with no
     /// weighing (weigh on news, 23 December 2026).
     pub held: u64,
+    /// The held list (weighing step 2, 23 December 2026): what followed
+    /// the states its objectives wanted ([`Chain`]).
+    pub chain: Chain,
     /// The thoughts woken by a stop while it looked for something (lot C
     /// of the wakes, 6 December 2026): the legs of a search that were
     /// thoughts, not pieces.
@@ -478,7 +507,7 @@ impl PartialEq for Cost {
             self.changed,
             self.same,
             self.mind_ticks,
-            (self.pieces, self.weighings, self.held),
+            (self.pieces, self.weighings, self.held, self.chain),
             self.explore_arrivals,
             (self.looks, self.looks_unplaced, self.corner_plants),
             (self.corner_ends, self.corner_ends_plants, self.arrived_by),
@@ -487,7 +516,7 @@ impl PartialEq for Cost {
             other.changed,
             other.same,
             other.mind_ticks,
-            (other.pieces, other.weighings, other.held),
+            (other.pieces, other.weighings, other.held, other.chain),
             other.explore_arrivals,
             (other.looks, other.looks_unplaced, other.corner_plants),
             (

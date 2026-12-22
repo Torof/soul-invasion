@@ -359,17 +359,6 @@ impl Held {
     }
 }
 
-/// Where it was in the goal it holds (lot P1; the basket of lot P2 keeps
-/// several): what, its plan's step (0, `H` now; 1, `H` after `R`), the
-/// net it expects of it, in thousandths of a per mille, and since when.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) struct Where {
-    pub(super) key: Key,
-    pub(super) step: u8,
-    pub(super) expects: i64,
-    pub(super) since: u64,
-}
-
 /// The glance between thoughts (N3 § 3.6, point 4): at its last thought,
 /// its thirst and hunger, what the best answer to each lacked to win, and
 /// what a point more of hunger adds to its answer, in thousandths of a per
@@ -509,14 +498,79 @@ pub(super) struct Night {
     pub(super) warmth: u32,
 }
 
+/// An objective of the course a weighing chose, after its first (the held
+/// list, 23 December 2026; [`super::course`]): a piece of its winning
+/// sequence, kept with what it is (its piece: what, where), why (the need
+/// its kind serves), who offers it (its rival's proposer; `None`, what it
+/// held) and what it expected of it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct Entry {
+    pub(super) piece: Piece,
+    /// Its rival's proposer; `None`: what it held.
+    pub(super) step: Option<Step>,
+    /// The net it expected of it alone, at its chance, in thousandths of
+    /// a per mille of a day of need.
+    pub(super) expects: i64,
+}
+
+impl Entry {
+    /// What tells it from another.
+    pub(super) fn key(&self) -> Key {
+        self.piece.key
+    }
+
+    /// An entry of `kind` at `at` expecting `expects`, for a test.
+    #[cfg(test)]
+    pub(super) fn test(kind: Kind, at: Pos, expects: i64) -> Self {
+        Entry {
+            piece: Piece::at(kind, at, 0),
+            step: None,
+            expects,
+        }
+    }
+
+    /// A gathering: its place is where it goes on.
+    pub(super) fn gathers(&self) -> bool {
+        matches!(self.piece.key.kind, Kind::Store)
+            || (self.piece.key.kind == Kind::Eat && self.piece.kj != u64::MAX)
+    }
+
+    /// Its piece as its head reads it now: a gathering until what it
+    /// wants now, by the light left; anything else as it was.
+    pub(super) fn piece_now(&self, rules: &Content, body: &Body, mind: &Mind) -> Piece {
+        if !self.gathers() {
+            return self.piece;
+        }
+        let store = self.piece.key.kind == Kind::Store;
+        let want = want_kj(rules, body, store, mind.home_seen);
+        gather_at(mind, self.piece.kj, (self.piece.key.at, store, want)).doubted(self.piece.doubt)
+    }
+}
+
+/// An objective that came back to its mind at a weighing with nothing
+/// held (law 6 of the validated model, [`super::course`]): its piece as
+/// read now, and the strength of its memory, in thousandths.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Recall {
+    pub(super) piece: Piece,
+    pub(super) strength: u64,
+}
+
 /// What the weighing chose: the counters, what to do first, the glance
-/// and where it is in what it holds.
+/// and the rest of its course.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct Weighed {
     pub(super) shade: Shade,
     pub(super) first: First,
     pub(super) glance: Glance,
-    pub(super) plan: Option<Where>,
+    /// The objectives of its winning sequence after its first, in order
+    /// (the held list).
+    pub(super) rest: [Option<Entry>; 2],
+    /// What it held was an objective come back to its mind ([`Recall`]).
+    pub(super) recalled: bool,
+    /// An objective offered to come back did not pay its recall even
+    /// fresh in its memory: its reason is gone.
+    pub(super) recall_dead: bool,
     /// The need its winner serves, if any.
     served: Option<usize>,
 }
@@ -1731,15 +1785,19 @@ pub(super) fn weigh(
     rules: &Content,
     (id, body): (BodyId, &Body),
     mind: &Mind,
-    (hold, rivals): (Option<Piece>, &[(i64, Rival)]),
+    (hold, all, recall): (Option<Piece>, &[(i64, Rival)], Option<Recall>),
     (life, dark_of, night): (Pos, &dyn Fn(Pos) -> (i64, i64), Night),
 ) -> Option<Weighed> {
-    if hold.is_none() && rivals.is_empty() {
+    // Nothing held, an objective not done may come back to its mind
+    // (law 6): weighed as what it holds, if it pays its recall (below).
+    let recall = recall.filter(|_| hold.is_none());
+    let hold = hold.or(recall.map(|r| r.piece));
+    if hold.is_none() && all.is_empty() {
         return None;
     }
     let paths = mind.carte.cost.paths.get();
     let here = body.pos();
-    let rivals: Vec<(i64, Rival)> = rivals
+    let rivals: Vec<(i64, Rival)> = all
         .iter()
         .filter(|(_, r)| hold.is_none_or(|h| h.key != r.piece.key))
         .take(2)
@@ -1838,6 +1896,32 @@ pub(super) fn weigh(
         laws.piece(ctx, &mut s, &hold, Part::Whole);
         s.value.max(0) * (100 - i64::from(hold.doubt) / 2) / 100
     });
+    // The objective come back (law 6 of the validated model, 22 December
+    // 2026): what it would add now, by its Will and the strength of its
+    // memory, pays the price of a recall ([`super::willpower::recalls`])
+    // or it stays asleep, and the weighing is made without it. Fresh in
+    // its memory and still not paying, its reason is gone.
+    // `moving.recall_price` is RÉGLÉ for places (per mille of a day over a
+    // stay, by the journées lived there); it is read here in another unit
+    // (thousandths of a per mille, by the uses of the memory, worn):
+    // réglé, unit to settle.
+    if let Some(r) = recall
+        && !super::willpower::recalls(rules, mind.will, (held_net, r.strength))
+    {
+        let dead = !super::willpower::recalls(rules, mind.will, (held_net, 1000));
+        let mut without = weigh(
+            world,
+            rules,
+            (id, body),
+            mind,
+            (None, all, None),
+            (life, dark_of, night),
+        );
+        if let Some(w) = without.as_mut() {
+            w.recall_dead = dead;
+        }
+        return without;
+    }
     let values = |ends: &[State]| -> Vec<i64> { ends.iter().map(|s| s.value).collect() };
     // The best rival weighed whole; the second only if its bound beats
     // what the best gained over the baseline. A rival left unweighed keeps
@@ -1962,28 +2046,27 @@ pub(super) fn weigh(
             *lack = (with[win] - best).max(0);
         }
     }
-    let now = world.tick().0;
-    let plan = match (first, hold) {
-        (First::Held, Some(h)) => Some(Where {
-            key: h.key,
-            step: 0,
-            expects: held_net,
-            since: now,
-        }),
-        (First::Rival(_), Some(h)) if !q.lets_h_go => Some(Where {
-            key: h.key,
-            step: 1,
-            expects: held_net,
-            since: now,
-        }),
-        (First::Rival(_), _) => first_piece.map(|p| Where {
-            key: p.key,
-            step: 0,
-            expects: with[win],
-            since: now,
-        }),
-        _ => None,
-    };
+    // The held list: the winner's pieces after its first, in its order,
+    // each with what it expected alone.
+    let mut rest = [None; 2];
+    for (slot, (p, _)) in rest.iter_mut().zip(q.steps.iter().skip(1)) {
+        let Some(p) = *p else { continue };
+        if first_piece.is_some_and(|f| f.key == p.key) {
+            // The rest of what it finishes first: one objective.
+            continue;
+        }
+        let mut s = start;
+        laws.piece(ctx, &mut s, &p, Part::Whole);
+        *slot = Some(Entry {
+            piece: p,
+            step: if hold.is_some_and(|h| h.key == p.key) {
+                None
+            } else {
+                q.rival.map(|r| rivals[r].1.step)
+            },
+            expects: s.value.max(0) * (100 - i64::from(p.doubt) / 2) / 100,
+        });
+    }
     let step = match first {
         First::Rival(step) => step.name(),
         First::Held => "continue",
@@ -2011,7 +2094,9 @@ pub(super) fn weigh(
         },
         first,
         glance,
-        plan,
+        rest,
+        recalled: recall.is_some(),
+        recall_dead: false,
         served,
     })
 }
@@ -2342,7 +2427,7 @@ mod tests {
             rules,
             (id, body),
             mind,
-            (hold, rivals),
+            (hold, rivals, None),
             (
                 life,
                 &|_| dark,

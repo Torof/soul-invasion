@@ -1459,9 +1459,6 @@ impl Causes {
 /// D30 placeholder, named and explained in `content/needs.ron`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ObjectiveSlot {
-    /// The objectives a mind keeps waiting beside its active one, at
-    /// most: one more pushes the oldest out.
-    pub waiting: u32,
     /// Thirst goes through the slot the new way (D60, second step):
     /// water seen, or in a hollow, is drunk by reflex; else the body
     /// walks to a place where it lived its thirst ceasing; else to a
@@ -1481,16 +1478,12 @@ impl ObjectiveSlot {
     #[must_use]
     pub fn placeholders() -> Self {
         Self {
-            waiting: 3,
             thirst: true,
             water_places: 6,
         }
     }
 
     fn validate(&self) -> Result<(), ContentError> {
-        if self.waiting == 0 || self.waiting > 8 {
-            return Err(ContentError::Needs("objective: waiting from 1 to 8"));
-        }
         if self.thirst && self.water_places == 0 {
             return Err(ContentError::Needs(
                 "objective: thirst needs water_places at least 1",

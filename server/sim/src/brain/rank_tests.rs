@@ -14,7 +14,6 @@ fn the_rank_is_the_old_order_and_written() {
         Step::Trip,
         Step::Continue,
         Step::Asleep,
-        Step::GoalHeld,
         Step::Weighed,
         Step::FeedYoung,
         Step::PutDown,

@@ -56,9 +56,6 @@ pub(super) enum Step {
     Continue,
     /// Asleep, it sleeps on (a law of the body).
     Asleep,
-    /// A goal held ends, got there or its body saying stop; it offers
-    /// nothing itself.
-    GoalHeld,
     /// The group weighed by sequences (lot P1 of the thought): what it
     /// holds (the gathering, the gesture, a walk to drink, eat or gather)
     /// against thirst, eating carried or at its hearth, and hunger.
@@ -107,7 +104,6 @@ impl Step {
             Step::Trip => "trip",
             Step::Continue => "continue",
             Step::Asleep => "asleep",
-            Step::GoalHeld => "goal_held",
             Step::Weighed => "weighed",
             Step::Thirst => "thirst",
             Step::FeedYoung => "feed_young",
@@ -132,11 +128,10 @@ impl Step {
 /// The order the proposers are read in: the old cascade's, written by us,
 /// not weighed (study N3, § 4). It shrinks as each act leaves it for the
 /// valued weighing, and goes with the last one.
-pub(super) const RANK: [Step; 16] = [
+pub(super) const RANK: [Step; 15] = [
     Step::Trip,
     Step::Continue,
     Step::Asleep,
-    Step::GoalHeld,
     Step::Weighed,
     Step::FeedYoung,
     Step::PutDown,
@@ -298,7 +293,7 @@ pub(super) struct Thought<'t> {
     /// Read by [`Step::Continue`].
     held_home: bool,
     at_elbow: bool,
-    /// Read by [`Step::GoalHeld`]: its camp, the goal ended.
+    /// Read by [`Step::Weighed`]: its camp, its project's state seen.
     camp: Pos,
     /// Read by [`Step::PutDown`].
     fed: bool,
@@ -505,7 +500,7 @@ pub(super) fn decide_own(
                     mind.slot.active().map(|o| o.means),
                     Some(Means::GatherStore)
                 );
-                if let Some(w) = weigh_now(&mut t, mind, store) {
+                if let Some(w) = weigh_now(&mut t, mind, store, None) {
                     mind.need_glance = w.glance_beside();
                 }
             }
@@ -586,7 +581,6 @@ fn rank_act(offer: &Offer, mind: &Mind) -> shadow::Act {
         Step::Trip
         | Step::Continue
         | Step::Asleep
-        | Step::GoalHeld
         | Step::FeedYoung
         | Step::PutDown
         | Step::Carer
@@ -622,7 +616,6 @@ fn propose(step: Step, t: &mut Thought<'_>, mind: &mut Mind) -> Option<Offer> {
         Step::Trip => trip(t, mind),
         Step::Continue => go_on(t, mind),
         Step::Asleep => sleep_on(t, mind),
-        Step::GoalHeld => goal_held(t, mind),
         Step::Weighed => weighed(t, mind),
         Step::Thirst => thirst(t, mind),
         Step::FeedYoung => feed_young(t, mind),
@@ -743,10 +736,12 @@ fn sleep_on(t: &mut Thought<'_>, _mind: &mut Mind) -> Option<Offer> {
     })
 }
 
-/// Its project (D56, amended 24 November 2026; decision lot 4): it got
-/// there, or another home is its aim; it offers nothing, its walk is
-/// weighed ([`weighed`]).
-fn goal_held(t: &mut Thought<'_>, mind: &mut Mind) -> Option<Offer> {
+/// Its project (D56, amended 24 November 2026; decision lot 4) is an
+/// objective as another (the held list, weighing step 2, 23 December
+/// 2026: before, a step of its own in the rank): the state it wants is
+/// seen, it got there, or another home is its aim, and it ends; its walk
+/// is a piece of the weighing ([`weighed`]).
+fn project_seen(t: &mut Thought<'_>, mind: &mut Mind) {
     let (world, id, now, here) = (t.world, t.id, t.now, t.here);
     if let Some(end) = goal_ends(here, mind) {
         let day = u32::try_from(today(world)).unwrap_or(u32::MAX);
@@ -766,7 +761,6 @@ fn goal_held(t: &mut Thought<'_>, mind: &mut Mind) -> Option<Offer> {
         }
     }
     t.camp = mind.ways.home;
-    None
 }
 
 /// The group weighed by sequences (lot P1 of the thought, 14 December
@@ -778,6 +772,7 @@ fn goal_held(t: &mut Thought<'_>, mind: &mut Mind) -> Option<Offer> {
 /// Not held, and left to their own steps until their lots: what it does
 /// when the night, its choice home or its carer calls it (O16).
 fn weighed(t: &mut Thought<'_>, mind: &mut Mind) -> Option<Offer> {
+    project_seen(t, mind);
     let store = matches!(
         mind.slot.active().map(|o| o.means),
         Some(Means::GatherStore)
@@ -790,37 +785,100 @@ fn weighed(t: &mut Thought<'_>, mind: &mut Mind) -> Option<Offer> {
         mind.kept?
     } else {
         mind.kept = None;
-        let weighed = weigh_now(t, mind, store)?;
+        // The held list (weighing step 2, 23 December 2026;
+        // [`super::course`]): nothing held, an objective not done may come
+        // back to its mind (law 6); the winner's sequence is kept as its
+        // list.
+        let today = (super::today_u32(t.world), super::grove_side(t.rules));
+        let felt = super::course_felt(t.rules, t.body, mind);
+        let back = mind.course.recall(felt, today.0);
+        let recall = back.map(|(e, strength)| shadow::Recall {
+            piece: e.piece_now(t.rules, t.body, mind),
+            strength,
+        });
+        let Some(weighed) = weigh_now(t, mind, store, recall) else {
+            mind.course.emptied(today);
+            return None;
+        };
         mind.weighed = Some(weighed.shade);
         mind.need_glance = weighed.glance;
-        mind.held_at = weighed.plan;
+        if weighed.recall_dead
+            && let Some((e, _)) = back
+        {
+            mind.course.erase(e.key());
+        }
+        mind.course.weighed(
+            (weighed.shade.first, weighed.first == First::Held),
+            weighed.rest,
+            today,
+        );
+        let came_back = back
+            .map(|(e, _)| e)
+            .filter(|_| weighed.recalled && weighed.first == First::Held);
+        mind.recalled_now += u32::from(came_back.is_some());
         let kept = Kept {
             first: weighed.first,
             project: weighed.shade.first.kind == SKind::Project,
+            entry: came_back,
         };
         mind.kept = Some(kept);
         kept
     };
     let offer = weighed_first(t, mind, kept, store);
-    // What it held could not go on: news.
-    if mind.holding && offer.is_none() && matches!(kept.first, First::Rival(_)) {
-        mind.missed = Some(super::cost::News::CannotGoOn);
+    // What it held could not go on: news. An objective come back whose
+    // proposer answers nothing: its reason is gone, it is erased.
+    let owed = match kept.entry {
+        Some(e) => e.step.is_some() || !matches!(e.key().kind, SKind::Store),
+        None => matches!(kept.first, First::Rival(_)),
+    };
+    if offer.is_none() && owed {
+        if mind.holding {
+            mind.missed = Some(super::cost::News::CannotGoOn);
+        } else if let Some(e) = kept.entry {
+            mind.course.erase(e.key());
+        }
     }
     offer
 }
 
 /// What a weighing answered within its group, kept: its winner's first
-/// step, and whether what it held was its project.
+/// step, and whether what it held was its project; or the objective of
+/// its list that goes now ([`super::course`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct Kept {
     first: First,
     project: bool,
+    entry: Option<shadow::Entry>,
+}
+
+impl Kept {
+    /// The next objective of its list, going by itself.
+    pub(super) fn entry(entry: shadow::Entry) -> Self {
+        Kept {
+            first: First::Held,
+            project: entry.key().kind == SKind::Project,
+            entry: Some(entry),
+        }
+    }
 }
 
 /// The winner's first step, done through its proposer ([`weighed`]).
 fn weighed_first(t: &mut Thought<'_>, mind: &mut Mind, kept: Kept, store: bool) -> Option<Offer> {
     let body = t.body;
-    match kept.first {
+    // An objective of its list (the held list, weighing step 2): through
+    // the proposer that offered it; what it held, through the proposer
+    // of its kind; a gathering for its store, its own step re-reads it.
+    let first = match kept.entry {
+        Some(e) => match (e.step, e.key().kind) {
+            (Some(step), _) => First::Rival(step),
+            (None, SKind::Drink) => First::Rival(Step::Thirst),
+            (None, SKind::Eat) => First::Rival(Step::Hunger),
+            (None, SKind::Project) => First::Held,
+            (None, _) => return None,
+        },
+        None => kept.first,
+    };
+    match first {
         // Nothing beats its evening: home tonight, it sets off or goes on
         // home (lot P3: before, the rank's steps after the weighing
         // decided it).
@@ -894,7 +952,12 @@ fn kept_way(t: &mut Thought<'_>, mind: &mut Mind) -> Option<Offer> {
     clippy::too_many_lines,
     reason = "what it holds, its rivals, tonight's bed and the dark, read once, top to bottom"
 )]
-fn weigh_now(t: &mut Thought<'_>, mind: &mut Mind, store: bool) -> Option<shadow::Weighed> {
+fn weigh_now(
+    t: &mut Thought<'_>,
+    mind: &mut Mind,
+    store: bool,
+    recall: Option<shadow::Recall>,
+) -> Option<shadow::Weighed> {
     let (world, rules, id, body) = (t.world, t.rules, t.id, t.body);
     // A child fed by its hearth does not gather alone (D58).
     t.fed = pooling::fed_by_hearth(world, rules, t.ties, body);
@@ -907,6 +970,7 @@ fn weigh_now(t: &mut Thought<'_>, mind: &mut Mind, store: bool) -> Option<shadow
     } else {
         shadow::held(world, rules, t.food, body, mind, store).piece()
     };
+    let recall = recall.filter(|_| !(t.going_home || mind.carer.called || t.asleep));
     let (rivals, unweighed, best_answers) = rivals(t, mind);
     // Tonight's plan (lot P3 of the thought, the night weighed in the
     // group): away from its camp, where it sleeps is tonight's idea
@@ -1019,7 +1083,7 @@ fn weigh_now(t: &mut Thought<'_>, mind: &mut Mind, store: bool) -> Option<shadow
         rules,
         (id, body),
         mind,
-        (hold, &rivals),
+        (hold, &rivals, recall),
         (life, &dark_of, night),
     ) else {
         // Nothing held and nothing offered yet: its thirst, felt, keeps
