@@ -647,9 +647,11 @@ fn propose(step: Step, t: &mut Thought<'_>, mind: &mut Mind) -> Option<Offer> {
 /// the evening one weighing, 17 December 2026); its walk home due when
 /// the idea is home and its hour came ([`Mind::turned_home`]).
 fn trip(t: &mut Thought<'_>, mind: &mut Mind) -> Option<Offer> {
-    // Its course held, tonight's idea is the one it holds (weigh on news,
-    // 23 December 2026): weighed again on news only.
-    if !t.asleep && !mind.holding {
+    // Weighed again at an act's end too, its course held (weigh on news,
+    // 23 December 2026): a written piece (A1), kept until its bed is the
+    // last objective of its list. Without it, couples were caught out by
+    // the dark twice as often (733: 52 dawns against 26).
+    if !t.asleep {
         let away = !pooling::at_camp(t.rules, t.ties, t.here, mind);
         t.tonight = trip_turn(
             t.world,
