@@ -235,6 +235,18 @@
 //                          (Solianik et al. 2016: still 77 of 100 at 48
 //                          hours; Johnstone 2007). The straight line of
 //                          its rise is réglé. Food in the gut stills it.
+// hunger_dulled_floor_percent: 56 — what is left of the pressing hunger
+//                          when the ketosis is whole: it falls from its
+//                          peak toward the ordinary level before a meal,
+//                          never to nothing. 43/77, Solianik et al. 2016
+//                          (43 of 100 before the fast, 77 at 48 hours);
+//                          back at the level of before on the fourth to
+//                          fifth day (Bollinger, Lappalainen et al. 1990,
+//                          in Johnstone 2007). Measured spread: 56 to 100
+//                          (no fall in Silverstone's and Johnstone's obese
+//                          fasters); « absence of hunger » (Bloom,
+//                          Drenick) is a clinical impression, not a
+//                          measure.
 (
     night_from_percent: (spring: 70, summer: 75, autumn: 70, winter: 62),
     hunger_per_day: 100,
@@ -271,6 +283,7 @@
     liver_empties: [(22, 667), (46, 1000)],
     hunger_clock: (low_hour: 8, high_hour: 20, swing_percent: 17),
     ketosis_days: 2,
+    hunger_dulled_floor_percent: 56,
     // Ages and sexes (lot 3 B, decided by the project lead on 17 November
     // 2026), in age-years (D09, amended 24 November 2026: the age clock,
     // not the cycle of seasons). A body's need, its reserve, its day's ceiling

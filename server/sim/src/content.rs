@@ -781,6 +781,10 @@ fn days_2() -> u32 {
     2
 }
 
+fn percent_56() -> u32 {
+    56
+}
+
 fn percent_70() -> u32 {
     70
 }
@@ -933,6 +937,16 @@ pub struct Needs {
     /// absent; 0: no ketosis.
     #[serde(default = "days_2")]
     pub ketosis_days: u32,
+    /// What is left of the pressing hunger felt when its ketosis is whole,
+    /// in percent: the dulling lowers it from its peak toward the ordinary
+    /// level before a meal, never to nothing (Solianik et al. 2016: 43 of
+    /// 100 before the fast against 77 at 48 hours, 43/77; Bollinger and
+    /// Lappalainen et al. 1990 in Johnstone 2007: hunger in a fast is back
+    /// at its level of before on the fourth to fifth day). The measured
+    /// spread is 56 to 100 (no fall at all in Silverstone's and
+    /// Johnstone's obese fasters). 56 when absent.
+    #[serde(default = "percent_56")]
+    pub hunger_dulled_floor_percent: u32,
     /// Cold rises this much per day of night, without warmth.
     pub cold_per_day_at_night: u32,
     /// The night's cold by season, in percent of `cold_per_day_at_night`:
@@ -6643,6 +6657,15 @@ impl Needs {
             }
         }
         (slope, 1_000_000)
+    }
+
+    /// The share of its pressing hunger a body's `ketosis` (millionths)
+    /// stills, in millionths: none without it, all but
+    /// [`Needs::hunger_dulled_floor_percent`] once it is whole.
+    #[must_use]
+    pub fn dulled_ppm(&self, ketosis: u32) -> u64 {
+        let most = u64::from(100 - self.hunger_dulled_floor_percent.min(100));
+        u64::from(ketosis.min(1_000_000)) * most / 100
     }
 
     /// [`Needs::liver_stretch`]'s slope.

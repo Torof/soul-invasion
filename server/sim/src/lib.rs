@@ -994,10 +994,11 @@ impl Condition {
     /// 1991): about a third after a night, two thirds on the first evening
     /// without food, whole on the second day. The body clock moves it
     /// ([`content::Needs::hunger_clock`], Scheer et al. 2013); its ketosis
-    /// stills it (Cahill 2006; hunger is still high at 48 hours and falls
+    /// dulls it (Cahill 2006; hunger is still high at 48 hours and falls
     /// from the second to the fifth day, Solianik et al. 2016, Johnstone
-    /// 2007) and its thirst felt cuts it (Adolph 1947), each in
-    /// proportion.
+    /// 2007) toward its ordinary level before a meal, never to nothing
+    /// ([`content::Needs::hunger_dulled_floor_percent`]), and its thirst
+    /// felt cuts it (Adolph 1947), each in proportion.
     ///
     /// **A stand-in, named (réglé):** that the feeling follows the liver's
     /// sugar is not measured (one measure against, Stubbs et al. 1993; one
@@ -1016,7 +1017,7 @@ impl Condition {
             let lack = self.sugar_lack_j.saturating_sub(self.gut_j).min(whole);
             100_000 * lack / whole * u64::from(self.clock_permille) / 1000
         };
-        let ketosis = 1_000_000 - u64::from(self.ketosis.min(1_000_000));
+        let ketosis = 1_000_000 - needs.dulled_ppm(self.ketosis);
         let thirst = 100_000 - self.thirst_felt(needs).min(100_000);
         level.min(100_000) * ketosis / 1_000_000 * thirst / 100_000
     }
@@ -12809,12 +12810,20 @@ mod tests {
         w.advance(500, &rules, &mut events);
         let c = condition(&w);
         assert!((400_000..=600_000).contains(&c.ketosis), "{}", c.ketosis);
-        assert!(c.hunger_felt(&n) < 60_000, "fading");
+        assert!(
+            (60_000..=80_000).contains(&c.hunger_felt(&n)),
+            "fading: {}",
+            c.hunger_felt(&n)
+        );
         assert_eq!(c.fat_pace_percent(&n), 100, "not yet thin");
         w.advance(500, &rules, &mut events);
         let c = condition(&w);
         assert_eq!(c.ketosis, 1_000_000, "whole");
-        assert_eq!(c.hunger_felt(&n), 0, "the pressing hunger gone");
+        assert!(
+            (45_000..=56_000).contains(&c.hunger_felt(&n)),
+            "the pressing hunger dulled to its floor, never gone: {}",
+            c.hunger_felt(&n)
+        );
         assert!(c.hunger.points() > 0, "though it could eat");
         assert_eq!(c.exhaustion_felt(&n), 50_000, "half its fat spent");
         assert_eq!(c.fat_pace_percent(&n), 100, "at thin, whole");

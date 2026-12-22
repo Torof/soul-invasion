@@ -1546,7 +1546,8 @@ impl<'a> ThirstLaw<'a> {
 ///   past the fat its body held, and nothing before.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct FoodLaw {
-    /// Its ketosis held, in millionths; its hunger gauge's points a
+    /// The share of its pressing hunger its ketosis, held, stills
+    /// ([`crate::content::Needs::dulled_ppm`]); its hunger gauge's points a
     /// journée of its need (the gauge's unit: a point is a share of its
     /// need), in thousandths.
     ketosis: i64,
@@ -1578,7 +1579,7 @@ impl FoodLaw {
         let reserve = soi.reserve(rules, body).saturating_mul(1000);
         let starve = soi.starve(rules);
         FoodLaw {
-            ketosis: i64::from(c.ketosis.min(1_000_000)),
+            ketosis: i64::try_from(n.dulled_ppm(c.ketosis)).unwrap_or(0),
             day_points: i64::from(n.hunger_per_day.max(1)) * 1000,
             power,
             death: super::fears::death_permille(world, rules, loss).saturating_mul(1000),
