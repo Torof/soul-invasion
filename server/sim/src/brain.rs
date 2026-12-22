@@ -5184,6 +5184,9 @@ impl Mind {
     /// and White 1975, *Advances in Child Development and Behavior* 10:
     /// 9–55). Between a spot and a landmark, the straight line at the
     /// time it took to walk a tile of it ([`Mind::straight_permille`]).
+    /// Off a landmark, the way it lived from it keeps its own winding
+    /// for what is left of it: read in proportion to the straight line
+    /// left (22 December 2026).
     /// The straight line home at that time is a way it believes too, a
     /// guess: the shortest of them is its walk. Within [`HOME_TILES`] of
     /// home, the straight steps. Never shorter than the straight line.
@@ -5205,19 +5208,32 @@ impl Mind {
             let (lived, home_mark, at) = self.carte.between(at_home?, mark)?;
             Some(((lived / 1000).saturating_add(guess(home_mark, home)), at))
         };
+        // Off the landmark at `at`, the way `on` it lived from there
+        // keeps its own winding for what is left of it (22 December
+        // 2026): read in proportion to the straight line left, toward
+        // its camp or away from it, the whole of it at the landmark.
+        // Before, that way plus the walk back to the landmark: the tiles
+        // walked toward its camp came off nothing. A landmark at its
+        // camp has no line to read a share of: the walk to it.
+        let off = |on: u64, at: Pos| match tiles(at, home) {
+            0 => on.saturating_add(guess(from, at)),
+            whole => on.saturating_mul(tiles(from, home)) / whole,
+        };
         let mut best: Option<u64> = None;
-        // Back along its thread, from where it ends.
+        // Back along its thread, from where it ends; or the way it lived
+        // from the landmark its thread set off from, read from here.
         if let Some((walked, start, start_at)) = self.carte.thread_back() {
             let end = self.carte.thread().last().copied().unwrap_or(start_at);
             if within(
                 from,
                 end,
                 i32::try_from(carte::TRAIL_STEP_TILES).unwrap_or(i32::MAX),
-            ) && let Some((on, _)) = lived_home(start)
+            ) && let Some((on, at)) = lived_home(start)
             {
                 let walk = (walked / 1000)
                     .saturating_add(on)
-                    .saturating_add(guess(from, end));
+                    .saturating_add(guess(from, end))
+                    .min(off(on, at));
                 best = Some(best.map_or(walk, |b| b.min(walk)));
             }
         }
@@ -5225,7 +5241,7 @@ impl Mind {
         if let Some(mark) = self.carte.lived_in(place_of(from, side))
             && let Some((on, at)) = lived_home(mark)
         {
-            let walk = on.saturating_add(guess(from, at));
+            let walk = off(on, at);
             best = Some(best.map_or(walk, |b| b.min(walk)));
         }
         // The shortest it believes: a way it lived, or the line it kept
@@ -27128,6 +27144,37 @@ mod tests {
             !mind.guessed.is_empty(),
             "home from ground it never walked: a guess"
         );
+    }
+
+    #[test]
+    fn off_its_landmark_the_way_it_lived_keeps_its_winding_for_what_is_left() {
+        // The edge (22 December 2026): at a water it walked to by a
+        // winding way, it believes its walk home the time it lived; 40
+        // tiles nearer its camp, that way less its share of the straight
+        // line walked, at that way's own winding, a way it lived still
+        // (before: the way plus the walk back to the water, above the
+        // straight line at its routes' winding: a guess).
+        let rules = carte_rules();
+        let map = Map::filled(300, 300, Terrain::Grass);
+        let home = Pos::new(10, 10);
+        let mut mind = Mind::new(home);
+        let water = Pos::new(10, 130);
+        let way = [
+            line_of(home, Pos::new(70, 10)),
+            line_of(Pos::new(70, 10), Pos::new(70, 130)),
+            line_of(Pos::new(70, 130), water),
+        ]
+        .concat();
+        walk_mind(&map, &rules, &mut mind, &way);
+        mind.arrive(&map, &rules, (carte::Kind::Water, water, 0));
+        let (at_water, guess) = mind.way_home(&rules, water);
+        assert!(!guess && at_water > 200, "{at_water} {guess}");
+        let nearer = Pos::new(10, 90);
+        walk_mind(&map, &rules, &mut mind, &line_of(water, nearer));
+        let (walk, guess) = mind.way_home(&rules, nearer);
+        assert!(!guess, "a way it lived");
+        assert!(walk.abs_diff(at_water * 80 / 120) <= 2, "{walk} {at_water}");
+        assert!(walk >= 80, "never under the straight line: {walk}");
     }
 
     #[test]
