@@ -1071,6 +1071,7 @@ clock, the only field no seed decides.
 | `soi.moved.thirst_winter` | Of the living, those whose belief `thirst_winter` moved since their birth or the world's start | count |
 | `soi.moved.hunger` | Of the living, those whose belief `hunger` moved since their birth or the world's start | count |
 | `soi.moved.hunger_sick` | Of the living, those whose belief `hunger_sick` moved since their birth or the world's start | count |
+| `soi.moved.press` | Of the living, those whose belief `press` moved since their birth or the world's start | count |
 | `soi.moved.reserve` | Of the living, those whose belief `reserve` moved since their birth or the world's start | count |
 | `soi.moved.starve` | Of the living, those whose belief `starve` moved since their birth or the world's start | count |
 | `soi.moved.stomach` | Of the living, those whose belief `stomach` moved since their birth or the world's start | count |
@@ -1097,6 +1098,7 @@ clock, the only field no seed decides.
 | `soi.error_permille.thirst_winter` | How far the living's belief `thirst_winter` is from their own body's law (its size, age and sex) at the end, the mean of the signed differences: over 0, they believe more | per mille |
 | `soi.error_permille.hunger` | How far the living's belief `hunger` is from their own body's law (its size, age and sex) at the end, the mean of the signed differences: over 0, they believe more | per mille |
 | `soi.error_permille.hunger_sick` | How far the living's belief `hunger_sick` is from their own body's law (its size, age and sex) at the end, the mean of the signed differences: over 0, they believe more | per mille |
+| `soi.error_permille.press` | How far the living's belief `press` is from their own body's law (its size, age and sex) at the end, the mean of the signed differences: over 0, they believe more | per mille |
 | `soi.error_permille.reserve` | How far the living's belief `reserve` is from their own body's law (its size, age and sex) at the end, the mean of the signed differences: over 0, they believe more | per mille |
 | `soi.error_permille.starve` | How far the living's belief `starve` is from their own body's law (its size, age and sex) at the end, the mean of the signed differences: over 0, they believe more | per mille |
 | `soi.error_permille.stomach` | How far the living's belief `stomach` is from their own body's law (its size, age and sex) at the end, the mean of the signed differences: over 0, they believe more | per mille |
