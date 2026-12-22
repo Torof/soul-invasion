@@ -207,15 +207,33 @@
 //                          body's size. Refilled by what the gut passes on;
 //                          apart from the muscles' store (tiredness below),
 //                          which only effort spends.
-// brain_kj_per_day:        1920 — what the brain draws from it a day: some
-//                          120 g of sugar (Cahill 2006), to what the body
-//                          burns. Without food the liver is empty in about
-//                          20 hours ("about a day", Cahill).
+// liver_empties:           [(22, 667), (46, 1000)] — how it empties without
+//                          food (felt hunger, 23 December 2026): hours
+//                          fasted, thousandths gone (Rothman et al. 1991:
+//                          two thirds at 22 hours, empty near 46; a third
+//                          overnight follows). Read from the liver's state,
+//                          never a clock: the slope of the stretch its
+//                          store stands in, to what the body burns. The
+//                          straight lines between the points are réglé.
+//                          The pressing hunger follows what the liver
+//                          lacks: a stand-in, réglé (not measured: Stubbs
+//                          et al. 1993 against, Pannacciulli et al. 2007
+//                          weakly for). Before, brain_kj_per_day 1920: a
+//                          straight line, empty in 20 hours.
+// hunger_clock:            (low_hour: 8, high_hour: 20, swing_percent: 17)
+//                          — the body's daily rhythm on the hunger felt
+//                          (Scheer, Morris and Shea 2013): lowest near 8,
+//                          highest near 20, 17 % apart, on the sleep law's
+//                          body clock. The straight lines between are
+//                          réglé.
 // ketosis_days:            2 — with the liver empty, the days of its own
 //                          need a body burns till its ketosis is whole:
 //                          ketosis sets in over the second and third days
-//                          of a fast (Cahill 2006), and stills the day's
-//                          hunger (Johnstone 2015). The straight line of
+//                          of a fast (Cahill 2006), and stills the
+//                          pressing hunger: with the liver empty near 46
+//                          hours, from the second to the fifth day
+//                          (Solianik et al. 2016: still 77 of 100 at 48
+//                          hours; Johnstone 2007). The straight line of
 //                          its rise is réglé. Food in the gut stills it.
 (
     night_from_percent: (spring: 70, summer: 75, autumn: 70, winter: 62),
@@ -250,7 +268,8 @@
     weak_percent: 20,
     weak_pace_percent: 70,
     liver_kj: 1600,
-    brain_kj_per_day: 1920,
+    liver_empties: [(22, 667), (46, 1000)],
+    hunger_clock: (low_hour: 8, high_hour: 20, swing_percent: 17),
     ketosis_days: 2,
     // Ages and sexes (lot 3 B, decided by the project lead on 17 November
     // 2026), in age-years (D09, amended 24 November 2026: the age clock,

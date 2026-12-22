@@ -259,6 +259,7 @@ fn a_child_lying_by_its_mother_at_camp_is_at_the_fire() {
         for body in &mut world.bodies {
             body.condition.thirst = crate::Gauge::at(0);
             body.condition.hunger = crate::Gauge::at(0);
+            body.condition.press_at(0);
             body.condition.cold = crate::Gauge::at(0);
             body.condition.deficit_j = 0;
         }

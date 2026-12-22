@@ -507,6 +507,9 @@ struct Laws<'a> {
     /// follow-up).
     thirst_rate: i64,
     hunger: super::soi::HungerForm,
+    /// Its pressing hunger's course as it believes it
+    /// ([`super::soi::PressForm`], felt hunger, 23 December 2026).
+    press: super::soi::PressForm<'a>,
     kj_per_point: i64,
     kilotile: i64,
     detour: i64,
@@ -576,6 +579,13 @@ struct State {
     /// relieved later.
     thirst_owed: i64,
     hunger_owed: u64,
+    /// What its liver lacks as it believes it goes, joules
+    /// ([`super::soi::PressForm`]): with its gut, its pressing hunger, the
+    /// one a minute of waiting weighs (felt hunger, 23 December 2026;
+    /// `hunger` is its appetite, what it would eat). And its pressing
+    /// hunger at the thought not relieved yet, thousandths of a point.
+    liver: i64,
+    press_owed: i64,
     /// Its gut as it believes it goes ([`super::soi::Gut`]).
     gut: super::soi::Gut,
     /// Its fatigues, and its need for sleep (held as it is: a
@@ -797,6 +807,7 @@ impl<'a> Laws<'a> {
             tired_permille_per_hour: i64::from(n.worth.tired_permille_per_hour),
             thirst_rate: mind.soi.thirst_day(world, rules) / 1_440,
             hunger: mind.soi.hunger_form(world, rules, body),
+            press: mind.soi.press_form(rules, body),
             kj_per_point: i64::from(n.kj_per_hunger_point.max(1)),
             kilotile: i64::try_from(walk.kilotile).unwrap_or(i64::MAX),
             detour: i64::try_from(mind.carte.detour_permille()).unwrap_or(1000),
@@ -896,17 +907,23 @@ impl<'a> Laws<'a> {
         let slept_i = i64::try_from(slept).unwrap_or(0);
         let burn = (awake * (mi - slept_i) + asleep * slept_i) / mi.max(1);
         let thirst_mid = (s.thirst + self.thirst_rate * mi / 2).min(100_000);
-        let hunger_mid = (s.hunger + self.hunger.rise(&s.gut, m / 2, burn).0).clamp(0, 100_000);
+        // Its pressing hunger at the middle: what its liver lacks then,
+        // with its gut as it goes.
+        let gut_mid = self.hunger.after(&s.gut, m / 2, burn);
+        let press_mid = self
+            .press
+            .level(self.press.after(s.liver, &s.gut, m / 2), &gut_mid);
         let felt_mid = self
             .food
-            .day_felt(hunger_mid, self.needs.worth.thirst_felt(thirst_mid));
+            .day_felt(press_mid, self.needs.worth.thirst_felt(thirst_mid));
         let lean_mid = s.urgency + mi * 1_000_000 / 1_440 / 2;
         // Thirst: a minute of light weighs its price at its felt level
         // (lot S1, 15 December 2026; before, its felt level ×
         // need_percent).
         let thirst = i128::from(dm) * i128::from(self.thirst.per_minute(thirst_mid));
-        // The day's hunger, felt (E, 15 December 2026; lot S2, 16 December
-        // 2026, [`FoodLaw`]): a minute weighs its felt level ×
+        // The pressing hunger, felt (E, 15 December 2026; lot S2, 16
+        // December 2026, [`FoodLaw`]; felt hunger, 23 December 2026:
+        // before, its appetite): a minute weighs its felt level ×
         // need_percent, felt from the first point (the hunger hormone rises
         // towards the meal, Cummings et al. 2001); its exhaustion, its fat spent, priced as a
         // pain of its level. Its fever's burn, felt (D68).
@@ -963,6 +980,7 @@ impl<'a> Laws<'a> {
         s.thirst = (s.thirst + self.thirst_rate * mi).min(100_000);
         let (rise, gut) = self.hunger.rise(&s.gut, m, burn);
         s.hunger = (s.hunger + rise).clamp(0, 100_000);
+        s.liver = self.press.after(s.liver, &s.gut, m);
         s.gut = gut;
         s.urgency += mi * 1_000_000 / 1_440;
         s.min += m;
@@ -1050,6 +1068,9 @@ impl<'a> Laws<'a> {
         );
         s.hunger = (s.hunger + self.hunger.level(&fed) / 1000 - self.hunger.level(&s.gut) / 1000)
             .clamp(0, 100_000);
+        // Its pressing hunger stilled at once by what its stomach holds.
+        let stilled = self.press.level(s.liver, &s.gut) - self.press.level(s.liver, &fed);
+        s.press_owed = (s.press_owed - stilled).max(0);
         s.gut = fed;
         s.urgency = (s.urgency - permille * chance / 100).max(0);
         s.fat_owed = (s.fat_owed - permille * chance / 100).max(0);
@@ -1176,14 +1197,13 @@ impl<'a> Laws<'a> {
         };
     }
 
-    /// What a point more of its hunger gauge (its room to eat) adds to a
-    /// meal's worth at `lean` (the glance): its day's hunger, a point of
-    /// its rise, stilled by its ketosis; and the share of its road's death
-    /// a point of food walks back (lot S2).
-    fn hunger_per_point(&self, lean: i64) -> i64 {
-        let point = self.kj_per_point * 1_000_000 / i64::try_from(self.need).unwrap_or(1).max(1);
+    /// What a point more of its pressing hunger adds to a meal's worth
+    /// (the glance): a point of it felt, stilled by its ketosis (felt
+    /// hunger, 23 December 2026: before, a point of its appetite, with the
+    /// share of its road's death a point more of food walked back; a
+    /// point more that presses is no more food eaten).
+    fn hunger_per_point(&self) -> i64 {
         1_000_000 / self.hunger_per_day * (1_000_000 - self.food.ketosis) / 1_000_000
-            + self.food.relief(lean + point, point)
     }
 
     /// To the horizon: the rest at the price of a minute, its needs still
@@ -1280,6 +1300,8 @@ impl<'a> Laws<'a> {
                 s.thirst = t.thirst;
                 s.thirst_owed = t.thirst_owed;
                 s.hunger_owed = t.hunger_owed;
+                s.press_owed = t.press_owed;
+                s.liver = t.liver;
                 s.hunger = t.hunger;
                 s.ate_kj = t.ate_kj;
                 s.urgency = t.urgency;
@@ -1301,18 +1323,17 @@ impl<'a> Laws<'a> {
     fn leftover(&self, s: &State, kind: Kind) -> i64 {
         match kind {
             Kind::Drink => self.thirst.relief(s.thirst_owed),
-            // Lot S2: the day's hunger it lacks at the thought, felt, over
-            // its rise a day; and the share of its road's death the fat it
+            // Lot S2: the pressing hunger it feels at the thought, over
+            // its rise a day (felt hunger, 23 December 2026: before, its
+            // appetite); and the share of its road's death the fat it
             // lacks at the thought would walk back (as thirst's, its road
             // to that level).
             Kind::EatCarried | Kind::EatHearth | Kind::Eat => {
                 if s.hunger_owed == 0 {
                     return 0;
                 }
-                let owed =
-                    i64::try_from(s.hunger_owed).unwrap_or(i64::MAX) * 1000 / self.kj_per_point;
                 let thirst = self.needs.worth.thirst_felt(s.thirst);
-                self.food.day_left(self.food.day_felt(owed, thirst))
+                self.food.day_left(self.food.day_felt(s.press_owed, thirst))
                     + self.food.relief(s.fat_owed, s.fat_owed)
             }
             _ => 0,
@@ -1572,8 +1593,8 @@ impl FoodLaw {
         self.death > 0 && self.power > 0
     }
 
-    /// Its day's hunger felt, in thousandths of a point, its hunger gauge
-    /// at `hunger` thousandths, its thirst felt at `thirst`
+    /// Its pressing hunger felt, in thousandths of a point, its liver's
+    /// signal at `hunger` thousandths, its thirst felt at `thirst`
     /// ([`crate::Condition::hunger_felt`]).
     fn day_felt(&self, hunger: i64, thirst: i64) -> i64 {
         let out = i128::from(hunger.clamp(0, 100_000)) * i128::from(1_000_000 - self.ketosis)
@@ -1746,12 +1767,14 @@ pub(super) fn weigh(
         .max();
     let laws = Laws::of(world, rules, body, mind, offered, (dark_of, night));
     let c = body.condition();
+    let gut = mind.soi.gut_felt(rules, body);
+    let press = mind.soi.press_form(rules, body);
     let start = State {
         min: 0,
         pos: here,
         thirst: i64::from(c.thirst.points()) * 1000,
         hunger: i64::from(c.hunger.points()) * 1000,
-        gut: mind.soi.gut_felt(rules, body),
+        gut,
         urgency: mind.soi.lean(rules, body) * 1000,
         fat_owed: mind.soi.lean(rules, body) * 1000,
         carried: carried_kj(world, rules, id),
@@ -1759,6 +1782,8 @@ pub(super) fn weigh(
         store_left: mind.home_seen.1,
         thirst_owed: i64::from(c.thirst.points()) * 1000,
         hunger_owed: u64::from(c.hunger.points()) * u64::from(rules.needs.kj_per_hunger_point),
+        liver: press.lack(c.liver_signal_ppm(&rules.needs), &gut),
+        press_owed: press.level(press.lack(c.liver_signal_ppm(&rules.needs), &gut), &gut),
         spent: c.felt_spent(&rules.needs),
         sleep: c.fatigue.points(),
         fed: rules.needs.fed(c.gut_j),
@@ -1931,9 +1956,9 @@ pub(super) fn weigh(
     // The glance: what the best answer to each need lacked to win; none
     // for the need the winner serves, or with no answer weighed.
     let mut glance = Glance {
-        at: [c.thirst.points(), c.hunger.points()],
+        at: [c.thirst.points(), c.pressing_points(&rules.needs)],
         lack: [i64::MAX; 2],
-        hunger_per_point: laws.hunger_per_point(start.urgency),
+        hunger_per_point: laws.hunger_per_point(),
         answer: [None; 2],
     };
     let served = first_piece.and_then(|p| p.key.kind.need());
@@ -2154,12 +2179,14 @@ pub(super) fn open(
         .map(|p| p.kj)
         .max();
     let laws = Laws::of(world, rules, body, mind, offered, (dark_of, night));
+    let gut = mind.soi.gut_felt(rules, body);
+    let press = mind.soi.press_form(rules, body);
     let start = State {
         min: 0,
         pos: here,
         thirst: i64::from(c.thirst.points()) * 1000,
         hunger: i64::from(c.hunger.points()) * 1000,
-        gut: mind.soi.gut_felt(rules, body),
+        gut,
         urgency: mind.soi.lean(rules, body) * 1000,
         fat_owed: mind.soi.lean(rules, body) * 1000,
         carried: carried_kj(world, rules, id),
@@ -2167,6 +2194,8 @@ pub(super) fn open(
         store_left: mind.home_seen.1,
         thirst_owed: i64::from(c.thirst.points()) * 1000,
         hunger_owed: u64::from(c.hunger.points()) * u64::from(rules.needs.kj_per_hunger_point),
+        liver: press.lack(c.liver_signal_ppm(&rules.needs), &gut),
+        press_owed: press.level(press.lack(c.liver_signal_ppm(&rules.needs), &gut), &gut),
         spent: c.felt_spent(&rules.needs),
         sleep: c.fatigue.points(),
         fed: rules.needs.fed(c.gut_j),
@@ -2295,6 +2324,7 @@ mod tests {
         );
         world.bodies[0].condition.thirst = Gauge::at(thirst);
         world.bodies[0].condition.hunger = Gauge::at(0);
+        world.bodies[0].condition.press_at(0);
         let mut brains = super::super::Brains::new(7);
         let camp = world.bodies[0].pos();
         brains.adopt_at(&world, &rules, id, camp);
@@ -2479,6 +2509,7 @@ mod tests {
         let mut at = |room: u32, ketosis: u32, spent_percent: u64| {
             let c = &mut world.bodies[0].condition;
             c.hunger = Gauge::at(room);
+            c.press_at(room);
             c.ketosis = ketosis;
             c.deficit_j = reserve * spent_percent / 100;
             super::super::feels_hungry(&world, &rules, &world.bodies[0], brains.mind(id))

@@ -13822,7 +13822,7 @@ fn glanced(
     if !c.asleep
         && mind
             .need_glance
-            .wakes([c.thirst.points(), c.hunger.points()], |p| {
+            .wakes([c.thirst.points(), c.pressing_points(&rules.needs)], |p| {
                 shadow::thirst_relief(world, rules, (&mind.soi, p), mind.loss_percent(rules))
             })
     {
@@ -17017,7 +17017,9 @@ fn night_of(
 ) -> Night {
     let c = body.condition();
     let mut losses = [0; SENSES];
-    losses[Sense::Food as usize] = u64::from(c.hunger.points()) * 10;
+    // Its pressing hunger, not its appetite (felt hunger, 23 December
+    // 2026): an empty stomach at nightfall is every evening's.
+    losses[Sense::Food as usize] = u64::from(c.pressing_points(&rules.needs)) * 10;
     // A day's thirst is `thirst_per_day` points (lot S1: a point was a
     // hundredth of a day before the gauge ran to death).
     losses[Sense::Water as usize] =
@@ -19981,10 +19983,14 @@ fn ahead<'a>(
     // thought, as the weighing by sequences prices time): thirst by its
     // price over its usual minute's worth (lot S1, 15 December 2026:
     // before, its level × need_percent), the day's hunger its level ×
-    // need_percent (E, 15 December 2026: before, the fat it lacks, N9),
+    // need_percent (E, 15 December 2026: before, the fat it lacks, N9;
+    // felt hunger, 23 December 2026: its pressing hunger, before its
+    // appetite),
     // its fever's burn.
     let urgency = u64::try_from(fever_of(rules, body).max(0)).unwrap_or(0);
-    let hunger = u64::from(rules.needs.worth.need_percent) * u64::from(c.hunger.points()) / 100;
+    let hunger = u64::from(rules.needs.worth.need_percent)
+        * u64::from(c.pressing_points(&rules.needs))
+        / 100;
     let light =
         (1_440 * u64::from(rules.needs.night_from_percent.get(world.time().season)) / 100).max(1);
     let minute = i64::try_from((day_worth * 1000 / light).max(1)).unwrap_or(1);
@@ -24692,6 +24698,7 @@ mod tests {
         body.condition.deficit_j =
             u64::from(hunger) * u64::from(rules.needs.kj_per_hunger_point) * 1000;
         body.condition.hunger = Gauge::at(hunger);
+        body.condition.press_at(hunger);
         let mut brains = Brains::new(7);
         let at = world.body(id).unwrap().pos();
         brains.adopt_at(&world, &rules, id, at);
@@ -25535,6 +25542,7 @@ mod tests {
         let body = world.bodies.iter_mut().find(|b| b.id() == id).unwrap();
         body.condition.deficit_j = 60 * u64::from(rules.needs.kj_per_hunger_point) * 1000;
         body.condition.hunger = Gauge::at(60);
+        body.condition.press_at(60);
         let mut brains = Brains::new(7);
         // Its home by the nettles: the walk home weighs every plant alike.
         let at = world.body(id).unwrap().pos();
@@ -25691,6 +25699,7 @@ mod tests {
             body.condition.deficit_j =
                 body.condition.reserve_j(&rules.needs) * deficit_percent / 100;
             body.condition.hunger = Gauge::at(TEST_HUNGER + 10);
+            body.condition.press_at(TEST_HUNGER + 10);
             let mut brains = Brains::new(7);
             brains.adopt(&world, &rules, id);
             near_sighted(&mut brains, id);
@@ -28043,6 +28052,7 @@ mod tests {
             for body in &mut world.bodies {
                 body.condition.thirst = Gauge::at(0);
                 body.condition.hunger = Gauge::at(0);
+                body.condition.press_at(0);
                 // Fed, its liver full (lot 1d: its lack is deep fatigue).
                 body.condition.sugar_lack_j = 0;
             }
@@ -29109,6 +29119,7 @@ mod tests {
         world.bodies[0].condition.deficit_j =
             u64::from(TEST_HUNGER + 10) * u64::from(rules.needs.kj_per_hunger_point) * 1000;
         world.bodies[0].condition.hunger = Gauge::at(TEST_HUNGER + 10);
+        world.bodies[0].condition.press_at(TEST_HUNGER + 10);
         let (off, _) = think(&world, false);
         let (on, hungry) = think(&world, true);
         assert_eq!(off, on, "the shadow decides nothing");
@@ -29124,6 +29135,7 @@ mod tests {
         world.bodies[0].condition.deficit_j =
             u64::from(TEST_HUNGER + 10) * u64::from(rules().needs.kj_per_hunger_point) * 1000;
         world.bodies[0].condition.hunger = Gauge::at(TEST_HUNGER + 10);
+        world.bodies[0].condition.press_at(TEST_HUNGER + 10);
         let mut brains = piloted(&world);
         let (events, decided) = run(&mut world, &mut brains, 600);
         assert_eq!(decided[0].1.why, Why::Hunger);
@@ -29156,6 +29168,7 @@ mod tests {
         world.bodies[0].condition.deficit_j =
             u64::from(TEST_HUNGER + 10) * u64::from(rules.needs.kj_per_hunger_point) * 1000;
         world.bodies[0].condition.hunger = Gauge::at(TEST_HUNGER + 10);
+        world.bodies[0].condition.press_at(TEST_HUNGER + 10);
         world.bodies[0].condition.thirst = Gauge::at(0);
         let id = world.bodies[0].id();
         let here = world.bodies[0].pos();
@@ -29227,6 +29240,7 @@ mod tests {
         world.bodies[0].condition.deficit_j =
             u64::from(TEST_HUNGER + 10) * u64::from(rules.needs.kj_per_hunger_point) * 1000;
         world.bodies[0].condition.hunger = Gauge::at(TEST_HUNGER + 10);
+        world.bodies[0].condition.press_at(TEST_HUNGER + 10);
         world.bodies[0].condition.thirst = Gauge::at(0);
         let id = world.bodies[0].id();
         let here = world.bodies[0].pos();
@@ -30310,6 +30324,7 @@ mod tests {
         assert!(!world.is_night(&rules));
         assert!(world.tick().0 >= at, "never earlier than it looked");
         world.bodies[0].condition.hunger = Gauge::at(60);
+        world.bodies[0].condition.press_at(60);
         let chosen = |hungry: bool, mind: &mut Mind, home_seen: (u64, u64)| {
             let news = turn_with(&world, &rules, mind, hungry, home_seen);
             match news[..] {
@@ -30346,6 +30361,7 @@ mod tests {
         // worth its night at home.
         let mut full = world.clone();
         full.bodies[0].condition.hunger = Gauge::at(0);
+        full.bodies[0].condition.press_at(0);
         let mut mind = Mind::new(camp);
         mind.food.insert(ItemId(1), (Pos::new(605, 6), 500));
         assert!(matches!(
@@ -31647,6 +31663,7 @@ mod tests {
         assert_eq!((days[0].gathered_kj, days[1].gathered_kj), (0, 500));
         // Gathered, but hungry at nightfall: distress again, two days running.
         world.bodies[0].condition.hunger = Gauge::at(TEST_HUNGER);
+        world.bodies[0].condition.press_at(TEST_HUNGER);
         for _ in 0..2 {
             brains.minds.get_mut(&id).unwrap().gathered_today_kj = 500;
             nightfall(&world, &rules, &mut brains);
@@ -31657,6 +31674,7 @@ mod tests {
         // Fed and gathering but thirsty at nightfall: distress too (D50,
         // amended 23 November 2026).
         world.bodies[0].condition.hunger = Gauge::at(0);
+        world.bodies[0].condition.press_at(0);
         brains.minds.get_mut(&id).unwrap().gathered_today_kj = 500;
         nightfall(&world, &rules, &mut brains);
         assert_eq!(brains.mind(id).unwrap().distress_days(), 0);
@@ -31704,6 +31722,7 @@ mod tests {
         world.advance(1, &rules, &mut events);
         for body in &mut world.bodies {
             body.condition.hunger = Gauge::at(TEST_HUNGER);
+            body.condition.press_at(TEST_HUNGER);
             // No thirst felt (the sample feels it from its first drop).
             body.condition.thirst = Gauge::at(0);
         }
@@ -31882,6 +31901,7 @@ mod tests {
         // what the body feels): nobody drinks or eats here.
         for body in &mut world.bodies {
             body.condition.hunger = Gauge::at(TEST_HUNGER);
+            body.condition.press_at(TEST_HUNGER);
         }
         let fresh = world.bodies[0].condition.clone();
         for day in 2..=6 {
@@ -31898,6 +31918,7 @@ mod tests {
                 }
                 for body in &mut world.bodies {
                     body.condition.hunger = Gauge::at(0);
+                    body.condition.press_at(0);
                 }
             }
             // A look at a leg's end is no trial: left out.
@@ -32406,6 +32427,7 @@ mod tests {
         // Neither thirsty nor hungry: the night alone speaks.
         thirst(&mut world, 0);
         world.bodies[0].condition.hunger = Gauge::at(0);
+        world.bodies[0].condition.press_at(0);
         let id = world.bodies[0].id();
         let mut mind = Mind::new(Pos::new(5, 5));
         assert_eq!(
@@ -35335,6 +35357,7 @@ mod tests {
             for body in &mut world.bodies {
                 body.condition.thirst = Gauge::at(0);
                 body.condition.hunger = Gauge::at(0);
+                body.condition.press_at(0);
                 body.condition.cold = Gauge::at(0);
                 body.condition.fatigue = Gauge::at(0);
                 body.condition.deficit_j = 0;
@@ -36178,6 +36201,9 @@ mod tests {
         world.advance(2 * world.calendar().ticks_per_day(), &rules, &mut events);
         world.spawn_body(Pos::new(5, 5));
         world.bodies[0].condition.hunger = Gauge::at(if hungry { TEST_HUNGER } else { 0 });
+        world.bodies[0]
+            .condition
+            .press_at(if hungry { TEST_HUNGER } else { 0 });
         let mut brains = piloted_with(&world, &rules);
         let me = BodyId(1);
         let mind = brains.minds.get_mut(&me).unwrap();

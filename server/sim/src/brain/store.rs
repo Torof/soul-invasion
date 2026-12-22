@@ -1275,6 +1275,7 @@ mod tests {
             for b in &mut world.bodies {
                 b.condition.thirst = crate::Gauge::at(0);
                 b.condition.hunger = crate::Gauge::at(0);
+                b.condition.press_at(0);
             }
             let mut events = Vec::new();
             world.advance(world.calendar().ticks_per_day(), &rules, &mut events);

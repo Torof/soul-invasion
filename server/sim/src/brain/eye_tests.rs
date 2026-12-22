@@ -120,6 +120,7 @@ fn walk(
                 body.condition.thirst = Gauge::at(thirst);
             }
             body.condition.hunger = Gauge::at(0);
+            body.condition.press_at(0);
             body.condition.fatigue = Gauge::at(0);
         }
         for (_, decision) in brains.think(world, rules, &events) {

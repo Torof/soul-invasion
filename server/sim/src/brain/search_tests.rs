@@ -674,6 +674,7 @@ fn missed_by(
         brains.minds.get_mut(&id).unwrap().care = care[i];
         let index = world.index_of(id).unwrap();
         world.bodies[index].condition.hunger = crate::Gauge::at(hunger[i].into());
+        world.bodies[index].condition.press_at(hunger[i].into());
     }
     brains.sit_among(&[(CAMP, vec![husband, daughter])]);
     brains.fire_absent(&world, &rules, &[(CAMP, vec![husband, daughter])]);
@@ -1178,6 +1179,7 @@ fn a_parent_is_moved_for_its_own_child_by_the_attachment_curve() {
             brains.minds.get_mut(&id).unwrap().care = 30;
             let index = world.index_of(id).unwrap();
             world.bodies[index].condition.hunger = crate::Gauge::at(70);
+            world.bodies[index].condition.press_at(70);
         }
         brains.sit_among(&[(CAMP, vec![husband, wife])]);
         brains.fire_absent(&world, &rules, &[(CAMP, vec![husband, wife])]);
@@ -1220,6 +1222,7 @@ fn an_infant_it_cannot_feed_is_taken_to_a_woman_it_sees_nursing_else_to_her_fire
     let index = world.index_of(orphan).unwrap();
     world.bodies[index].condition.thirst = crate::Gauge::at(0);
     world.bodies[index].condition.hunger = crate::Gauge::at(0);
+    world.bodies[index].condition.press_at(0);
     brains.watch_searches(&world, &rules);
     assert!(brains.minds[&husband].search.is_none());
     // It thirsts: one who cares nothing for the young is not moved.

@@ -247,6 +247,7 @@ mod tests {
             let body = world.bodies.iter_mut().find(|b| b.id() == hungry).unwrap();
             body.condition.deficit_j = 60 * u64::from(rules.needs.kj_per_hunger_point) * 1000;
             body.condition.hunger = Gauge::at(60);
+            body.condition.press_at(60);
             let mut events = Vec::new();
             for _ in 0..400 {
                 events.clear();
