@@ -860,14 +860,15 @@ fn a_thing_caught_lying_in_a_fire_has_no_cold_end_and_burns_the_hand_that_takes_
 #[test]
 fn a_straight_leg_ending_on_a_tile_seen_burning_is_not_walked() {
     let rules = rules();
-    // Two tiles of grass in the rock, a fire on the second: no way leads
-    // to a target in the rock beyond, and the straight walk toward it
-    // ends on the burning tile, the last ground before the rock.
-    let (here, fire, beyond) = (Pos::new(2, 2), Pos::new(3, 2), Pos::new(6, 2));
-    let walked = |heed: u32| {
+    // A strip of grass in the rock from `here` to `last`, a fire on its
+    // second tile: no way leads to a target in the rock beyond, and the
+    // straight walk toward it ends on the last ground before the rock.
+    let (here, fire, beyond) = (Pos::new(2, 2), Pos::new(3, 2), Pos::new(7, 2));
+    let walked = |last: i32, heed: u32, ticks: u64| {
         let mut map = Map::filled(8, 8, Terrain::Rock);
-        map.set(here, Terrain::Grass);
-        map.set(fire, Terrain::Grass);
+        for x in here.x..=last {
+            map.set(Pos::new(x, here.y), Terrain::Grass);
+        }
         let mut w = World::empty(calendar(), map);
         let body = w.spawn_body(here);
         let branch = w.spawn_item("branch", 1500, fire);
@@ -877,7 +878,7 @@ fn a_straight_leg_ending_on_a_tile_seen_burning_is_not_walked() {
             target: beyond,
             heed,
         });
-        let events = run(&mut w, &rules, minutes(2));
+        let events = run(&mut w, &rules, ticks);
         let burnt = events
             .iter()
             .any(|e| matches!(e, Event::Burnt { body: b, .. } if *b == body));
@@ -886,8 +887,14 @@ fn a_straight_leg_ending_on_a_tile_seen_burning_is_not_walked() {
             .any(|e| matches!(e, Event::MoveRefused { body: b, .. } if *b == body));
         (burnt, refused, w.body(body).unwrap().pos())
     };
-    // A walk that heeds what burns gives the leg up where it stands; one
-    // that heeds nothing walks into the flames.
-    assert_eq!(walked(1000), (false, true, here));
-    assert!(walked(0).0);
+    // The strip ends on the fire: a walk that heeds what burns gives the
+    // leg up where it stands; one that heeds nothing walks into the
+    // flames.
+    assert_eq!(walked(fire.x, 1000, minutes(2)), (false, true, here));
+    assert!(walked(fire.x, 0, minutes(2)).0);
+    // The strip goes on two tiles past the fire: the way passes the
+    // burning tile and ends beyond, and is walked (in a few ticks it has
+    // left its tile).
+    let (_, refused, at) = walked(fire.x + 2, 1000, 5);
+    assert!(!refused && at != here, "{at:?}");
 }

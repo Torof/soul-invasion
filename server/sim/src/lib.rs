@@ -7650,12 +7650,15 @@ impl World {
                 in_sight,
             });
         }
-        // A way that did not weigh what burns is not walked onto a tile
-        // the body sees burning (23 December 2026): the leg is given up as
-        // one that cannot set off, whatever the plan, and its mind learns
-        // of it as of any way barred. A way that weighed the fire and
-        // crosses it by choice ([`World::plan_heeded`]) is walked.
-        if how != "heeded" && self.onto_burning(index, &plan) {
+        // A way that did not weigh what burns and would end standing on a
+        // tile the body sees burning is not walked (23 December 2026): it
+        // is given up as one that cannot set off, and its mind learns of
+        // it as of any way barred. A way that passes such a tile and ends
+        // beyond is walked as ever (any leg crossing one given up, at
+        // first: a body by its fire whose far target lay across it was
+        // refused at every tick); so is one that weighed the fire and
+        // crosses it by choice ([`World::plan_heeded`]).
+        if how != "heeded" && self.ends_on_burning(index, &plan) {
             self.cannot_set_off(index, target, ordered, rules, events);
             return work;
         }
@@ -7781,14 +7784,12 @@ impl World {
         }
     }
 
-    /// Does `plan` take the body at `index` onto a tile it sees burning
-    /// (what its plan read, [`Body::burning_weighed`]), any leg of it?
-    /// The tile it stands on does not count: it may always step off.
-    fn onto_burning(&self, index: usize, plan: &Plan) -> bool {
+    /// Does `plan` end the walk of the body at `index` standing on a tile
+    /// it sees burning (what its plan read, [`Body::burning_weighed`])? A
+    /// way that passes such a tile and ends beyond does not count, nor
+    /// the tile it stands on: it may always step off.
+    fn ends_on_burning(&self, index: usize, plan: &Plan) -> bool {
         let body = &self.bodies[index];
-        if body.burning_seen.is_empty() {
-            return false;
-        }
         let route = match plan {
             Plan::Path(route)
             | Plan::Past(route)
@@ -7796,13 +7797,9 @@ impl World {
             | Plan::Straight(route, _) => route,
             Plan::GiveUp => return false,
         };
-        let own = body.at.tile();
-        let free = |p: Pos| p == own || !body.burning_seen.contains(&p);
-        let mut from = body.at;
-        route.iter().any(|&to| {
-            let clear = line_clear(from, to, free);
-            from = to;
-            !clear
+        route.last().is_some_and(|end| {
+            let end = end.tile();
+            end != body.at.tile() && body.burning_seen.contains(&end)
         })
     }
 
@@ -7897,8 +7894,9 @@ impl World {
     /// taut over the same ground. The way round costs less than the step
     /// into the flames, it goes round; else it crosses. `None` when no way
     /// is found, a target beyond its sight among them: the walk as ever,
-    /// which [`World::set_off`] does not let step onto a tile seen burning
-    /// ([`World::onto_burning`]).
+    /// which [`World::set_off`] does not let end on a tile seen burning
+    /// ([`World::ends_on_burning`]): a fire on that line is passed, not
+    /// gone round.
     fn plan_heeded(
         ground: &ground::FootLookup<'_>,
         from: FinePos,
