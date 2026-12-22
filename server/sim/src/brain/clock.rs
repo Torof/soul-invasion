@@ -111,11 +111,18 @@ pub(super) struct Homeward {
 }
 
 impl Homeward {
-    /// The leg under way ends, `left` the walk it expects from there.
+    /// The leg under way ends, `left` the walk it expects from there. An
+    /// expectation is set only against the walk it was the expectation
+    /// of (22 December 2026): a leg that ends with the way home it
+    /// believes no shorter than as it set off was no part of its walk
+    /// home, neither its time nor what it expected counted (before, its
+    /// whole time counted against nothing expected).
     fn stop(&mut self, now: u64, left: u64) {
-        if let Some((from, walk)) = self.leg.take() {
+        if let Some((from, walk)) = self.leg.take()
+            && left < walk
+        {
             self.walked = self.walked.saturating_add(now.saturating_sub(from));
-            self.expected = self.expected.saturating_add(walk.saturating_sub(left));
+            self.expected = self.expected.saturating_add(walk - left);
         }
     }
 }
@@ -334,11 +341,16 @@ fn kept(mind: &mut Mind, (ticks, walk): (u64, u64), guess: bool) {
 
 /// One return, `ticks` past the `walk` it expected, kept in `returns` as
 /// a share of that walk, in thousandths; its last [`RETURNS_KEPT`] kept.
+/// A return with no walk expected is a share of nothing: not kept (22
+/// December 2026; before, its ticks were kept as a share of one tick).
 pub(super) fn overran(returns: &mut Vec<u64>, ticks: u64, walk: u64) {
+    if walk == 0 {
+        return;
+    }
     if returns.len() >= RETURNS_KEPT {
         returns.remove(0);
     }
-    returns.push(ticks.saturating_mul(1000) / walk.max(1));
+    returns.push(ticks.saturating_mul(1000) / walk);
 }
 
 /// A founder's lived returns (the start kit, `trips.lived_overruns_permille`):
