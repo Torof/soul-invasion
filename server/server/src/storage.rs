@@ -39,7 +39,7 @@ use sim::{CHUNK_SIZE, ChunkPos, Content, Pos, World};
 
 /// Version of the serialized `World` inside a snapshot. Bump on any change
 /// to `World`'s shape, and add a migration in `decode_world`.
-pub const SNAPSHOT_FORMAT_VERSION: u32 = 31;
+pub const SNAPSHOT_FORMAT_VERSION: u32 = 32;
 
 /// Version of a chunk's changes as stored (`encode_changes`). Bump on any
 /// change to their bytes, and read the old ones in `decode_changes`.
@@ -966,6 +966,7 @@ fn decode_world(format_version: u32, data: &str, content: &Content) -> Result<Wo
             28 => migrate_v28_to_v29(data),
             29 => migrate_v29_to_v30(&data)?,
             30 => migrate_v30_to_v31(&data, content)?,
+            31 => migrate_v31_to_v32(&data, content)?,
             _ => return Err(unsupported()),
         };
         version += 1;
@@ -1329,6 +1330,40 @@ fn migrate_v26_to_v27(data: String) -> String {
     data
 }
 
+/// v32: the body of model B (23 December 2026; the project lead: « Oui,
+/// je suis d'accord, ça m'a l'air d'être un meilleur modèle, on y va. »):
+/// a lean forager's fat on the body's clock in place of lot 1d's (300 MJ
+/// on the season's clock), and a last reserve after it (`wasted_j`, left
+/// out when none and read as 0 when absent). What a body saved before
+/// misses of its fat (`deficit_j`) is scaled from lot 1d's fat to the
+/// content's, so each keeps its share.
+fn migrate_v31_to_v32(data: &str, content: &Content) -> Result<String, StorageError> {
+    let mut old: serde_json::Value = serde_json::from_str(data)?;
+    let calendar: sim::Calendar = serde_json::from_value(old["calendar"].clone())?;
+    let mut was = content.needs.clone();
+    was.reserve_kj = 300_000;
+    was.reserve_clock = sim::content::Clock::Season;
+    let before = u128::from(was.reserve_j()) * u128::from(was.reserve_scale_ppm(&calendar));
+    let now = u128::from(content.needs.reserve_j())
+        * u128::from(content.needs.reserve_scale_ppm(&calendar));
+    if let Some(bodies) = old["bodies"].as_array_mut() {
+        for condition in bodies
+            .iter_mut()
+            .filter_map(|b| b.get_mut("condition"))
+            .filter_map(serde_json::Value::as_object_mut)
+        {
+            if let Some(spent) = condition
+                .get("deficit_j")
+                .and_then(serde_json::Value::as_u64)
+            {
+                let kept = u64::try_from(u128::from(spent) * now / before.max(1)).unwrap_or(spent);
+                condition.insert("deficit_j".to_owned(), kept.into());
+            }
+        }
+    }
+    Ok(old.to_string())
+}
+
 /// v31: the fat lives on the season's clock (lot 1d, 22 December 2026;
 /// the project lead, to keeping each body's share of its fat: « Donc vas-y
 /// pour le sauvegarde, je suis d'accord. »). A body's fat spent
@@ -1345,7 +1380,11 @@ fn migrate_v26_to_v27(data: String) -> String {
 fn migrate_v30_to_v31(data: &str, content: &Content) -> Result<String, StorageError> {
     let mut old: serde_json::Value = serde_json::from_str(data)?;
     let calendar: sim::Calendar = serde_json::from_value(old["calendar"].clone())?;
-    let scale = u128::from(content.needs.reserve_scale_ppm(&calendar));
+    // Lot 1d's own clock, whatever the content's is now (model B, 23
+    // December 2026: v32 scales from there to the content's fat).
+    let mut was = content.needs.clone();
+    was.reserve_clock = sim::content::Clock::Season;
+    let scale = u128::from(was.reserve_scale_ppm(&calendar));
     if let Some(bodies) = old["bodies"].as_array_mut() {
         for condition in bodies
             .iter_mut()
@@ -2653,6 +2692,38 @@ mod tests {
     }
 
     #[test]
+    fn a_v31_world_keeps_each_bodys_share_of_its_fat_in_the_body_of_model_b() {
+        // Model B (23 December 2026): a body saved missing half of lot
+        // 1d's fat (300 MJ on the season's clock, 52.6 MJ on a cycle of 64
+        // journées) misses half of the content's; its last reserve whole,
+        // and what it has lost of it round-trips.
+        let content = content();
+        let mut world = World::with_valley(Calendar::new(2, 3).unwrap(), &content, 256);
+        let id = world.spawn_at_camp().expect("a body at the camp");
+        let mut data: serde_json::Value = serde_json::to_value(&world).unwrap();
+        for body in data["bodies"].as_array_mut().unwrap() {
+            body["condition"]["deficit_j"] = serde_json::json!(26_301_300);
+        }
+        assert!(!data.to_string().contains("wasted_j"), "absent when none");
+        let mut storage = Sqlite::in_memory(content.clone()).unwrap();
+        insert_snapshot(&storage, 0, 31, &data.to_string());
+        let back = storage.latest_world().unwrap().unwrap();
+        let n = &content.needs;
+        let whole = n.reserve_j() * n.reserve_scale_ppm(world.calendar()) / 1_000_000;
+        let c = back.body(id).unwrap().condition();
+        assert!(c.deficit_j.abs_diff(whole / 2) <= 2, "{}", c.deficit_j);
+        assert_eq!(c.wasted_j, 0);
+        let mut wasted: serde_json::Value = serde_json::to_value(&back).unwrap();
+        for body in wasted["bodies"].as_array_mut().unwrap() {
+            body["condition"]["wasted_j"] = serde_json::json!(7_000);
+        }
+        let wasted: World = serde_json::from_value(wasted).unwrap();
+        storage.save_world(&wasted).unwrap();
+        let again = storage.latest_world().unwrap().unwrap();
+        assert_eq!(again.body(id).unwrap().condition().wasted_j, 7_000);
+    }
+
+    #[test]
     fn a_v30_world_keeps_each_bodys_share_of_its_fat_on_the_seasons_clock() {
         // Lot 1d (22 December 2026): a body saved missing 20 MJ of the
         // real body's fat keeps the same share of the fat on the world's
@@ -2672,12 +2743,13 @@ mod tests {
             let mut storage = Sqlite::in_memory(content.clone()).unwrap();
             insert_snapshot(&storage, 0, 30, &data.to_string());
             let back = storage.latest_world().unwrap().unwrap();
-            let scale = content.needs.reserve_scale_ppm(world.calendar());
-            assert_eq!(
-                back.body(id).unwrap().condition().deficit_j,
-                20_000_000 * scale / 1_000_000,
-                "{clock:?}"
-            );
+            // Through v31 (lot 1d's fat) to v32 (model B, 23 December
+            // 2026): the same share of the content's fat as of the 300 MJ.
+            let n = &content.needs;
+            let whole = n.reserve_j() * n.reserve_scale_ppm(world.calendar()) / 1_000_000;
+            let kept = u64::try_from(u128::from(whole) * 20_000_000 / 300_000_000).unwrap();
+            let spent = back.body(id).unwrap().condition().deficit_j;
+            assert!(spent.abs_diff(kept) <= 2, "{clock:?}: {spent} {kept}");
             let c = back.body(id).unwrap().condition();
             assert_eq!(
                 (c.gut_j, c.gut_g),

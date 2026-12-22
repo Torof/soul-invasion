@@ -327,7 +327,12 @@ fn species(rules: &Content, calendar: Option<&crate::time::Calendar>) -> [i64; B
     v[RESERVE] =
         i64::try_from(n.reserve_j() * scale / 1_000_000 / (n.need_j_per_day() / 1000).max(1))
             .unwrap_or(0);
-    v[STARVE] = 100 * 1_000_000 / i64::from(n.starving_per_day.max(1));
+    // Its last reserve, a grown man's, in journées of his need (model B,
+    // 23 December 2026).
+    let last = u32::try_from(scale).unwrap_or(1_000_000);
+    v[STARVE] =
+        i64::try_from(n.last_reserve_j(1000, last) * 1000 / (n.need_j_per_day() / 1000).max(1))
+            .unwrap_or(0);
     v[STOMACH] = i64::from(n.stomach_g);
     v[STOMACH + 1] = v[STOMACH];
     v[PASSES] = i64::try_from(n.gut_j_per_hour()).unwrap_or(0);
@@ -378,6 +383,11 @@ fn own(world: &World, rules: &Content, body: &Body) -> [i64; BELIEFS] {
     let fever = n.illness.as_ref().map_or(0, |i| i64::from(i.fever_percent));
     v[HUNGER + 1] = v[HUNGER] * (100 + fever) / 100;
     v[RESERVE] = i64::try_from(reserve_j / day_kj).unwrap_or(0);
+    let last_j = n.last_reserve_j(
+        u32::try_from(size).unwrap_or(1000),
+        crate::reserve_ppm(n, world.calendar(), age, body.sex),
+    );
+    v[STARVE] = i64::try_from(last_j * 1000 / day_kj).unwrap_or(0);
     v[STOMACH] = i64::try_from(u64::from(n.stomach_g) * size / 1000).unwrap_or(0);
     let sick = n
         .illness

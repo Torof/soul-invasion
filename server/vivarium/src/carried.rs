@@ -606,7 +606,8 @@ impl CarryProbe {
         self.eaten_today.clear();
     }
 
-    /// A body whose vitality fell under a point, read while its mind is
+    /// A body whose vitality fell under a point, or on the last of its last
+    /// reserve (model B, 23 December 2026), read while its mind is
     /// still here (the brain lets it go at its next turn): it thinks no
     /// more, so what it carries and holds is what it dies with.
     pub fn dying(&mut self, (world, brains, content): (&World, &Brains, &Content), body: BodyId) {
@@ -887,6 +888,11 @@ mod tests {
         };
         let mut content = content().clone();
         content.needs.reserve_kj = 60_000;
+        // A tenth of a journée of last reserve after the fat and no thrift
+        // (model B, 23 December 2026): the short fat, as before.
+        content.needs.muscle_kj = 1_000;
+        content.needs.last_fat_kj = 0;
+        content.needs.thrift_percent = 0;
         // The whole need burnt at rest, as before 1 December 2026 (D61).
         content.needs.rest_burn_percent = 100;
         run_with(&settings, &content).expect("the run runs")

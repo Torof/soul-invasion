@@ -397,7 +397,7 @@ fn a_walk_in_the_world_tires_by_its_metres_and_a_meal_fills_the_gut() {
     world.bodies[0].route.clear();
     world.bodies[0].goal = None;
     world.bodies[0].condition.hunger = Gauge::at(50);
-    world.bodies[0].condition.deficit_j = 50_000_000;
+    world.bodies[0].condition.deficit_j = 2_000_000;
     world.queue(Intention::Eat {
         body: id,
         item: berries,
