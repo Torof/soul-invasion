@@ -7650,6 +7650,15 @@ impl World {
                 in_sight,
             });
         }
+        // A way that did not weigh what burns is not walked onto a tile
+        // the body sees burning (23 December 2026): the leg is given up as
+        // one that cannot set off, whatever the plan, and its mind learns
+        // of it as of any way barred. A way that weighed the fire and
+        // crosses it by choice ([`World::plan_heeded`]) is walked.
+        if how != "heeded" && self.onto_burning(index, &plan) {
+            self.cannot_set_off(index, target, ordered, rules, events);
+            return work;
+        }
         let walk_speed = rules.movement.walk_speed_cm_per_s;
         let walks = |route: Vec<FinePos>| Event::BodyWalks {
             body: id,
@@ -7724,17 +7733,7 @@ impl World {
                     .iter()
                     .all(|p| squared_mm(*p, from) < quarter * quarter)
                 {
-                    self.bodies[index].skirted = Skirted::Not;
-                    self.bodies[index].went.clear();
-                    if ordered {
-                        events.push(Event::MoveRefused {
-                            body: id,
-                            target,
-                            reason: self.blockage(from, target.centre(), rules),
-                        });
-                    } else {
-                        self.blocked(index, target, rules, events);
-                    }
+                    self.cannot_set_off(index, target, ordered, rules, events);
                     return work;
                 }
                 let end = *route.last().expect("a walk");
@@ -7754,6 +7753,57 @@ impl World {
             }
         }
         work
+    }
+
+    /// The body at `index` cannot set off toward `target`: a new order is
+    /// refused, saying what it sees barring its way; a body looking again
+    /// stops for good ([`World::blocked`]).
+    fn cannot_set_off(
+        &mut self,
+        index: usize,
+        target: Pos,
+        ordered: bool,
+        rules: &Content,
+        events: &mut Vec<Event>,
+    ) {
+        let body = &mut self.bodies[index];
+        body.skirted = Skirted::Not;
+        body.went.clear();
+        let (id, from) = (body.id, body.at);
+        if ordered {
+            events.push(Event::MoveRefused {
+                body: id,
+                target,
+                reason: self.blockage(from, target.centre(), rules),
+            });
+        } else {
+            self.blocked(index, target, rules, events);
+        }
+    }
+
+    /// Does `plan` take the body at `index` onto a tile it sees burning
+    /// (what its plan read, [`Body::burning_weighed`]), any leg of it?
+    /// The tile it stands on does not count: it may always step off.
+    fn onto_burning(&self, index: usize, plan: &Plan) -> bool {
+        let body = &self.bodies[index];
+        if body.burning_seen.is_empty() {
+            return false;
+        }
+        let route = match plan {
+            Plan::Path(route)
+            | Plan::Past(route)
+            | Plan::Skirt(route, _)
+            | Plan::Straight(route, _) => route,
+            Plan::GiveUp => return false,
+        };
+        let own = body.at.tile();
+        let free = |p: Pos| p == own || !body.burning_seen.contains(&p);
+        let mut from = body.at;
+        route.iter().any(|&to| {
+            let clear = line_clear(from, to, free);
+            from = to;
+            !clear
+        })
     }
 
     /// How a body standing where it is sets off toward `target`
@@ -7846,8 +7896,9 @@ impl World {
     /// where each tile of `burning` costs `heed` more ([`Heeding`]), pulled
     /// taut over the same ground. The way round costs less than the step
     /// into the flames, it goes round; else it crosses. `None` when no way
-    /// is found, a target beyond its sight among them (the walk as ever,
-    /// straight on: a fire on that line is not gone round, a leftover).
+    /// is found, a target beyond its sight among them: the walk as ever,
+    /// which [`World::set_off`] does not let step onto a tile seen burning
+    /// ([`World::onto_burning`]).
     fn plan_heeded(
         ground: &ground::FootLookup<'_>,
         from: FinePos,
