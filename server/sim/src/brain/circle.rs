@@ -72,6 +72,39 @@ pub(super) struct Close {
     /// they sat at, or the place it said at a fire it goes to live at.
     /// `None`: never seen living anywhere (met on a walk only).
     pub(super) at: Option<Pos>,
+    /// What it kept of it when it last saw it (weighing step 5, 23
+    /// December 2026, [`super::others`]): written only at a sighting.
+    pub(super) seen: Option<Seen>,
+    /// Where it believed it was, stood in sight of, and did not see it:
+    /// it believes it is there no more, till it sees it again.
+    pub(super) gone_from: Option<Pos>,
+}
+
+/// One of its own as the mind last saw it (weighing step 5, 23 December
+/// 2026): when and where, and what its body showed then. Nothing here is
+/// read of the other out of its sight.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct Seen {
+    /// The tick of the sighting.
+    pub(super) tick: u64,
+    /// Where it stood.
+    pub(super) at: Pos,
+    /// The hunger it showed ([`crate::Condition::hunger_shown`]): its
+    /// appetite, in thousandths of a point.
+    pub(super) hunger: i64,
+    /// Its size, per mille of a grown body's.
+    pub(super) size: u32,
+}
+
+/// Where one of its own was seen lying by night (weighing step 5, 23
+/// December 2026): a counted belief of where it sleeps, never a rule. The
+/// nights it lay near the mind at that place, and the last of them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct Bed {
+    pub(super) who: BodyId,
+    pub(super) at: Pos,
+    pub(super) nights: u32,
+    pub(super) last: u32,
 }
 
 impl Close {
@@ -87,6 +120,8 @@ impl Close {
             child,
             born,
             at: None,
+            seen: None,
+            gone_from: None,
         }
     }
 
@@ -163,6 +198,9 @@ pub(super) struct Shared {
     pub(super) at: Option<Pos>,
     /// The day it was born, as seen.
     pub(super) born: i64,
+    /// Where it saw it lying last night, near it, if it did (the nights
+    /// lived with it, [`Mind::beds_dawn`]).
+    pub(super) lay: Option<Pos>,
 }
 
 /// How one is kin to a mind, as it learnt it (D6, amended 12 December
@@ -258,6 +296,59 @@ impl Mind {
         let kin = self.own.iter().filter(|c| c.kin).count();
         self.own
             .truncate(kin.saturating_add(size.saturating_mul(2)));
+    }
+
+    /// What last night showed it of where its own sleep (weighing step 5,
+    /// 23 December 2026): each it lay near (`lived`'s `lay`) counts a
+    /// night at that place, a place within `near` tiles of one it counted
+    /// being that one; the beds of those no longer in its notebook go
+    /// with them. A mother believes her child sleeps at camp because she
+    /// saw it lying there, night after night.
+    pub(super) fn beds_dawn(&mut self, lived: &[Shared], near: i32, day: u32) {
+        for s in lived {
+            let Some(at) = s.lay else {
+                continue;
+            };
+            if let Some(b) = self
+                .beds
+                .iter_mut()
+                .find(|b| b.who == s.who && super::within(b.at, at, near))
+            {
+                b.nights = b.nights.saturating_add(1);
+                b.last = day;
+            } else {
+                self.beds.push(Bed {
+                    who: s.who,
+                    at,
+                    nights: 1,
+                    last: day,
+                });
+            }
+        }
+        let own = &self.own;
+        self.beds.retain(|b| own.iter().any(|c| c.who == b.who));
+    }
+
+    /// Where it believes `who` sleeps tonight (weighing step 5, 23
+    /// December 2026): the place it saw it lying the most nights, each
+    /// counted less as it ages, as its notes of a place are
+    /// ([`super::belief::aged`]: halved at a season's age); none with no
+    /// night lived.
+    pub(super) fn bed_of(&self, who: BodyId, today: u32, season: u32) -> Option<Pos> {
+        self.beds
+            .iter()
+            .filter(|b| b.who == who)
+            .max_by_key(|b| {
+                (
+                    super::belief::aged(
+                        u64::from(b.nights) * 1000,
+                        today.saturating_sub(b.last),
+                        season,
+                    ),
+                    b.last,
+                )
+            })
+            .map(|b| b.at)
     }
 
     /// The members of its notebook that count: all its kin and the
@@ -562,6 +653,7 @@ mod tests {
             help: help * 1000,
             at: None,
             born: 0,
+            lay: None,
         }
     }
 

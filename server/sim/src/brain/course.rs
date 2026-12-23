@@ -123,6 +123,17 @@ pub(super) struct Course {
 }
 
 impl Course {
+    /// The objectives its list holds after `first`, in order, when
+    /// `first` is the one it is on (weighing step 5: the held list read
+    /// whole by the one weighing in shadow); none otherwise.
+    pub(super) fn after(&self, first: Key) -> &[Entry] {
+        if self.head.is_some_and(|h| h.key() == first) {
+            &self.rest
+        } else {
+            &[]
+        }
+    }
+
     /// Its lists that can grow, summed into `inv` (a measure).
     pub(super) fn inventory(&self, inv: &mut Inventory) {
         inv.add("mind/course/rest", self.rest.len());

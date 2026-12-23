@@ -3918,6 +3918,9 @@ pub fn run_watched(
         // --- the objective slot (28 November 2026) ---
         objectives_probe.news(&batch);
         pesee_probe.news(&batch);
+        if settings.pesee {
+            pesee_probe.tick(&world, content);
+        }
         objectives_probe.tick(&world);
         // --- end of the objective slot ---
         // --- end of the search for an absent kin ---

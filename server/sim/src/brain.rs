@@ -151,6 +151,7 @@ mod no_way_home_tests;
 mod objective;
 #[cfg(test)]
 mod objective_tests;
+mod others;
 mod place;
 mod pooling;
 mod problems;
@@ -206,7 +207,8 @@ pub use pooling::FireMoves;
 pub use problems::{Problem, ProblemAim, ProblemStep};
 pub use search::{Quiet, SearchStep, Stayed, Tie};
 pub use shadow::{
-    Act as OpenAct, Idea, Key as ShadowKey, Kind as ShadowKind, Moment, Open, Shade, Shadowed,
+    Act as OpenAct, Idea, Imagined, Key as ShadowKey, Kind as ShadowKind, Moment, Open, Shade,
+    Shadowed, Tonight,
 };
 pub use soi::{NAMES as SOI_NAMES, SoiMeasure};
 pub use store::{How as KeepHow, Keep, Stores, StoresLearnt, StoresMeasure};
@@ -2592,8 +2594,10 @@ pub enum News {
         step: &'static str,
         /// What the rank does first.
         rank: shadow::Act,
-        /// What the open weighing would choose, and its values.
-        open: shadow::Open,
+        /// What the open weighing would choose, and its values (boxed:
+        /// with what it foresees for tonight it is far larger than the
+        /// other news).
+        open: Box<shadow::Open>,
         /// Away from its camp.
         away: bool,
         /// Day, evening, dark.
@@ -4029,6 +4033,10 @@ pub struct Mind {
     /// The circle of its own (lot D2 of the moves, law 4): the people it
     /// lived with the most lately, kin unfaded ([`Mind::circle_dawn`]).
     own: Vec<circle::Close>,
+    /// Where it saw its own lying by night, counted (weighing step 5, 23
+    /// December 2026, [`Mind::beds_dawn`]). Not saved: minds are not in
+    /// the snapshot.
+    beds: Vec<circle::Bed>,
     /// Its trust book (decision v3 piece 9, lot 3a, 20 December 2026):
     /// one trust per person known, learnt from what it lived with each
     /// ([`book`]; before, a reputation by activity and its verifications'
@@ -4567,6 +4575,7 @@ impl Mind {
             far_looks: look::Looks::default(),
             deaths_seen: Vec::new(),
             own: Vec::new(),
+            beds: Vec::new(),
             book: book::Book::default(),
             checking: None,
             walk_kilotile: 0,
@@ -11135,6 +11144,7 @@ impl Brains {
                         help,
                         at,
                         born: world.body(who).map_or(0, Body::born_day),
+                        lay: None,
                     });
                 }
             };
@@ -11169,6 +11179,9 @@ impl Brains {
                 .filter(|o| o.id() != id && within(o.pos(), b.pos(), near))
                 .collect();
             let hour = shared_of(moving.circle_near_points, near_ones.len());
+            // Those it lay near this night, where they lay (weighing step
+            // 5: where it believes each sleeps).
+            let lays: Vec<(BodyId, Pos)> = near_ones.iter().map(|o| (o.id(), o.pos())).collect();
             for o in near_ones {
                 let help = if against > 0
                     && within(o.pos(), b.pos(), against)
@@ -11203,6 +11216,11 @@ impl Brains {
                     add(h, (0, 1000), None);
                 }
             }
+            for (who, at) in lays {
+                if let Some(s) = shared.iter_mut().find(|s| s.who == who) {
+                    s.lay = Some(at);
+                }
+            }
             lived.insert(id, shared);
         }
         for mind in self.minds.values_mut() {
@@ -11217,6 +11235,7 @@ impl Brains {
             let spouse = world.body(id).and_then(Body::spouse);
             mind.note_kin(world, spouse, &shared);
             mind.circle_dawn(rules, &shared, &alive);
+            mind.beds_dawn(&shared, near, today_u32(world));
         }
         self.kin_told(world);
         // What it heard at the fire last evening is newer than the night
@@ -29689,7 +29708,7 @@ mod tests {
             look(world, &rules, id, Pos::new(30, 30), &mut mind, &mut land);
             let decision = decide(world, &rules, &mut land, id, &mut mind, 7);
             let open = news.iter().find_map(|n| match n {
-                News::Pesee { open, away, .. } => Some((*open, *away)),
+                News::Pesee { open, away, .. } => Some((**open, *away)),
                 _ => None,
             });
             (decision, open)
@@ -31270,6 +31289,8 @@ mod tests {
                 weight: 2000,
                 kin: false,
                 at: Some(camp),
+                seen: None,
+                gone_from: None,
             })
             .to_vec();
         let mut ignorant = came_from(&world, &rules, camp, id);
@@ -34757,6 +34778,8 @@ mod tests {
             weight: 50_000,
             kin: false,
             at: Some(camp),
+            seen: None,
+            gone_from: None,
         });
         let both = tie(&brains);
         assert_eq!(both.here.intimate, 0, "no help seen: no refuge");
@@ -35053,6 +35076,8 @@ mod tests {
                     child,
                     born: o.born_day(),
                     at: Some(homes.get(&b).copied().unwrap_or(o.pos())),
+                    seen: None,
+                    gone_from: None,
                 });
             }
         }
@@ -40028,6 +40053,8 @@ mod tests {
                 weight: hours * 1000,
                 kin: kin && b == 2,
                 at: Some(Pos::new(5, 5)),
+                seen: None,
+                gone_from: None,
             })
             .collect();
         (world, rules, mind)
@@ -40161,6 +40188,8 @@ mod tests {
             child: false,
             born: 0,
             at: Some(camp),
+            seen: None,
+            gone_from: None,
         }];
         (world, rules, brains, camp, Pos::new(camp.x + 5000, camp.y))
     }
@@ -40256,6 +40285,8 @@ mod tests {
             child: false,
             born: 0,
             at: Some(camp),
+            seen: None,
+            gone_from: None,
         }));
         let known = ties_of((&world, &rules, &brains), to, &all, &stay);
         assert!(known.safety < seen.safety, "« us »: three left, not one");
@@ -40362,6 +40393,7 @@ mod tests {
             points,
             at: None,
             born: 0,
+            lay: None,
         };
         mind.circle_dawn(
             &rules,
@@ -40441,6 +40473,8 @@ mod tests {
                         weight: hours * 1000,
                         kin: false,
                         at: Some(camp),
+                        seen: None,
+                        gone_from: None,
                     });
                 }
             }
@@ -40537,6 +40571,8 @@ mod tests {
                 weight: 500_000,
                 kin: false,
                 at: Some(camp),
+                seen: None,
+                gone_from: None,
             })
             .collect();
         let worth_of = |brains: &Brains| {
@@ -40596,6 +40632,8 @@ mod tests {
                     weight,
                     kin,
                     at: Some(to),
+                    seen: None,
+                    gone_from: None,
                 })
                 .chain(std::iter::once(circle::Close {
                     peak: 900_000,
@@ -40607,6 +40645,8 @@ mod tests {
                     weight: 900_000,
                     kin: true,
                     at: Some(camp),
+                    seen: None,
+                    gone_from: None,
                 }))
                 .chain(others.iter().map(|&o| circle::Close {
                     peak: 0,
@@ -40618,6 +40658,8 @@ mod tests {
                     weight: 2000,
                     kin: false,
                     at: Some(camp),
+                    seen: None,
+                    gone_from: None,
                 }))
                 .collect();
         }
@@ -40729,6 +40771,8 @@ mod tests {
             weight: 900_000,
             kin: true,
             at: Some(camp),
+            seen: None,
+            gone_from: None,
         }];
         calling_at(&world, &mut brains, BodyId(1), to, 40);
         brains

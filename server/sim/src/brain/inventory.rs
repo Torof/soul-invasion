@@ -90,6 +90,7 @@ impl Brains {
 impl Mind {
     /// Its lists that can grow, summed into `inv` (a measure).
     fn inventory(&self, inv: &mut Inventory) {
+        inv.add("mind/beds", self.beds.len());
         inv.add("mind/water", self.water.len());
         inv.add("mind/water_found", self.water_found.len());
         inv.add("mind/food", self.food.len());
