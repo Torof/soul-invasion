@@ -9110,7 +9110,7 @@ mod tests {
     #[test]
     fn a_grade_is_read_over_its_run_whatever_the_distance_to_the_next_point() {
         // The ground rises a decimetre north of the tile's edge.
-        let height = |p: Pos| Some(if p.y < 10 { 1 } else { 0 });
+        let height = |p: Pos| Some(i16::from(p.y < 10));
         let at = FinePos::new(5_500, 10_020);
         let near = grade_permille(height, at, Some(FinePos::new(5_500, 9_990)));
         let far = grade_permille(height, at, Some(FinePos::new(5_500, 2_020)));
@@ -9118,7 +9118,7 @@ mod tests {
         // A decimetre over eight metres: ten per mille, to the ten.
         assert_eq!(far, Some(10));
         // No height eight metres ahead: the farthest metre that has one.
-        let edge = |p: Pos| (p.y >= 6).then_some(if p.y < 10 { 1 } else { 0 });
+        let edge = |p: Pos| (p.y >= 6).then_some(i16::from(p.y < 10));
         assert_eq!(
             grade_permille(edge, at, Some(FinePos::new(5_500, 9_990))),
             Some(30)
