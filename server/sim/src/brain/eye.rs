@@ -23,8 +23,13 @@
 //!   its bound now ([`shadow::bound`], what it relieves less the straight
 //!   walk) against the bound that need's best answer had at its last
 //!   thought, by what that answer lacked to win then (the glance's law,
-//!   [`shadow::Glance::seen_wakes`]); a known water coming near counts, as
-//!   the walk to it melts;
+//!   [`shadow::Glance::seen_wakes`]); one new to its memory only (23
+//!   December 2026: before, a water or a food it knew counted as its walk
+//!   to it melted, and an answer it had weighed a thought before, a tile
+//!   nearer, was news whenever it had lacked next to nothing: a body
+//!   walked a night long between its bed and the water three tiles from
+//!   it, 1,104 times, arrived at the water it went to drink at and
+//!   weighing again for the food of its hearth seen a tile nearer);
 //! - **an answer to the need its walk is for**: one new to its memory
 //!   that beats the one it walks to by the measure its choice counts (the
 //!   answers it knew were weighed when it chose): a water walking to drink
@@ -168,8 +173,9 @@ pub(super) fn known(world: &World, rules: &Content, here: Pos, mind: &Mind) -> K
 }
 
 /// Whether what it sees from where it stands, `before` what it knew in its
-/// sight, could change what it weighs: an answer to a need, or the place
-/// it walks to closed (the module's law). A pure read.
+/// sight, could change what it weighs: an answer to a need new to what it
+/// knew, or the place it walks to closed (the module's law: what is new
+/// wakes, in every branch). A pure read.
 pub(super) fn wakes(
     world: &World,
     rules: &Content,
@@ -203,7 +209,10 @@ pub(super) fn wakes(
         {
             return true;
         }
-    } else if let Some(best) = waters.map(|(_, w)| drink(w.stand)).max()
+    } else if let Some(best) = waters
+        .filter(|(c, _)| !before.water.contains(c))
+        .map(|(_, w)| drink(w.stand))
+        .max()
         && mind.need_glance.seen_wakes(0, best)
     {
         return true;
@@ -251,6 +260,7 @@ pub(super) fn wakes(
         // remembered (its rival, [`shadow::bound`]), against its last
         // answer (the glance).
         None => lying
+            .filter(|(i, _)| !before.food.contains(i))
             .map(|(_, (p, _))| bound(Piece::at(Kind::Eat, *p, u64::MAX)))
             .max()
             .is_some_and(|best| mind.need_glance.seen_wakes(1, best)),

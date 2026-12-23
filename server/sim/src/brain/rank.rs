@@ -830,7 +830,20 @@ fn weighed(t: &mut Thought<'_>, mind: &mut Mind) -> Option<Offer> {
     };
     if offer.is_none() && owed {
         if mind.holding {
-            mind.missed = Some(super::cost::News::CannotGoOn);
+            // Its look made, its meal carried eaten: an act's end, its
+            // activity done (23 December 2026: before, « cannot go on »).
+            let done = matches!(
+                kept.entry.and_then(|e| e.step).or(match kept.first {
+                    First::Rival(step) => Some(step),
+                    _ => None,
+                }),
+                Some(Step::Look | Step::EatCarried)
+            );
+            mind.missed = Some(if done {
+                super::cost::News::Done
+            } else {
+                super::cost::News::CannotGoOn
+            });
         } else if let Some(e) = kept.entry {
             mind.course.erase(e.key());
         }
@@ -922,8 +935,15 @@ fn weighed_first(t: &mut Thought<'_>, mind: &mut Mind, kept: Kept, store: bool) 
             Step::EatAtHearth => eat_at_hearth(t, mind),
             Step::Hunger => hunger(t, mind),
             Step::Hands => kept_way(t, mind),
-            Step::Look => super::look::chosen(t.world, t.rules, (t.id, t.here), mind, t.news)
-                .map(|d| Offer::of(Some(d))),
+            // A look of its list: at the place it was weighed at.
+            Step::Look => {
+                let held = kept
+                    .entry
+                    .filter(|e| e.step == Some(Step::Look))
+                    .map(|e| e.key().at);
+                super::look::chosen(t.world, t.rules, (t.id, t.here), mind, t.news, held)
+                    .map(|d| Offer::of(Some(d)))
+            }
             _ => None,
         },
     }
