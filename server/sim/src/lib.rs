@@ -825,6 +825,24 @@ impl Condition {
         rest + u64::from(kj_per_hour) * 24_000 * u64::from(self.size_permille.min(1000)) / 1000
     }
 
+    /// The gap between its weight and the weight it should have, in
+    /// millionths of the latter (a law of the body, 23 December 2026):
+    /// what it spent of its fat and of its last reserve, in kilos, over
+    /// the full weight of a body of `age_milli` and `sex`
+    /// ([`content::Needs::weight_lost_ppm`]). Derived, never stored.
+    #[must_use]
+    pub fn weight_lost_ppm(&self, needs: &content::Needs, age_milli: u64, sex: Sex) -> u64 {
+        let share = |spent: u64, whole: u64| {
+            u64::try_from(u128::from(spent.min(whole)) * 1_000_000 / u128::from(whole.max(1)))
+                .unwrap_or(1_000_000)
+        };
+        let spent = (
+            share(self.deficit_j, self.reserve_j(needs)),
+            share(self.wasted_j, self.last_reserve_j(needs)),
+        );
+        needs.weight_lost_ppm(spent, age_milli, sex)
+    }
+
     /// Thin: under the content's share of its reserve.
     #[must_use]
     pub fn is_thin(&self, needs: &content::Needs) -> bool {
