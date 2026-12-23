@@ -8507,7 +8507,26 @@ mod tests {
     /// run (`--no-trials`) counts and tells nothing.
     #[test]
     fn the_trials_are_told_on_the_pages_and_counted_by_the_year() {
-        let settings = Settings { days: 6, ..small() };
+        // The seed: on this patch a trial is judged within six days only
+        // if somebody, in a trial of its hands, lays the first wood on the
+        // fire (the others then copy it): a draw of what its hands try
+        // where its trial begins. On seed 1 that was person 5, its trial
+        // begun at tick 7776. Since every objective holds its expectation
+        // (23 December 2026), person 5 notices at tick 6053 a walk to its
+        // food that took 2.6 minutes where its weighing read 1.6 (its
+        // worst lived gap a fifth), thinks again two ticks from the trees,
+        // fills its arms sooner, and its trial begins at tick 6184, where
+        // its hands draw the three gestures they know and nothing new:
+        // nobody lays wood on the fire in six days. The law did its work
+        // and the draw fell elsewhere; the draw is missed on one seed in
+        // seven without that news and on four in seven with it (seeds 1
+        // to 7). What is told here is the report: seed 5, where the draw
+        // falls.
+        let settings = Settings {
+            days: 6,
+            seed: 5,
+            ..small()
+        };
         // Every body tries from its first dawn, in distress or not: what is
         // told here is the report, not what moves a body to try (decision
         // lot 5: on the patch, the land unseen believed as poor as the

@@ -9,7 +9,7 @@
 
 use serde_json::{Value, json};
 use sim::World;
-use sim::brain::{AGES, Cost, DONE, NEWS, NEWS_KINDS, PIECES, Wake};
+use sim::brain::{AGES, BeliefHolder, Cost, DONE, NEWS, NEWS_KINDS, PIECES, ShadowKind, Wake};
 
 /// The run's cost, gathered tick by tick.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -76,6 +76,27 @@ impl CostProbe {
                 "other_news_first": self.brain.chain.grove[2],
             },
             "came_back": self.brain.chain.recalled,
+        })
+    }
+
+    /// The expectation every objective holds (23 December 2026): the news
+    /// of a far worse result by kind of objective, the corrections by
+    /// holder of the belief, and the weighings after one that changed
+    /// what it does first.
+    fn expectation(&self) -> Value {
+        let e = self.brain.expected;
+        json!({
+            "far_worse_by_objective": ShadowKind::ALL
+                .iter()
+                .zip(e.news)
+                .map(|(kind, k)| (kind.name().to_owned(), json!(k)))
+                .collect::<serde_json::Map<String, Value>>(),
+            "corrections_by_holder": BeliefHolder::ALL
+                .iter()
+                .zip(e.corrected)
+                .map(|(by, k)| (by.name().to_owned(), json!(k)))
+                .collect::<serde_json::Map<String, Value>>(),
+            "changed_after": e.changed,
         })
     }
 
@@ -155,6 +176,7 @@ impl CostProbe {
             "weighings_by_news_detail": weighings_detail,
             "held_act_ends": self.brain.held,
             "held_list": self.held_list(),
+            "expectation": self.expectation(),
             "person_days": self.person_days_all(),
             "thoughts_per_person_day": (total - self.brain.held.min(total)) as f64 / days,
             "by_wake": by_wake,

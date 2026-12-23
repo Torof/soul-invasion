@@ -125,6 +125,7 @@ mod ears;
 mod effort;
 #[cfg(test)]
 mod evening_tests;
+mod expect;
 mod eye;
 #[cfg(test)]
 mod eye_tests;
@@ -182,13 +183,15 @@ pub use carte::{
 pub use causes::{Cause, CountStep, Counted, Counts, Felt, Tally};
 pub use circle::{CirclesHeld, OwnHeld};
 pub use cost::{
-    AGES, ARRIVED_DOING, CORNER_ENDS, CORNER_PLANTS_MAX, Chain, Cost, DONE, LOOKS, NEWS,
+    AGES, ARRIVED_DOING, CORNER_ENDS, CORNER_PLANTS_MAX, Chain, Cost, DONE, Expected, LOOKS, NEWS,
     NEWS_KINDS, PIECES, Parts, Wake, age_group,
 };
 pub use deaths::DeathLearnt;
 pub use dependence::{Bond, Count as DependenceCount, Giver};
 pub use doubt::{Checked, Doubted};
 pub use effort::EffortMeasure;
+pub use expect::Holder as BeliefHolder;
+use expect::Holds;
 pub use handwork::{
     BRANCH, DEEDS, Deed, Deeds, EMBERS, FLAMES, HOLLOW, Handwork, NOTHING, TREE, container_deeds,
     cut_part, cut_species, kind_burning, kind_hollow, kind_material, kind_tree,
@@ -3935,6 +3938,14 @@ pub struct Mind {
     /// [`course`]): the objectives after the one it does, and those not
     /// done it remembers.
     course: course::Course,
+    /// What the holders of its beliefs keep for the expectation every
+    /// objective holds ([`expect`], 23 December 2026): their lived gaps,
+    /// and what it spent without the state coming.
+    expect: expect::Beliefs,
+    /// Its first objective turned out far worse than usual since its last
+    /// thought ([`expect_glance`]): its kind, the holder corrected if one
+    /// was, and what it was (a measure).
+    far_worse: Option<(usize, Option<expect::Holder>, shadow::Key)>,
     /// Its corner gave no next plant since its last thought, its
     /// objective's state not seen: where it stood. Its gathering goes on
     /// if its proposer answers in the same grove ([`grove_side`], the
@@ -4527,6 +4538,8 @@ impl Mind {
             holding: false,
             kept: None,
             course: course::Course::default(),
+            expect: expect::Beliefs::default(),
+            far_worse: None,
             gave_out: None,
             grove_due: None,
             done_kind: 0,
@@ -5170,6 +5183,15 @@ impl Mind {
         // river stopped her on the unseen line).
         let straight = u64::try_from(far(here, to).isqrt()).unwrap_or(u64::MAX);
         let expected = straight.saturating_mul(self.carte.detour_permille()) / 1000;
+        // What it spent going there without arriving is the least it
+        // expects of it ([`expect`], as its weighing reads it), in the
+        // tiles that time walks.
+        let line = ((0, 0), (to.x, to.y));
+        let least = self
+            .expect
+            .of(expect::Holder::Way)
+            .least(line, today_u32(world));
+        let expected = expected.max(least.saturating_mul(1_000_000) / self.tile_umin.max(1));
         let way = u64::try_from(walk_tiles(here, &walk.points)).unwrap_or(u64::MAX);
         if way <= expected
             || kept
@@ -9383,7 +9405,7 @@ impl Brains {
             }
             // The time it set itself, and the hour it foresaw for its
             // course (weigh on news, 23 December 2026).
-            mind.hours_due(now, body.condition().asleep);
+            hours_glance(world, body, mind, (now, per_minute));
             // The hour it set itself for its outing (step 3 of the core
             // refound): a glance at the sky, a thought when it comes; its
             // walk home as it lives it, no thought.
@@ -9615,6 +9637,31 @@ impl Brains {
             let gave_out = mind.gave_out.take();
             mind.grove_due = None;
             (mind.missed, mind.list_ended, mind.foreseen_rang) = (None, None, false);
+            // The state its first objective wanted came: each leg it lived
+            // joins its holder's lived gaps ([`expect`]).
+            let per_minute = (world.calendar().ticks_per_day() / 1_440).max(1);
+            let moment = mind.expect.now(world.tick().0, per_minute);
+            if !infant
+                && (done.is_some()
+                    || ceased
+                    || mind
+                        .course
+                        .head_filled(course_felt(world, rules, body, mind)))
+            {
+                for (by, address, spent, expected) in mind.course.came(moment).into_iter().flatten()
+                {
+                    mind.expect.of_mut(by).lived(address, spent, expected);
+                }
+            }
+            // The measure: the news of a far worse result by kind of
+            // objective, the corrections by holder.
+            let far_worse = mind.far_worse.take();
+            if let Some((kind, by, _)) = far_worse {
+                self.cost.expected.news[kind] += 1;
+                if let Some(by) = by {
+                    self.cost.expected.corrected[by as usize] += 1;
+                }
+            }
             if !infant {
                 // The measure: the activities done and the needs ceased,
                 // by whether an objective went after them with no
@@ -9633,7 +9680,9 @@ impl Brains {
                     // The next objective of its list goes through its
                     // proposer ([`rank::Kept`]); a gathering it held, in
                     // its grove.
-                    let next = mind.course.take_next(course_felt(world, rules, body, mind));
+                    let next = mind
+                        .course
+                        .take_next(course_felt(world, rules, body, mind), moment);
                     if let Some(e) = next {
                         mind.grove_due = (e.step.is_none() && e.gathers()).then_some(e.key().at);
                         mind.kept = Some(rank::Kept::entry(e));
@@ -9657,6 +9706,12 @@ impl Brains {
                 }
             }
             let decision = decide_with_arms(world, rules, &mut land, (id, body), mind, self.seed);
+            // After a far worse result, what it does first changed.
+            if let Some((.., was)) = far_worse
+                && mind.course.head().is_none_or(|h| h.key() != was)
+            {
+                self.cost.expected.changed += 1;
+            }
             let held = std::mem::take(&mut mind.holding);
             self.cost.chain.recalled += u64::from(std::mem::take(&mut mind.recalled_now));
             // The place a body takes, and its spot (D70).
@@ -14246,6 +14301,45 @@ fn rests_glance(
     if changed {
         mind.rests = rests::Rests::default();
         mind.wake(Wake::Glance);
+    }
+}
+
+/// Its own hours, each tick, no thought: the time it set itself and the
+/// hour it foresaw for its course ([`Mind::hours_due`]), then its first
+/// objective, what it spent against what it expected ([`expect_glance`]).
+fn hours_glance(world: &World, body: &Body, mind: &mut Mind, (now, per_minute): (u64, u64)) {
+    mind.hours_due(now, body.condition().asleep);
+    expect_glance(world, body, mind, (now, per_minute));
+}
+
+/// The glance at its first objective (each tick, no thought; every
+/// objective holds its expectation, 23 December 2026, [`expect`]): what
+/// it spent against what the weighing read of it, standing where its work
+/// is or not. Far worse than usual, the state not there: what it spent is
+/// kept by the holder of the belief that priced it, as the least it
+/// expects to spend again, and it is news. Asleep, it serves nothing.
+fn expect_glance(world: &World, body: &Body, mind: &mut Mind, (now, per_minute): (u64, u64)) {
+    let Some(head) = mind.course.head().copied() else {
+        return;
+    };
+    if body.condition().asleep {
+        mind.course.sleeps_now();
+        return;
+    }
+    if !head.expects.timed() {
+        return;
+    }
+    let at_place =
+        within(body.pos(), head.key().at, 1) || body.work().is_some() || body.making().is_some();
+    let moment = mind.expect.now(now, per_minute);
+    if let Some(rang) = mind.course.glance(at_place, moment) {
+        let kept =
+            mind.expect
+                .of_mut(rang.by)
+                .at_least(rang.address, rang.minutes, today_u32(world));
+        mind.far_worse = Some((head.key().kind.index(), kept.then_some(rang.by), head.key()));
+        mind.missed = mind.missed.or(Some(cost::News::FarWorse));
+        mind.wake(Wake::Again);
     }
 }
 

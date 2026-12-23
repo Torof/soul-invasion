@@ -158,6 +158,7 @@ impl Mind {
         self.learner.inventory(inv);
         self.slot.inventory(inv);
         self.course.inventory(inv);
+        self.expect.inventory(inv);
         self.bed.inventory(inv);
     }
 }

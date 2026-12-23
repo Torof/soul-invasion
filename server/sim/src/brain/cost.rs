@@ -208,6 +208,9 @@ pub enum News {
     StoppedShort,
     /// Promise missed: what it held could not go on.
     CannotGoOn,
+    /// Promise missed: its first objective cost far more than usual
+    /// without its state coming (`brain::expect`).
+    FarWorse,
     /// At hand: an answer seen on its walk.
     SeenWalking,
     /// At hand: an answer seen at an act's end.
@@ -249,8 +252,22 @@ pub struct Chain {
     pub recalled: u64,
 }
 
+/// The measure of the expectation every objective holds (23 December
+/// 2026, `brain::expect`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Expected {
+    /// The news of a result far worse than usual, by kind of objective
+    /// ([`super::ShadowKind::ALL`]'s order).
+    pub news: [u64; 10],
+    /// The corrections, by the holder of the belief
+    /// ([`super::BeliefHolder::ALL`]'s order).
+    pub corrected: [u64; 6],
+    /// The weighings after one that changed what it does first.
+    pub changed: u64,
+}
+
 /// The names of `News`'s cases, in their order.
-pub const NEWS: [&str; 16] = [
+pub const NEWS: [&str; 17] = [
     "no_objective",
     "staying",
     "ceased",
@@ -261,6 +278,7 @@ pub const NEWS: [&str; 16] = [
     "no_next_piece",
     "stopped_short",
     "cannot_go_on",
+    "far_worse",
     "seen_walking",
     "seen_at_act_end",
     "in_hands",
@@ -272,11 +290,11 @@ pub const NEWS: [&str; 16] = [
 /// The kinds of news, and the cases of [`NEWS`] each holds (from, to).
 pub const NEWS_KINDS: [(&str, usize, usize); 6] = [
     ("list_ended", 0, 6),
-    ("promise_missed", 6, 10),
-    ("at_hand", 10, 13),
-    ("need", 13, 14),
-    ("foreseen_hour", 14, 15),
-    ("body_or_sky", 15, 16),
+    ("promise_missed", 6, 11),
+    ("at_hand", 11, 14),
+    ("need", 14, 15),
+    ("foreseen_hour", 15, 16),
+    ("body_or_sky", 16, 17),
 ];
 
 /// The causes a mind was woken by since its last thought, as bits.
@@ -457,13 +475,16 @@ pub struct Cost {
     /// The weighings, by the news that asked for each ([`NEWS`]'s order;
     /// weigh on news, 23 December 2026): the thoughts that weighed its
     /// course again. An act's end that was no news is not one.
-    pub weighings: [u64; 16],
+    pub weighings: [u64; 17],
     /// The acts' ends that were no news: what it held went on with no
     /// weighing (weigh on news, 23 December 2026).
     pub held: u64,
     /// The held list (weighing step 2, 23 December 2026): what followed
     /// the states its objectives wanted ([`Chain`]).
     pub chain: Chain,
+    /// The expectation every objective holds (23 December 2026): the
+    /// news of a far worse result and what followed ([`Expected`]).
+    pub expected: Expected,
     /// The thoughts woken by a stop while it looked for something (lot C
     /// of the wakes, 6 December 2026): the legs of a search that were
     /// thoughts, not pieces.
@@ -507,7 +528,13 @@ impl PartialEq for Cost {
             self.changed,
             self.same,
             self.mind_ticks,
-            (self.pieces, self.weighings, self.held, self.chain),
+            (
+                self.pieces,
+                self.weighings,
+                self.held,
+                self.chain,
+                self.expected,
+            ),
             self.explore_arrivals,
             (self.looks, self.looks_unplaced, self.corner_plants),
             (self.corner_ends, self.corner_ends_plants, self.arrived_by),
@@ -516,7 +543,13 @@ impl PartialEq for Cost {
             other.changed,
             other.same,
             other.mind_ticks,
-            (other.pieces, other.weighings, other.held, other.chain),
+            (
+                other.pieces,
+                other.weighings,
+                other.held,
+                other.chain,
+                other.expected,
+            ),
             other.explore_arrivals,
             (other.looks, other.looks_unplaced, other.corner_plants),
             (
