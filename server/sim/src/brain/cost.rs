@@ -249,7 +249,7 @@ pub struct Chain {
     pub recalled: u64,
 }
 
-/// The names of [`News`]'s cases, in their order.
+/// The names of `News`'s cases, in their order.
 pub const NEWS: [&str; 16] = [
     "no_objective",
     "staying",
