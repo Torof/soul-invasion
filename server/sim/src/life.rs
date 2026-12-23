@@ -761,20 +761,18 @@ fn hour_of(dice: u64, id: BodyId, per_day: u64) -> u64 {
 }
 
 /// A woman's chance to conceive this quarter, in percent (D49, amended
-/// 25 November 2026: fertility follows the gain): never when weak; the
-/// content's chance by her reserve's gain ([`Body::reserve_gain_percent`]),
-/// the best when her reserve is full. The world's rule and the vivarium's
-/// measures read the same.
+/// 23 December 2026: fertility follows the energy balance, not the fat
+/// level): never when weak; else the content's chance by her balance
+/// ([`Body::reserve_gain_percent`]), whatever fat she holds. The world's
+/// rule and the vivarium's measures read the same.
 #[must_use]
 pub fn conceive_chance(woman: &Body, needs: &crate::content::Needs) -> u64 {
-    let c = &woman.condition;
-    if c.is_weak(needs) {
+    if woman.condition.is_weak(needs) {
         return 0;
     }
-    let life = &needs.life;
-    let full =
-        c.reserve_left_j(needs) * 100 >= c.reserve_j(needs) * u64::from(life.conceive_full_percent);
-    life.conceive_chance(woman.reserve_gain_percent(needs), full)
+    needs
+        .life
+        .conceive_chance(woman.reserve_gain_percent(needs))
 }
 
 #[cfg(test)]
@@ -1074,22 +1072,21 @@ mod tests {
     }
 
     #[test]
-    fn the_contents_chance_rises_with_the_gain_and_a_full_reserve_has_the_best() {
+    fn the_contents_chance_is_whole_unless_she_loses_and_halved_at_most() {
         let life = fed_rules().needs.life;
         let best = u64::from(life.conceive_percent_by_gain.last().unwrap().1);
-        assert_eq!(best, 40, "the old chance above the gate");
-        let (falling, flat, rising) = (
-            life.conceive_chance(-20, false),
-            life.conceive_chance(0, false),
-            life.conceive_chance(20, false),
+        assert_eq!(best, 40, "the chance kept");
+        let (deep, middle, slight, flat, rising) = (
+            life.conceive_chance(-42),
+            life.conceive_chance(-22),
+            life.conceive_chance(-8),
+            life.conceive_chance(0),
+            life.conceive_chance(20),
         );
-        assert!(
-            0 < falling && falling < flat && flat < rising,
-            "{falling} {flat} {rising}"
-        );
-        assert_eq!(rising, best);
-        assert!(life.conceive_full_percent <= 100);
-        assert_eq!(life.conceive_chance(-20, true), best);
+        assert_eq!((slight, flat, rising), (best, best, best));
+        assert_eq!(deep, best / 2, "a deficit of 42 %: half");
+        assert_eq!(middle, best * 6 / 10, "a deficit of 22 %: 0.6");
+        assert_eq!(life.conceive_chance(-90), deep, "never under the half");
         assert_eq!(life.conceive_gain_days, 8, "an age-year, half a season");
     }
 
@@ -1135,36 +1132,41 @@ mod tests {
     }
 
     #[test]
-    fn a_rising_wife_conceives_more_than_a_flat_one_a_falling_one_rarely_a_weak_one_never() {
+    fn a_wife_whose_weight_holds_conceives_as_a_gaining_one_a_losing_one_half_a_weak_one_never() {
         let mut rules = fed_rules();
-        // A day's need to read the gain in (nothing is stepped after the
-        // dawns are set: nobody burns).
+        // A day's need to read the balance in (nothing is stepped after
+        // the dawns are set: nobody burns).
         rules.needs.hunger_per_day = 100;
         let rising = wives_conceiving(&rules, 25, 40);
         let flat = wives_conceiving(&rules, 0, 40);
-        let falling = wives_conceiving(&rules, -15, 40);
+        let slight = wives_conceiving(&rules, -8, 40);
+        let losing = wives_conceiving(&rules, -42, 40);
         let weak = wives_conceiving(&rules, 25, 85);
         assert!(
             (60..=100).contains(&rising.len()),
             "{} of 200 rising conceived, about 40 % expected",
             rising.len()
         );
-        assert!(flat.len() <= 20, "{} of 200 flat, about 3 %", flat.len());
+        assert_eq!(flat, rising, "her weight holds: the same chance");
+        assert_eq!(slight, rising, "a deficit of 8 %: nothing changes");
         assert!(
-            falling.len() <= 10,
-            "{} of 200 falling, about 1 %",
-            falling.len()
+            (25..=55).contains(&losing.len()),
+            "{} of 200 losing 42 % of their need a day, about 20 % expected",
+            losing.len()
         );
-        assert!(flat.len() < rising.len() && falling.len() <= flat.len());
+        assert!(losing.is_subset(&rising), "the same draws, a lower chance");
         assert!(weak.is_empty(), "a weak wife never, rising or not");
         assert_eq!(
             rising,
             wives_conceiving(&rules, 25, 40),
             "fixed by the seed"
         );
-        // A thin wife whose reserve rises conceives as well as a fuller one.
-        let thin = wives_conceiving(&rules, 25, 70);
+        // Her fat level does not count: a thin wife whose weight holds
+        // conceives as a full one.
+        let thin = wives_conceiving(&rules, 0, 70);
+        let full = wives_conceiving(&rules, 0, 0);
         assert_eq!(thin, rising, "the same draw, the same chance");
+        assert_eq!(full, rising, "no prize for a full reserve");
     }
 
     #[test]
@@ -1207,7 +1209,7 @@ mod tests {
     #[test]
     fn the_contents_share_of_wives_conceive_each_season_the_same_ones_every_run() {
         let rules = fed_rules();
-        // Fed and full: the table's best, whatever her gain.
+        // Fed, her weight holding: the table's best.
         assert_eq!(
             rules.needs.life.conceive_percent_by_gain.last().unwrap().1,
             40

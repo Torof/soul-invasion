@@ -13,10 +13,10 @@
 //!   arms; no spouse (never wed, widowed, parted); her spouse beyond
 //!   `mate_within_tiles`; all met but the quarter's draw said no;
 //!   conceived.
-//! - **By her gain**: the checks that reached the draw and the conceptions,
-//!   by her reserve's gain (`Body::reserve_gain_percent`): falling (under
-//!   0), slow (0 to under the table's last point), good (at it or over, or
-//!   her reserve full). Read on the world just before the tick that runs the rule
+//! - **By her balance**: the checks that reached the draw and the
+//!   conceptions, by her energy balance (`Body::reserve_gain_percent`), in
+//!   the classes of the law's points: even (0 or above), a deficit up to
+//!   8 %, to 22 %, to 42 %, over 42 % of her day's need. Read on the world just before the tick that runs the rule
 //!   (what runs before it in that tick, the spoiling, touches no body);
 //!   whether she conceived is read from the world just after.
 //! - **Every woman-quarter**: a woman is checked on every dawn of a
@@ -92,39 +92,52 @@ impl Block {
     }
 }
 
-/// Her reserve's gain at a check that reached the draw, as the keys of
-/// [`GAINS`].
+/// Her energy balance at a check that reached the draw, as the keys of
+/// [`GAINS`]: the classes of the law's own points (D49, amended 23
+/// December 2026), in per cent of her day's need a day.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Gain {
-    /// Falling: under 0.
-    Falling,
-    /// From 0 to under the content's last point.
-    Slow,
-    /// At the last point or over, or her reserve full: the table's best.
-    Good,
+    /// At zero or above: her weight holds or rises.
+    Even,
+    /// A deficit up to 8 %: nothing changes.
+    To8,
+    /// A deficit over 8 % and up to 22 %.
+    To22,
+    /// A deficit over 22 % and up to 42 %.
+    To42,
+    /// A deficit over 42 %: half the chance.
+    Over42,
 }
 
-/// The keys of the gain's counts, in order.
-pub const GAINS: [&str; 3] = ["falling", "slow", "good"];
+/// The keys of the balance's counts, in order.
+pub const GAINS: [&str; 5] = [
+    "even",
+    "deficit_to_8",
+    "deficit_to_22",
+    "deficit_to_42",
+    "deficit_over_42",
+];
 
 impl Gain {
-    /// Her band, from her gain and whether her chance is the table's best.
+    /// Her class, from her balance.
     #[must_use]
-    pub fn of(gain_percent: i64, best: bool) -> Gain {
-        if best {
-            Gain::Good
-        } else if gain_percent < 0 {
-            Gain::Falling
-        } else {
-            Gain::Slow
+    pub fn of(gain_percent: i64) -> Gain {
+        match gain_percent {
+            0.. => Gain::Even,
+            -8..=-1 => Gain::To8,
+            -22..=-9 => Gain::To22,
+            -42..=-23 => Gain::To42,
+            _ => Gain::Over42,
         }
     }
 
     fn index(self) -> usize {
         match self {
-            Gain::Falling => 0,
-            Gain::Slow => 1,
-            Gain::Good => 2,
+            Gain::Even => 0,
+            Gain::To8 => 1,
+            Gain::To22 => 2,
+            Gain::To42 => 3,
+            Gain::Over42 => 4,
         }
     }
 }
@@ -304,8 +317,7 @@ impl ConceptionProbe {
                 self.checks[block.index()] += 1;
                 quarter.checks.push(block);
             } else {
-                let best = life.conceive_percent_by_gain.last().map(|p| u64::from(p.1));
-                let band = Gain::of(gain, best == Some(chance));
+                let band = Gain::of(gain);
                 self.by_gain[band.index()].0 += 1;
                 self.pending
                     .push((next.day, woman.id(), next.age_year, next.age_quarter, band));
@@ -554,7 +566,7 @@ mod tests {
         assert_eq!(c["woman_quarters"]["total"], json!(probe.quarters.len()));
         assert_eq!(c["checks"]["conceived"], json!(probe.checks[conceived]));
         assert_eq!(c["gain_days"], json!(content.needs.life.conceive_gain_days));
-        assert_eq!(c["by_gain"]["good"]["met"], json!(probe.by_gain[2].0));
+        assert_eq!(c["by_gain"]["even"]["met"], json!(probe.by_gain[0].0));
     }
 
     #[test]
@@ -627,13 +639,17 @@ mod tests {
 
     #[test]
     fn a_gain_falls_in_one_band() {
-        assert_eq!(Gain::of(-1, false), Gain::Falling);
-        assert_eq!(Gain::of(0, false), Gain::Slow);
-        assert_eq!(Gain::of(19, false), Gain::Slow);
-        assert_eq!(Gain::of(-30, true), Gain::Good, "a full reserve");
-        let bands: Vec<usize> = [Gain::Falling, Gain::Slow, Gain::Good]
-            .iter()
-            .map(|g| g.index())
+        assert_eq!(Gain::of(30), Gain::Even);
+        assert_eq!(Gain::of(0), Gain::Even);
+        assert_eq!(Gain::of(-1), Gain::To8);
+        assert_eq!(Gain::of(-8), Gain::To8);
+        assert_eq!(Gain::of(-9), Gain::To22);
+        assert_eq!(Gain::of(-22), Gain::To22);
+        assert_eq!(Gain::of(-42), Gain::To42);
+        assert_eq!(Gain::of(-43), Gain::Over42);
+        let bands: Vec<usize> = [Gain::Even, Gain::To8, Gain::To22, Gain::To42, Gain::Over42]
+            .into_iter()
+            .map(Gain::index)
             .collect();
         assert_eq!(bands, (0..GAINS.len()).collect::<Vec<_>>());
     }

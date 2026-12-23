@@ -1510,7 +1510,7 @@ pub struct Body {
     pregnant: Option<Pregnancy>,
     /// A woman's reserve left at each of her last dawns, in joules, the
     /// oldest first, at most the content's `conceive_gain_days` (D49,
-    /// amended 25 November 2026: fertility follows the gain). Kept only
+    /// amended 23 December 2026: fertility follows the balance). Kept only
     /// while life is on (the vivarium's); never stored: a world read back
     /// reads her gain flat until dawns pass again.
     #[serde(skip)]
@@ -1856,9 +1856,10 @@ impl Body {
         self.pregnant
     }
 
-    /// Her reserve's mean gain a day over the dawns kept (D49, amended 25
-    /// November 2026: fertility follows the gain), in per cent of her
-    /// day's need: her reserve left now against her oldest dawn kept,
+    /// Her energy balance: her reserve's mean gain a day over the dawns
+    /// kept (D49, amended 23 December 2026: fertility follows it), in per
+    /// cent of her day's need: her reserve left now against her oldest
+    /// dawn kept,
     /// spread over the dawns since. Negative when it falls; 0 with no dawn
     /// kept (life off, or a world just read back).
     #[must_use]
