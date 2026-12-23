@@ -8881,8 +8881,18 @@ const SLOPE_RUN_MM: f64 = 8000.0;
 
 /// The grade a walker at `at` heading to `toward` walks on, in per mille
 /// (rise over run): the ground's height under it and [`SLOPE_RUN_MM`]
-/// ahead, rounded to ten per mille; `None` on a map with no heights, or
-/// standing.
+/// ahead along its heading, whatever the distance to `toward`, rounded to
+/// ten per mille; `None` on a map with no heights, or standing. No
+/// height that far ahead (the map's edge): the farthest whole metre
+/// along its heading that has one, over that run.
+///
+/// Before (23 December 2026), the run was the distance to `toward` when
+/// that was shorter: a body whose route's next point lay three
+/// centimetres ahead, past a tile's edge a decimetre higher, read a
+/// grade of some 3,300 per mille and walked at the slowest pace there
+/// is, six millimetres in two journées; told to walk at each thought,
+/// it died of thirst 77 tiles from the water it walked to (seed 611,
+/// person 23, journée 28).
 #[allow(
     clippy::cast_possible_truncation,
     clippy::float_arithmetic,
@@ -8893,21 +8903,30 @@ fn grade_permille(
     at: FinePos,
     toward: Option<FinePos>,
 ) -> Option<i32> {
+    /// A metre, in millimetres: the step the run is shortened by where
+    /// the ground ahead has no height.
+    const METRE_MM: f64 = 1000.0;
     let next = toward?;
     let d = at.distance_to(next);
     if d < 1.0 {
         return None;
     }
-    let run = d.min(SLOPE_RUN_MM);
-    let ratio = run / d;
-    let ahead = FinePos::new(
-        at.x + (f64::from(next.x - at.x) * ratio).round() as i32,
-        at.y + (f64::from(next.y - at.y) * ratio).round() as i32,
-    );
-    let (e0, e1) = (height(at.tile())?, height(ahead.tile())?);
-    // Decimetres to millimetres: a hundred.
-    let grade = f64::from(i32::from(e1) - i32::from(e0)) * 100.0 / run * 1000.0;
-    Some(((grade / 10.0).round() as i32) * 10)
+    let e0 = height(at.tile())?;
+    let mut run = SLOPE_RUN_MM;
+    while run >= METRE_MM {
+        let ratio = run / d;
+        let ahead = FinePos::new(
+            at.x + (f64::from(next.x - at.x) * ratio).round() as i32,
+            at.y + (f64::from(next.y - at.y) * ratio).round() as i32,
+        );
+        if let Some(e1) = height(ahead.tile()) {
+            // Decimetres to millimetres: a hundred.
+            let grade = f64::from(i32::from(e1) - i32::from(e0)) * 100.0 / run * 1000.0;
+            return Some(((grade / 10.0).round() as i32) * 10);
+        }
+        run -= METRE_MM;
+    }
+    None
 }
 
 /// A walker's pace on a grade of `grade` per mille, in per mille of its
@@ -9086,6 +9105,30 @@ impl Default for World {
 
 #[cfg(test)]
 mod tests {
+    /// A decimetre step between two tiles is the same slope whether the
+    /// route's next point lies three centimetres or eight metres ahead.
+    #[test]
+    fn a_grade_is_read_over_its_run_whatever_the_distance_to_the_next_point() {
+        // The ground rises a decimetre north of the tile's edge.
+        let height = |p: Pos| Some(i16::from(p.y < 10));
+        let at = FinePos::new(5_500, 10_020);
+        let near = grade_permille(height, at, Some(FinePos::new(5_500, 9_990)));
+        let far = grade_permille(height, at, Some(FinePos::new(5_500, 2_020)));
+        assert_eq!(near, far);
+        // A decimetre over eight metres: ten per mille, to the ten.
+        assert_eq!(far, Some(10));
+        // No height eight metres ahead: the farthest metre that has one.
+        let edge = |p: Pos| (p.y >= 6).then_some(i16::from(p.y < 10));
+        assert_eq!(
+            grade_permille(edge, at, Some(FinePos::new(5_500, 9_990))),
+            Some(30)
+        );
+        assert_eq!(
+            grade_permille(|_| None, at, Some(FinePos::new(5_500, 9_990))),
+            None
+        );
+    }
+
     use super::*;
 
     fn rules() -> Content {

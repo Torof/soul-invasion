@@ -112,6 +112,8 @@ pub(super) struct Looks {
     pub(super) far_water: BTreeSet<ChunkPos>,
     /// The point its weighing was offered a look at, and the worth.
     pub(super) offered: Option<(Pos, i64)>,
+    /// The point the look its course holds goes to, until it is made.
+    pub(super) held: Option<Pos>,
     /// The point a look of its trial goes to.
     pub(super) going: Option<Pos>,
     /// The point of a look its trial's draw just drew, for its hands'
@@ -126,6 +128,11 @@ impl Looks {
     /// is the one it took (lot 2 of « apprendre »).
     pub(super) fn looked_from(&self, at: Pos, sight: i32) -> bool {
         self.from.iter().any(|p| super::within(*p, at, sight))
+    }
+
+    /// It looked from `at` already: a look there is made.
+    fn made_at(&self, at: Pos) -> bool {
+        self.from.iter().any(|p| super::within(*p, at, 1))
     }
 
     fn remember(&mut self, at: Pos) {
@@ -264,27 +271,59 @@ pub(super) fn drawn_point(
 }
 
 /// The look its weighing chose ([`Looks::offered`]): there, it looks now
-/// and stands its minutes; else it walks there.
+/// and stands its minutes; else it walks there. The look its course holds
+/// is the look that was weighed (23 December 2026): its place is kept
+/// ([`Looks::held`]) for as long as its course holds it, `entry` the place
+/// of a look of its list come back to its mind; the act ends when the
+/// look is made (`None`), or when its walk there stopped short. Before,
+/// the offer was taken at its first step and its course, going on with
+/// no weighing, found none: every thought of a walk to a look was a
+/// weighing (seed 611, one person, 12,427 times in 73 journées).
 pub(super) fn chosen(
     world: &World,
     rules: &Content,
     (id, here): (BodyId, Pos),
     mind: &mut Mind,
     news: &mut Vec<News>,
+    entry: Option<Pos>,
 ) -> Option<Decision> {
-    let (at, worth) = mind.far_looks.offered.take()?;
-    news.push(News::Look {
-        body: id,
-        step: LookStep::Chosen {
-            tiles: u32::try_from(super::far(at, here).isqrt()).unwrap_or(u32::MAX),
-            worth,
-        },
-        at: world.tick().0,
-    });
+    let fresh = mind.far_looks.offered.take();
+    let (at, worth) = match (entry, fresh) {
+        (Some(at), Some((offered, worth))) if offered == at => (at, Some(worth)),
+        (None, Some((at, worth))) => (at, Some(worth)),
+        (Some(at), _) => (at, None),
+        (None, None) => (mind.far_looks.held?, None),
+    };
+    // Its first step: chosen, told. Going on: looked from there, its
+    // look is made; stopped short of it, it gives it up.
+    let on = worth.is_none() && mind.far_looks.held == Some(at);
+    if worth.is_none()
+        && (mind.far_looks.made_at(at) || (on && mind.stopped && !super::within(here, at, 1)))
+    {
+        mind.far_looks.held = None;
+        return None;
+    }
+    if !on {
+        let worth = worth.unwrap_or_else(|| {
+            let sight = super::sight_at(world, rules, here);
+            let light = super::light_seen(world, rules, here);
+            worth_at(world, rules, (id, mind), at, (light, sight))
+        });
+        news.push(News::Look {
+            body: id,
+            step: LookStep::Chosen {
+                tiles: u32::try_from(super::far(at, here).isqrt()).unwrap_or(u32::MAX),
+                worth,
+            },
+            at: world.tick().0,
+        });
+    }
     if super::within(here, at, 1) {
+        mind.far_looks.held = None;
         news.extend(look(world, rules, (id, here), mind, How::Chosen));
         return Some(stand(world, id, here, mind));
     }
+    mind.far_looks.held = Some(at);
     Some(Decision {
         intention: Intention::move_to(id, at),
         why: Why::Explore,

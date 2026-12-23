@@ -830,7 +830,20 @@ fn weighed(t: &mut Thought<'_>, mind: &mut Mind) -> Option<Offer> {
     };
     if offer.is_none() && owed {
         if mind.holding {
-            mind.missed = Some(super::cost::News::CannotGoOn);
+            // Its look made, its meal carried eaten: an act's end, its
+            // activity done (23 December 2026: before, « cannot go on »).
+            let done = matches!(
+                kept.entry.and_then(|e| e.step).or(match kept.first {
+                    First::Rival(step) => Some(step),
+                    _ => None,
+                }),
+                Some(Step::Look | Step::EatCarried)
+            );
+            mind.missed = Some(if done {
+                super::cost::News::Done
+            } else {
+                super::cost::News::CannotGoOn
+            });
         } else if let Some(e) = kept.entry {
             mind.course.erase(e.key());
         }
@@ -903,20 +916,34 @@ fn weighed_first(t: &mut Thought<'_>, mind: &mut Mind, kept: Kept, store: bool) 
         }
         First::Held => match mind.doing {
             Doing::Gathering(_) => Some(Offer::of(None)),
-            Doing::ToDrink(_) => thirst(t, mind),
+            Doing::ToDrink(place) => thirst_at(t, mind, Some(place.stand)),
             Doing::ToEat(..) => hunger(t, mind),
             Doing::ToGather(_) if !store => hunger(t, mind),
             // A walk to gather for its store: its own step re-reads it.
             _ => None,
         },
         First::Rival(step) => match step {
-            Step::Thirst => thirst(t, mind),
+            // A drink of its list: at the place it was weighed at.
+            Step::Thirst => {
+                let held = kept
+                    .entry
+                    .filter(|e| e.key().kind == SKind::Drink)
+                    .map(|e| e.key().at);
+                thirst_at(t, mind, held)
+            }
             Step::EatCarried => eat_carried(t, mind),
             Step::EatAtHearth => eat_at_hearth(t, mind),
             Step::Hunger => hunger(t, mind),
             Step::Hands => kept_way(t, mind),
-            Step::Look => super::look::chosen(t.world, t.rules, (t.id, t.here), mind, t.news)
-                .map(|d| Offer::of(Some(d))),
+            // A look of its list: at the place it was weighed at.
+            Step::Look => {
+                let held = kept
+                    .entry
+                    .filter(|e| e.step == Some(Step::Look))
+                    .map(|e| e.key().at);
+                super::look::chosen(t.world, t.rules, (t.id, t.here), mind, t.news, held)
+                    .map(|d| Offer::of(Some(d)))
+            }
             _ => None,
         },
     }
@@ -1239,28 +1266,18 @@ fn open_now(
     (open, away, light, hungry)
 }
 
-/// The nearest water it knows open from `from`, by its own map.
-pub(super) fn known_water(world: &World, rules: &Content, mind: &Mind, from: Pos) -> Option<Pos> {
-    mind.water
-        .values()
-        .filter(|place| !mind.barred(world, rules, (from, place.stand)))
-        .min_by_key(|place| (far(place.stand, from), place.stand.y, place.stand.x))
-        .map(|place| place.stand)
-}
-
 /// The bound of its best answer to each need (thirst, hunger), for its
 /// glance ([`shadow::Glance::answered`]).
 type Answers = [Option<i64>; 2];
 
 /// The rivals the group's proposers offer, each the one answer its
 /// proposer would give, with its bound, best first ([`shadow::bound`]).
-/// Thirst: the water at its feet or in its hands, the nearest it knows
-/// open, else water looked for. Hunger: food it would walk to, else the
-/// gathering it would go to (chosen only when its bound may rank among
-/// the two best), else food looked for. Where it would walk is read as
-/// its proposer reads it; the target its proposer then walks to may be
-/// another of the same (the thirst objective weighs its waters by their
-/// walk): a simplification, named.
+/// Thirst: the water its act would go for, by the one reading of it
+/// ([`objective::which_water`]); water looked for only when it knows
+/// none. Hunger: food it would walk to, else the gathering it would go
+/// to (chosen only when its bound may rank among the two best), else
+/// food looked for. Where it would walk is read as its proposer reads
+/// it.
 /// With them, a drink's bound when it is not among the two weighed (its
 /// thirst's glance, [`shadow::Weighed::unweighed`]): what it lacks to be
 /// weighed.
@@ -1291,22 +1308,17 @@ fn rivals(t: &mut Thought<'_>, mind: &mut Mind) -> (Vec<(i64, Rival)>, Option<i6
     // under the line it is felt from, a drink offers nothing, and what it
     // lacks to be weighed is its glance's (before, read once thirsty).
     let drink_bound = {
-        let piece = if water_by(world.map(), here).is_some()
-            || !world.water_carried(id, rules).is_empty()
-        {
-            Piece::at(SKind::Drink, here, 0)
-        } else {
-            // The nearest water it knows, or water looked for around it:
-            // the better by its bound, as its proposer may do either.
-            let looked = Piece::looked(SKind::Drink, beyond, 0);
-            known_water(world, rules, mind, here)
-                .map(|at| Piece::at(SKind::Drink, at, 0))
-                .filter(|known| {
-                    shadow::bound((world, rules), body, mind, known, carried)
-                        >= shadow::bound((world, rules), body, mind, &looked, carried)
-                })
-                .unwrap_or(looked)
-        };
+        // The water its act would go for, the one reading of it
+        // ([`objective::which_water`], 23 December 2026: before, the
+        // nearest water it had noted or water looked for a sight away,
+        // the better by its bound, while its act looked for none as long
+        // as it knew one); water looked for only when it knows none.
+        let piece = objective::which_water(world, rules, (id, here), mind, None)
+            .at(here)
+            .map_or_else(
+                || Piece::looked(SKind::Drink, beyond, 0),
+                |at| Piece::at(SKind::Drink, at, 0),
+            );
         let b = shadow::bound((world, rules), body, mind, &piece, carried);
         offer(&mut out, mind, Step::Thirst, piece);
         Some(b)
@@ -1504,6 +1516,16 @@ fn rivals(t: &mut Thought<'_>, mind: &mut Mind) -> (Vec<(i64, Rival)>, Option<i6
     reason = "a proposer's shape: every proposer may offer nothing"
 )]
 fn thirst(t: &mut Thought<'_>, mind: &mut Mind) -> Option<Offer> {
+    thirst_at(t, mind, None)
+}
+
+/// Thirst, `held` the place of the drink it holds (an objective of its
+/// list, the walk it is on): walked to at its own place, as weighed.
+#[allow(
+    clippy::unnecessary_wraps,
+    reason = "a proposer's shape: every proposer may offer nothing"
+)]
+fn thirst_at(t: &mut Thought<'_>, mind: &mut Mind, held: Option<Pos>) -> Option<Offer> {
     let (world, rules, id, here, seed) = (t.world, t.rules, t.id, t.here, t.seed);
     // Thirst the new way (D60, second step), behind the content's
     // `objective.thirst`.
@@ -1515,7 +1537,7 @@ fn thirst(t: &mut Thought<'_>, mind: &mut Mind) -> Option<Offer> {
             rules,
             (id, here),
             mind,
-            (seed, comings),
+            (seed, comings, held),
         )));
     }
     // At a drinking place: drink.

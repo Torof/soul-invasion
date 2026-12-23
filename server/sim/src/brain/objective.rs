@@ -934,53 +934,100 @@ impl Slot {
     }
 }
 
-/// Thirst the new way (D60, second step): what a thirsty body does.
+/// Which water a thirsty body goes for: the one reading of it, made by
+/// its weighing for the drink it weighs and by its act for the drink it
+/// does ([`which_water`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum Water {
+    /// At a drinking place: it drinks the water at this tile.
+    Here(Pos),
+    /// Water in a hollow it carries or sees: it drinks, or walks there.
+    Hollow(Intention),
+    /// A drinking place in its sight.
+    Seen(DrinkingPlace),
+    /// A place it drank at or a water it noted, open by its map.
+    Known(DrinkingPlace, Means),
+    /// Every water it knows lies beyond an obstacle it keeps: the
+    /// nearest, which it searches a way round to.
+    Barred(DrinkingPlace, Means),
+    /// It knows no water: it looks for one.
+    Look,
+}
+
+impl Water {
+    /// Where its drink is, `None` when it looks for water. A water
+    /// beyond an obstacle is read where it lies; the search of a way
+    /// round that finds none looks for water instead: a simplification,
+    /// named.
+    pub(super) fn at(&self, here: Pos) -> Option<Pos> {
+        match self {
+            Water::Hollow(Intention::MoveTo { target, .. }) => Some(*target),
+            Water::Here(_) | Water::Hollow(_) => Some(here),
+            Water::Seen(p) | Water::Known(p, _) | Water::Barred(p, _) => Some(p.stand),
+            Water::Look => None,
+        }
+    }
+}
+
+/// Which water a thirsty body goes for (D60, second step), read once for
+/// its weighing and its act (23 December 2026: before, its weighing read
+/// the nearest water it had noted by the straight line, or water looked
+/// for a sight away at even odds when that bound was the better, while
+/// its act walked to the water its map put nearest and never looked
+/// while it knew one: a third of the thirst walks went more than twice
+/// as far as weighed, the guess weighed 60 tiles away and the water
+/// walked to 400).
 ///
 /// The reflexes first, always: at the water it drinks; water in a hollow
 /// it carries or sees, it drinks or walks there; water in its sight, it
 /// walks there. Then, of the places where it lived its thirst ceasing and
 /// the waters it noted (seen on its way, heard of at the fire), the one
 /// its map puts nearest by the walk ([`Mind::walk_cost`], lot 3c), the
-/// water drunk at first at an equal walk; else it walks on and looks. A
-/// water beyond an obstacle its map keeps from here is out of reach (lot
-/// 2 of the mental map, 4 December 2026: before, a walk stopped short
-/// forgot the water seen or noted and left the place remembered for the
-/// day). Never given up by a
-/// clock, never answered by walking behind another (O50, 4 December
-/// 2026).
-pub(super) fn thirst(
+/// water drunk at first at an equal walk; else it looks. A water beyond
+/// an obstacle its map keeps from here is out of reach (lot 2 of the
+/// mental map, 4 December 2026: before, a walk stopped short forgot the
+/// water seen or noted and left the place remembered for the day).
+///
+/// `held`: the place of the drink it holds (an objective of its list,
+/// the walk it is on): while it knows that water open, that one, as it
+/// was weighed.
+///
+/// Not read: water looked for near it while it knows a far one. It would
+/// take a belief of where water lies, as its search for food has
+/// ([`super::search_hope`]): missing, named.
+pub(super) fn which_water(
     world: &World,
     rules: &Content,
     (id, here): (BodyId, Pos),
-    mind: &mut Mind,
-    (seed, comings): (u64, u32),
-) -> Option<Decision> {
-    let map = world.map();
-    let walk = |target| {
-        Some(Decision {
-            intention: Intention::move_to(id, target),
-            why: Why::Thirst,
-        })
-    };
-    if let Some(water) = water_by(map, here) {
-        mind.doing = Doing::Nothing;
-        mind.slot.say(Means::DrinkHere);
-        return Some(Decision {
-            intention: Intention::Drink {
-                body: id,
-                at: water,
-            },
-            why: Why::Thirst,
-        });
-    }
-    if let Doing::ToDrink(_) = mind.doing
-        && mind.stopped
-    {
-        // Stopped short of it: what barred it is kept by its map.
-        mind.doing = Doing::Nothing;
+    mind: &Mind,
+    held: Option<Pos>,
+) -> Water {
+    if let Some(water) = water_by(world.map(), here) {
+        return Water::Here(water);
     }
     let sight = sight_at(world, rules, here);
     let open = |p: &DrinkingPlace| !mind.barred(world, rules, (here, p.stand));
+    // The places where it lived its thirst ceasing and the waters it
+    // noted, seen on its way or heard of at the fire (O5, 4 December
+    // 2026).
+    let drunk = || {
+        mind.slot.quenched.iter().map(|q| {
+            let means = if q.given {
+                Means::ToStartWater
+            } else {
+                Means::ToRememberedWater
+            };
+            (q.place, means, 0)
+        })
+    };
+    let noted = || mind.water.values().map(|p| (*p, Means::ToNotedWater, 1));
+    if let Some(at) = held
+        && let Some((place, means, _)) = drunk()
+            .chain(noted())
+            .find(|(p, _, _)| p.stand == at && open(p))
+    {
+        return Water::Known(place, means);
+    }
     let in_sight = mind
         .water
         .values()
@@ -991,17 +1038,10 @@ pub(super) fn thirst(
     // it carries it drinks; to one lying in its sight, nearer than the
     // water it sees, it walks.
     if let Some(intention) = hollow_to_drink(world, rules, (id, here), in_sight) {
-        mind.doing = Doing::Nothing;
-        mind.slot.say(Means::ToSeenWater);
-        return Some(Decision {
-            intention,
-            why: Why::Thirst,
-        });
+        return Water::Hollow(intention);
     }
     if let Some(place) = in_sight {
-        mind.doing = Doing::ToDrink(place);
-        mind.slot.say(Means::ToSeenWater);
-        return walk(place.stand);
+        return Water::Seen(place);
     }
     // Each water it knows weighed by the walk its map gives there (lot 3c
     // of the mental map): its known way, else the line times its learnt
@@ -1009,67 +1049,107 @@ pub(super) fn thirst(
     // way: from a point of that way behind it the other water was the
     // nearer, and a body walked between two points 638 times in a journée
     // and died of thirst (seed 503, person 11).
-    let cost = |p: &DrinkingPlace| {
-        (
-            mind.walk_cost(world, rules, (here, p.stand)),
-            p.stand.y,
-            p.stand.x,
-        )
-    };
-    // The places where it lived its thirst ceasing and the waters it
-    // noted, seen on its way or heard of at the fire (O5, 4 December
-    // 2026), weighed together by that walk (D61, one weighing; 8 December
-    // 2026, seed 733, person 47: after a move, a water drunk at 2.35 km
-    // away was walked to before a water seen 90 m away, the waters drunk
-    // at always tried first; 37 % of the walks to a water drunk at more
-    // than 500 m away had a water noted at less than half the walk). At
-    // an equal walk, the water drunk at: it knows that one gives.
-    let drunk = mind
-        .slot
-        .quenched
-        .iter()
-        .filter(|q| open(&q.place))
-        .map(|q| {
-            let means = if q.given {
-                Means::ToStartWater
-            } else {
-                Means::ToRememberedWater
-            };
-            (q.place, means, 0)
+    // The waters drunk at and the waters noted weighed together by that
+    // walk (D61, one weighing; 8 December 2026, seed 733, person 47:
+    // after a move, a water drunk at 2.35 km away was walked to before a
+    // water seen 90 m away, the waters drunk at always tried first; 37 %
+    // of the walks to a water drunk at more than 500 m away had a water
+    // noted at less than half the walk). At an equal walk, the water
+    // drunk at: it knows that one gives.
+    let known = drunk()
+        .chain(noted())
+        .filter(|(p, _, _)| open(p))
+        .min_by_key(|&(p, _, rank)| {
+            (
+                mind.walk_cost(world, rules, (here, p.stand)),
+                rank,
+                p.stand.y,
+                p.stand.x,
+            )
         });
-    let noted = mind
-        .water
-        .values()
-        .filter(|p| open(p))
-        .map(|p| (*p, Means::ToNotedWater, 1));
-    let known = drunk.chain(noted).min_by_key(|&(p, _, rank)| {
-        let (walk, y, x) = cost(&p);
-        (walk, rank, y, x)
-    });
     if let Some((place, means, _)) = known {
-        mind.doing = Doing::ToDrink(place);
-        mind.slot.say(means);
-        return walk(place.stand);
+        return Water::Known(place, means);
     }
     // Every water it knows lies beyond an obstacle it keeps (lot 2b of
-    // the mental map): still thirsty, it searches a way round to the
-    // nearest, as to its home; with none, it looks for water.
-    let barred = mind
-        .slot
-        .quenched
-        .iter()
-        .map(|q| (q.place, Means::ToRememberedWater))
+    // the mental map): the nearest, as its home.
+    drunk()
+        .map(|(p, _, _)| (p, Means::ToRememberedWater))
         .chain(mind.water.values().map(|p| (*p, Means::ToNotedWater)))
-        .min_by_key(|(p, _)| (far(p.stand, here), p.stand.y, p.stand.x));
-    if let Some((place, means)) = barred
-        && let Some(step) = super::detour_step(world, rules, mind, (id, here, place.stand))
+        .min_by_key(|(p, _)| (far(p.stand, here), p.stand.y, p.stand.x))
+        .map_or(Water::Look, |(place, means)| Water::Barred(place, means))
+}
+
+/// Thirst the new way (D60, second step): what a thirsty body does, the
+/// water [`which_water`] reads, `held` the place of the drink it holds.
+/// Beyond an obstacle, still thirsty, it searches a way round to it, as
+/// to its home; with none, it looks for water. Never given up by a
+/// clock, never answered by walking behind another (O50, 4 December
+/// 2026).
+pub(super) fn thirst(
+    world: &World,
+    rules: &Content,
+    (id, here): (BodyId, Pos),
+    mind: &mut Mind,
+    (seed, comings, held): (u64, u32, Option<Pos>),
+) -> Option<Decision> {
+    let walk = |target| {
+        Some(Decision {
+            intention: Intention::move_to(id, target),
+            why: Why::Thirst,
+        })
+    };
+    let water = which_water(world, rules, (id, here), mind, held);
+    if let Doing::ToDrink(_) = mind.doing
+        && mind.stopped
+        && !matches!(water, Water::Here(_))
     {
-        mind.doing = Doing::ToDrink(place);
-        mind.slot.say(means);
-        return walk(step);
+        // Stopped short of it: what barred it is kept by its map.
+        mind.doing = Doing::Nothing;
     }
-    let looks = go_looking(world, rules, id, here, mind, (seed, comings), Why::Thirst);
-    mind.says(looks, Means::LookForWater)
+    match water {
+        Water::Here(water) => {
+            mind.doing = Doing::Nothing;
+            mind.slot.say(Means::DrinkHere);
+            Some(Decision {
+                intention: Intention::Drink {
+                    body: id,
+                    at: water,
+                },
+                why: Why::Thirst,
+            })
+        }
+        Water::Hollow(intention) => {
+            mind.doing = Doing::Nothing;
+            mind.slot.say(Means::ToSeenWater);
+            Some(Decision {
+                intention,
+                why: Why::Thirst,
+            })
+        }
+        Water::Seen(place) => {
+            mind.doing = Doing::ToDrink(place);
+            mind.slot.say(Means::ToSeenWater);
+            walk(place.stand)
+        }
+        Water::Known(place, means) => {
+            mind.doing = Doing::ToDrink(place);
+            mind.slot.say(means);
+            walk(place.stand)
+        }
+        Water::Barred(place, means) => {
+            if let Some(step) = super::detour_step(world, rules, mind, (id, here, place.stand)) {
+                mind.doing = Doing::ToDrink(place);
+                mind.slot.say(means);
+                return walk(step);
+            }
+            let looks = go_looking(world, rules, id, here, mind, (seed, comings), Why::Thirst);
+            mind.says(looks, Means::LookForWater)
+        }
+        Water::Look => {
+            let looks = go_looking(world, rules, id, here, mind, (seed, comings), Why::Thirst);
+            mind.says(looks, Means::LookForWater)
+        }
+    }
 }
 
 /// Who tells the steps, and when.
