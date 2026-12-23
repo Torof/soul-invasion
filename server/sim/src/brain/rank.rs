@@ -446,6 +446,12 @@ pub(super) fn decide_own(
         )
     };
     mind.home_seen = home_seen;
+    // What it sees of its own now is kept (weighing step 5: the others in
+    // its head, [`super::others`]); no choice reads it yet.
+    // Asleep, it sees nobody.
+    if !body.condition().asleep {
+        super::others::see_own(world, rules, here, mind);
+    }
     let mut t = Thought {
         world,
         rules,
@@ -519,7 +525,7 @@ pub(super) fn decide_own(
                     body: t.id,
                     step: offer.from.name(),
                     rank,
-                    open,
+                    open: Box::new(open),
                     away,
                     light,
                     hungry,
@@ -536,7 +542,7 @@ pub(super) fn decide_own(
             body: t.id,
             step: "none",
             rank: shadow::Act::Stay,
-            open,
+            open: Box::new(open),
             away,
             light,
             hungry,

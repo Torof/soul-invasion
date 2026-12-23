@@ -95,6 +95,7 @@
 //! ([`super::rank`]) enacts the winner's first step through its proposer.
 
 use super::expect::{self, Expectation, Holder, Holds};
+use super::others::Others;
 use super::rank::Step;
 use super::{
     Body, Content, Doing, Food, Mind, Pos, World, carried_kj, far, grove_side, kj_per_hour,
@@ -765,6 +766,18 @@ struct Laws<'a> {
     cold_relief: i64,
     /// The journée, for what its holders keep ([`Holds::least`]).
     today: u32,
+    /// Read by the one weighing in shadow only (weighing step 5, 23
+    /// December 2026): its stretches are cut at the body's key moments
+    /// ([`Laws::to_line`]), and food gathered for its store is carried to
+    /// its bed, worth the hunger it fills there ([`Laws::pot`]). Off, the
+    /// weighing that decides reads as before.
+    shadow: std::cell::Cell<bool>,
+    cut: std::cell::Cell<bool>,
+    /// The journées of a year of age, and today, for the age of one seen.
+    per_year: u64,
+    day: i64,
+    /// The stretches it read, cut at key moments (a measure).
+    stretches: std::cell::Cell<u32>,
 }
 
 /// How a minute is spent, for its fatigue.
@@ -1062,6 +1075,130 @@ impl<'a> Laws<'a> {
             cold_rise: i64::from(mind.soi.night_cold(rules, season)),
             cold_relief: i64::from(mind.soi.cold_relief(rules)),
             today: today_u32(world),
+            shadow: std::cell::Cell::new(false),
+            cut: std::cell::Cell::new(false),
+            per_year: u64::from(world.calendar().days_per_age_year()),
+            day: world.today(),
+            stretches: std::cell::Cell::new(0),
+        }
+    }
+
+    /// What it burns a day spending its minutes at `spend`, awake, as it
+    /// believes.
+    fn exertion(&self, spend: Spend, fed: bool) -> Exertion {
+        match spend {
+            Spend::Walk => Exertion::Walk {
+                load_permille: 0,
+                m_per_hour: self.m_per_hour,
+            },
+            Spend::Gather => Exertion::Gather,
+            Spend::Hands => Exertion::Hands,
+            Spend::Rest => Exertion::Rest { asleep: false, fed },
+        }
+    }
+
+    /// The minutes, `left` at most, to the next key moment of its body
+    /// (weighing step 5, 23 December 2026): a need crossing a line of its
+    /// body's own law, as it believes its body goes ([`super::soi`]). Its
+    /// thirst beginning to be felt (`worth.thirst_felt_from`): the gap
+    /// over its pace. Its pressing hunger felt, a whole point of its
+    /// gauge ([`crate::Condition::hungry`]): found on its believed course,
+    /// as the hour it foresees is ([`super::foresee`]). No line of ours.
+    fn to_line(&self, s: &State, left: u64, spend: Spend) -> u64 {
+        let mut next = left;
+        let from = i64::from(self.needs.worth.thirst_felt_from) * 1000;
+        if s.thirst < from && self.thirst_rate > 0 {
+            let m = (from - s.thirst + self.thirst_rate - 1) / self.thirst_rate;
+            next = next.min(u64::try_from(m).unwrap_or(left).max(1));
+        }
+        let burn = self.hunger.burn(Some(self.exertion(spend, s.fed)));
+        let level = |m: u64| {
+            self.press.level(
+                self.press.after(s.liver, &s.gut, m),
+                &self.hunger.after(&s.gut, m, burn),
+            )
+        };
+        if level(0) < 1000 && level(next) >= 1000 {
+            let (mut lo, mut hi) = (0, next);
+            while hi - lo > 1 {
+                let mid = lo + (hi - lo) / 2;
+                if level(mid) >= 1000 {
+                    hi = mid;
+                } else {
+                    lo = mid;
+                }
+            }
+            next = hi;
+        }
+        next.max(1)
+    }
+
+    /// The pot at its bed (weighing step 5, 23 December 2026; the model's
+    /// § 2.3: food has one worth, the hunger it fills in the one who eats
+    /// it): arrived at `bed`, the food it carries there fills its own
+    /// hunger as it believes it then, and the hunger it imagines of those
+    /// it believes sleep there ([`Others::lying_at`]), each through its
+    /// tie, less what it saw on its heaps. Each kilojoule goes where it is
+    /// worth the most (a point of a small body's hunger is fewer
+    /// kilojoules); it is worth its share of that eater's day of need,
+    /// through the tie, as food laid by was its share of its own day.
+    /// One still nursed eats nothing of it. Simplifications, named: the
+    /// fat's road of nobody is read; what it eats of it does not lower
+    /// its hunger through the night.
+    fn pot(&self, body: &Body, s: &mut State, others: &Others, own_day: i64) -> Tonight {
+        let kj_point = u64::try_from(self.kj_per_point).unwrap_or(1).max(1);
+        let per_year = self.per_year.max(1);
+        // (size, tie, owed, group): itself, a small one, a grown one.
+        let mut eaters: Vec<(u64, u64, u64, usize)> = Vec::with_capacity(6);
+        let own = u64::try_from(s.hunger.max(0)).unwrap_or(0) * kj_point / 1000;
+        let own_size = u64::from(body.condition().size_permille.max(1));
+        eaters.push((own_size, 1000, own, 0));
+        for o in others.lying_at(s.pos) {
+            let age = u64::try_from(self.day - o.born).unwrap_or(0) * 1000 / per_year;
+            if self.rules.needs.ages.is_infant(age) {
+                continue;
+            }
+            let size = u64::from(o.size.max(1));
+            let level = u64::try_from(o.hunger_after(own_day, s.min)).unwrap_or(0);
+            let owed = level * kj_point / 1000 * size / 1000;
+            let tie = u64::try_from(o.tie).unwrap_or(0);
+            eaters.push((size, tie, owed, if o.size < 1000 { 1 } else { 2 }));
+        }
+        let mut asked = [0_u64; 3];
+        for e in &eaters {
+            asked[e.3] += e.2 * e.1 / 1000;
+        }
+        // By the worth of a kilojoule: its tie over its size.
+        let mut order: Vec<usize> = (0..eaters.len()).collect();
+        order.sort_by_key(|&i| (std::cmp::Reverse(eaters[i].1 * 1_000_000 / eaters[i].0), i));
+        let (mut seen, mut carried) = (s.share, s.carried);
+        let mut own_fed = own == 0;
+        for i in order {
+            let (size, tie, mut owed, _) = eaters[i];
+            let from_seen = owed.min(seen);
+            seen -= from_seen;
+            owed -= from_seen;
+            let eaten = owed.min(carried);
+            carried -= eaten;
+            owed -= eaten;
+            // Its share of that eater's day of need, through the tie.
+            let need = (self.need * size / 1000).max(1);
+            let worth = u128::from(eaten) * 1_000_000 * u128::from(tie) / u128::from(need) / 1000;
+            s.value += i64::try_from(worth).unwrap_or(i64::MAX);
+            if i == 0 {
+                own_fed = owed == 0;
+            }
+        }
+        let small = |kj: u64| u32::try_from(kj).unwrap_or(u32::MAX);
+        Tonight {
+            to_bed: u32::try_from(s.min).unwrap_or(u32::MAX),
+            hungry: !own_fed && self.press.level(s.liver, &s.gut) >= 1000,
+            thirsty: self.needs.worth.thirst_felt(s.thirst) > 0,
+            bed: s.pos,
+            carried_kj: small(s.carried),
+            seen_kj: small(s.share),
+            asked_kj: asked.map(small),
+            wanted_kj: small(self.mind.home_seen.1),
         }
     }
 
@@ -1102,6 +1239,20 @@ impl<'a> Laws<'a> {
         if m == 0 {
             return;
         }
+        if self.cut.get() {
+            // The one weighing in shadow: read from key moment to key
+            // moment of its body (weighing step 5).
+            self.cut.set(false);
+            let mut left = m;
+            while left > 0 {
+                let step = self.to_line(s, left, spend).min(left);
+                self.pass(s, step, spend, by);
+                self.stretches.set(self.stretches.get() + 1);
+                left -= step;
+            }
+            self.cut.set(true);
+            return;
+        }
         s.read.priced(m, by);
         let mi = i64::try_from(m).unwrap_or(i64::MAX);
         // Its minutes of light: a minute of night is priced by the sleep
@@ -1112,18 +1263,7 @@ impl<'a> Laws<'a> {
         let night = m.saturating_sub(u64::try_from(dm).unwrap_or(0));
         let slept = if spend == Spend::Rest { night } else { 0 };
         // What it burns meanwhile, by what it does, as it believes.
-        let exertion = match spend {
-            Spend::Walk => Exertion::Walk {
-                load_permille: 0,
-                m_per_hour: self.m_per_hour,
-            },
-            Spend::Gather => Exertion::Gather,
-            Spend::Hands => Exertion::Hands,
-            Spend::Rest => Exertion::Rest {
-                asleep: false,
-                fed: s.fed,
-            },
-        };
+        let exertion = self.exertion(spend, s.fed);
         let awake = self.hunger.burn(Some(exertion));
         let asleep = self.hunger.burn(Some(Exertion::Rest {
             asleep: true,
@@ -1444,6 +1584,13 @@ impl<'a> Laws<'a> {
             Kind::Store => {
                 let (minutes, rate, place) = self.gathering(s, (minutes, p.kj), p.key.at);
                 self.pass(s, minutes, Spend::Gather, place);
+                if self.shadow.get() {
+                    // The one weighing in shadow: carried to its bed, worth
+                    // the hunger it fills there ([`Laws::pot`]).
+                    let kj = rate * minutes / 60;
+                    s.carried += kj * u64::try_from(chance.clamp(0, 100)).unwrap_or(0) / 100;
+                    return;
+                }
                 let kj = (rate * minutes / 60).min(s.store_left);
                 s.store_left -= kj;
                 let permille = i64::try_from(kj * 1_000_000 / self.need).unwrap_or(i64::MAX);
@@ -2506,6 +2653,56 @@ pub struct Open {
     pub values: [Option<i64>; 7],
     /// Courses projected.
     pub courses: u8,
+    /// What the best course of each class foresees for tonight
+    /// ([`Act::ALL`]'s order; weighing step 5, 23 December 2026).
+    pub tonight: [Option<Tonight>; 7],
+    /// The others it holds, the strongest ties first, as it imagines them
+    /// at the fall of the night.
+    pub others: [Option<Imagined>; 6],
+    /// The stretches read, cut at the key moments, and the others held.
+    pub stretches: u16,
+    /// The others it holds.
+    pub others_held: u8,
+}
+
+/// What a course foresees for tonight, read as it reaches its bed
+/// (weighing step 5, 23 December 2026; a measure of the shadow).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Tonight {
+    /// The minutes from the thought to its bed.
+    pub to_bed: u32,
+    /// Its pressing hunger felt there, the food at its bed not filling it.
+    pub hungry: bool,
+    /// Its thirst felt there.
+    pub thirsty: bool,
+    /// Where it lies.
+    pub bed: Pos,
+    /// The food it carries there and the food it saw on its heaps, in
+    /// kilojoules.
+    pub carried_kj: u32,
+    /// The food it saw on its heaps, in kilojoules.
+    pub seen_kj: u32,
+    /// The hunger foreseen there, in kilojoules through the tie: its own,
+    /// the small ones', the grown ones'.
+    pub asked_kj: [u32; 3],
+    /// What its written reserve still wants, in kilojoules.
+    pub wanted_kj: u32,
+}
+
+/// One other as the mind imagines it at the fall of the night (weighing
+/// step 5; a measure of the shadow).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Imagined {
+    /// Who.
+    pub who: BodyId,
+    /// Where it believes it sleeps, if anywhere it can tell.
+    pub bed: Option<Pos>,
+    /// Its hunger imagined then, in thousandths of a point.
+    pub hunger: i64,
+    /// Smaller than a grown body, as seen.
+    pub small: bool,
+    /// The minutes since it last saw it.
+    pub since: u32,
 }
 
 /// The one weighing, in shadow (lot 3.0, 22 December 2026; the plan's
@@ -2527,6 +2724,14 @@ pub struct Open {
 /// credited, no walk back to where it stands. To change what it holds, a
 /// course must beat it by more than the doubt of the two (D66).
 ///
+/// Weighing step 5 (23 December 2026): its stretches are cut at the key
+/// moments of its body ([`Laws::to_line`]); its held list is read whole;
+/// the others in its head ([`super::others`]) enter by the pot at its bed
+/// ([`Laws::pot`]: food carried there is worth the hunger it fills, its
+/// own and its own's through the tie); and what each class's best course
+/// foresees for tonight is kept ([`Tonight`]), to be set against what
+/// happens.
+///
 /// It decides nothing: it writes neither the mind, the world nor the
 /// memory, and searches no way.
 #[allow(
@@ -2544,9 +2749,16 @@ pub(super) fn open(
     // The options: what it holds, every rival offered, its home (walked to
     // now, its own heaps eaten there as it remembers them when hungry),
     // and staying here.
-    let mut options: Vec<(Act, [Option<Piece>; 2], u8)> = Vec::with_capacity(rivals.len() + 3);
+    let mut options: Vec<(Act, [Option<Piece>; 3], u8)> = Vec::with_capacity(rivals.len() + 3);
     if let Some(h) = hold {
-        options.push((Act::of(h.key.kind), [Some(h), None], h.doubt));
+        // Its held list read whole: what it is on, then what follows
+        // (weighing step 5).
+        let mut after = mind.course.after(h.key).iter().map(|e| e.piece);
+        options.push((
+            Act::of(h.key.kind),
+            [Some(h), after.next(), after.next()],
+            h.doubt,
+        ));
     }
     for (_, r) in rivals {
         if hold.is_some_and(|h| h.key == r.piece.key) {
@@ -2554,7 +2766,7 @@ pub(super) fn open(
         }
         options.push((
             Act::of(r.piece.key.kind),
-            [Some(r.piece), None],
+            [Some(r.piece), None, None],
             r.piece.doubt,
         ));
     }
@@ -2563,9 +2775,13 @@ pub(super) fn open(
     if let Some(home) = home {
         let meal = (hungry && mind.home_seen.0 > 0)
             .then(|| Piece::at(Kind::EatHearth, home, mind.home_seen.0));
-        options.push((Act::Home, [Some(Piece::at(Kind::Endure, home, 0)), meal], 0));
+        options.push((
+            Act::Home,
+            [Some(Piece::at(Kind::Endure, home, 0)), meal, None],
+            0,
+        ));
     }
-    options.push((Act::Stay, [None, None], 0));
+    options.push((Act::Stay, [None, None, None], 0));
     let offered = options
         .iter()
         .filter_map(|(_, p, _)| p[0])
@@ -2576,18 +2792,29 @@ pub(super) fn open(
         .map(|p| p.kj)
         .max();
     let laws = Laws::of(world, rules, body, mind, offered, (dark_of, night));
+    laws.shadow.set(true);
+    laws.cut.set(true);
+    // The others in its head, and its own hunger's rise a journée as it
+    // believes it: the pace it imagines theirs by.
+    let others = Others::of(world, rules, (body, mind));
+    let own_day = laws
+        .hunger
+        .rise(&super::soi::Gut::default(), 1_440, laws.hunger.burn(None))
+        .0;
     let start = start_of(world, rules, (id, body), mind);
     let ctx = (world, rules, body);
     let bed = laws.night.get().bed;
-    // Each option's act, then each departure for its bed.
-    let mut courses: Vec<(usize, State)> = Vec::with_capacity(options.len() * 3);
+    // Each option's act, then each departure for its bed; at its bed, the
+    // pot there and what it foresees for tonight.
+    let mut courses: Vec<(usize, State, Tonight)> = Vec::with_capacity(options.len() * 3);
     for (i, (_, pieces, _)) in options.iter().enumerate() {
         let mut s = start;
         for p in pieces.iter().flatten() {
             laws.piece(ctx, &mut s, p, Part::Whole);
         }
         if s.pos == bed {
-            courses.push((i, s));
+            let tonight = laws.pot(body, &mut s, &others, own_day);
+            courses.push((i, s, tonight));
             continue;
         }
         let walk = worth::walk_minutes(world, rules, body, laws.tiles(s.pos, bed));
@@ -2601,16 +2828,19 @@ pub(super) fn open(
             let mut t = s;
             laws.rest_to(&mut t, at);
             laws.walk(world, rules, body, &mut t, bed);
-            courses.push((i, t));
+            let tonight = laws.pot(body, &mut t, &others, own_day);
+            courses.push((i, t, tonight));
         }
     }
     // One horizon: tomorrow's wake in tonight's bed.
-    let mut best: Vec<Option<i64>> = vec![None; options.len()];
-    for (i, s) in &mut courses {
+    let mut best: Vec<Option<(i64, Tonight)>> = vec![None; options.len()];
+    for (i, s, tonight) in &mut courses {
         laws.wake(s);
-        best[*i] = Some(best[*i].map_or(s.value, |b| b.max(s.value)));
+        if best[*i].is_none_or(|b| s.value > b.0) {
+            best[*i] = Some((s.value, *tonight));
+        }
     }
-    let value = |i: usize| best[i].unwrap_or(i64::MIN);
+    let value = |i: usize| best[i].map_or(i64::MIN, |b| b.0);
     let mut win = (0..options.len())
         .max_by_key(|&i| (value(i), usize::MAX - i))
         .unwrap_or(0);
@@ -2625,14 +2855,36 @@ pub(super) fn open(
         }
     }
     let mut values = [None; 7];
+    let mut tonight = [None; 7];
     for (i, (act, _, _)) in options.iter().enumerate() {
         let k = Act::ALL.iter().position(|a| a == act).unwrap_or(6);
-        values[k] = Some(values[k].map_or(value(i), |v: i64| v.max(value(i))));
+        if values[k].is_none_or(|v: i64| value(i) > v) {
+            values[k] = Some(value(i));
+            tonight[k] = best[i].map(|b| b.1);
+        }
+    }
+    // The others as it imagines them at the fall of the night, the
+    // strongest ties first.
+    let mut by_tie: Vec<&super::others::Other> = others.list.iter().collect();
+    by_tie.sort_by_key(|o| (std::cmp::Reverse(o.tie), o.who));
+    let mut imagined = [None; 6];
+    for (slot, o) in imagined.iter_mut().zip(by_tie) {
+        *slot = Some(Imagined {
+            who: o.who,
+            bed: o.bed,
+            hunger: o.hunger_after(own_day, laws.light_min),
+            small: o.size < 1000,
+            since: u32::try_from(o.since).unwrap_or(u32::MAX),
+        });
     }
     Open {
         chose: options[win].0,
         values,
         courses: u8::try_from(courses.len()).unwrap_or(u8::MAX),
+        tonight,
+        others: imagined,
+        stretches: u16::try_from(laws.stretches.get()).unwrap_or(u16::MAX),
+        others_held: u8::try_from(others.list.len()).unwrap_or(u8::MAX),
     }
 }
 
@@ -2696,6 +2948,168 @@ mod tests {
         brains.adopt_at(&world, &rules, id, camp);
         brains.minds.get_mut(&id).expect("its mind").home_seen = (0, 10_000);
         (world, rules, brains, id)
+    }
+
+    /// `one` with a second body by its camp, a child of its own in its
+    /// notebook, 5 years old as it saw it born.
+    fn with_child(hunger: u32) -> (World, Content, super::super::Brains, BodyId, BodyId) {
+        let (mut world, rules, mut brains, id) = one(8);
+        let camp = world.bodies[0].pos();
+        let child = world.spawn_near(camp).expect("room by the camp");
+        let years = u64::from(world.calendar().days_per_age_year());
+        world.set_birth(child, 5 * years, crate::content::Sex::Female);
+        world.bodies[1].condition.size_permille = 450;
+        world.bodies[1].condition.hunger = Gauge::at(hunger);
+        let born = world.bodies[1].born_day();
+        brains
+            .minds
+            .get_mut(&id)
+            .expect("its mind")
+            .own
+            .push(super::super::circle::Close {
+                who: child,
+                weight: 200_000,
+                peak: 200_000,
+                help: 0,
+                help_peak: 0,
+                kin: true,
+                child: true,
+                born,
+                at: Some(camp),
+                seen: None,
+                gone_from: None,
+            });
+        (world, rules, brains, id, child)
+    }
+
+    #[test]
+    fn one_out_of_sight_changes_nothing_of_what_is_believed_of_it() {
+        // Weighing step 5 (23 December 2026), no telepathy: what a mind
+        // holds of one of its own is written at a sighting, and by nothing
+        // else. Out of its sight the other may starve or walk away: the
+        // mind believes what it last saw, till it sees it again.
+        use super::super::others::{Others, see_own};
+        let (mut world, rules, mut brains, id, child) = with_child(20);
+        let camp = world.bodies[0].pos();
+        let held = |world: &World, brains: &super::super::Brains| {
+            let mind = brains.minds.get(&id).expect("its mind");
+            let body = world.body(id).expect("its body");
+            Others::of(world, &rules, (body, mind)).list
+        };
+        // Never seen: not held.
+        world.bodies[1].at = Pos::new(camp.x + 200, camp.y).centre();
+        assert!(held(&world, &brains).is_empty(), "never seen, not held");
+        // Seen by its camp: held as it shows.
+        world.bodies[1].at = Pos::new(camp.x + 1, camp.y).centre();
+        see_own(&world, &rules, camp, brains.minds.get_mut(&id).unwrap());
+        let seen = held(&world, &brains);
+        assert_eq!(seen.len(), 1);
+        assert_eq!(seen[0].who, child);
+        assert_eq!((seen[0].hunger, seen[0].size), (20_000, 450));
+        assert_eq!(seen[0].bed, Some(Pos::new(camp.x + 1, camp.y)));
+        let kept = brains.minds.get(&id).unwrap().own[0].seen;
+        // Out of its sight it starves, grows and walks off: nothing the
+        // mind holds of it moves.
+        world.bodies[1].at = Pos::new(camp.x + 200, camp.y + 50).centre();
+        world.bodies[1].condition.hunger = Gauge::at(90);
+        world.bodies[1].condition.size_permille = 900;
+        let unseen = held(&world, &brains);
+        assert_eq!(
+            (unseen[0].hunger, unseen[0].size, unseen[0].since),
+            (seen[0].hunger, seen[0].size, seen[0].since),
+            "read out of sight"
+        );
+        // Where it believes it: where it knows it lives, from its memory.
+        assert_eq!(unseen[0].bed, Some(camp));
+        // Standing where it believed it and not seeing it, it believes it
+        // there no more; what it showed last is still what it showed.
+        see_own(&world, &rules, camp, brains.minds.get_mut(&id).unwrap());
+        assert_eq!(brains.minds.get(&id).unwrap().own[0].seen, kept);
+        let gone = held(&world, &brains);
+        assert_eq!((gone[0].hunger, gone[0].size), (20_000, 450));
+        assert_eq!(gone[0].bed, None, "not where it believed it");
+        // Seen again, it is held as it shows now.
+        world.bodies[1].at = Pos::new(camp.x + 1, camp.y).centre();
+        see_own(&world, &rules, camp, brains.minds.get_mut(&id).unwrap());
+        let again = held(&world, &brains);
+        assert_eq!((again[0].hunger, again[0].size), (90_000, 900));
+        // Imagined since: risen at the pace the mind gives it, its own.
+        assert_eq!(again[0].hunger_after(48_000, 30), 91_000);
+    }
+
+    #[test]
+    fn a_stretch_is_cut_where_a_need_of_its_body_crosses_its_line_and_the_pot_fills_its_own() {
+        // Weighing step 5 (23 December 2026), the shadow's reading: a
+        // stretch ends at the minute its thirst begins to be felt, by the
+        // pace it believes; food carried to its bed is worth the hunger it
+        // imagines of the child it believes sleeps there, and nothing more
+        // without it.
+        use super::super::others::{Others, see_own};
+        let (world, rules, mut brains, id, _) = with_child(50);
+        let camp = world.bodies[0].pos();
+        see_own(&world, &rules, camp, brains.minds.get_mut(&id).unwrap());
+        let mind = brains.minds.get(&id).expect("its mind");
+        let body = world.body(id).expect("its body");
+        let night = Night {
+            bed: camp,
+            warmth: 0,
+        };
+        let dark = |_: Pos, _: Night| (0, 0);
+        let laws = Laws::of(&world, &rules, body, mind, None, (&dark, night));
+        let start = start_of(&world, &rules, (id, body), mind);
+        let from = i64::from(rules.needs.worth.thirst_felt_from) * 1000;
+        assert!(start.thirst < from && laws.thirst_rate > 0);
+        // The window ends where its thirst crosses, by the gap over its
+        // pace; a line of its hunger crossed sooner cuts it sooner.
+        let gap =
+            u64::try_from((from - start.thirst + laws.thirst_rate - 1) / laws.thirst_rate).unwrap();
+        assert!((1..1_440).contains(&gap), "felt within the journée");
+        let m = laws.to_line(&start, 1_440, Spend::Rest);
+        let burn = laws
+            .hunger
+            .burn(Some(laws.exertion(Spend::Rest, start.fed)));
+        let press = |m: u64| {
+            laws.press.level(
+                laws.press.after(start.liver, &start.gut, m),
+                &laws.hunger.after(&start.gut, m, burn),
+            )
+        };
+        if m < gap {
+            assert!(press(m) >= 1000 && press(m - 1) < 1000, "its hunger's line");
+        } else {
+            assert_eq!(m, gap, "its thirst's line");
+        }
+        assert_eq!(
+            laws.to_line(&start, gap.min(m) - 1, Spend::Rest),
+            gap.min(m) - 1
+        );
+        // Cut, it reads more stretches to the same minute and the same
+        // body; uncut, the weighing that decides reads one.
+        let by = (Holder::Body, NOWHERE);
+        let (mut whole, mut cut) = (start, start);
+        laws.pass(&mut whole, 600, Spend::Rest, by);
+        assert_eq!(laws.stretches.get(), 0);
+        laws.cut.set(true);
+        laws.pass(&mut cut, 600, Spend::Rest, by);
+        laws.cut.set(false);
+        assert!(laws.stretches.get() >= 2);
+        assert_eq!((cut.min, cut.thirst), (whole.min, whole.thirst));
+        // The pot at its bed.
+        let others = Others::of(&world, &rules, (body, mind));
+        let mut carrying = start;
+        carrying.carried = 5_000;
+        let (mut alone, mut with) = (carrying, carrying);
+        let none = laws.pot(body, &mut alone, &Others::default(), 48_000);
+        let some = laws.pot(body, &mut with, &others, 48_000);
+        assert_eq!(none.asked_kj, [0, 0, 0]);
+        assert_eq!(alone.value, carrying.value, "nobody's hunger to fill");
+        assert!(some.asked_kj[1] > 0, "the child's hunger, imagined");
+        assert_eq!(some.asked_kj[2], 0);
+        assert!(with.value > carrying.value);
+        // One it believes sleeps elsewhere asks nothing of this bed.
+        let mut far = carrying;
+        far.pos = Pos::new(camp.x + 300, camp.y);
+        assert_eq!(laws.pot(body, &mut far, &others, 48_000).asked_kj[1], 0);
     }
 
     fn water_at(at: Pos) -> (i64, Rival) {
