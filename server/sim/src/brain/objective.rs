@@ -961,9 +961,8 @@ impl Water {
     /// named.
     pub(super) fn at(&self, here: Pos) -> Option<Pos> {
         match self {
-            Water::Here(_) => Some(here),
             Water::Hollow(Intention::MoveTo { target, .. }) => Some(*target),
-            Water::Hollow(_) => Some(here),
+            Water::Here(_) | Water::Hollow(_) => Some(here),
             Water::Seen(p) | Water::Known(p, _) | Water::Barred(p, _) => Some(p.stand),
             Water::Look => None,
         }
