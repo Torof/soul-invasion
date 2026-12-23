@@ -11,9 +11,13 @@
 //! a search for food, a meal). Going elsewhere before it rings (« en
 //! fait je vais aller ailleurs ») reckons it again from there. Watching
 //! it is a glance at the sky, never a thought ([`ring`]); when it rings,
-//! a thought comes: its walk home is due if tonight's idea is home (the
-//! evening one weighing, 17 December 2026: the idea weighed at each
-//! thought, [`super::trip_turn`]; before, the hour's thought weighed it).
+//! a thought comes: its walk home is due if its list sleeps home (the
+//! bed is the last objective of its list, weighing step 3, 23 December
+//! 2026, [`super::trip_chosen`]; before, the evening's idea, weighed
+//! apart at each thought). [`leave_at`] prices a minute more out there
+//! against its fear and its cold: a second pricing beside the weighing,
+//! which only moves the hour earlier; named, bound to go when the
+//! weighing's own lists foresee it.
 //!
 //! **The margin is learnt** from its real returns: by how much its walks
 //! home overran what it expected, the dark catching it on the way (lost,
@@ -230,7 +234,7 @@ fn leave_at(
 /// a goal leading it, or the walk of its search for its kin, sets none.
 pub(super) fn going_to(world: &World, rules: &Content, body: &Body, mind: &mut Mind, to: Pos) {
     let day = today(world);
-    // As its turn reads it ([`super::trip_turn`]): no hour of the outing
+    // As its turn reads it ([`super::trip_chosen`]): no hour of the outing
     // while a goal leads it or it walks its search for its kin, nor
     // walking home.
     if mind.turned_home(day)

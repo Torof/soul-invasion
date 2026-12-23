@@ -4,10 +4,12 @@
 //! reserve on top; at dusk, staying to gather is weighed for what it will
 //! eat of it, its store's want on top, in one small world.
 
-use super::{Bears, Brains, Place, Seen, carry, place_of, place_side, store, walk_permille, weigh};
+use super::{
+    Bears, Brains, Doing, Place, Seen, TripChoice, Why, carry, place_of, place_side, store,
+    thought_alone, walk_permille,
+};
 use crate::content::Content;
 use crate::map::{Map, Terrain};
-use crate::memory::Store;
 use crate::{Gauge, Pos, World};
 
 /// The real content, with fire and the real needs.
@@ -72,44 +74,31 @@ fn hunger_sends_one_to_gather_and_to_stay_and_gather_whether_it_wants_a_store_or
         store::to_gather(&rules, &body(&world), &mind),
         60 * u64::from(rules.needs.kj_per_hunger_point)
     );
-    // Two hours before its dark at the bush, 100 m from its camp: staying
-    // to gather is weighed for what it will eat of it, its hunger; sated
-    // and wanting no store, nothing to stay for.
+    // Two hours before its dark at the bush, 100 m from its camp (weighing
+    // step 3, 23 December 2026: before, the evening's plan « stay and
+    // gather » was read here, `weigh::plans`; the plans are gone, its
+    // gathering is a list of its one weighing, its bed its last
+    // objective): hungry, it gathers there, and its list sleeps home;
+    // sated and wanting no store, it does not gather.
     world.tick.0 = dusk - 120 * minute;
-    mind.light_umin = super::light_left_umin(&world, &rules);
-    let plans = |world: &World, wanted_kj: u64| {
-        let b = body(world);
-        weigh::plans(
-            world,
-            &rules,
-            (id, &b, bush, camp),
-            &mind,
-            &Store::new(),
-            weigh::Seen {
-                sighted: true,
-                wanted_kj,
-                hearth_kj: 0,
-                home_tiles: Some(100),
-                room_kj: u64::MAX,
-            },
+    let day = super::today(&world);
+    let mut hungry = mind.clone();
+    let (decision, _) = thought_alone(&world, &rules, id, &mut hungry);
+    let for_food = |doing: Doing| {
+        matches!(
+            doing,
+            Doing::ToGather(_) | Doing::Gathering(_) | Doing::Exploring(Why::Hunger)
         )
     };
-    let gathered = |p: &weigh::Plans| p.parts[1].unwrap().food - p.parts[3].unwrap().food;
-    let hungry = plans(&world, 0);
     assert!(
-        hungry.stay.is_some(),
-        "hungry, staying to gather is weighed"
+        decision.is_some() && for_food(hungry.doing),
+        "hungry, it goes for what it will eat: {:?}",
+        hungry.doing
     );
-    // A day's eating is 1,000 ‰: a hunger of 60 points is 600 ‰ of it.
-    let eaten = gathered(&hungry);
-    assert!(
-        (590..=600).contains(&eaten),
-        "what it eats of it: {eaten} ‰"
-    );
-    // Its store's want on top: it gathers more.
-    let storing = plans(&world, 5_000);
-    assert!(gathered(&storing) > eaten, "{} ‰", gathered(&storing));
+    assert_eq!(hungry.out, Some((day, TripChoice::Home)));
     world.bodies[0].condition.hunger = Gauge::at(0);
     world.bodies[0].condition.press_at(0);
-    assert!(plans(&world, 0).stay.is_none(), "sated, no store");
+    let mut sated = mind.clone();
+    thought_alone(&world, &rules, id, &mut sated);
+    assert!(!for_food(sated.doing), "sated, no store: {:?}", sated.doing);
 }

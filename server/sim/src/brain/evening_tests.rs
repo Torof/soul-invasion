@@ -4,10 +4,9 @@
 //! it sleeps tonight is one idea weighed at each thought, food counts once
 //! where it arrives, and a need met at night is one act held to its end.
 
-use super::{Brains, DrinkingPlace, Food, Mind, News, TripChoice, today, trip_turn, walk_permille};
+use super::{Brains, DrinkingPlace, Mind, News, TripChoice, thought_alone, today, walk_permille};
 use crate::content::Content;
 use crate::map::{Map, Terrain};
-use crate::memory::Store;
 use crate::{Event, Gauge, ItemId, Pos, World};
 
 /// The real needs, with the mental map.
@@ -118,21 +117,9 @@ fn far_out_at_its_hour_with_food_in_sight_it_picks_it_up_and_goes_home() {
     world.bodies[0].condition.press_at(40);
     let mut mind: Mind = brains.minds.remove(&id).unwrap();
     mind.food.insert(ItemId(1), (Pos::new(322, 31), 500));
-    let mut food = Food::default();
-    food.refresh(&world, &rules);
-    let turn = |world: &World, mind: &mut Mind| {
-        let body = world.body(id).unwrap();
-        let mut news = Vec::new();
-        trip_turn(
-            world,
-            &rules,
-            (id, body, body.pos()),
-            mind,
-            (&food, true, (0, 4_000), true),
-            (&Store::new(), &mut news),
-        );
-        news
-    };
+    // One thought alone (weighing step 3, 23 December 2026: before,
+    // `trip_turn` alone; where it sleeps is its list's bed).
+    let turn = |world: &World, mind: &mut Mind| thought_alone(world, &rules, id, mind).1;
     turn(&world, &mut mind);
     let mut c = mind.clock.expect("its hour set");
     c.at = world.tick().0;

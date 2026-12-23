@@ -11,9 +11,10 @@
 //! The first lot out (the night weighed, 12 December 2026): J3, the hungry
 //! told to sleep on their hunger, and J4, the way « sleep out », a goal or
 //! a search laying a body down where it stands, are gone from [`hunger`]
-//! and [`lie_down`]; by night their acts are tonight's idea (the evening
-//! one weighing, 17 December 2026, [`trip_turn`], `weigh::plans`): home,
-//! lie here, or what the hand reaches.
+//! and [`lie_down`]; by night their acts are tonight's idea: where its
+//! list sleeps (the bed is the last objective of its list, weighing step
+//! 3, 23 December 2026, [`trip_chosen`]; before, the evening's four
+//! plans, `weigh::plans`): home, lie here, or what the hand reaches.
 //!
 //! The study's three conditions:
 //! 1. the proposers are read in the rank's order, and the first that
@@ -40,7 +41,7 @@ use super::{
     need_kj_per_day, nothing_home, objective, on_the_way, pasts, place_of, place_side, planned,
     point_reached, pooling, problems, ripe_known, search, see_mates_gone, seen_on_line, set_off,
     setting_off, sight_at, skirted_on_line, stand_on, stopped_short, store, today, too_dark,
-    trip_turn, water_by, way_back, way_remembered, weigh, within,
+    trip_books, trip_chosen, water_by, way_back, way_remembered, weigh, within,
 };
 use crate::Condition;
 
@@ -48,7 +49,7 @@ use crate::Condition;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Step {
     /// Away from its camp, past its point of no return or on a morning
-    /// away, it weighs its plans ([`trip_turn`]); it offers nothing itself,
+    /// away, it weighs its plans ([`trip_chosen`]); it offers nothing itself,
     /// the steps after it read the plan it chose.
     Trip,
     /// What it already does goes on: the work, the gesture; a walk to a
@@ -308,10 +309,6 @@ pub(super) struct Thought<'t> {
     /// Tonight's plan sleeps at home and its walk there ends past the
     /// light: its way home is what it holds this evening (lot P3).
     home_due: bool,
-    /// Tonight's plans as [`Step::Trip`] weighed them, away from its camp
-    /// (the evening one weighing, 17 December 2026): the idea's one
-    /// reading, read again by its weighing by sequences.
-    tonight: Option<weigh::Plans>,
     /// The one weighing in shadow, at this thought (lot 3.0): what it
     /// would choose, and the situation it chose in (away from its camp;
     /// its light: 0 day, 1 its walk to bed ending past the light, 2 dark;
@@ -481,7 +478,6 @@ pub(super) fn decide_own(
         group_home: false,
         chosen: None,
         home_due: false,
-        tonight: None,
         open: None,
     };
     let mut weighed_yet = false;
@@ -636,24 +632,18 @@ fn propose(step: Step, t: &mut Thought<'_>, mind: &mut Mind) -> Option<Offer> {
     }
 }
 
-/// Where it sleeps tonight, weighed at each thought awake ([`trip_turn`],
+/// Where it sleeps tonight, weighed at each thought awake ([`trip_chosen`],
 /// the evening one weighing, 17 December 2026); its walk home due when
 /// the idea is home and its hour came ([`Mind::turned_home`]).
 fn trip(t: &mut Thought<'_>, mind: &mut Mind) -> Option<Offer> {
-    // Weighed again at an act's end too, its course held (weigh on news,
-    // 23 December 2026): a written piece (A1), kept until its bed is the
-    // last objective of its list. Without it, couples were caught out by
-    // the dark twice as often (733: 52 dawns against 26).
+    // Its outing's books, at each thought and each act's end, with no
+    // weighing (weighing step 3, 23 December 2026): its hour set in the
+    // light, its hour come seen. Before, the evening's four plans were
+    // weighed here at each thought and each act's end (the written piece
+    // A1); where it sleeps is now its list's bed ([`weigh_now`]).
     if !t.asleep {
         let away = !pooling::at_camp(t.rules, t.ties, t.here, mind);
-        t.tonight = trip_turn(
-            t.world,
-            t.rules,
-            (t.id, t.body, t.here),
-            mind,
-            (t.food, t.hungry, t.home_seen, away),
-            (&mut *t.memory, &mut *t.news),
-        );
+        trip_books(t.world, t.rules, (t.body, t.here), mind, away);
     }
     t.day = today(t.world);
     let day = t.day;
@@ -790,7 +780,7 @@ fn weighed(t: &mut Thought<'_>, mind: &mut Mind) -> Option<Offer> {
         // back to its mind (law 6); the winner's sequence is kept as its
         // list.
         let today = (super::today_u32(t.world), super::grove_side(t.rules));
-        let felt = super::course_felt(t.rules, t.body, mind);
+        let felt = super::course_felt(t.world, t.rules, t.body, mind);
         let back = mind.course.recall(felt, today.0);
         let recall = back.map(|(e, strength)| shadow::Recall {
             piece: e.piece_now(t.rules, t.body, mind),
@@ -807,9 +797,16 @@ fn weighed(t: &mut Thought<'_>, mind: &mut Mind) -> Option<Offer> {
         {
             mind.course.erase(e.key());
         }
+        // Its bed at home, away from it, is its list's last objective
+        // (weighing step 3): its walk there, expecting nothing of itself.
+        let bed = weighed.bed.map(|at| shadow::Entry {
+            piece: Piece::at(SKind::Bed, at, 0),
+            step: None,
+            expects: 0,
+        });
         mind.course.weighed(
             (weighed.shade.first, weighed.first == First::Held),
-            weighed.rest,
+            (weighed.rest, bed),
             today,
         );
         let came_back = back
@@ -874,14 +871,20 @@ fn weighed_first(t: &mut Thought<'_>, mind: &mut Mind, kept: Kept, store: bool) 
             (None, SKind::Drink) => First::Rival(Step::Thirst),
             (None, SKind::Eat) => First::Rival(Step::Hunger),
             (None, SKind::Project) => First::Held,
+            // Its bed, its hour come: its walk home, with no weighing.
+            (None, SKind::Bed) => {
+                return way_home(t, mind).or_else(|| home_by_day(t, mind));
+            }
             (None, _) => return None,
         },
         None => kept.first,
     };
     match first {
-        // Nothing beats its evening: home tonight, it sets off or goes on
-        // home (lot P3: before, the rank's steps after the weighing
-        // decided it).
+        // Nothing beats its evening: its list sleeps home and its walk
+        // there takes the light left, it sets off or goes on home (lot
+        // P3: before, the rank's steps after the weighing decided it;
+        // weighing step 3: its bed is its list's, no longer an idea
+        // weighed apart).
         First::Nothing if t.home_due => way_home(t, mind).or_else(|| home_by_day(t, mind)),
         First::Nothing => None,
         First::Held if body.making().is_some() => Some(Offer::of(None)),
@@ -946,6 +949,39 @@ fn kept_way(t: &mut Thought<'_>, mind: &mut Mind) -> Option<Offer> {
     }
 }
 
+/// Where its winning list sleeps is written as tonight's idea
+/// ([`trip_chosen`]): home; lying out where it stands; or, its list a
+/// food looked for or gathered elsewhere with none in its sight, going on
+/// and lying out there (what its search reads to look on outward).
+fn bed_chosen(
+    t: &mut Thought<'_>,
+    mind: &mut Mind,
+    (away, sleeps_home, balance): (bool, bool, i64),
+    first: Option<shadow::Key>,
+) {
+    if !away {
+        return;
+    }
+    let sighted = super::sees_food(t.world, t.rules, (t.id, t.here), mind, t.food);
+    let elsewhere =
+        first.is_some_and(|k| matches!(k.kind, SKind::Eat | SKind::Store) && k.at != t.here);
+    let choice = if sleeps_home {
+        TripChoice::Home
+    } else if elsewhere && !sighted {
+        TripChoice::On
+    } else {
+        TripChoice::Stay
+    };
+    trip_chosen(
+        t.world,
+        t.rules,
+        (t.id, t.body, t.here),
+        mind,
+        (choice, balance, t.hungry, sighted),
+        &mut *t.news,
+    );
+}
+
 /// Its weighing by sequences now: what it holds, its rivals, its usual
 /// life and the dark's price ([`shadow::weigh`]).
 #[allow(
@@ -972,64 +1008,92 @@ fn weigh_now(
     };
     let recall = recall.filter(|_| !(t.going_home || mind.carer.called || t.asleep));
     let (rivals, unweighed, best_answers) = rivals(t, mind);
-    // Tonight's plan (lot P3 of the thought, the night weighed in the
-    // group): away from its camp, where it sleeps is tonight's idea
-    // ([`trip_turn`], the evening one weighing, 17 December 2026: one
-    // reading, the food it sees and its thirst counted; before, read again
-    // here blind to the food it saw), every sequence ending there; at its
-    // camp, its bed there ([`fire::camp_bed`]). Away is away from its
-    // camp ([`pooling::at_camp`], study of the reaches, 15 December 2026).
-    // Without the trips' weighing, the plans read here.
+    // Tonight's bed (weighing step 3, 23 December 2026: the bed is the
+    // last objective of its list): every list is read to each bed it could
+    // sleep in and holds the better ([`shadow::Beds`]). Its bed at home is
+    // one idea, held until dawn ([`super::bed::tonight`]); with no way
+    // home it knows, home is no bed. Lying out is where the list ends.
+    // Each night is priced by what its head believes of the place: its
+    // cold by the warmth there, the company and family it would lack
+    // ([`super::worth::night_ties`]), and lying out what its fears put on
+    // a night out ([`weigh::night_out_risk`]), by its caution: the
+    // readings the evening's plans made (`weigh::plans`), read here of
+    // each list, no number added. Before, the evening's idea
+    // (`trip_turn`) chose one bed for every list, outside the weighing.
     let (here, memory) = (t.here, &*t.memory);
     let home = mind.ways.home;
-    let (hearth_kj, wanted_kj) = t.home_seen;
-    let away = !pooling::at_camp(rules, t.ties, here, mind);
+    let ties = &*t.ties;
+    let away = !pooling::at_camp(rules, ties, here, mind);
     let home_tiles = mind.walk_home(rules, here);
-    let idea = mind.out.filter(|&(d, _)| d == t.day).map(|(_, c)| c);
-    let plans = if !away {
-        None
-    } else if t.tonight.is_some() {
-        t.tonight
-    } else {
-        Some(weigh::plans(
-            world,
-            rules,
-            (id, body, here, home),
-            mind,
-            memory,
-            weigh::Seen {
-                sighted: super::sees_food(world, rules, (id, here), mind, t.food),
-                wanted_kj,
-                hearth_kj,
-                home_tiles: mind.home_way(world, rules, here),
-                room_kj: super::room_kj(world, rules, t.food, here, mind),
-            },
-        ))
-    };
-    let sleeps_home = away
-        && match (t.tonight.is_some(), idea) {
-            (true, Some(c)) => c == TripChoice::Home,
-            _ => plans
-                .as_ref()
-                .is_some_and(|p| p.best() == weigh::Plan::Home),
-        };
-    // Tonight's bed, one idea (B, 15 December 2026): chosen by its
-    // evening's plan, held until dawn ([`super::bed::tonight`]).
-    if sleeps_home || !away {
-        super::bed::choose_tonight(world, rules, (id, here), mind);
-    }
-    let night = if sleeps_home || !away {
+    super::bed::choose_tonight(world, rules, (id, here), mind);
+    let home_night = (!away || mind.home_way(world, rules, here).is_some()).then(|| {
         let (bed, warmth) = super::bed::tonight(mind);
         shadow::Night { bed, warmth }
-    } else {
-        shadow::Night {
-            bed: here,
-            warmth: world.warmth_permille(id),
+    });
+    // A child stays not out (D69, step 3: one that lives by another's
+    // voice; without the count, one its hearth feeds by age): a written
+    // piece, kept (A1b).
+    let child = rules.needs.pooling.on()
+        && super::voiced_by_other(
+            world,
+            rules,
+            (body, mind),
+            0,
+            u64::from(rules.needs.pooling.fed_until_years) * 1000,
+        );
+    let felt_warmth = world.warmth_permille(id);
+    let warmth_of = |at: Pos| {
+        if at == here {
+            felt_warmth
+        } else {
+            fire::warmth_at(mind, at)
         }
     };
-    t.home_due = sleeps_home
-        && super::worth::walk_minutes(world, rules, body, home_tiles)
-            >= mind.light_umin / 1_000_000;
+    let caution = weigh::caution_percent(rules, mind.will);
+    let priced: std::cell::RefCell<Vec<((Pos, bool), i64)>> = std::cell::RefCell::new(Vec::new());
+    let price_of = |at: Pos, out: bool| -> i64 {
+        if let Some(known) = priced.borrow().iter().find(|(k, _)| *k == (at, out)) {
+            return known.1;
+        }
+        let with = super::worth::night_here(world, rules, (id, mind), at);
+        let lack = if super::worth::weighs_ties(rules) {
+            i64::try_from(super::worth::night_ties(rules, mind.sociable, with)).unwrap_or(0)
+        } else {
+            0
+        };
+        // By the hours out in the night: what is left of it, as it knows
+        // it ([`weigh::night_ahead`]), as the evening's plans read it.
+        let risk = if out {
+            let (left, whole) = weigh::night_ahead(world, mind);
+            weigh::night_out_risk(world, rules, (id, body, at, home), mind, memory, Some(with))
+                * i64::try_from(left * 1000 / whole.max(1)).unwrap_or(1000)
+                / 1000
+                * caution
+                / 100
+        } else {
+            0
+        };
+        let price = (lack + risk) * 1000;
+        priced.borrow_mut().push(((at, out), price));
+        price
+    };
+    let at_camp = |at: Pos| pooling::at_camp(rules, ties, at, mind);
+    let beds = shadow::Beds {
+        home: home_night,
+        out: !child && rules.needs.trips.is_some(),
+        camp: home,
+        at_camp: &at_camp,
+        warmth: &warmth_of,
+        price: &price_of,
+    };
+    // The bed its last weighing chose, for the one weighing in shadow.
+    let night = match home_night {
+        Some(night) if !away || !mind.sleeps_out(t.day) => night,
+        _ => shadow::Night {
+            bed: here,
+            warmth: felt_warmth,
+        },
+    };
     // Where its usual life goes on: home when it walks home by its choice
     // or tonight's plan sleeps there and its walk home is due (lot P3:
     // tomorrow begins from its bed), else what it holds, else where it
@@ -1037,7 +1101,7 @@ fn weigh_now(
     // Its project held, its usual life goes on where it stands: the walk
     // toward its new home is the project's own piece (decision lot 4).
     let project = hold.is_some_and(|h| h.key.kind == SKind::Project);
-    let life = if t.going_home || t.home_due || (mind.doing == Doing::Home && !project) {
+    let life = if t.going_home || (mind.doing == Doing::Home && !project) {
         home
     } else if project {
         t.here
@@ -1051,7 +1115,7 @@ fn weigh_now(
     // [`weigh::fear_parts`]). Before, they were read once a thought of one
     // walk, home from where it stood: at its camp that walk is none, and
     // every walk into the night from there paid no fear.
-    let dark_of = |end: Pos| {
+    let dark_of = |end: Pos, night: shadow::Night| {
         // Learnt by its count, being lost costs it the night it would lie
         // out at that end, out of every warmth, against its night in its
         // bed: the cold of each and its fears lying there.
@@ -1078,14 +1142,30 @@ fn weigh_now(
             (&dark_of, away, home_tiles),
         ));
     }
-    let Some(mut weighed) = shadow::weigh(
+    let weighed = shadow::weigh(
         world,
         rules,
         (id, body),
         mind,
         (hold, &rivals, recall),
-        (life, &dark_of, night),
-    ) else {
+        (life, &dark_of, &beds),
+    );
+    // Where its winning list sleeps; nothing held and nothing offered,
+    // where staying sleeps.
+    let (sleeps_home, balance) = if !away {
+        (false, 0)
+    } else if let Some(w) = &weighed {
+        (w.sleeps_home, w.out_over_home)
+    } else {
+        shadow::stays_home(world, rules, (id, body), mind, (life, &dark_of, &beds))
+    };
+    // Its bed at home is its list's last objective: its walk there goes
+    // when its hour came, with no weighing ([`super::course`]).
+    let bed = (away && sleeps_home)
+        .then_some(home_night)
+        .flatten()
+        .map(|n| n.bed);
+    let Some(mut weighed) = weighed else {
         // Nothing held and nothing offered yet: its thirst, felt, keeps
         // what its answer lacks on its glance, and its rise wakes the
         // thought (lot S1, 15 December 2026: before, nothing weighed left
@@ -1100,8 +1180,20 @@ fn weigh_now(
             )
             .answered(best_answers);
         }
+        bed_chosen(t, mind, (away, sleeps_home, balance), None);
         return None;
     };
+    weighed.bed = bed;
+    bed_chosen(
+        t,
+        mind,
+        (away, sleeps_home, balance),
+        Some(weighed.shade.first),
+    );
+    t.home_due = away
+        && sleeps_home
+        && super::worth::walk_minutes(world, rules, body, home_tiles)
+            >= mind.light_umin / 1_000_000;
     if let Some(lack) = unweighed {
         weighed.unweighed(0, lack);
     }
@@ -1117,7 +1209,7 @@ fn open_now(
     t: &Thought<'_>,
     mind: &Mind,
     (hold, rivals, night): (Option<Piece>, &[(i64, Rival)], shadow::Night),
-    (dark_of, away, home_tiles): (&dyn Fn(Pos) -> (i64, i64), bool, u64),
+    (dark_of, away, home_tiles): (&shadow::DarkOf<'_>, bool, u64),
 ) -> (shadow::Open, bool, u8, bool) {
     let (world, rules, id, body, here) = (t.world, t.rules, t.id, t.body, t.here);
     let home = mind.ways.home;
@@ -1904,7 +1996,7 @@ fn nothing_worth(t: &mut Thought<'_>, mind: &mut Mind) -> Option<Offer> {
         );
     }
     // Tonight's idea out by day (the evening one weighing, 17 December
-    // 2026: the idea weighed at each thought, [`trip_turn`]; before, the
+    // 2026: the idea weighed at each thought, [`trip_chosen`]; before, the
     // choice made once at its hour held it here until the night), it does
     // not walk home: going on, it looks farther; staying, or with nothing
     // to go on to, it stays where it stands. What it holds and its needs
@@ -1978,7 +2070,7 @@ fn lie_down(t: &mut Thought<'_>, mind: &mut Mind) -> Option<Offer> {
     // amended 15 December 2026).
     let home = fire::at_home(mind, here);
     // In the dark, it lies down where it stands when tonight's idea sleeps
-    // out ([`trip_turn`], the evening one weighing, 17 December 2026:
+    // out ([`trip_chosen`], the evening one weighing, 17 December 2026:
     // before, « on a trip », having slept out the night before, laid it
     // down even when it had chosen home tonight). No walk of no choice
     // around home (J5); its way « sleep out » (D50), a goal held or a
@@ -2113,7 +2205,7 @@ fn way_home(t: &mut Thought<'_>, mind: &mut Mind) -> Option<Offer> {
         }
         // Stopped in the dark, nothing barring it: the dark stopped it at
         // the edge of what it sees. Tonight's idea, weighed at this thought
-        // ([`trip_turn`], the evening one weighing, 17 December 2026: before,
+        // ([`trip_chosen`], the evening one weighing, 17 December 2026: before,
         // weighed again here, `lies_rather`) says whether it lies down here
         // till the light, by its choice, not lost: it still knows where it
         // goes.
@@ -2256,7 +2348,7 @@ fn way_home(t: &mut Thought<'_>, mind: &mut Mind) -> Option<Offer> {
         return Some(sleep_or_idle(t, Offer::of(None).doing(Doing::Nothing)));
     }
     // In the dark, tonight's idea out (the evening one weighing, 17
-    // December 2026, [`trip_turn`]: before, `dark_turn` weighed again
+    // December 2026, [`trip_chosen`]: before, `dark_turn` weighed again
     // here), it lies where it stands.
     if night && !t.c.asleep && mind.sleeps_out(today(world)) {
         return Some(

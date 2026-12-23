@@ -5,10 +5,12 @@
 //! next minute no longer pays, and the hunger felt while waiting, in one
 //! small world.
 
-use super::{Bears, Brains, Mind, Place, Seen, clock, place_of, place_side, walk_permille, weigh};
+use super::{
+    Bears, Brains, Mind, News, Place, Seen, TripChoice, clock, place_of, place_side, thought_alone,
+    walk_permille,
+};
 use crate::content::Content;
 use crate::map::{Map, Terrain};
-use crate::memory::Store;
 use crate::{Gauge, Pos, World};
 
 /// The real content, with fire and the real needs.
@@ -102,30 +104,23 @@ fn the_timid_leave_the_bush_sooner_a_fire_lowers_the_fear_and_a_hungry_wait_cost
     let (t, b) = (at(&timid, bush), at(&bold, bush));
     assert!(t < b, "the timid at {t}, the bold at {b}");
     assert!(b <= last, "the bold at {b}, its dark's limit {last}");
-    // Hungry, its hearth holding food: home gives the meal at its arrival,
-    // lying here at dawn; the wait costs.
+    // Half an hour before its dark, at the bush: its list is read to each
+    // bed (weighing step 3, 23 December 2026: the bed is the last
+    // objective of its list; before, `weigh::plans` priced « home » and
+    // « lie » account by account, and this test read the hunger account of
+    // each). The fire it believes at its bed, the night's cold and its
+    // fears lying out make its bed at home the better: its list sleeps
+    // home, lying out worth less.
     world.tick.0 = dusk - 30 * minute;
     world.bodies[0].condition.hunger = Gauge::at(60);
     world.bodies[0].condition.press_at(60);
     let mut timid = timid;
-    timid.light_umin = super::light_left_umin(&world, &rules);
-    let body = world.body(timid_id).unwrap();
-    let seen = weigh::Seen {
-        sighted: false,
-        wanted_kj: 0,
-        hearth_kj: 3_000,
-        home_tiles: Some(100),
-        room_kj: u64::MAX,
-    };
-    let plans = weigh::plans(
-        &world,
-        &rules,
-        (timid_id, body, bush, camp),
-        &timid,
-        &Store::new(),
-        seen,
+    let (_, news) = thought_alone(&world, &rules, timid_id, &mut timid);
+    let day = super::today(&world);
+    assert_eq!(timid.out, Some((day, TripChoice::Home)), "{news:?}");
+    assert!(
+        news.iter()
+            .any(|n| matches!(n, News::Turned { balance, .. } if *balance < 0)),
+        "lying out is worth less than its bed: {news:?}"
     );
-    let (home, lie) = (plans.parts[0].unwrap(), plans.parts[3].unwrap());
-    assert!(lie.hunger < home.hunger, "lie {lie:?}, home {home:?}");
-    assert!(home.hunger < 0, "it waits its walk home");
 }
