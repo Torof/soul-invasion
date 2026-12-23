@@ -142,7 +142,11 @@ impl CostProbe {
         let weighings_all: u64 = self.brain.weighings.iter().sum();
         let n = self.brain.nanos;
         json!({
-            "thoughts": total,
+            // An act's end tested with no weighing is no thought: counted
+            // apart (the rows by wake and by age count both).
+            "thoughts": total - self.brain.held.min(total),
+            "wakes": total,
+            "act_ends_no_weighing_per_person_day": self.brain.held as f64 / days,
             "pieces": pieces,
             "pieces_per_person_day": pieces_all as f64 / days,
             "weighings": weighings_all,
@@ -152,7 +156,7 @@ impl CostProbe {
             "held_act_ends": self.brain.held,
             "held_list": self.held_list(),
             "person_days": self.person_days_all(),
-            "thoughts_per_person_day": total as f64 / days,
+            "thoughts_per_person_day": (total - self.brain.held.min(total)) as f64 / days,
             "by_wake": by_wake,
             "by_wake_changed": changed,
             "by_wake_same": same,
@@ -208,8 +212,10 @@ impl CostProbe {
             .map(|(k, name)| format!("{name} {:.0}", *k as f64 / days))
             .collect();
         format!(
-            "cost: {total} thoughts, {:.0} a person-journée ({}); {:.0} pieces with no thought a person-journée; think {:.1} s (look {:.1}: water {:.1}, food {:.1}, plants {:.1}; decide {:.1}, sweep {:.1}), world {:.1} s (paths {:.1}), probes {:.1} s",
-            total as f64 / days,
+            "cost: {} thoughts, {:.0} a person-journée, and {:.0} act ends with no weighing (by wake, both: {}); {:.0} pieces with no thought a person-journée; think {:.1} s (look {:.1}: water {:.1}, food {:.1}, plants {:.1}; decide {:.1}, sweep {:.1}), world {:.1} s (paths {:.1}), probes {:.1} s",
+            total - self.brain.held.min(total),
+            (total - self.brain.held.min(total)) as f64 / days,
+            self.brain.held as f64 / days,
             top.join(", "),
             self.brain.pieces.iter().sum::<u64>() as f64 / days,
             s(self.think_ns),

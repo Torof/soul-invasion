@@ -156,6 +156,7 @@ mod problems;
 mod rank;
 #[cfg(test)]
 mod rank_tests;
+mod rests;
 mod search;
 #[cfg(test)]
 mod search_tests;
@@ -4364,6 +4365,9 @@ pub struct Mind {
     /// A young child: what its eyes give of its carer (O16, amended 1
     /// December 2026).
     carer: carer::Carer,
+    /// What its course rests on, read by its eyes at its weighing
+    /// ([`rests`], weigh on news, 23 December 2026).
+    rests: rests::Rests,
     /// Its dependence count (the children's lot, 3 December 2026): who
     /// fed, carried and lay near it lately, and whom it fed.
     dependence: dependence::Count,
@@ -4657,6 +4661,7 @@ impl Mind {
             counts: Counts::default(),
             slot: objective::Slot::default(),
             carer: carer::Carer::default(),
+            rests: rests::Rests::default(),
             dependence: dependence::Count::default(),
             bed: bed::Bed::default(),
             prints: counted::Prints::default(),
@@ -9271,6 +9276,7 @@ impl Brains {
         let mut due: Vec<BodyId> = Vec::new();
         let memory = &mut self.memory;
         let groups = &self.groups;
+        let ties = &self.ties;
         let fell_asleep = &mut self.fell_asleep;
         let woke_cold = &mut self.woke_cold;
         // In the night only: a body the law of sleep wakes before the dawn
@@ -9394,6 +9400,7 @@ impl Brains {
             if mind.carer.watch.is_some() {
                 carer::glance(world, rules, body, mind);
             }
+            rests_glance(world, rules, ties, body, mind);
             if mind.due {
                 due.push(id);
             } else if mind.go_on.is_some() {
@@ -14189,7 +14196,16 @@ fn foresee(world: &World, rules: &Content, body: &Body, mind: &Mind) -> Option<u
         let gut = mind.soi.gut_felt(rules, body);
         let burn = form.burn(None);
         let wanted = i64::from(p - at[1]) * 1000;
-        let pays = |m: u64| form.rise(&gut, m, burn).0 >= wanted;
+        // Its pressing hunger's course, the one its glance and its
+        // weighing read ([`soi::PressForm`]; before, its appetite's rise,
+        // another gauge: the hour came early and changed nothing). Its
+        // ketosis and its thirst held as they are (a simplification,
+        // named).
+        let press = mind.soi.press_form(rules, body);
+        let lack = press.lack(body.condition().liver_signal_ppm(&rules.needs), &gut);
+        let level = |m: u64| press.level(press.after(lack, &gut, m), &form.after(&gut, m, burn));
+        let from = level(0);
+        let pays = |m: u64| level(m) - from >= wanted;
         if !pays(1_440) {
             return None;
         }
@@ -14207,6 +14223,28 @@ fn foresee(world: &World, rules: &Content, body: &Body, mind: &Mind) -> Option<u
     let minutes = [thirst, hunger].into_iter().flatten().min()?.max(1);
     let per_minute = (world.calendar().ticks_per_day() / 1_440).max(1);
     Some(world.tick().0 + minutes * per_minute)
+}
+
+/// What its course rests on, read again by its eyes between two thoughts
+/// (weigh on news, 23 December 2026, [`rests`]): changed, it thinks; one
+/// asleep sees nothing.
+fn rests_glance(
+    world: &World,
+    rules: &Content,
+    ties: &pooling::Ties,
+    body: &Body,
+    mind: &mut Mind,
+) {
+    if mind.rests.is_empty() || body.condition().asleep {
+        return;
+    }
+    let changed = mind.rests.changed(|fact| match fact {
+        rests::Fact::Carer(f) => carer::reads(world, rules, ties, (body, mind), f),
+    });
+    if changed {
+        mind.rests = rests::Rests::default();
+        mind.wake(Wake::Glance);
+    }
 }
 
 /// What an event a body hears wakes it by, for the measure of the
