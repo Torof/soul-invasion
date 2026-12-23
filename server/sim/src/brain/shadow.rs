@@ -1196,8 +1196,16 @@ impl<'a> Laws<'a> {
         } else {
             pace
         };
-        let m = worth::walk_minutes(world, rules, body, tiles) * 1000 / u64::from(pace.max(1));
-        let dark_min = u64::try_from(self.night_minutes(s.min, s.min + m)).unwrap_or(0);
+        let by_day = worth::walk_minutes(world, rules, body, tiles) * 1000 / u64::from(pace.max(1));
+        // Its minutes past the light are walked at its pace in the dark as
+        // it learnt it ([`super::weigh::dark_minutes`], as the evening's
+        // plans and its hour home read them; 23 December 2026: before, at
+        // its day's pace, a walk in the dark weighed half as long as it
+        // would live it). Its light read over the walk at its day's pace
+        // (a simplification, named).
+        let light = u64::try_from(self.day_minutes(s.min, s.min + by_day)).unwrap_or(0);
+        let dark_min = super::weigh::dark_minutes(self.mind, (by_day, light));
+        let m = by_day.min(light) + dark_min;
         if dark_min > 0 {
             // Read of this walk, by the end of it farthest from its bed.
             let night = self.night.get();
