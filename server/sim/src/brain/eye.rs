@@ -257,6 +257,45 @@ pub(super) fn wakes(
     }
 }
 
+/// What answers a need in its hands now: (water, food it has room to
+/// eat). Read at each weighing and at each act's end ([`at_hand`]).
+pub(super) fn in_hands(world: &World, rules: &Content, (id, body): (BodyId, &Body)) -> [bool; 2] {
+    [
+        !world.water_carried(id, rules).is_empty(),
+        !body.condition().full(&rules.needs) && super::carried_food(world, rules, id).is_some(),
+    ]
+}
+
+/// Whether an answer to a need come to its hands could change what it
+/// weighs (weigh on news, 23 December 2026): the module's law for what it
+/// sees, read for what it holds. A need it feels, an answer in its hands:
+/// one it did not hold when it weighed, or one whose bound now beats its
+/// last answer's by what that lacked ([`shadow::Glance::at_hand_wakes`]).
+/// A pure read.
+pub(super) fn at_hand(
+    world: &World,
+    rules: &Content,
+    (id, body): (BodyId, &Body),
+    mind: &Mind,
+) -> bool {
+    let here = body.pos();
+    let c = body.condition();
+    let carried = carried_kj(world, rules, id);
+    let holds = in_hands(world, rules, (id, body));
+    let felt = [c.thirst.points() > 0, c.felt_hunger(&rules.needs).felt()];
+    let pieces = [
+        Piece::at(Kind::Drink, here, 0),
+        Piece::at(Kind::EatCarried, here, carried),
+    ];
+    (0..2).any(|need| {
+        holds[need] && felt[need] && {
+            let bound = shadow::bound((world, rules), body, mind, &pieces[need], carried);
+            mind.need_glance
+                .at_hand_wakes(need, bound, !mind.in_hands[need])
+        }
+    })
+}
+
 /// Whether, from the tile it stands on, it sees burning on its way ahead
 /// a tile its walk did not weigh and it has not met before on it, its
 /// walk pricing such a step (its fear of the burn, `heed`): a danger that

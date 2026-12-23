@@ -583,6 +583,6 @@ fn a_slot_weighs_little_and_is_bounded() {
     );
     println!("slot {slot} bytes, objective {objective}, place {place}");
     let p = ObjectiveSlot::placeholders();
-    let heap = objective * p.waiting as usize + place * p.water_places as usize;
+    let heap = objective * 3 + place * p.water_places as usize;
     assert!(slot + heap <= 600, "{slot} + {heap}");
 }

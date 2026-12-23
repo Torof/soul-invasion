@@ -336,6 +336,19 @@ pub struct Carrying {
     pub hours_own_left: Hist,
 }
 
+/// Once a game hour, every body past infancy awake with its hunger at 90
+/// points or more (weigh on news, 23 December 2026: the chantier's
+/// measure of who stays hungry).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct HungryHours {
+    /// All of them.
+    pub awake: u64,
+    /// Those with food in their arms or a hollow they hold.
+    pub food_in_arms: u64,
+    /// Those sitting: not walking, not gathering, no gesture under way.
+    pub sitting: u64,
+}
+
 /// The work a body began: the plant it gathers from.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Working {
@@ -355,6 +368,8 @@ pub struct CarryProbe {
     on: bool,
     /// Ticks a game hour.
     ticks_per_hour: u64,
+    /// The hungry hours ([`HungryHours`]).
+    pub hungry_hours: HungryHours,
     /// The deaths of hunger.
     pub hunger_deaths: Vec<HungerDeath>,
     /// The gathers, by [`Class`].
@@ -421,6 +436,9 @@ impl CarryProbe {
         let now = world.tick().0;
         let lay = crate::lay_of(events);
         self.trips_home(world, brains);
+        if now.is_multiple_of(self.ticks_per_hour) {
+            self.hungry_hour(world, content);
+        }
         for event in events {
             match event {
                 Event::BodyAte {
@@ -553,6 +571,26 @@ impl CarryProbe {
                 arms.left_kj += kj(content, &w.gives, left);
             }
             None => arms.left_unknown += 1,
+        }
+    }
+
+    /// A game hour's count of the hungry awake ([`HungryHours`]).
+    fn hungry_hour(&mut self, world: &World, content: &Content) {
+        for b in world.bodies() {
+            let c = b.condition();
+            if c.vitality.points() == 0
+                || c.asleep
+                || c.hunger.points() < 90
+                || world.is_infant(b, content)
+            {
+                continue;
+            }
+            let h = &mut self.hungry_hours;
+            h.awake += 1;
+            h.food_in_arms += u64::from(b.food_g() > 0);
+            h.sitting += u64::from(
+                !b.is_walking() && !b.is_pausing() && b.work().is_none() && b.making().is_none(),
+            );
         }
     }
 
@@ -795,6 +833,12 @@ impl CarryProbe {
             "left": h.left,
             "left_with_food": h.left_with_food,
             "left_food_g": h.left_food_g,
+        });
+        let hh = &self.hungry_hours;
+        pooling["hungry_hours"] = json!({
+            "awake": hh.awake,
+            "food_in_arms": hh.food_in_arms,
+            "sitting": hh.sitting,
         });
         pooling["trips_home"] = json!({
             "trips": t.trips,

@@ -73,6 +73,46 @@ pub(super) struct Carer {
     pub(super) called: bool,
 }
 
+/// What an exit of its turn read of its carer by its eyes, and rests on
+/// ([`super::rests`]): kept when, read other, its turn would have gone
+/// another way.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Fact {
+    /// Whether it sees her ([`sees`]).
+    Seen(BodyId),
+    /// Whether it sees a grown one besides her standing in its camp
+    /// ([`grown_by`]).
+    GrownBy(BodyId),
+}
+
+/// `fact` as its eyes read it now, between two thoughts.
+pub(super) fn reads(
+    world: &World,
+    rules: &Content,
+    ties: &super::pooling::Ties,
+    (body, mind): (&Body, &Mind),
+    fact: Fact,
+) -> bool {
+    let here = body.pos();
+    match fact {
+        Fact::Seen(carer) => world
+            .body(carer)
+            .is_some_and(|her| sees(world, rules, here, her)),
+        Fact::GrownBy(carer) => {
+            let in_camp = super::pooling::camp_reach(rules, ties, mind);
+            grown_by(world, rules, (body.id(), here, &in_camp, carer))
+        }
+    }
+}
+
+/// What its turn's exit rests on is kept: the facts that, read other,
+/// would have sent its turn another way.
+fn rest_on(mind: &mut Mind, facts: &[(Fact, bool)]) {
+    for &(fact, was) in facts {
+        mind.rests.keep(super::rests::Fact::Carer(fact), was);
+    }
+}
+
 /// What a child watches of its carer between two thoughts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Watch {
@@ -165,6 +205,16 @@ fn stays_in_camp(
     if rules.needs.dependence.attachment_permille == 0 {
         return fed;
     }
+    grown_by(world, rules, (id, here, in_camp, carer))
+}
+
+/// Whether one at `here` sees a grown one besides `carer` standing in its
+/// camp ([`stays_in_camp`]'s reading by sight).
+fn grown_by(
+    world: &World,
+    rules: &Content,
+    (id, here, in_camp, carer): (BodyId, Pos, &dyn Fn(Pos) -> bool, BodyId),
+) -> bool {
     let grown = u64::from(rules.needs.life.mate_years.0) * 1000;
     // The grown ones it sees there (E4, 12 December 2026: within its
     // sight, never read on everybody).
@@ -212,6 +262,8 @@ pub(super) fn turn(
     news: &mut Vec<News>,
 ) -> Turn {
     let watch_was = mind.carer.watch.take();
+    mind.rests
+        .let_go(|f| matches!(f, super::rests::Fact::Carer(_)));
     let called = std::mem::take(&mut mind.carer.called);
     mind.carer.leash = None;
     // Its fear of the falling light, whole in the dark: one reading.
@@ -225,9 +277,12 @@ pub(super) fn turn(
         return Turn::Go;
     };
     let left_in_camp = stays_in_camp(world, rules, (id, here, in_camp, carer), fed);
+    // Left in camp by the grown ones it sees there: its staying rests on
+    // them, by day whether it sees her or not.
+    let by_grown = left_in_camp && rules.needs.dependence.attachment_permille > 0;
     if !sees(world, rules, here, her) {
         let at_camp = in_camp(here);
-        return look_for(
+        let turn = look_for(
             world,
             rules,
             (id, body, here, carer),
@@ -235,12 +290,24 @@ pub(super) fn turn(
             (night, at_camp, left_in_camp),
             (watch_was, called, news),
         );
+        if matches!(turn, Turn::Go) {
+            // It lives on without her: seen again, or the grown ones it
+            // stays by gone, its turn would go another way.
+            if by_grown {
+                rest_on(mind, &[(Fact::GrownBy(carer), true)]);
+            }
+            if !by_grown || night {
+                rest_on(mind, &[(Fact::Seen(carer), false)]);
+            }
+        }
+        return turn;
     }
     mind.carer.seen = Some((carer, her.pos(), world.tick().0));
     if walks_away(her, here) {
         if left_in_camp {
             if rules.needs.dependence.attachment_permille > 0 {
                 mind.carer.leash = Some(camp);
+                rest_on(mind, &[(Fact::GrownBy(carer), true)]);
             }
             return Turn::Go;
         }
@@ -288,6 +355,7 @@ pub(super) fn turn(
     } else if rules.needs.dependence.attachment_permille > 0 {
         // Left in camp, it stays within its sight of the camp.
         mind.carer.leash = Some(camp);
+        rest_on(mind, &[(Fact::GrownBy(carer), true)]);
     }
     Turn::Go
 }

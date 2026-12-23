@@ -2777,13 +2777,15 @@
     // case objectif, et tout le reste rentre dedans. Et ce sont des
     // objectifs qui ont été créés par les personnes, non pas par nous").
     // Each mind holds what it is after, for whom, because of what, since
-    // when and what it cost so far: one objective active and a few
+    // when and what it cost so far: one objective active and those
     // waiting. First step: the slot stands around the brain as it is, each
     // decision entering it with its root and where its means comes from
-    // (reflex, written by us, kept deed, trial...). D30 placeholder:
-    //   waiting: 3 — the objectives kept waiting beside the active one
-    //                (the study: two to four, by the will later); one
-    //                more pushes the oldest out.
+    // (reflex, written by us, kept deed, trial...). Those waiting are not
+    // counted (the held list, weighing step 2, 23 December 2026: before,
+    // `waiting: 3`, one more pushing the oldest out): an objective not
+    // done lives by the memory's law and comes back by the price of a
+    // recall (`moving.recall_price`, read there in another unit than the
+    // one it was tuned in: RÉGLÉ, unit to settle).
     // Second step, thirst through the slot the new way, behind `thirst`
     // (off: the written way). Water seen, or in a hollow, is drunk by
     // reflex; else the body walks to a place where it lived its thirst
@@ -2797,7 +2799,6 @@
     //                one a chunk, the least lately lived forgotten first.
     // The section absent: no slot, nothing told.
     objective: (
-        waiting: 3,
         thirst: true,
         water_places: 6,
     ),

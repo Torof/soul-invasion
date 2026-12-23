@@ -9,7 +9,7 @@
 
 use serde_json::{Value, json};
 use sim::World;
-use sim::brain::{AGES, Cost, PIECES, Wake};
+use sim::brain::{AGES, Cost, DONE, NEWS, NEWS_KINDS, PIECES, Wake};
 
 /// The run's cost, gathered tick by tick.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -53,6 +53,30 @@ impl CostProbe {
         self.loop_ns
             .saturating_sub(self.step_ns)
             .saturating_sub(self.think_ns)
+    }
+
+    /// The held list's measure (weighing step 2, 23 December 2026;
+    /// [`sim::brain::Chain`]).
+    fn held_list(&self) -> Value {
+        json!({
+            "activity_done": DONE
+                .iter()
+                .zip(self.brain.chain.done)
+                .map(|(name, [weighed, next])| {
+                    ((*name).to_owned(), json!({ "weighed": weighed, "next_went": next }))
+                })
+                .collect::<serde_json::Map<String, Value>>(),
+            "need_ceased": {
+                "weighed": self.brain.chain.ceased[0],
+                "next_went": self.brain.chain.ceased[1],
+            },
+            "gathering_on": {
+                "in_its_grove": self.brain.chain.grove[0],
+                "elsewhere_or_nothing": self.brain.chain.grove[1],
+                "other_news_first": self.brain.chain.grove[2],
+            },
+            "came_back": self.brain.chain.recalled,
+        })
     }
 
     /// The report's `meta.timing.brain`.
@@ -103,13 +127,36 @@ impl CostProbe {
             .map(|(name, k)| ((*name).to_owned(), json!(k)))
             .collect();
         let pieces_all: u64 = self.brain.pieces.iter().sum();
+        let weighings: serde_json::Map<String, Value> = NEWS_KINDS
+            .iter()
+            .map(|&(name, from, to)| {
+                let k: u64 = self.brain.weighings[from..to].iter().sum();
+                (name.to_owned(), json!(k))
+            })
+            .collect();
+        let weighings_detail: serde_json::Map<String, Value> = NEWS
+            .iter()
+            .zip(self.brain.weighings)
+            .map(|(name, k)| ((*name).to_owned(), json!(k)))
+            .collect();
+        let weighings_all: u64 = self.brain.weighings.iter().sum();
         let n = self.brain.nanos;
         json!({
-            "thoughts": total,
+            // An act's end tested with no weighing is no thought: counted
+            // apart (the rows by wake and by age count both).
+            "thoughts": total - self.brain.held.min(total),
+            "wakes": total,
+            "act_ends_no_weighing_per_person_day": self.brain.held as f64 / days,
             "pieces": pieces,
             "pieces_per_person_day": pieces_all as f64 / days,
+            "weighings": weighings_all,
+            "weighings_per_person_day": weighings_all as f64 / days,
+            "weighings_by_news": weighings,
+            "weighings_by_news_detail": weighings_detail,
+            "held_act_ends": self.brain.held,
+            "held_list": self.held_list(),
             "person_days": self.person_days_all(),
-            "thoughts_per_person_day": total as f64 / days,
+            "thoughts_per_person_day": (total - self.brain.held.min(total)) as f64 / days,
             "by_wake": by_wake,
             "by_wake_changed": changed,
             "by_wake_same": same,
@@ -165,8 +212,10 @@ impl CostProbe {
             .map(|(k, name)| format!("{name} {:.0}", *k as f64 / days))
             .collect();
         format!(
-            "cost: {total} thoughts, {:.0} a person-journée ({}); {:.0} pieces with no thought a person-journée; think {:.1} s (look {:.1}: water {:.1}, food {:.1}, plants {:.1}; decide {:.1}, sweep {:.1}), world {:.1} s (paths {:.1}), probes {:.1} s",
-            total as f64 / days,
+            "cost: {} thoughts, {:.0} a person-journée, and {:.0} act ends with no weighing (by wake, both: {}); {:.0} pieces with no thought a person-journée; think {:.1} s (look {:.1}: water {:.1}, food {:.1}, plants {:.1}; decide {:.1}, sweep {:.1}), world {:.1} s (paths {:.1}), probes {:.1} s",
+            total - self.brain.held.min(total),
+            (total - self.brain.held.min(total)) as f64 / days,
+            self.brain.held as f64 / days,
             top.join(", "),
             self.brain.pieces.iter().sum::<u64>() as f64 / days,
             s(self.think_ns),
