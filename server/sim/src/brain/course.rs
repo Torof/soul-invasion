@@ -49,13 +49,18 @@ use crate::inventory::Inventory;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[allow(
     clippy::struct_excessive_bools,
-    reason = "three states seen or felt, read together"
+    reason = "the states seen or felt, read together"
 )]
 pub(super) struct Felt {
     /// Its thirst is felt.
     pub(super) thirst: bool,
-    /// Its hunger is felt and its stomach has room.
+    /// It is hungry and its stomach has room (weighing step 4, 23
+    /// December 2026, [`crate::Condition::hungry`]): what a meal not begun
+    /// waits for. Before, any appetite and any room.
     pub(super) hunger: bool,
+    /// It is not sated: some appetite, and room in its stomach. What a
+    /// meal begun goes on for: hunger opens, satiety closes.
+    pub(super) unsated: bool,
     /// It holds a project not reached.
     pub(super) project: bool,
     /// It stands at its home.
@@ -65,10 +70,12 @@ pub(super) struct Felt {
 }
 
 impl Felt {
-    /// Whether the state `entry` wants is there, as it feels or sees it.
-    fn fills(self, entry: &Entry) -> bool {
+    /// Whether the state `entry` wants is there, as it feels or sees it;
+    /// `begun`: it is the objective it serves.
+    fn fills(self, entry: &Entry, begun: bool) -> bool {
         match entry.key().kind {
             Kind::Drink => !self.thirst,
+            Kind::Eat | Kind::EatCarried | Kind::EatHearth if begun => !self.unsated,
             Kind::Eat | Kind::EatCarried | Kind::EatHearth => !self.hunger,
             Kind::Project => !self.project,
             Kind::Bed => self.home,
@@ -134,7 +141,7 @@ impl Course {
     pub(super) fn has_next(&self, felt: Felt) -> bool {
         self.rest
             .iter()
-            .any(|e| !felt.fills(e) && !Self::waits(felt, e))
+            .any(|e| !felt.fills(e, false) && !Self::waits(felt, e))
     }
 
     /// Its first objective's state seen, the next goes: those already
@@ -146,7 +153,7 @@ impl Course {
                 break;
             }
             let e = self.rest.remove(0);
-            if !felt.fills(&e) {
+            if !felt.fills(&e, false) {
                 self.head = Some(e);
                 self.serving = Some(Serving::begin(&e.expects, now));
                 return Some(e);
@@ -241,7 +248,7 @@ impl Course {
     /// strength in thousandths. The weighing says whether it pays its
     /// recall, by what it would add now ([`super::shadow::weigh`]).
     pub(super) fn recall(&mut self, felt: Felt, today: u32) -> Option<(Entry, u64)> {
-        self.asleep.retain(|a| !felt.fills(&a.entry));
+        self.asleep.retain(|a| !felt.fills(&a.entry, false));
         self.asleep
             .iter()
             .map(|a| (a.entry, a.strength(today)))
@@ -260,7 +267,7 @@ impl Course {
 
     /// Whether the state its first objective wants is there.
     pub(super) fn head_filled(&self, felt: Felt) -> bool {
-        self.head.is_some_and(|h| felt.fills(&h))
+        self.head.is_some_and(|h| felt.fills(&h, true))
     }
 
     /// The glance at its first objective (each tick, no thought;
@@ -308,6 +315,7 @@ mod tests {
     const THIRSTY_HUNGRY: Felt = Felt {
         thirst: true,
         hunger: true,
+        unsated: true,
         project: false,
         home: false,
         hour: false,
@@ -344,6 +352,38 @@ mod tests {
         };
         assert_eq!(course.take_next(quenched, NOW), Some(gather));
         assert_eq!(course.take_next(quenched, NOW), None, "its list ended");
+    }
+
+    /// Hunger opens, satiety closes (weighing step 4): a meal begun is
+    /// filled only when it is sated, its hunger fallen back or not; a meal
+    /// not begun waits for its hunger.
+    #[test]
+    fn a_meal_begun_is_filled_only_sated_and_one_not_begun_waits_for_hunger() {
+        let mut course = Course::default();
+        let meal = entry(Kind::EatHearth, 1);
+        course.weighed(
+            (entry(Kind::EatCarried, 0), false),
+            ([Some(meal), None], None),
+            (3, 64),
+            NOW,
+        );
+        // Its food gone at a third of its stomach, its hunger fallen back:
+        // not sated, its objective is open.
+        let cut_short = Felt {
+            thirst: false,
+            hunger: false,
+            ..THIRSTY_HUNGRY
+        };
+        assert!(!course.head_filled(cut_short));
+        let sated = Felt {
+            unsated: false,
+            ..cut_short
+        };
+        assert!(course.head_filled(sated));
+        // The meal after it, not begun: with no hunger it is let go as
+        // seen, never started.
+        assert!(!course.has_next(cut_short));
+        assert_eq!(course.take_next(cut_short, NOW), None);
     }
 
     #[test]

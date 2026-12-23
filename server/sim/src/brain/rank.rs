@@ -1322,7 +1322,14 @@ fn rivals(t: &mut Thought<'_>, mind: &mut Mind) -> (Vec<(i64, Rival)>, Option<i6
         offer(&mut out, mind, Step::Thirst, piece);
         Some(b)
     };
-    if c.felt_hunger(&rules.needs).felt() {
+    // « My hunger calmed » may start when its body is hungry (weighing
+    // step 4, 23 December 2026, [`Condition::hungry`]). Before, any
+    // appetite and any room in its stomach offered a meal, and a meal at
+    // hand costs no minute: a body whose fat was not full ate at each
+    // weighing, its stomach topped up all day (seed 611, 96 journées: 89 %
+    // of the adults' meals begun with no pressing hunger, their stomach
+    // 83 % full at the median).
+    if c.hungry(&rules.needs) {
         // Its stomach full, felt, it is offered no meal where it stands;
         // its hunger still sends it to food (lot 1d follow-up).
         let room = !c.full(&rules.needs);
