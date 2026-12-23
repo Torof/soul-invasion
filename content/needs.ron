@@ -339,7 +339,7 @@
     // project lead on 21 November 2026; D49). Placeholders (D30). Played
     // only in a world whose `life` is on: the vivarium's, never the game's.
     // A woman of 16 to 42, not weak, carrying no infant, whose spouse is
-    // alive within 64 tiles, conceives with a chance by her reserve's gain
+    // alive within 64 tiles, conceives with a chance by her energy balance
     // (below) a quarter of an age-year, spread over its nights: each night
     // her spouse lies within reach is a draw of its own, the quarter's
     // nights together giving the quarter's chance (O63, 4 December 2026:
@@ -365,24 +365,35 @@
     life: (
         fertile_years: (16, 42),
         mate_within_tiles: 64,
-        // Fertility follows the gain (the project lead, 25 November 2026,
-        // principle A of the clocks' audit; D49 amended): a forager
-        // woman's fecundity tracks her energy balance, her body gaining,
-        // more than her fat (Ellison 2003). Her gain is her reserve left
-        // now against its value 8 dawns ago (conceive_gain_days: an
-        // age-year, half a season), as a mean a day in per cent of her
-        // day's need: 0 flat; 50 the most a day's ceiling of 150 % can
-        // bank. Her chance a quarter (gain, chance %), read between the
-        // points: 1 % falling a tenth of her need a day or faster, 3 %
-        // flat, 15 % at a tenth, 40 % (the old chance above the gate) at
-        // a fifth and over. Not by her level: a thin woman whose reserve
-        // rises conceives; a weak one (under weak_percent) never; one at
-        // 95 % of her reserve or more has the 40 %, a full reserve
-        // having no room to rise (until this day: a gate at 70 % of her
-        // reserve, a chance by her level under it).
+        // Fertility follows the energy balance, not the fat level (the
+        // project lead, 23 December 2026; D49 amended): the ovary answers
+        // the energy the body has to spare now. Among Nepali women only
+        // those losing weight show lower hormones, and weight for height
+        // tells the two groups apart no better (Panter-Brick 1993); in a
+        // trial it is the size of the deficit that predicts failed
+        // cycles, not the weight or fat lost (Williams 2015). Her balance
+        // is her reserve left now against its value 8 dawns ago
+        // (conceive_gain_days: an age-year, half a season), as a mean a
+        // day in per cent of her day's need: 0 flat, negative when she
+        // loses. Her day's need is what she burns at rest; the walk is
+        // burnt on top, so a great walker's deficit reads slightly
+        // larger than its share of all she burns. Her chance a quarter
+        // (balance, chance %), read between the points, the first held
+        // below and the last above: a deficit of 8 % of her need changes
+        // nothing measurable (Williams 2015), so 40 % (the chance kept,
+        // not studied) from there up, flat or gaining alike: gaining
+        // gives nothing more; a deficit of 42 % or more halves it, 20 %
+        // (the Dutch hunger winter: births fell to about a half, Stein
+        // and Susser 1975); at 22 %, 0.6 of it, 24 % (RÉGLÉ: no source
+        // gives the middle point; Williams counts failed cycles, not
+        // conceptions). Her fat level counts only at its end: a weak
+        // woman (under weak_percent) never conceives (réglé). The other
+        // end, the very fat conceiving less (Wise 2010), waits for a body
+        // that can grow past full. (Until this day: 3 % flat, 1 %
+        // losing, 40 % only gaining a fifth of her need a day, or at
+        // 95 % of her reserve or more.)
         conceive_gain_days: 8,
-        conceive_percent_by_gain: [(-10, 1), (0, 3), (10, 15), (20, 40)],
-        conceive_full_percent: 95,
+        conceive_percent_by_gain: [(-42, 20), (-22, 24), (-8, 40)],
         together_nights: 6,
         wed_at_hearth: true,
         // RÉGLÉ (decision 3, 12 December 2026): second_wife was set on a

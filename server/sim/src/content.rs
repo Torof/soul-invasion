@@ -703,10 +703,6 @@ fn reserve_kj_60000() -> u32 {
     60_000
 }
 
-fn percent_101() -> u32 {
-    101
-}
-
 fn percent_50() -> u32 {
     50
 }
@@ -6071,26 +6067,22 @@ pub struct Life {
     /// Her spouse must be alive within this many tiles; a body takes a
     /// spouse within as many.
     pub mate_within_tiles: u32,
-    /// The dawns over which her reserve's gain is read (D49, amended 25
-    /// November 2026, fertility follows the gain): her reserve left now
+    /// The dawns over which her energy balance is read (D49, amended 23
+    /// December 2026, fertility follows the balance): her reserve left now
     /// against its value this many dawns ago, or her oldest dawn kept when
     /// fewer have passed (none: flat).
     #[serde(default = "one")]
     pub conceive_gain_days: u32,
     /// Her chance to conceive in a quarter of an age-year, in percent, by
-    /// her reserve's gain (D49, amended 25 November 2026): points (gain,
-    /// chance per cent), the gain the mean a day over the last
-    /// `conceive_gain_days` dawns in per cent of her day's need, which may
-    /// be negative; rising, read between them, the first held below and the
-    /// last above. A weak woman (`weak_percent`) never conceives. Empty:
-    /// nobody conceives.
+    /// her energy balance (D49, amended 23 December 2026): points (balance,
+    /// chance per cent), the balance her reserve's mean gain a day over
+    /// the last `conceive_gain_days` dawns in per cent of her day's need,
+    /// negative for a deficit; rising, read between them, the first held
+    /// below and the last above. Her fat level counts only at its end: a
+    /// weak woman (`weak_percent`) never conceives. Empty: nobody
+    /// conceives.
     #[serde(default)]
     pub conceive_percent_by_gain: Vec<(i32, u32)>,
-    /// With at least this share of her reserve left, in per cent, she has
-    /// the table's last chance whatever her gain: a full reserve cannot
-    /// rise further. Over 100: never.
-    #[serde(default = "percent_101")]
-    pub conceive_full_percent: u32,
     /// Two unmarried become spouses once one has slept within
     /// `mate_within_tiles` of the other this many dawns in a row (D49,
     /// amended 24 November 2026): couples form over time, among those who
@@ -6152,7 +6144,6 @@ impl Default for Life {
             mate_within_tiles: 0,
             conceive_gain_days: 1,
             conceive_percent_by_gain: Vec::new(),
-            conceive_full_percent: 101,
             together_nights: 0,
             wed_at_hearth: false,
             second_wife: false,
@@ -6416,19 +6407,18 @@ impl Illness {
 /// value), the ages rising, each value scaled by `scale`, straight lines
 /// between the points, the first held before and the last after.
 impl Life {
-    /// Her chance to conceive this quarter, in percent (D49, amended 25
-    /// November 2026: fertility follows the gain): read on
+    /// Her chance to conceive this quarter, in percent (D49, amended 23
+    /// December 2026: fertility follows the energy balance): read on
     /// `conceive_percent_by_gain` at `gain`, her reserve's mean gain a day
-    /// in per cent of her day's need; the table's last chance when `full`
-    /// (at or over `conceive_full_percent`); 0 when no table is given. The
-    /// weak are barred by the caller.
+    /// in per cent of her day's need, negative for a deficit; 0 when no
+    /// table is given. The weak are barred by the caller.
     #[must_use]
-    pub fn conceive_chance(&self, gain: i64, full: bool) -> u64 {
+    pub fn conceive_chance(&self, gain: i64) -> u64 {
         let points = &self.conceive_percent_by_gain;
         let (Some(first), Some(last)) = (points.first(), points.last()) else {
             return 0;
         };
-        if full || gain >= i64::from(last.0) {
+        if gain >= i64::from(last.0) {
             return u64::from(last.1);
         }
         if gain <= i64::from(first.0) {
@@ -8033,26 +8023,20 @@ mod tests {
     /// falls; it saturates at about two others for a loner and six for a
     /// sociable, and more add nothing; off, nothing.
     #[test]
-    fn her_chance_follows_her_reserves_gain_and_a_full_reserve_has_the_best() {
+    fn her_chance_follows_her_energy_balance_whatever_her_fat() {
         let life = Life {
-            conceive_percent_by_gain: vec![(-10, 1), (0, 3), (10, 15), (20, 40)],
-            conceive_full_percent: 95,
+            conceive_percent_by_gain: vec![(-42, 20), (-22, 24), (-8, 40)],
             ..Life::default()
         };
-        assert_eq!(life.conceive_chance(-50, false), 1, "falling fast");
-        assert_eq!(life.conceive_chance(-10, false), 1);
-        assert_eq!(
-            life.conceive_chance(-5, false),
-            2,
-            "read between the points"
-        );
-        assert_eq!(life.conceive_chance(0, false), 3, "flat");
-        assert_eq!(life.conceive_chance(5, false), 9);
-        assert_eq!(life.conceive_chance(10, false), 15);
-        assert_eq!(life.conceive_chance(20, false), 40, "a good gain");
-        assert_eq!(life.conceive_chance(45, false), 40, "the last held above");
-        assert_eq!(life.conceive_chance(-50, true), 40, "a full reserve");
-        assert_eq!(Life::default().conceive_chance(30, true), 0, "no table");
+        assert_eq!(life.conceive_chance(-90), 20, "the first held below");
+        assert_eq!(life.conceive_chance(-42), 20, "a deficit of 42 %: half");
+        assert_eq!(life.conceive_chance(-32), 22, "read between the points");
+        assert_eq!(life.conceive_chance(-22), 24, "a deficit of 22 %: 0.6");
+        assert_eq!(life.conceive_chance(-15), 32, "read between the points");
+        assert_eq!(life.conceive_chance(-8), 40, "a deficit of 8 %: nothing");
+        assert_eq!(life.conceive_chance(0), 40, "flat: the full chance");
+        assert_eq!(life.conceive_chance(45), 40, "gaining gives no more");
+        assert_eq!(Life::default().conceive_chance(30), 0, "no table");
         let mut good = Life {
             death_by_age: vec![(0, 10)],
             ..life
