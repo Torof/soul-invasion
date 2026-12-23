@@ -933,6 +933,29 @@ pub(super) fn walk_out(
     }
 }
 
+/// A walk set off now from `here` as it perceives it, `end` the end of it
+/// farthest from its bed (the projection, 23 December 2026): the light it
+/// sees and nobody in its sight where it stands, its load; far and under
+/// trees by that end's walk home, the same « far » and « woods » its
+/// episodes note ([`night_far`]). At `end == here`, [`walk_out`].
+pub(super) fn walk_out_by(
+    world: &World,
+    rules: &Content,
+    (id, body, here, camp): (BodyId, &Body, Pos, Pos),
+    mind: &Mind,
+    end: Pos,
+) -> Out {
+    let out = walk_out(world, rules, (id, body, here, camp), mind);
+    if end == here {
+        return out;
+    }
+    Out {
+        far: night_far(world, rules, (body, end, camp), mind),
+        woods: super::set_off_seen(world, rules, (id, end, camp)).woods,
+        ..out
+    }
+}
+
 /// The risk its fears put on a night lying out at `here`, in per mille of
 /// its day of need, the whole night ([`fear_parts`], by the night; 5
 /// December 2026, one reading since D): alone (nobody lying with it), its

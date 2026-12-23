@@ -58,6 +58,34 @@
 //!   it go (`moving.loss_percent`), and a gesture cut lost its minutes put
 //!   in twice besides.
 //!
+//! **The projection (23 December 2026; D61 amended; the model
+//! `content/ai-reserve/review/plan/cerveau/modele-une-pesee-sous-couches-2026-12-23.md`
+//! § 2.3).** A list is worth what it does. Every list is read to one
+//! moment: tonight's bed, the sleep, tomorrow's wake, and on to the end of
+//! the longest list; at its key moments (the end of each act, the fall of
+//! the night, the dawn), each stretch between two in closed form, from what
+//! the head believes of its own body ([`super::soi`]) and of its places.
+//! What the bullets above say of the horizon is replaced by this:
+//!
+//! - **a list that stays relieves nothing**: its needs go on rising to that
+//!   moment, felt each minute awake ([`Laws::rest_to`]). Before, the
+//!   minutes of light it sat earned a gathering's minute (the price of
+//!   time) and, past the horizon, it was lent the answer the rival took
+//!   (`Laws::after`): both lists ended with the same meal, and staying won
+//!   the tie;
+//! - **time has no price of its own**: what an hour costs is what the
+//!   needs not served become in it;
+//! - **putting an answer off is the list that stays**: it carries its
+//!   needs felt to tomorrow's wake, and the dawn is news that weighs
+//!   again; no list says « the same answer after the sleep »;
+//! - **a need is felt awake, not asleep**, as its body's law has it; at
+//!   the loss that kills, it weighs asleep too ([`Laws::pass`]);
+//! - **the night** enters by its prices alone: its fears of a walk in the
+//!   dark, the cold away from its bed, and the fatigue it wakes with,
+//!   lived through tomorrow's light ([`Laws::wake`]);
+//! - **nothing is valued past that moment** (the fat it ends with, the
+//!   thirst left): a simplification, named.
+//!
 //! A sequence must beat going on by more than the doubt of the two
 //! estimates (D66). The rivals come from the group's proposers by their
 //! bound (what they relieve at today's level, less the straight walk's
@@ -498,9 +526,6 @@ struct Laws<'a> {
     /// The price of a minute, in thousandths of a per mille: what a
     /// minute brings now.
     minute: i64,
-    /// The best gathering on offer is worth less a minute than its usual:
-    /// the usual is not on offer now.
-    offer_binds: bool,
     tired_permille_per_hour: i64,
     /// Thirst rises, in thousandths of a point a minute; its hunger runs
     /// its course as it believes it ([`super::soi::HungerForm`], lot 2
@@ -531,10 +556,11 @@ struct Laws<'a> {
     /// Its fears of a walk in the dark, by its caution, in per mille of
     /// its day of need, by the unit of their count (D, 15 December 2026,
     /// [`super::weigh::fear_parts`]): by the walk, and by the night (a walk
-    /// pays its share of the night in the dark); read once, when a walk
-    /// first reaches past the light.
-    dark: std::cell::OnceCell<(i64, i64)>,
-    dark_of: &'a dyn Fn() -> (i64, i64),
+    /// pays its share of the night in the dark); read of each walk that
+    /// reaches past the light, by the end of it farthest from its bed,
+    /// once an end.
+    dark: std::cell::RefCell<Vec<(Pos, (i64, i64))>>,
+    dark_of: &'a dyn Fn(Pos) -> (i64, i64),
     mind: &'a Mind,
     rules: &'a Content,
     /// Where tonight's plan sleeps, and its warmth there.
@@ -552,8 +578,6 @@ enum Spend {
     Gather,
     Hands,
     Rest,
-    /// The usual life: the same whatever it chooses (D61).
-    Usual,
 }
 
 /// A sequence's state as it is projected.
@@ -786,7 +810,7 @@ impl<'a> Laws<'a> {
         body: &Body,
         mind: &'a Mind,
         offered_kj_per_hour: Option<u64>,
-        (dark_of, night): (&'a dyn Fn() -> (i64, i64), Night),
+        (dark_of, night): (&'a dyn Fn(Pos) -> (i64, i64), Night),
     ) -> Self {
         let need = need_kj_per_day(rules, body).max(1);
         let season = world.time().season;
@@ -803,7 +827,6 @@ impl<'a> Laws<'a> {
             tiredness: n.tiredness.as_ref(),
             need,
             minute: i64::try_from(minute).unwrap_or(i64::MAX),
-            offer_binds: minute < usual,
             tired_permille_per_hour: i64::from(n.worth.tired_permille_per_hour),
             thirst_rate: mind.soi.thirst_day(world, rules) / 1_440,
             hunger: mind.soi.hunger_form(world, rules, body),
@@ -813,7 +836,7 @@ impl<'a> Laws<'a> {
             detour: i64::try_from(mind.carte.detour_permille()).unwrap_or(1000),
             m_per_hour: worth::m_per_hour(world, rules),
             light_min: mind.light_umin / 1_000_000,
-            dark: std::cell::OnceCell::new(),
+            dark: std::cell::RefCell::new(Vec::new()),
             dark_of,
             mind,
             rules,
@@ -880,26 +903,22 @@ impl<'a> Laws<'a> {
         let dm = self.day_minutes(s.min, s.min + m);
         // Its minutes of night not spent at an effort are slept, the
         // others awake; a night's minute walked is a minute's sleep lost.
-        let night = (s.min + m).saturating_sub(s.min.max(self.light_min));
-        let slept = if matches!(spend, Spend::Rest | Spend::Usual) {
-            night
-        } else {
-            0
-        };
+        let night = m.saturating_sub(u64::try_from(dm).unwrap_or(0));
+        let slept = if spend == Spend::Rest { night } else { 0 };
         // What it burns meanwhile, by what it does, as it believes.
-        let awake = self.hunger.burn(match spend {
-            Spend::Walk => Some(Exertion::Walk {
+        let exertion = match spend {
+            Spend::Walk => Exertion::Walk {
                 load_permille: 0,
                 m_per_hour: self.m_per_hour,
-            }),
-            Spend::Gather => Some(Exertion::Gather),
-            Spend::Hands => Some(Exertion::Hands),
-            Spend::Rest => Some(Exertion::Rest {
+            },
+            Spend::Gather => Exertion::Gather,
+            Spend::Hands => Exertion::Hands,
+            Spend::Rest => Exertion::Rest {
                 asleep: false,
                 fed: s.fed,
-            }),
-            Spend::Usual => None,
-        });
+            },
+        };
+        let awake = self.hunger.burn(Some(exertion));
         let asleep = self.hunger.burn(Some(Exertion::Rest {
             asleep: true,
             fed: s.fed,
@@ -920,19 +939,42 @@ impl<'a> Laws<'a> {
         // Thirst: a minute of light weighs its price at its felt level
         // (lot S1, 15 December 2026; before, its felt level ×
         // need_percent).
-        let thirst = i128::from(dm) * i128::from(self.thirst.per_minute(thirst_mid));
+        // A need is felt awake, not asleep (the body's law: lot S1 for its
+        // thirst, the felt hunger for its hunger; the projection, 23
+        // December 2026: before, felt by the light, and a walk in the
+        // night cost no thirst while the same walk at dawn did). Its
+        // minutes at the loss that kills weigh asleep too: its death does
+        // not wait for the wake (a need reaching its death inside a list
+        // is that list's cost, a truth of the body; before, the closed
+        // form of what a sequence left lacking carried it).
+        let awake_min = mi - slept_i;
+        let top = 100_000 - s.thirst.min(100_000);
+        let to_top = if self.thirst_rate > 0 {
+            top / self.thirst_rate
+        } else if top > 0 {
+            i64::MAX
+        } else {
+            0
+        };
+        let at_top = (mi - to_top.min(mi)).min(slept_i);
+        let thirst = i128::from(awake_min) * i128::from(self.thirst.per_minute(thirst_mid))
+            + i128::from(at_top) * i128::from(self.thirst.per_minute(100_000));
         // The pressing hunger, felt (E, 15 December 2026; lot S2, 16
         // December 2026, [`FoodLaw`]; felt hunger, 23 December 2026:
         // before, its appetite): a minute weighs its felt level ×
         // need_percent, felt from the first point (the hunger hormone rises
         // towards the meal, Cummings et al. 2001); its exhaustion, its fat spent, priced as a
         // pain of its level. Its fever's burn, felt (D68).
-        let hunger = i128::from(dm)
+        let hunger = i128::from(awake_min)
             * i128::from(self.minute)
             * (i128::from(self.need_percent) * i128::from(felt_mid) / 10
                 + i128::from(self.fever) * 1000)
             / 1_000_000
-            + i128::from(dm) * i128::from(self.food.per_minute(lean_mid));
+            + i128::from(if lean_mid >= self.food.reserve + self.food.starve {
+                mi
+            } else {
+                awake_min
+            }) * i128::from(self.food.per_minute(lean_mid));
         s.value -= i64::try_from(thirst + hunger).unwrap_or(i64::MAX);
         // Its sleep need moves (P1, 14 December 2026; held before), by
         // its minutes slept and awake.
@@ -954,28 +996,12 @@ impl<'a> Laws<'a> {
                     slept,
                 );
             }
-            let m = m - slept;
-            let exertion = match spend {
-                Spend::Walk => Some(Exertion::Walk {
-                    load_permille: 0,
-                    m_per_hour: self.m_per_hour,
-                }),
-                Spend::Gather => Some(Exertion::Gather),
-                Spend::Hands => Some(Exertion::Hands),
-                Spend::Rest => Some(Exertion::Rest {
-                    asleep: false,
-                    fed: s.fed,
-                }),
-                Spend::Usual => None,
-            };
-            if matches!(spend, Spend::Walk | Spend::Gather | Spend::Hands) {
+            if spend != Spend::Rest {
                 // D61: an hour of effort, tired_permille_per_hour at full
                 // fatigue felt.
                 s.value -= mi * self.tired_permille_per_hour * 1000 * self.felt(s) / 100 / 60;
             }
-            if let Some(exertion) = exertion {
-                soi.spend(self.rules, &mut s.spent, exertion, m);
-            }
+            soi.spend(self.rules, &mut s.spent, exertion, m - slept);
         }
         s.thirst = (s.thirst + self.thirst_rate * mi).min(100_000);
         let (rise, gut) = self.hunger.rise(&s.gut, m, burn);
@@ -1022,9 +1048,26 @@ impl<'a> Laws<'a> {
             pace
         };
         let m = worth::walk_minutes(world, rules, body, tiles) * 1000 / u64::from(pace.max(1));
-        let dark_min = (s.min + m).saturating_sub(s.min.max(self.light_min));
+        let dark_min = u64::try_from(self.night_minutes(s.min, s.min + m)).unwrap_or(0);
         if dark_min > 0 {
-            let (by_walk, by_night) = *self.dark.get_or_init(self.dark_of);
+            // Read of this walk, by the end of it farthest from its bed.
+            let bed = self.night.bed;
+            let end = if super::far(to, bed) >= super::far(s.pos, bed) {
+                to
+            } else {
+                s.pos
+            };
+            let known = self
+                .dark
+                .borrow()
+                .iter()
+                .find(|(p, _)| *p == end)
+                .map(|r| r.1);
+            let (by_walk, by_night) = known.unwrap_or_else(|| {
+                let read = (self.dark_of)(end);
+                self.dark.borrow_mut().push((end, read));
+                read
+            });
             s.value -=
                 by_walk * 1000 + by_night * super::weigh::dark_share(world, self.mind, dark_min);
             // Walking in the night, no fire warms it.
@@ -1120,12 +1163,12 @@ impl<'a> Laws<'a> {
                 self.eat(body, s, u64::MAX, chance);
             }
             Kind::Eat => {
-                let minutes = minutes.min(self.light_min.saturating_sub(s.min));
+                let minutes = minutes.min(self.light_left(s.min));
                 self.pass(s, minutes, Spend::Gather);
                 self.eat(body, s, p.kj * minutes / 60, chance);
             }
             Kind::Store => {
-                let minutes = minutes.min(self.light_min.saturating_sub(s.min));
+                let minutes = minutes.min(self.light_left(s.min));
                 self.pass(s, minutes, Spend::Gather);
                 let kj = (p.kj * minutes / 60).min(s.store_left);
                 s.store_left -= kj;
@@ -1169,7 +1212,7 @@ impl<'a> Laws<'a> {
     /// comes that much sooner).
     fn project(&self, (world, rules, body): (&World, &Content, &Body), s: &mut State, p: &Piece) {
         let tiles = self.tiles(s.pos, p.key.at);
-        let left = self.light_min.saturating_sub(s.min);
+        let left = self.light_left(s.min);
         if tiles == 0 || left == 0 {
             return;
         }
@@ -1206,164 +1249,78 @@ impl<'a> Laws<'a> {
         1_000_000 / self.hunger_per_day * (1_000_000 - self.food.ketosis) / 1_000_000
     }
 
-    /// To the horizon: the rest at the price of a minute, its needs still
-    /// rising; resting, its body rests meanwhile. Its usual life's minutes
-    /// of light earn a gathering's minute, and cost its effort (decision
-    /// lot 4: before, they earned it for nothing, and a gathering held
-    /// lost to its own usual life but for the promise counted twice); its
-    /// minutes of night are its sleep.
-    fn tail(&self, s: &mut State, horizon: u64, spend: Spend) {
-        let from = s.min;
-        s.value -= self.cold(self.night_minutes(from, horizon), self.warmth_at(s.pos));
-        let day = self.day_minutes(from, horizon);
-        if matches!(spend, Spend::Usual) {
-            let light = u64::try_from(day).unwrap_or(0);
-            self.pass(s, light, Spend::Gather);
-            self.pass(s, horizon.saturating_sub(from + light), spend);
-        } else {
-            self.pass(s, horizon.saturating_sub(from), spend);
-        }
-        s.value += day * self.minute;
-    }
-
-    /// It rests where it stands until `until` (lot 3.0): its needs rise,
-    /// its body rests, its minutes of night are slept at the warmth it
-    /// believes there; nothing earned.
+    /// It rests where it stands until `until`: its needs go on rising, its
+    /// body rests, its minutes of night are slept at the warmth it believes
+    /// there; nothing earned, nothing relieved (the projection, 23 December
+    /// 2026: a list that stays relieves nothing by itself; before, the
+    /// minutes of light it sat earned a gathering's minute, the price of
+    /// time, and staying beat a meal by that credit). Read at its key
+    /// moments: the fall of the night, the dawn, the next fall.
     fn rest_to(&self, s: &mut State, until: u64) {
-        if until <= s.min {
-            return;
-        }
-        s.value -= self.cold(self.night_minutes(s.min, until), self.warmth_at(s.pos));
-        self.pass(s, until - s.min, Spend::Rest);
-    }
-
-    /// The minutes from `from` to `to` that its light still holds: a
-    /// minute of night brings its sleep, not the day's usual (P1).
-    fn day_minutes(&self, from: u64, to: u64) -> i64 {
-        i64::try_from(
-            to.min(self.light_min)
-                .saturating_sub(from.min(self.light_min)),
-        )
-        .unwrap_or(0)
-    }
-
-    /// Past the horizon: what it still lacks is answered from where its
-    /// usual life goes on, when it goes on (in the night, at dawn), by
-    /// what answers it there now (`answers`, from its own map and beliefs,
-    /// in the proposers' order), each at its own cost: its walk there and
-    /// back, as every sequence's, its energy, its minutes at the price of
-    /// a minute, the dark past the light, and the need felt each minute
-    /// till it is answered (E, 15 December 2026, the leftover at the
-    /// horizon paid till its next answer: at hand, cheap; far, dear).
-    /// With no answer it knows, or one that costs more than leaving it,
-    /// the need costs its closed form ([`Laws::leftover`]). Before, a
-    /// drink was worth its closed form wherever its water was, and a
-    /// meal its kilojoules as days of need: hunger at its camp's hearth
-    /// outweighed a thirst (P1, 14 December 2026: what a sequence leaves
-    /// lacking is never free).
-    fn after(&self, ctx: (&World, &Content, &Body), s: &mut State, answers: &[Piece]) {
-        for p in answers {
-            let owed = match p.key.kind {
-                Kind::Drink => s.thirst_owed > 0,
-                Kind::EatCarried | Kind::EatHearth | Kind::Eat => s.hunger_owed > 0,
-                _ => false,
-            };
-            if !owed {
+        let dawn = self.dawn();
+        for key in [self.light_min, dawn, dawn + self.day_light, until] {
+            let to = key.min(until);
+            if to <= s.min {
                 continue;
             }
-            let mut t = *s;
-            t.value = 0;
-            // In the night, its usual life is its sleep: it answers at
-            // dawn, its need rising meanwhile.
-            if t.min >= self.light_min {
-                let dawn = self.light_min + 1_440 - self.day_light.min(1_440);
-                let night = dawn.saturating_sub(t.min);
-                self.pass(&mut t, night, Spend::Usual);
-            }
-            self.piece(ctx, &mut t, p, Part::Whole);
-            // And back where its usual life goes on, as every sequence.
-            self.walk(ctx.0, ctx.1, ctx.2, &mut t, s.pos);
-            // Its answer costs the need felt each minute till it is
-            // answered, the walk and the minutes; left unanswered, the need
-            // costs its closed form (lot S2: no danger apart, its road's
-            // death in its minutes, as thirst's).
-            let value = t.value - self.day_minutes(s.min, t.min) * self.minute;
-            let left = self.leftover(s, p.key.kind);
-            if value + left > 0 {
-                s.value += value;
-                // Its thirst as that answer leaves it, as its owed (21
-                // December 2026: before, the thirst it stood with at the
-                // horizon stayed and kept masking its hunger's closed form,
-                // [`FoodLaw::day_felt`]; a body thirsty by water it saw,
-                // with no answer to its hunger, priced the drink later
-                // cheaper than the drink now, and stood dying of thirst).
-                s.thirst = t.thirst;
-                s.thirst_owed = t.thirst_owed;
-                s.hunger_owed = t.hunger_owed;
-                s.press_owed = t.press_owed;
-                s.liver = t.liver;
-                s.hunger = t.hunger;
-                s.ate_kj = t.ate_kj;
-                s.urgency = t.urgency;
-                s.fat_owed = t.fat_owed;
-                s.carried = t.carried;
-                s.share = t.share;
-            }
-        }
-        // What no answer it knows stills: felt till its danger, in closed
-        // form.
-        s.value -= self.leftover(s, Kind::Drink) + self.leftover(s, Kind::Eat);
-    }
-
-    /// What a need left at the horizon costs with no answer to it, in
-    /// closed form (E, 15 December 2026: the fallback of the leftover
-    /// felt till its next answer, [`Laws::after`]): its felt level over
-    /// its rise a day, the time its relief takes (D61), of what it lacks at
-    /// the thought (what its needs rise meanwhile is the price of time).
-    fn leftover(&self, s: &State, kind: Kind) -> i64 {
-        match kind {
-            Kind::Drink => self.thirst.relief(s.thirst_owed),
-            // Lot S2: the pressing hunger it feels at the thought, over
-            // its rise a day (felt hunger, 23 December 2026: before, its
-            // appetite); and the share of its road's death the fat it
-            // lacks at the thought would walk back (as thirst's, its road
-            // to that level).
-            Kind::EatCarried | Kind::EatHearth | Kind::Eat => {
-                if s.hunger_owed == 0 {
-                    return 0;
-                }
-                let thirst = self.needs.worth.thirst_felt(s.thirst);
-                self.food.day_left(self.food.day_felt(s.press_owed, thirst))
-                    + self.food.relief(s.fat_owed, s.fat_owed)
-            }
-            _ => 0,
+            s.value -= self.cold(self.night_minutes(s.min, to), self.warmth_at(s.pos));
+            self.pass(s, to - s.min, Spend::Rest);
         }
     }
 
-    /// At the horizon: the fatigue it ends with, paid over the light its
-    /// day still holds (D61's weights).
-    fn end(&self, s: &mut State, horizon: u64) {
-        // The night after the horizon, till dawn: where it stands if the
-        // night has fallen, else in its bed, where every sequence ends it.
-        let dawn = self.light_min + 1_440 - self.day_light.min(1_440);
-        let at = if horizon >= self.light_min {
-            s.pos
+    /// Tomorrow's dawn, in minutes from the thought: its light left, then
+    /// the season's night.
+    fn dawn(&self) -> u64 {
+        self.light_min + 1_440 - self.day_light.min(1_440)
+    }
+
+    /// The minutes from `from` to `to` that the light holds, today's left
+    /// and tomorrow's: a minute of night brings its sleep (P1).
+    fn day_minutes(&self, from: u64, to: u64) -> i64 {
+        let dawn = self.dawn();
+        let within = |a: u64, b: u64| to.min(b).saturating_sub(from.max(a));
+        i64::try_from(within(0, self.light_min) + within(dawn, dawn + self.day_light)).unwrap_or(0)
+    }
+
+    /// The light left at `at`, in minutes: today's, or tomorrow's past its
+    /// dawn.
+    fn light_left(&self, at: u64) -> u64 {
+        let dawn = self.dawn();
+        if at < self.light_min {
+            self.light_min - at
+        } else if at >= dawn {
+            (dawn + self.day_light).saturating_sub(at)
         } else {
-            self.night.bed
-        };
-        s.value -= self.cold(self.night_minutes(horizon, dawn), self.warmth_at(at));
+            0
+        }
+    }
+
+    /// To tonight's bed, in the light when it can: it rests where it
+    /// stands until the last minute that reaches its bed before the night
+    /// falls, then walks there; the night fallen, it walks now, the dark
+    /// paid by its walk ([`Laws::walk`]).
+    fn to_bed(&self, (world, rules, body): (&World, &Content, &Body), s: &mut State) {
+        let bed = self.night.bed;
+        if s.pos == bed {
+            return;
+        }
+        let walk = worth::walk_minutes(world, rules, body, self.tiles(s.pos, bed));
+        self.rest_to(s, self.light_min.saturating_sub(walk));
+        self.walk(world, rules, body, s, bed);
+    }
+
+    /// At tomorrow's wake: the fatigue it wakes with is lived through
+    /// tomorrow's light (D61's weights; P1: the fatigue it lies down with
+    /// is lived through tomorrow's light; the projection, 23 December
+    /// 2026: read at the wake, every list's; before, at the end of the
+    /// longest sequence, over the light its day still held).
+    fn wake(&self, s: &mut State) {
+        self.rest_to(s, self.dawn());
         if self.tiredness.is_none() {
             return;
         }
-        // In the night, the fatigue it lies down with is lived through
-        // tomorrow's light (P1: before, nothing).
-        let left = if horizon < self.light_min {
-            self.light_min - horizon
-        } else {
-            self.day_light
-        };
-        let left = i64::try_from(left).unwrap_or(0);
-        s.value -= left * self.tired_permille_per_hour * 1000 * self.felt(s) / 100 / 60;
+        let light = i64::try_from(self.day_light).unwrap_or(0);
+        s.value -= light * self.tired_permille_per_hour * 1000 * self.felt(s) / 100 / 60;
     }
 }
 
@@ -1551,7 +1508,6 @@ pub(super) struct FoodLaw {
     /// journée of its need (the gauge's unit: a point is a share of its
     /// need), in thousandths.
     ketosis: i64,
-    day_points: i64,
     /// The pain's exponent, in hundredths (0 without it); its own death;
     /// its fat reserve and its starving span, in thousandths of a per mille
     /// of a day of need; the area of its road; its fat's fall a minute of
@@ -1559,6 +1515,8 @@ pub(super) struct FoodLaw {
     power: u32,
     death: i64,
     reserve: i64,
+    /// From its fat spent to its death, the same unit.
+    starve: i64,
     road: i64,
     rise: i64,
 }
@@ -1580,10 +1538,10 @@ impl FoodLaw {
         let starve = soi.starve(rules);
         FoodLaw {
             ketosis: i64::try_from(n.dulled_ppm(c.ketosis)).unwrap_or(0),
-            day_points: i64::from(n.hunger_per_day.max(1)) * 1000,
             power,
             death: super::fears::death_permille(world, rules, loss).saturating_mul(1000),
             reserve: reserve.max(1),
+            starve,
             road: (reserve * 100 / i64::from(power + 100) + starve).max(1),
             rise: 1_000_000 / light,
         }
@@ -1603,14 +1561,6 @@ impl FoodLaw {
             * i128::from(100_000 - thirst.clamp(0, 100_000))
             / 100_000;
         i64::try_from(out).unwrap_or(0)
-    }
-
-    /// Its day's hunger felt at `felt` left at the horizon: the journées
-    /// of its need it lacks (D61's time its relief takes; lot 2 follow-up:
-    /// in its body's terms, never its gauge's learnt rise), in thousandths
-    /// of a per mille of a day of need.
-    fn day_left(&self, felt: i64) -> i64 {
-        felt.max(0) * 1_000_000 / self.day_points.max(1)
     }
 
     /// Its exhaustion's share at `lean` (its fat lacking), in millionths:
@@ -1743,7 +1693,7 @@ pub(super) fn weigh(
     (id, body): (BodyId, &Body),
     mind: &Mind,
     (hold, rivals): (Option<Piece>, &[(i64, Rival)]),
-    (life, answers, dark_of, night): (Pos, &[Piece], &dyn Fn() -> (i64, i64), Night),
+    (life, dark_of, night): (Pos, &dyn Fn(Pos) -> (i64, i64), Night),
 ) -> Option<Weighed> {
     if hold.is_none() && rivals.is_empty() {
         return None;
@@ -1804,13 +1754,12 @@ pub(super) fn weigh(
         lets_h_go: false,
         rival: None,
     };
-    // Nothing held, and the best gathering on offer worth less than its
-    // usual: its usual life now is that gathering, a rival here; no other
-    // is on offer to endure for (the price of a minute, above).
-    let mut seqs = Vec::with_capacity(12);
-    if hold.is_some() || !laws.offer_binds {
-        seqs.push(base);
-    }
+    // Staying is always a list (the projection, 23 December 2026: before,
+    // with nothing held and the best gathering on offer worth less than
+    // its usual, that gathering stood for its usual life and staying was
+    // not weighed).
+    let mut seqs = Vec::with_capacity(14);
+    seqs.push(base);
     let ctx = (world, rules, body);
     let project = |seqs: &[Sequence]| -> Vec<State> {
         let mut ends: Vec<State> = seqs
@@ -1824,29 +1773,21 @@ pub(super) fn weigh(
                 }
                 // Back where its usual life goes on (a simplification,
                 // named: where it stands, H's place, or home when it walks
-                // home by its choice; the truer law values the tail from
-                // where the last step leaves it).
+                // home by its choice).
                 laws.walk(world, rules, body, &mut s, life);
-                // Where tonight's plan sleeps, every sequence ends: the
-                // night falling before it would be there, it walks there
-                // (lot P3: before, the night's place was the rank's alone,
-                // weighed after).
-                let bed = laws.night.bed;
-                let to_bed = worth::walk_minutes(world, rules, body, laws.tiles(s.pos, bed));
-                if s.pos != bed && s.min + to_bed >= laws.light_min {
-                    laws.walk(world, rules, body, &mut s, bed);
-                }
+                // Every list sleeps in tonight's bed and wakes there (lot
+                // P3: the night's place weighed in the group; the
+                // projection: every list read to tomorrow's wake).
+                laws.to_bed(ctx, &mut s);
+                laws.wake(&mut s);
                 s
             })
             .collect();
-        // A minute at least: the weighing counts in minutes, and what it
-        // leaves for after is answered no sooner than the next.
+        // One moment for every list: tomorrow's wake, the latest of them;
+        // the others rest till then, their needs rising.
         let horizon = ends.iter().map(|s| s.min).max().unwrap_or(0).max(1);
-        for (q, s) in seqs.iter().zip(&mut ends) {
-            let resting = hold.is_none() && q.rival.is_none();
-            laws.tail(s, horizon, if resting { Spend::Rest } else { Spend::Usual });
-            laws.end(s, horizon);
-            laws.after(ctx, s, answers);
+        for s in &mut ends {
+            laws.rest_to(s, horizon);
         }
         ends
     };
@@ -2142,7 +2083,7 @@ pub(super) fn open(
     (id, body): (BodyId, &Body),
     mind: &Mind,
     (hold, rivals, home): (Option<Piece>, &[(i64, Rival)], Option<Pos>),
-    (answers, dark_of, night): (&[Piece], &dyn Fn() -> (i64, i64), Night),
+    (dark_of, night): (&dyn Fn(Pos) -> (i64, i64), Night),
 ) -> Open {
     let here = body.pos();
     // The options: what it holds, every rival offered, its home (walked to
@@ -2230,19 +2171,10 @@ pub(super) fn open(
             courses.push((i, t));
         }
     }
-    // One horizon: tonight's bed, the night falling.
-    let horizon = courses
-        .iter()
-        .map(|(_, s)| s.min)
-        .max()
-        .unwrap_or(0)
-        .max(laws.light_min)
-        .max(1);
+    // One horizon: tomorrow's wake in tonight's bed.
     let mut best: Vec<Option<i64>> = vec![None; options.len()];
     for (i, s) in &mut courses {
-        laws.rest_to(s, horizon);
-        laws.end(s, horizon);
-        laws.after(ctx, s, answers);
+        laws.wake(s);
         best[*i] = Some(best[*i].map_or(s.value, |b| b.max(s.value)));
     }
     let value = |i: usize| best[i].unwrap_or(i64::MIN);
@@ -2348,7 +2280,20 @@ mod tests {
         rules: &Content,
         brains: &super::super::Brains,
         id: BodyId,
-        (hold, rivals, after): (Option<Piece>, &[(i64, Rival)], &[Piece]),
+        (hold, rivals): (Option<Piece>, &[(i64, Rival)]),
+    ) -> Weighed {
+        weighed_fearing(world, rules, brains, id, (hold, rivals), (0, 0))
+    }
+
+    /// The same, its fears of a walk in the dark at `dark` (by the walk,
+    /// by the night), in per mille of its day of need.
+    fn weighed_fearing(
+        world: &World,
+        rules: &Content,
+        brains: &super::super::Brains,
+        id: BodyId,
+        (hold, rivals): (Option<Piece>, &[(i64, Rival)]),
+        dark: (i64, i64),
     ) -> Weighed {
         let mind = brains.minds.get(&id).expect("its mind");
         let body = world.body(id).expect("its body");
@@ -2361,8 +2306,7 @@ mod tests {
             (hold, rivals),
             (
                 life,
-                after,
-                &|| (0, 0),
+                &|_| dark,
                 Night {
                     bed: mind.ways.home,
                     warmth: 0,
@@ -2372,16 +2316,18 @@ mod tests {
         .expect("weighed")
     }
 
-    /// The lot's laws in one small world (P1, 14 December 2026): at its
-    /// camp in the night, a water ten minutes off; thirsty, it stays lying
-    /// and drinks at dawn; far gone in thirst, it goes now.
+    /// The lot's laws in one small world (P1, 14 December 2026; the
+    /// projection, 23 December 2026): at its camp in the night, a water
+    /// ten minutes off. Far gone in thirst, it goes now: at the loss that
+    /// kills, its thirst weighs asleep too. Thirsty at 30, it sleeps:
+    /// staying is the list that puts its drink off, a need is felt awake
+    /// and not asleep, and the dawn is news that weighs again; whether it
+    /// fears the dark or not, the walk now costs it more than its sleep.
+    /// Before, a list « the same answer after the sleep » was formed for
+    /// its thirst and hunger alone, a case written for two needs.
     #[test]
-    fn at_night_by_its_camp_a_thirst_waits_for_dawn_and_a_thirst_far_gone_goes() {
-        let water = |world: &World| {
-            let here = world.bodies[0].pos();
-            Pos::new(here.x + 240, here.y)
-        };
-        let night = |thirst: u32, vitality: u32| {
+    fn at_night_by_its_camp_a_thirst_waits_for_dawn_and_far_gone_goes() {
+        let night = |thirst: u32, vitality: u32, dark: (i64, i64)| {
             let (mut world, rules, mut brains, id) = one(thirst);
             // Deep in the night: a tenth of the journée past its fall.
             world.tick.0 = world.calendar().ticks_per_day() * 85 / 100;
@@ -2389,19 +2335,16 @@ mod tests {
             world.bodies[0].condition.fatigue = Gauge::at(90);
             world.bodies[0].condition.vitality = Gauge::at(vitality);
             brains.minds.get_mut(&id).expect("its mind").light_umin = 0;
-            let at = water(&world);
-            let w = weighed(
-                &world,
-                &rules,
-                &brains,
-                id,
-                (None, &[water_at(at)], &[Piece::at(Kind::Drink, at, 0)]),
-            );
+            let here = world.bodies[0].pos();
+            let at = Pos::new(here.x + 240, here.y);
+            let w = weighed_fearing(&world, &rules, &brains, id, (None, &[water_at(at)]), dark);
             (w.first, w.shade)
         };
-        let (first, shade) = night(100, 90);
+        let (first, shade) = night(100, 90, (500, 0));
         assert_eq!(first, First::Rival(Step::Thirst), "{shade:?}");
-        let (first, shade) = night(30, 100);
+        let (first, shade) = night(30, 100, (500, 0));
+        assert_eq!(first, First::Nothing, "{shade:?}");
+        let (first, shade) = night(30, 100, (0, 0));
         assert_eq!(first, First::Nothing, "{shade:?}");
     }
 
@@ -2443,11 +2386,7 @@ mod tests {
             &rules,
             &brains,
             id,
-            (
-                Some(gathering(here)),
-                &[water_at(at)],
-                &[Piece::at(Kind::Drink, at, 0)],
-            ),
+            (Some(gathering(here)), &[water_at(at)]),
         );
         w.first
     }
@@ -2461,43 +2400,71 @@ mod tests {
     }
 
     #[test]
-    fn a_gatherer_not_yet_thirsty_goes_on_and_keeps_the_water_for_after() {
+    fn a_gatherer_not_yet_thirsty_drinks_before_two_hours_of_gathering() {
         // Thirst at 7, under the line it is felt from
-        // (`worth.thirst_felt_from`, 10): nothing felt meanwhile, the walk
-        // not worth it now.
-        assert_eq!(gatherer(7, 60), First::Held);
+        // (`worth.thirst_felt_from`, 10), the water a walk away: the same
+        // walk before or after its two hours of gathering, and drunk
+        // first its thirst is not felt through them (the projection, 23
+        // December 2026; before, the drink was kept for after).
+        assert_eq!(gatherer(7, 60), First::Rival(Step::Thirst));
     }
 
     #[test]
-    fn a_thirst_left_at_the_horizon_costs_till_its_next_answer_cheap_at_hand_dear_with_none() {
-        // E (15 December 2026, the leftover paid till its next answer):
-        // thirsty at 15 by its camp, nothing held, a water 100 tiles off
-        // its rival. With a water two tiles from its usual life, its thirst
-        // is answered there at the cost of that walk: the far one is not
-        // worth it. With no water it knows there, its thirst left costs
-        // what its road to death prices it (lot S1): it goes.
-        let first = |after: &[Piece]| {
-            let (mut world, rules, mut brains, id) = one(15);
-            morning(&mut world, &rules, &mut brains, id);
-            let here = world.bodies[0].pos();
-            let far = Pos::new(here.x + 100, here.y);
-            weighed(&world, &rules, &brains, id, (None, &[water_at(far)], after)).first
-        };
-        // Lot S1: at 20 and over, the water of its usual life, answered
-        // only past the horizon (P1's frame), loses to any water ahead.
-        let (world, ..) = one(15);
+    fn staying_relieves_nothing_a_thirst_felt_goes_to_the_water_it_knows() {
+        // The projection (23 December 2026): thirsty at 15 by its camp in
+        // the morning, nothing held, a water 100 tiles off its rival.
+        // Staying relieves nothing: its thirst goes on rising through the
+        // day, felt each minute of light, and the walk costs less. Before
+        // (E, 15 December 2026), staying was lent the drink of a water at
+        // hand past the horizon, and this test asserted that credit.
+        let (mut world, rules, mut brains, id) = one(15);
+        morning(&mut world, &rules, &mut brains, id);
         let here = world.bodies[0].pos();
-        let at_hand = Piece::at(Kind::Drink, Pos::new(here.x + 2, here.y), 0);
-        assert_eq!(
-            first(&[at_hand]),
-            First::Nothing,
-            "at hand: it drinks there in its usual life"
-        );
-        assert_eq!(
-            first(&[]),
-            First::Rival(Step::Thirst),
-            "none known: it goes"
-        );
+        let far = Pos::new(here.x + 100, here.y);
+        let w = weighed(&world, &rules, &brains, id, (None, &[water_at(far)]));
+        assert_eq!(w.first, First::Rival(Step::Thirst), "{:?}", w.shade);
+    }
+
+    /// The projection's laws in one small world (23 December 2026): a
+    /// hunger that presses, a gathering it knows 200 tiles off. In the
+    /// morning it goes: staying, its hunger presses all the day's light.
+    /// With the light about to fall and the dark feared, the same answer
+    /// after its sleep wins: nothing pressed asleep, the dark not walked.
+    #[test]
+    fn a_pressing_hunger_goes_to_the_food_it_knows_by_day_and_keeps_it_for_dawn_at_nightfall() {
+        let first = |light_min: u64| {
+            let (mut world, rules, mut brains, id) = one(0);
+            morning(&mut world, &rules, &mut brains, id);
+            world.bodies[0].condition.hunger = Gauge::at(80);
+            world.bodies[0].condition.press_at(80);
+            brains.minds.get_mut(&id).expect("its mind").light_umin = light_min * 1_000_000;
+            let here = world.bodies[0].pos();
+            let piece = Piece {
+                key: Key {
+                    kind: Kind::Eat,
+                    at: Pos::new(here.x + 200, here.y),
+                },
+                minutes: 60,
+                stop: 60,
+                kj: 1_500,
+                done: 0,
+                doubt: 0,
+                gain: 0,
+            };
+            let rival = (
+                1,
+                Rival {
+                    step: Step::Hunger,
+                    piece,
+                },
+            );
+            let w = weighed_fearing(&world, &rules, &brains, id, (None, &[rival]), (500, 0));
+            (w.first, w.shade)
+        };
+        let (went, shade) = first(600);
+        assert_eq!(went, First::Rival(Step::Hunger), "{shade:?}");
+        let (kept, shade) = first(5);
+        assert_eq!(kept, First::Nothing, "{shade:?}");
     }
 
     #[test]
