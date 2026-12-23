@@ -370,6 +370,15 @@ pub(super) fn start(rules: &Content, mind: &mut Mind) {
         overran(&mut mind.overruns, u64::from(m), 1000);
         overran(&mut mind.guessed, u64::from(m), 1000);
     }
+    // The same past for every walk it expects (every objective holds its
+    // expectation, 23 December 2026, [`super::expect`]): the overruns of
+    // an estimated duration, whatever the walk was for.
+    let lived: Vec<u64> = trips
+        .lived_overruns_permille
+        .iter()
+        .map(|&m| u64::from(m))
+        .collect();
+    mind.expect.kit(&lived);
     let (sum, n) = trips
         .lived_straight_permille
         .iter()

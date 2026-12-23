@@ -798,16 +798,15 @@ fn weighed(t: &mut Thought<'_>, mind: &mut Mind) -> Option<Offer> {
             mind.course.erase(e.key());
         }
         // Its bed at home, away from it, is its list's last objective
-        // (weighing step 3): its walk there, expecting nothing of itself.
-        let bed = weighed.bed.map(|at| shadow::Entry {
-            piece: Piece::at(SKind::Bed, at, 0),
-            step: None,
-            expects: 0,
-        });
+        // (weighing step 3): its walk there, as its weighing read it.
+        let bed = weighed.bed.and(weighed.bed_entry);
+        let per_minute = (t.world.calendar().ticks_per_day() / 1_440).max(1);
+        let moment = mind.expect.now(t.world.tick().0, per_minute);
         mind.course.weighed(
-            (weighed.shade.first, weighed.first == First::Held),
+            (weighed.first_entry, weighed.first == First::Held),
             (weighed.rest, bed),
             today,
+            moment,
         );
         let came_back = back
             .map(|(e, _)| e)

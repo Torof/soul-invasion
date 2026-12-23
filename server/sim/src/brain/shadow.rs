@@ -94,10 +94,11 @@
 //! mind, the world or the memory, draws, or searches a way: the thought
 //! ([`super::rank`]) enacts the winner's first step through its proposer.
 
+use super::expect::{self, Expectation, Holder, Holds};
 use super::rank::Step;
 use super::{
     Body, Content, Doing, Food, Mind, Pos, World, carried_kj, far, grove_side, kj_per_hour,
-    need_kj_per_day, place_side, today_u32, worth,
+    need_kj_per_day, place_of, place_side, today_u32, worth,
 };
 use crate::BodyId;
 use crate::content::{Exertion, Needs, SPENT_POINT, Spent, Tiredness};
@@ -129,6 +130,38 @@ pub enum Kind {
 }
 
 impl Kind {
+    /// Every kind of objective there is, in the order of the measures
+    /// ([`Kind::index`], whose match refuses a kind not listed).
+    pub const ALL: [Kind; 10] = [
+        Kind::Drink,
+        Kind::EatCarried,
+        Kind::EatHearth,
+        Kind::Eat,
+        Kind::Store,
+        Kind::Gesture,
+        Kind::Way,
+        Kind::Project,
+        Kind::Endure,
+        Kind::Bed,
+    ];
+
+    /// Its place in [`Kind::ALL`].
+    #[must_use]
+    pub const fn index(self) -> usize {
+        match self {
+            Kind::Drink => 0,
+            Kind::EatCarried => 1,
+            Kind::EatHearth => 2,
+            Kind::Eat => 3,
+            Kind::Store => 4,
+            Kind::Gesture => 5,
+            Kind::Way => 6,
+            Kind::Project => 7,
+            Kind::Endure => 8,
+            Kind::Bed => 9,
+        }
+    }
+
     /// Its name in the report.
     #[must_use]
     pub fn name(self) -> &'static str {
@@ -558,9 +591,10 @@ pub(super) struct Entry {
     pub(super) piece: Piece,
     /// Its rival's proposer; `None`: what it held.
     pub(super) step: Option<Step>,
-    /// The net it expected of it alone, at its chance, in thousandths of
-    /// a per mille of a day of need.
-    pub(super) expects: i64,
+    /// What the weighing read of it when it chose it ([`Expectation`]):
+    /// the minutes of its walk and of its work to the state it wants, and
+    /// the net it expected of it alone, at its chance.
+    pub(super) expects: Expectation,
 }
 
 impl Entry {
@@ -575,7 +609,7 @@ impl Entry {
         Entry {
             piece: Piece::at(kind, at, 0),
             step: None,
-            expects,
+            expects: Expectation::test((0, 0), expects),
         }
     }
 
@@ -613,9 +647,17 @@ pub(super) struct Weighed {
     pub(super) shade: Shade,
     pub(super) first: First,
     pub(super) glance: Glance,
+    /// The first objective of its winning sequence, with what the
+    /// weighing read of it (every objective holds its expectation, 23
+    /// December 2026, [`super::expect`]); nothing of the group, staying.
+    pub(super) first_entry: Entry,
     /// The objectives of its winning sequence after its first, in order
     /// (the held list).
     pub(super) rest: [Option<Entry>; 2],
+    /// Its bed at home as its winning list reads it: its walk there from
+    /// where the list ends. The thought keeps it when the list sleeps
+    /// home, away from it ([`super::rank`]).
+    pub(super) bed_entry: Option<Entry>,
     /// Whether its winning list sleeps in its bed at home; else where the
     /// list ends, lying out (weighing step 3, [`Beds`]).
     pub(super) sleeps_home: bool,
@@ -721,6 +763,8 @@ struct Laws<'a> {
     /// and a point's relief, points a day (D66's price of the cold).
     cold_rise: i64,
     cold_relief: i64,
+    /// The journée, for what its holders keep ([`Holds::least`]).
+    today: u32,
 }
 
 /// How a minute is spent, for its fatigue.
@@ -774,6 +818,17 @@ struct State {
     ate_kj: u64,
     /// Thousandths of a per mille of a day of need.
     value: i64,
+    /// The minutes priced since the door last read them, with their
+    /// holders ([`Laws::entry`]).
+    read: expect::Read,
+}
+
+/// No address: its body's rest is priced nowhere.
+const NOWHERE: expect::Address = ((0, 0), (0, 0));
+
+/// Where a deed done at `at` is kept.
+fn at(at: Pos) -> expect::Address {
+    ((0, 0), (at.x, at.y))
 }
 
 /// What a step does of a piece.
@@ -1006,6 +1061,7 @@ impl<'a> Laws<'a> {
             night: std::cell::Cell::new(night),
             cold_rise: i64::from(mind.soi.night_cold(rules, season)),
             cold_relief: i64::from(mind.soi.cold_relief(rules)),
+            today: today_u32(world),
         }
     }
 
@@ -1042,10 +1098,11 @@ impl<'a> Laws<'a> {
     /// `m` minutes pass: each need it does not serve rises and weighs by
     /// its own curve, the two summed; an effort is paid at the fatigue it
     /// feels, and its fatigues move by its body's law.
-    fn pass(&self, s: &mut State, m: u64, spend: Spend) {
+    fn pass(&self, s: &mut State, m: u64, spend: Spend, by: (Holder, expect::Address)) {
         if m == 0 {
             return;
         }
+        s.read.priced(m, by);
         let mi = i64::try_from(m).unwrap_or(i64::MAX);
         // Its minutes of light: a minute of night is priced by the sleep
         // it brings or loses, not the day's usual (P1).
@@ -1172,6 +1229,59 @@ impl<'a> Laws<'a> {
         straight * u64::try_from(self.detour).unwrap_or(1000) / 1000
     }
 
+    /// Where a gathering at `at` is kept: its grove (the unit a place is
+    /// judged by).
+    fn grove(&self, at: Pos) -> expect::Address {
+        ((0, 0), place_of(at, grove_side(self.rules)))
+    }
+
+    /// A gathering of `minutes` at `rate` kilojoules an hour at `at`, as
+    /// it believes it now: the minutes it gathers, its rate, and who
+    /// priced them. What it spent in that grove without what it wanted is
+    /// the least it expects to spend for it ([`super::expect`]): the same
+    /// yield over those minutes, a lower rate. Its place prices it to what
+    /// it wants; the light left cutting it short, the sky does, and
+    /// nothing is read to its state.
+    fn gathering(
+        &self,
+        s: &State,
+        (minutes, rate): (u64, u64),
+        at: Pos,
+    ) -> (u64, u64, (Holder, expect::Address)) {
+        let grove = self.grove(at);
+        let least = self.mind.expect.of(Holder::Place).least(grove, self.today);
+        let (minutes, rate) = if least > minutes && minutes > 0 {
+            (least, rate * minutes / least)
+        } else {
+            (minutes, rate)
+        };
+        let light = self.light_left(s.min);
+        if minutes >= light {
+            (light, rate, (Holder::Sky, NOWHERE))
+        } else {
+            (minutes, rate, (Holder::Place, grove))
+        }
+    }
+
+    /// An objective of a list, read as the list reaches it (the one door,
+    /// [`super::expect`]): `p` done from where `s` stands, with what the
+    /// projection priced of it and its `net`.
+    fn entry(
+        &self,
+        ctx: (&World, &Content, &Body),
+        s: &mut State,
+        (p, part): (&Piece, Part),
+        (step, net): (Option<Step>, i64),
+    ) -> Entry {
+        s.read = expect::Read::default();
+        self.piece(ctx, s, p, part);
+        Entry {
+            piece: *p,
+            step,
+            expects: Expectation::read(s.read, net),
+        }
+    }
+
     /// It walks to `to`: the straight line times its learnt detour, at its
     /// pace, its energy as it felt it. Its minutes past the light left are
     /// priced as the evening's plans price the walk home
@@ -1206,6 +1316,12 @@ impl<'a> Laws<'a> {
         let light = u64::try_from(self.day_minutes(s.min, s.min + by_day)).unwrap_or(0);
         let dark_min = super::weigh::dark_minutes(self.mind, (by_day, light));
         let m = by_day.min(light) + dark_min;
+        // What it spent on this way without arriving is the least it
+        // expects of it ([`super::expect`]).
+        // Kept by where it goes, wherever it sets off from: set off again
+        // from another place, it has still not arrived.
+        let way = (Holder::Way, at(to));
+        let m = m.max(self.mind.expect.of(Holder::Way).least(way.1, self.today));
         if dark_min > 0 {
             // Read of this walk, by the end of it farthest from its bed.
             let night = self.night.get();
@@ -1231,7 +1347,7 @@ impl<'a> Laws<'a> {
             // Walking in the night, no fire warms it.
             s.value -= self.cold(i64::try_from(dark_min).unwrap_or(0), 0);
         }
-        self.pass(s, m, Spend::Walk);
+        self.pass(s, m, Spend::Walk, way);
         s.value -=
             i64::try_from(tiles).unwrap_or(i64::MAX) * self.kilotile * i64::from(effort) / 1000;
         s.pos = to;
@@ -1321,14 +1437,14 @@ impl<'a> Laws<'a> {
                 self.eat(body, s, u64::MAX, chance);
             }
             Kind::Eat => {
-                let minutes = minutes.min(self.light_left(s.min));
-                self.pass(s, minutes, Spend::Gather);
-                self.eat(body, s, p.kj * minutes / 60, chance);
+                let (minutes, rate, place) = self.gathering(s, (minutes, p.kj), p.key.at);
+                self.pass(s, minutes, Spend::Gather, place);
+                self.eat(body, s, rate * minutes / 60, chance);
             }
             Kind::Store => {
-                let minutes = minutes.min(self.light_left(s.min));
-                self.pass(s, minutes, Spend::Gather);
-                let kj = (p.kj * minutes / 60).min(s.store_left);
+                let (minutes, rate, place) = self.gathering(s, (minutes, p.kj), p.key.at);
+                self.pass(s, minutes, Spend::Gather, place);
+                let kj = (rate * minutes / 60).min(s.store_left);
                 s.store_left -= kj;
                 let permille = i64::try_from(kj * 1_000_000 / self.need).unwrap_or(i64::MAX);
                 s.value += permille * chance / 100;
@@ -1339,7 +1455,7 @@ impl<'a> Laws<'a> {
                 } else {
                     minutes
                 };
-                self.pass(s, m, Spend::Hands);
+                self.pass(s, m, Spend::Hands, (Holder::Gesture, at(p.key.at)));
                 // No worth of the gesture is kept: its time, at the price
                 // of a minute (a simplification, named).
                 if part != Part::ToStop || p.stop == p.minutes {
@@ -1352,7 +1468,13 @@ impl<'a> Laws<'a> {
                 // 2026: the kept deed weighed as everything else; before,
                 // done by the written rank whenever its hands lacked what
                 // it gives).
-                self.pass(s, minutes, Spend::Hands);
+                let count = (Holder::Count, at(p.key.at));
+                let least = self
+                    .mind
+                    .expect
+                    .of(Holder::Count)
+                    .least(count.1, self.today);
+                self.pass(s, minutes.max(least), Spend::Hands, count);
                 if part != Part::ToStop || p.stop == p.minutes {
                     s.value += p.gain * chance / 100;
                 }
@@ -1422,7 +1544,7 @@ impl<'a> Laws<'a> {
                 continue;
             }
             s.value -= self.cold(self.night_minutes(s.min, to), self.warmth_at(s.pos));
-            self.pass(s, to - s.min, Spend::Rest);
+            self.pass(s, to - s.min, Spend::Rest, (Holder::Body, NOWHERE));
         }
     }
 
@@ -1865,6 +1987,7 @@ fn start_of(world: &World, rules: &Content, (id, body): (BodyId, &Body), mind: &
         fed: rules.needs.fed(c.gut_j),
         ate_kj: 0,
         value: 0,
+        read: expect::Read::default(),
     }
 }
 
@@ -2231,27 +2354,45 @@ pub(super) fn weigh(
             *lack = (with[win] - best).max(0);
         }
     }
-    // The held list: the winner's pieces after its first, in its order,
-    // each with what it expected alone.
-    let mut rest = [None; 2];
-    for (slot, (p, _)) in rest.iter_mut().zip(q.steps.iter().skip(1)) {
-        let Some(p) = *p else { continue };
-        if first_piece.is_some_and(|f| f.key == p.key) {
-            // The rest of what it finishes first: one objective.
-            continue;
-        }
+    // The one door (every objective holds its expectation, 23 December
+    // 2026, [`super::expect`]): the winner's pieces read in its order, each
+    // from where the one before ends, with the minutes the projection
+    // priced of it and their holders; and the net it expected of it alone,
+    // at its chance. Before, its first was kept as a name and a place, and
+    // the minutes of every piece were read then dropped.
+    let net_of = |p: &Piece| {
         let mut s = start;
-        laws.piece(ctx, &mut s, &p, Part::Whole);
-        *slot = Some(Entry {
-            piece: p,
-            step: if hold.is_some_and(|h| h.key == p.key) {
-                None
-            } else {
-                q.rival.map(|r| rivals[r].1.step)
-            },
-            expects: s.value.max(0) * (100 - i64::from(p.doubt) / 2) / 100,
-        });
+        laws.piece(ctx, &mut s, p, Part::Whole);
+        s.value.max(0) * (100 - i64::from(p.doubt) / 2) / 100
+    };
+    let step_of = |p: &Piece| {
+        if hold.is_some_and(|h| h.key == p.key) {
+            None
+        } else {
+            q.rival.map(|r| rivals[r].1.step)
+        }
+    };
+    let mut at_end = start;
+    let mut entries = [None; 3];
+    for (slot, (p, part)) in entries.iter_mut().zip(q.steps.iter()) {
+        let Some(p) = p else { continue };
+        *slot = Some(laws.entry(ctx, &mut at_end, (p, *part), (step_of(p), net_of(p))));
     }
+    let first_entry = entries[0].unwrap_or_else(|| {
+        let stays = Piece::at(Kind::Endure, here, 0);
+        laws.entry(ctx, &mut at_end, (&stays, Part::Whole), (None, 0))
+    });
+    // The held list: the winner's pieces after its first, in its order.
+    let mut rest = [None; 2];
+    for (slot, e) in rest.iter_mut().zip(entries.iter().skip(1)) {
+        // The rest of what it finishes first: one objective.
+        *slot = e.filter(|e| first_piece.is_none_or(|f| f.key != e.key()));
+    }
+    // Its bed at home: its walk there from where its list ends.
+    let bed_entry = beds.home.filter(|_| sleeps_home).map(|night| {
+        let bed = Piece::at(Kind::Bed, night.bed, 0);
+        laws.entry(ctx, &mut at_end, (&bed, Part::Whole), (None, 0))
+    });
     let step = match first {
         First::Rival(step) => step.name(),
         First::Held => "continue",
@@ -2279,7 +2420,9 @@ pub(super) fn weigh(
         },
         first,
         glance,
+        first_entry,
         rest,
+        bed_entry,
         sleeps_home,
         out_over_home: ends[win].2,
         bed: None,
@@ -2865,5 +3008,109 @@ mod tests {
         assert!(!glance.at_hand_wakes(1, 0, true));
         assert!(!glance.at_hand_wakes(0, 3_999, false));
         assert!(glance.at_hand_wakes(0, 4_000, false));
+    }
+    /// The guard of the one door (every objective holds its expectation,
+    /// 23 December 2026, [`super::expect`]): every kind of objective there
+    /// is ([`Kind::ALL`], whose match refuses a kind not listed) is read by
+    /// the projection into an expectation, and the one mechanism reads it:
+    /// its walk passed by far, the holder of its way is corrected; its
+    /// work passed by far, the holder that priced it. The kinds the
+    /// weighing prices at no minute to their state when they lie at hand
+    /// are named here (a meal, a drink, staying, its bed: no minute; its
+    /// hands' deeds: the step under way, not the work to its state): they
+    /// hold nothing to compare in time, and this fails if that list
+    /// changes.
+    #[test]
+    fn every_kind_of_objective_holds_its_expectation_and_the_one_mechanism_reads_it() {
+        use super::super::expect::{Beliefs, Serving};
+        let (world, rules, brains, id) = one(30);
+        let mind = brains.minds.get(&id).expect("its mind");
+        let body = world.body(id).expect("its body");
+        let here = body.pos();
+        let night = Night {
+            bed: mind.ways.home,
+            warmth: 0,
+        };
+        let laws = Laws::of(&world, &rules, body, mind, None, (&|_, _| (0, 0), night));
+        let start = start_of(&world, &rules, (id, body), mind);
+        let ctx = (&world, &rules, body);
+        let piece = |kind: Kind, at: Pos| match kind {
+            Kind::Drink | Kind::EatCarried | Kind::EatHearth | Kind::Endure | Kind::Bed => {
+                Piece::at(kind, at, 0)
+            }
+            Kind::Eat | Kind::Store => Piece {
+                minutes: 30,
+                stop: 30,
+                ..Piece::at(kind, at, 600)
+            },
+            Kind::Gesture => Piece {
+                minutes: 30,
+                stop: 30,
+                ..Piece::at(kind, at, 0)
+            },
+            Kind::Way => Piece::way(at, 30, 5),
+            Kind::Project => Piece::project(at, 5),
+        };
+        let read = |kind: Kind, at: Pos| {
+            let mut s = start;
+            laws.entry(ctx, &mut s, (&piece(kind, at), Part::Whole), (None, 0))
+        };
+        let far_off = Pos::new(here.x + 40, here.y);
+        let mut timeless = Vec::new();
+        for kind in Kind::ALL {
+            assert_eq!(Kind::ALL[kind.index()], kind);
+            // Away from it, every kind holds its walk, and its walk passed
+            // by far is news that corrects its way.
+            let e = read(kind, far_off);
+            assert!(e.expects.timed(), "{kind:?} away holds nothing");
+            // Every holder has lived a gap: its usual.
+            let mut beliefs = Beliefs::default();
+            for by in Holder::ALL {
+                beliefs.of_mut(by).lived(((0, 0), (0, 0)), 10, 10);
+            }
+            let mut serving = Serving::begin(&e.expects, beliefs.now(0, 10));
+            let late = beliefs.now(1_000_000, 10);
+            let rang = serving
+                .glance(&e.expects, false, late)
+                .unwrap_or_else(|| panic!("{kind:?}: its walk is not read"));
+            assert_eq!(rang.by, Holder::Way, "{kind:?}");
+            assert!(
+                beliefs
+                    .of_mut(rang.by)
+                    .at_least(rang.address, rang.minutes, 1)
+            );
+            assert!(beliefs.of(rang.by).least(rang.address, 1) > 0, "{kind:?}");
+            // At hand: its work, if the weighing prices it any minute.
+            let e = read(kind, here);
+            if !e.expects.timed() {
+                timeless.push(kind);
+                continue;
+            }
+            let mut serving = Serving::begin(&e.expects, beliefs.now(0, 10));
+            let rang = serving
+                .glance(&e.expects, true, late)
+                .unwrap_or_else(|| panic!("{kind:?}: its work is not read"));
+            assert_ne!(rang.by, Holder::Way, "{kind:?}");
+            assert!(
+                beliefs
+                    .of_mut(rang.by)
+                    .at_least(rang.address, rang.minutes, 1)
+            );
+            assert!(beliefs.of(rang.by).least(rang.address, 1) > 0, "{kind:?}");
+        }
+        assert_eq!(
+            timeless,
+            [
+                Kind::Drink,
+                Kind::EatCarried,
+                Kind::EatHearth,
+                Kind::Gesture,
+                Kind::Way,
+                Kind::Project,
+                Kind::Endure,
+                Kind::Bed
+            ],
+            "the kinds priced at no minute to their state at hand"
+        );
     }
 }
