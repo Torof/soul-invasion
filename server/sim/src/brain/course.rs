@@ -31,6 +31,13 @@
 //!   not paying its recall even fresh, it is erased. There is no count of
 //!   places in the head (before: one active, three waiting).
 //!
+//! - **Its bed is its list's last objective** (weighing step 3, 23
+//!   December 2026): the bed at home its weighing chose for its winning
+//!   list ([`super::shadow::Beds`]), away from it. It waits until the hour
+//!   the person set itself for its walk there came ([`super::clock`]),
+//!   then goes by itself as any objective; it is filled when it stands at
+//!   its home. Chosen again at each weighing; never a memory.
+//!
 //! Nothing here decides: the weighing chooses, the proposers act.
 
 use super::carte;
@@ -50,6 +57,10 @@ pub(super) struct Felt {
     pub(super) hunger: bool,
     /// It holds a project not reached.
     pub(super) project: bool,
+    /// It stands at its home.
+    pub(super) home: bool,
+    /// The hour it set itself for its walk to its bed came.
+    pub(super) hour: bool,
 }
 
 impl Felt {
@@ -59,6 +70,7 @@ impl Felt {
             Kind::Drink => !self.thirst,
             Kind::Eat | Kind::EatCarried | Kind::EatHearth => !self.hunger,
             Kind::Project => !self.project,
+            Kind::Bed => self.home,
             // What it gathers for its store, its hands' deeds: no state
             // read here; their proposers answer, or do not.
             Kind::Store | Kind::Gesture | Kind::Way | Kind::Endure => false,
@@ -104,9 +116,19 @@ impl Course {
         inv.add("mind/course/asleep", self.asleep.len());
     }
 
+    /// Whether `entry` waits: its bed before the hour it set itself for
+    /// its walk there (the bed is the last objective of its list, weighing
+    /// step 3, 23 December 2026: the list read it reached in the light,
+    /// from where it rested until then).
+    fn waits(felt: Felt, entry: &Entry) -> bool {
+        entry.key().kind == Kind::Bed && !felt.hour
+    }
+
     /// Whether an objective follows its first, its state not yet there.
     pub(super) fn has_next(&self, felt: Felt) -> bool {
-        self.rest.iter().any(|e| !felt.fills(e))
+        self.rest
+            .iter()
+            .any(|e| !felt.fills(e) && !Self::waits(felt, e))
     }
 
     /// Its first objective's state seen, the next goes: those already
@@ -114,6 +136,9 @@ impl Course {
     /// does. `None`: its list ended.
     pub(super) fn take_next(&mut self, felt: Felt) -> Option<Entry> {
         while !self.rest.is_empty() {
+            if Self::waits(felt, &self.rest[0]) {
+                break;
+            }
             let e = self.rest.remove(0);
             if !felt.fills(&e) {
                 self.head = Some(e.key());
@@ -131,24 +156,27 @@ impl Course {
     pub(super) fn weighed(
         &mut self,
         (first, held): (Key, bool),
-        rest: [Option<Entry>; 2],
+        (rest, bed): ([Option<Entry>; 2], Option<Entry>),
         (today, grove): (u32, i32),
     ) {
         let after: Vec<Entry> = rest.into_iter().flatten().collect();
         let same = held || self.head == Some(first);
         self.head = Some(first);
-        if after.is_empty() && same {
-            return;
-        }
-        for e in std::mem::replace(&mut self.rest, after) {
-            if e.key() != first && !self.rest.iter().any(|n| n.key() == e.key()) {
-                self.sleeps(e, (today, grove));
+        // Its bed is its list's last objective, as this weighing chose it.
+        self.rest.retain(|e| e.key().kind != Kind::Bed);
+        if !(after.is_empty() && same) {
+            for e in std::mem::replace(&mut self.rest, after) {
+                if e.key() != first && !self.rest.iter().any(|n| n.key() == e.key()) {
+                    self.sleeps(e, (today, grove));
+                }
             }
+            // What is in the course is not asleep.
+            let rest = &self.rest;
+            self.asleep.retain(|a| {
+                a.entry.key() != first && !rest.iter().any(|e| e.key() == a.entry.key())
+            });
         }
-        // What is in the course is not asleep.
-        let rest = &self.rest;
-        self.asleep
-            .retain(|a| a.entry.key() != first && !rest.iter().any(|e| e.key() == a.entry.key()));
+        self.rest.extend(bed);
     }
 
     /// Nothing held, nothing offered: its list is empty, what it held
@@ -164,6 +192,10 @@ impl Course {
     /// gathering is one memory a grove of side `grove` (the unit a place
     /// is judged by), as the last one left it.
     fn sleeps(&mut self, entry: Entry, (today, grove): (u32, i32)) {
+        // A bed not reached is no memory: tonight's is chosen again.
+        if entry.key().kind == Kind::Bed {
+            return;
+        }
         let of = |e: &Entry| {
             let at = e.key().at;
             (e.key().kind, at.x.div_euclid(grove), at.y.div_euclid(grove))
@@ -218,6 +250,8 @@ mod tests {
         thirst: true,
         hunger: true,
         project: false,
+        home: false,
+        hour: false,
     };
 
     fn entry(kind: Kind, x: i32) -> Entry {
@@ -234,7 +268,7 @@ mod tests {
         let (drink, gather) = (entry(Kind::Drink, 1), entry(Kind::Store, 2));
         course.weighed(
             (entry(Kind::EatCarried, 0).key(), false),
-            [Some(drink), Some(gather)],
+            ([Some(drink), Some(gather)], None),
             (3, 64),
         );
         // Its meal done, its thirst still felt: the drink goes, the
@@ -260,13 +294,13 @@ mod tests {
             entry(Kind::Drink, 1),
             entry(Kind::Store, 2),
         );
-        course.weighed((drink.key(), false), [Some(gather), None], (3, 64));
+        course.weighed((drink.key(), false), ([Some(gather), None], None), (3, 64));
         // Weighed again on its way to the water, « what I hold goes on »:
         // the gathering is still after it.
-        course.weighed((drink.key(), true), [None, None], (3, 64));
+        course.weighed((drink.key(), true), ([None, None], None), (3, 64));
         assert!(course.has_next(THIRSTY_HUNGRY));
         // A meal takes its place: the gathering, not done, sleeps.
-        course.weighed((eat.key(), false), [None, None], (3, 64));
+        course.weighed((eat.key(), false), ([None, None], None), (3, 64));
         assert!(!course.has_next(THIRSTY_HUNGRY));
         // It comes back by its memory's strength, worn by the journées.
         let (back, fresh) = course.recall(THIRSTY_HUNGRY, 3).expect("remembered");
@@ -276,5 +310,62 @@ mod tests {
         // Its reason gone, it is erased.
         course.erase(gather.key());
         assert_eq!(course.recall(THIRSTY_HUNGRY, 12), None);
+    }
+
+    /// The edge the runs cannot show (weighing step 3): its bed is its
+    /// list's last objective. It waits until its hour came, then goes by
+    /// itself; it is filled when it stands at its home; a weighing chooses
+    /// it again, and a bed not reached is never a memory.
+    #[test]
+    fn its_bed_is_the_last_objective_waits_its_hour_and_is_never_a_memory() {
+        let mut course = Course::default();
+        let (drink, bed) = (entry(Kind::Drink, 1), entry(Kind::Bed, 9));
+        let eat = entry(Kind::EatCarried, 0);
+        course.weighed(
+            (eat.key(), false),
+            ([Some(drink), None], Some(bed)),
+            (3, 64),
+        );
+        let quenched = Felt {
+            thirst: false,
+            ..THIRSTY_HUNGRY
+        };
+        let at_its_hour = Felt {
+            hour: true,
+            ..quenched
+        };
+        // Before its hour, its drink done: nothing follows, its list ended.
+        assert!(course.has_next(THIRSTY_HUNGRY));
+        assert!(!course.has_next(quenched));
+        assert_eq!(course.clone().take_next(quenched), None);
+        // Its hour come: its bed goes, after its drink.
+        assert_eq!(course.clone().take_next(at_its_hour), Some(bed));
+        let thirsty_at_its_hour = Felt {
+            hour: true,
+            ..THIRSTY_HUNGRY
+        };
+        assert_eq!(course.clone().take_next(thirsty_at_its_hour), Some(drink));
+        // Standing at its home, its bed is filled: never started.
+        let home = Felt {
+            home: true,
+            ..at_its_hour
+        };
+        assert!(!course.has_next(home));
+        // Weighed again, the same list held: one bed, the one this
+        // weighing chose; no bed, none.
+        let nearer = entry(Kind::Bed, 5);
+        course.weighed((eat.key(), true), ([None, None], Some(nearer)), (3, 64));
+        assert_eq!(course.rest, vec![drink, nearer]);
+        course.weighed((eat.key(), true), ([None, None], None), (3, 64));
+        assert_eq!(course.rest, vec![drink]);
+        // A new list: the drink left out sleeps, a bed never does.
+        course.weighed((eat.key(), true), ([None, None], Some(bed)), (3, 64));
+        course.weighed(
+            (entry(Kind::Store, 2).key(), false),
+            ([Some(eat), None], None),
+            (3, 64),
+        );
+        assert_eq!(course.asleep.len(), 1);
+        assert_eq!(course.asleep[0].entry, drink);
     }
 }

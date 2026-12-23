@@ -4,7 +4,7 @@
 
 use super::worth::{self, Night};
 use super::{
-    Food, HeardDays, Judged, Mind, News, Trial, TripChoice, Way, judge, past_no_return, trip_turn,
+    HeardDays, Judged, Mind, News, Trial, TripChoice, Way, judge, past_no_return, thought_alone,
 };
 use crate::content::{Content, Exertion, SPENT_POINT, Spent, Tiredness, Trips, Worth};
 use crate::map::{Map, Terrain};
@@ -70,17 +70,7 @@ fn turned(
     mind.sky.lightened(0);
     mind.sky.darkened(light);
     mind.sky.lightened(per_day);
-    let mut food = Food::default();
-    food.refresh(world, rules);
-    let mut news = Vec::new();
-    trip_turn(
-        world,
-        rules,
-        (id, body, body.pos()),
-        &mut mind,
-        (&food, false, (0, u64::MAX), true),
-        (&crate::memory::Store::new(), &mut news),
-    );
+    let news = thought_alone(world, rules, id, &mut mind).1;
     match news[..] {
         [
             News::Turned {
@@ -109,11 +99,14 @@ fn far_from_home_the_tired_sleep_where_they_are_and_the_rested_walk_home() {
     world.bodies[0].condition.sugar_lack_j = 0;
     let (rested_choice, _, rested) = turned(&mut world, &rules, (40, 0), 1);
     let (tired_choice, _, tired) = turned(&mut world, &rules, (40, 90), 1);
-    let (drowsy_choice, _, drowsy) = turned(&mut world, &rules, (98, 0), 1);
+    let (_, _, drowsy) = turned(&mut world, &rules, (98, 0), 1);
     assert_eq!(rested_choice, TripChoice::Home, "rested: {rested}");
     assert!(rested <= 0, "{rested}");
     assert!(tired > 0 && tired_choice == TripChoice::Stay, "{tired}");
-    assert!(drowsy > 0 && drowsy_choice == TripChoice::Stay, "{drowsy}");
+    // The sleepy lean the same way, by less (weighing step 3, 23 December
+    // 2026: its lists read to each bed; the evening's plans, gone, laid
+    // the sleepy out too, by an account of the sleep its walk took).
+    assert!(drowsy > rested, "{drowsy} against {rested}");
     // Nearer home, the same fatigue weighs less.
     let mut near = far_out(&rules, 250);
     near.bodies[0].condition.gut_j = 4_000_000;

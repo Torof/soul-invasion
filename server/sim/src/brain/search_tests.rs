@@ -1332,34 +1332,24 @@ fn the_evening_bell_rings_for_a_searcher_who_does_not_walk_its_search() {
         world.advance(10, &rules, &mut events);
     }
     assert!(!world.is_night(&rules));
-    let mut food = super::Food::default();
-    food.refresh(&world, &rules);
-    let weighs = |mind: &mut Mind| {
+    // Its outing's books, as each thought keeps them (weighing step 3, 23
+    // December 2026: before, `trip_turn` kept them and weighed four plans
+    // there; where it sleeps is now its list's bed, its weighing's).
+    let books = |mind: &mut Mind| {
         let body = world.body(husband).unwrap();
-        let mut news = Vec::new();
-        super::trip_turn(
-            &world,
-            &rules,
-            (husband, body, away),
-            mind,
-            (&food, true, (0, u64::MAX), true),
-            (&crate::memory::Store::new(), &mut news),
-        );
-        news.iter().any(|n| matches!(n, News::Turned { .. }))
+        super::trip_books(&world, &rules, (body, away), mind, true);
     };
     let mind = brains.minds.get_mut(&husband).unwrap();
-    // Walking to the place she said: no hour; where it sleeps tonight is
-    // weighed as anyone's (the evening one weighing, 17 December 2026).
+    // Walking to the place she said: no hour.
     mind.doing = super::Doing::Search;
-    assert!(weighs(mind));
+    books(mind);
     assert!(mind.clock.is_none());
     assert!(super::search::halts_at_night(mind));
     // Gone looking for food, hungry, the search still open: its bell is
-    // set and it weighs; the night lays it down no more than anyone.
+    // set; the night lays it down no more than anyone.
     mind.doing = super::Doing::Exploring(super::Why::Hunger);
-    weighs(mind);
+    books(mind);
     assert!(mind.clock.is_some());
-    assert!(mind.out.is_some());
     assert!(!super::search::halts_at_night(mind));
     assert!(mind.search.is_some(), "the search stays open");
 }

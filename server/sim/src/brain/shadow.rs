@@ -123,6 +123,9 @@ pub enum Kind {
     Project,
     /// Nothing for now.
     Endure,
+    /// Its bed, the last objective of its list (weighing step 3, 23
+    /// December 2026): the walk to where its list sleeps.
+    Bed,
 }
 
 impl Kind {
@@ -139,6 +142,7 @@ impl Kind {
             Kind::Way => "way",
             Kind::Project => "project",
             Kind::Endure => "endure",
+            Kind::Bed => "bed",
         }
     }
 
@@ -498,6 +502,52 @@ pub(super) struct Night {
     pub(super) warmth: u32,
 }
 
+/// The price of the dark on a walk, read of the end of it farthest from
+/// the bed of the list read, by that bed: by the walk, and by the night.
+pub(super) type DarkOf<'a> = dyn Fn(Pos, Night) -> (i64, i64) + 'a;
+
+/// A reading of the dark kept: the walk's end and the bed it was read by.
+type DarkRead = ((Pos, Pos), (i64, i64));
+
+/// The beds a list may sleep in (weighing step 3, 23 December 2026: the
+/// bed is the last objective of the list; before, one bed for every list,
+/// chosen outside the weighing by the evening's idea, `weigh::plans`).
+/// Every list is read to each bed it could sleep in, and holds the better:
+/// its bed at home, the walk to it part of the list, its dark priced by
+/// its fears ([`Laws::walk`]); or where the list ends, lying out there.
+/// Each night is priced by what the head believes of the place: its cold
+/// by the warmth it believes there, and `price` (the company and family
+/// its night lacks there, [`super::worth::night_ties`]; lying out, what
+/// its fears put on a night out, [`super::weigh::night_out_risk`]): the
+/// readings the evening's plans made, read here of each list.
+pub(super) struct Beds<'a> {
+    /// Its bed at home and its warmth; `None`: it knows no way home.
+    pub(super) home: Option<Night>,
+    /// Whether a list may lie out where it ends (a child that lives by
+    /// another's voice sleeps home, D69: a written piece, kept, A1b).
+    pub(super) out: bool,
+    /// Its home, where a list that lies out is read on to after its wake.
+    pub(super) camp: Pos,
+    /// Whether a place is within its camp: a list that ends there sleeps
+    /// in its bed.
+    pub(super) at_camp: &'a dyn Fn(Pos) -> bool,
+    /// The warmth it believes at a place it would lie out at.
+    pub(super) warmth: &'a dyn Fn(Pos) -> u32,
+    /// What a night at a bed costs it beside its cold, lying out or not,
+    /// in thousandths of a per mille of a day of need.
+    pub(super) price: &'a dyn Fn(Pos, bool) -> i64,
+}
+
+impl Beds<'_> {
+    /// The night a list is first read with: home, or where it stands.
+    fn first(&self, here: Pos) -> Night {
+        self.home.unwrap_or(Night {
+            bed: here,
+            warmth: (self.warmth)(here),
+        })
+    }
+}
+
 /// An objective of the course a weighing chose, after its first (the held
 /// list, 23 December 2026; [`super::course`]): a piece of its winning
 /// sequence, kept with what it is (its piece: what, where), why (the need
@@ -566,6 +616,15 @@ pub(super) struct Weighed {
     /// The objectives of its winning sequence after its first, in order
     /// (the held list).
     pub(super) rest: [Option<Entry>; 2],
+    /// Whether its winning list sleeps in its bed at home; else where the
+    /// list ends, lying out (weighing step 3, [`Beds`]).
+    pub(super) sleeps_home: bool,
+    /// Its winning list lying out against sleeping home, in per mille of
+    /// a day of need (0 with one bed only): told with its turn.
+    pub(super) out_over_home: i64,
+    /// Its bed at home, away from it: its list's last objective, set by
+    /// the thought ([`super::rank`]).
+    pub(super) bed: Option<Pos>,
     /// What it held was an objective come back to its mind ([`Recall`]).
     pub(super) recalled: bool,
     /// An objective offered to come back did not pay its recall even
@@ -652,12 +711,12 @@ struct Laws<'a> {
     /// pays its share of the night in the dark); read of each walk that
     /// reaches past the light, by the end of it farthest from its bed,
     /// once an end.
-    dark: std::cell::RefCell<Vec<(Pos, (i64, i64))>>,
-    dark_of: &'a dyn Fn(Pos) -> (i64, i64),
+    dark: std::cell::RefCell<Vec<DarkRead>>,
+    dark_of: &'a DarkOf<'a>,
     mind: &'a Mind,
     rules: &'a Content,
-    /// Where tonight's plan sleeps, and its warmth there.
-    night: Night,
+    /// Where the list read now sleeps, and its warmth there.
+    night: std::cell::Cell<Night>,
     /// The night's cold of the season, points a day out of every warmth,
     /// and a point's relief, points a day (D66's price of the cold).
     cold_rise: i64,
@@ -903,7 +962,7 @@ impl<'a> Laws<'a> {
         body: &Body,
         mind: &'a Mind,
         offered_kj_per_hour: Option<u64>,
-        (dark_of, night): (&'a dyn Fn(Pos) -> (i64, i64), Night),
+        (dark_of, night): (&'a DarkOf<'a>, Night),
     ) -> Self {
         let need = need_kj_per_day(rules, body).max(1);
         let season = world.time().season;
@@ -944,7 +1003,7 @@ impl<'a> Laws<'a> {
             need_percent: i64::from(n.worth.need_percent),
             hunger_per_day: i64::from(n.hunger_per_day.max(1)),
             fever: mind.soi.fever(rules, body),
-            night,
+            night: std::cell::Cell::new(night),
             cold_rise: i64::from(mind.soi.night_cold(rules, season)),
             cold_relief: i64::from(mind.soi.cold_relief(rules)),
         }
@@ -965,11 +1024,8 @@ impl<'a> Laws<'a> {
     /// The warmth it believes at `at` for the night: its bed's there, none
     /// elsewhere.
     fn warmth_at(&self, at: Pos) -> u32 {
-        if at == self.night.bed {
-            self.night.warmth
-        } else {
-            0
-        }
+        let night = self.night.get();
+        if at == night.bed { night.warmth } else { 0 }
     }
 
     /// Its minutes of night between `from` and `to`.
@@ -1144,7 +1200,8 @@ impl<'a> Laws<'a> {
         let dark_min = u64::try_from(self.night_minutes(s.min, s.min + m)).unwrap_or(0);
         if dark_min > 0 {
             // Read of this walk, by the end of it farthest from its bed.
-            let bed = self.night.bed;
+            let night = self.night.get();
+            let bed = night.bed;
             let end = if super::far(to, bed) >= super::far(s.pos, bed) {
                 to
             } else {
@@ -1154,11 +1211,11 @@ impl<'a> Laws<'a> {
                 .dark
                 .borrow()
                 .iter()
-                .find(|(p, _)| *p == end)
+                .find(|(p, _)| *p == (end, bed))
                 .map(|r| r.1);
             let (by_walk, by_night) = known.unwrap_or_else(|| {
-                let read = (self.dark_of)(end);
-                self.dark.borrow_mut().push((end, read));
+                let read = (self.dark_of)(end, night);
+                self.dark.borrow_mut().push(((end, bed), read));
                 read
             });
             s.value -=
@@ -1292,7 +1349,7 @@ impl<'a> Laws<'a> {
                     s.value += p.gain * chance / 100;
                 }
             }
-            Kind::Project | Kind::Endure => {}
+            Kind::Project | Kind::Endure | Kind::Bed => {}
         }
     }
 
@@ -1393,7 +1450,7 @@ impl<'a> Laws<'a> {
     /// falls, then walks there; the night fallen, it walks now, the dark
     /// paid by its walk ([`Laws::walk`]).
     fn to_bed(&self, (world, rules, body): (&World, &Content, &Body), s: &mut State) {
-        let bed = self.night.bed;
+        let bed = self.night.get().bed;
         if s.pos == bed {
             return;
         }
@@ -1451,7 +1508,7 @@ pub(super) fn bound(
         Kind::Eat => food(u64::MAX),
         Kind::Store => i64::try_from(mind.home_seen.1 * 1_000_000 / need).unwrap_or(0),
         Kind::Way | Kind::Project => piece.gain,
-        Kind::Gesture | Kind::Endure => 0,
+        Kind::Gesture | Kind::Endure | Kind::Bed => 0,
     };
     relief * (100 - i64::from(piece.doubt) / 2) / 100 - walk
 }
@@ -1774,6 +1831,139 @@ fn sequences_with(hold: Option<Piece>, (r, rival): (usize, Piece), here: Pos) ->
     seqs
 }
 
+/// Where a thought's lists start from: its body as it feels it now.
+fn start_of(world: &World, rules: &Content, (id, body): (BodyId, &Body), mind: &Mind) -> State {
+    let here = body.pos();
+    let c = body.condition();
+    let gut = mind.soi.gut_felt(rules, body);
+    let press = mind.soi.press_form(rules, body);
+    State {
+        min: 0,
+        pos: here,
+        thirst: i64::from(c.thirst.points()) * 1000,
+        hunger: i64::from(c.hunger.points()) * 1000,
+        gut,
+        urgency: mind.soi.lean(rules, body) * 1000,
+        fat_owed: mind.soi.lean(rules, body) * 1000,
+        carried: carried_kj(world, rules, id),
+        share: mind.home_seen.0,
+        store_left: mind.home_seen.1,
+        thirst_owed: i64::from(c.thirst.points()) * 1000,
+        hunger_owed: u64::from(c.hunger.points()) * u64::from(rules.needs.kj_per_hunger_point),
+        liver: press.lack(c.liver_signal_ppm(&rules.needs), &gut),
+        press_owed: press.level(press.lack(c.liver_signal_ppm(&rules.needs), &gut), &gut),
+        spent: c.felt_spent(&rules.needs),
+        sleep: c.fatigue.points(),
+        fed: rules.needs.fed(c.gut_j),
+        ate_kj: 0,
+        value: 0,
+    }
+}
+
+/// A list read to tomorrow's wake in each bed it could sleep in, and the
+/// better of them (weighing step 3, 23 December 2026, [`Beds`]): its state
+/// there, whether it sleeps at home, and lying out against home, in per
+/// mille of a day of need (0 with one bed only). Home: back where its usual life
+/// goes on (`life`), to its bed in the light when it can, the night, the
+/// wake. Lying out where the list ends: the night there, the wake, then
+/// its walk home.
+///
+/// PROVISIONAL, named, to be replaced: a list that lies out is read on to
+/// its home after its wake, as the evening's « lie » plan counted « the
+/// walk home tomorrow, rested ». It presumes a choice (it goes home
+/// tomorrow); it goes when staying and going home are objectives (the
+/// model's steps 10 and 11). Without it a night out would save a walk it
+/// never pays.
+fn to_wake(
+    laws: &Laws<'_>,
+    ctx: (&World, &Content, &Body),
+    (start, steps): (State, &[(Option<Piece>, Part); 3]),
+    (life, beds): (Pos, &Beds<'_>),
+) -> (State, bool, i64) {
+    let (world, rules, body) = ctx;
+    let pieces = |night: Night| {
+        laws.night.set(night);
+        let mut s = start;
+        for (p, part) in steps {
+            if let Some(p) = p {
+                laws.piece(ctx, &mut s, p, *part);
+            }
+        }
+        s
+    };
+    let home = beds.home.map(|night| {
+        let mut s = pieces(night);
+        // Back where its usual life goes on (a simplification, named:
+        // where it stands, H's place, or home when it walks home by its
+        // choice).
+        laws.walk(world, rules, body, &mut s, life);
+        laws.to_bed(ctx, &mut s);
+        laws.wake(&mut s);
+        s.value -= (beds.price)(night.bed, false);
+        s
+    });
+    // Where its list ends, read with any night: its pieces end there.
+    let end = steps
+        .iter()
+        .rev()
+        .find_map(|(p, _)| p.map(|p| p.key.at))
+        .unwrap_or(start.pos);
+    let lies_out = beds.out && !(beds.at_camp)(end);
+    let out = (lies_out || home.is_none()).then(|| {
+        let mut s = pieces(Night {
+            bed: end,
+            warmth: (beds.warmth)(end),
+        });
+        let bed = s.pos;
+        laws.night.set(Night {
+            bed,
+            warmth: (beds.warmth)(bed),
+        });
+        laws.wake(&mut s);
+        s.value -= (beds.price)(bed, true);
+        if beds.home.is_some() {
+            laws.walk(world, rules, body, &mut s, beds.camp);
+        }
+        (s, bed)
+    });
+    match (home, out) {
+        (Some(h), Some((o, _))) if o.value > h.value => (o, false, (o.value - h.value) / 1000),
+        (Some(h), Some((o, _))) => (h, true, (o.value - h.value) / 1000),
+        (Some(h), None) => (h, true, 0),
+        (None, Some((o, _))) => (o, false, 0),
+        (None, None) => (start, false, 0),
+    }
+}
+
+/// Where it sleeps tonight when nothing is held and nothing offered: the
+/// list that stays, read to each bed ([`to_wake`]); whether at home, and
+/// lying out against home.
+pub(super) fn stays_home(
+    world: &World,
+    rules: &Content,
+    (id, body): (BodyId, &Body),
+    mind: &Mind,
+    (life, dark_of, beds): (Pos, &DarkOf<'_>, &Beds<'_>),
+) -> (bool, i64) {
+    let laws = Laws::of(
+        world,
+        rules,
+        body,
+        mind,
+        None,
+        (dark_of, beds.first(body.pos())),
+    );
+    let start = start_of(world, rules, (id, body), mind);
+    let none = (None, Part::Whole);
+    let (_, home, balance) = to_wake(
+        &laws,
+        (world, rules, body),
+        (start, &[none, none, none]),
+        (life, beds),
+    );
+    (home, balance)
+}
+
 /// The weighing at `id`'s thought: what it held (`hold`) and the group's
 /// rivals (by their bound, best first), weighed by sequences.
 #[allow(
@@ -1786,7 +1976,7 @@ pub(super) fn weigh(
     (id, body): (BodyId, &Body),
     mind: &Mind,
     (hold, all, recall): (Option<Piece>, &[(i64, Rival)], Option<Recall>),
-    (life, dark_of, night): (Pos, &dyn Fn(Pos) -> (i64, i64), Night),
+    (life, dark_of, beds): (Pos, &DarkOf<'_>, &Beds<'_>),
 ) -> Option<Weighed> {
     // Nothing held, an objective not done may come back to its mind
     // (law 6): weighed as what it holds, if it pays its recall (below).
@@ -1813,31 +2003,16 @@ pub(super) fn weigh(
         })
         .map(|p| p.kj)
         .max();
-    let laws = Laws::of(world, rules, body, mind, offered, (dark_of, night));
+    let laws = Laws::of(
+        world,
+        rules,
+        body,
+        mind,
+        offered,
+        (dark_of, beds.first(here)),
+    );
     let c = body.condition();
-    let gut = mind.soi.gut_felt(rules, body);
-    let press = mind.soi.press_form(rules, body);
-    let start = State {
-        min: 0,
-        pos: here,
-        thirst: i64::from(c.thirst.points()) * 1000,
-        hunger: i64::from(c.hunger.points()) * 1000,
-        gut,
-        urgency: mind.soi.lean(rules, body) * 1000,
-        fat_owed: mind.soi.lean(rules, body) * 1000,
-        carried: carried_kj(world, rules, id),
-        share: mind.home_seen.0,
-        store_left: mind.home_seen.1,
-        thirst_owed: i64::from(c.thirst.points()) * 1000,
-        hunger_owed: u64::from(c.hunger.points()) * u64::from(rules.needs.kj_per_hunger_point),
-        liver: press.lack(c.liver_signal_ppm(&rules.needs), &gut),
-        press_owed: press.level(press.lack(c.liver_signal_ppm(&rules.needs), &gut), &gut),
-        spent: c.felt_spent(&rules.needs),
-        sleep: c.fatigue.points(),
-        fed: rules.needs.fed(c.gut_j),
-        ate_kj: 0,
-        value: 0,
-    };
+    let start = start_of(world, rules, (id, body), mind);
     let none = (None, Part::Whole);
     // The baseline: H alone (going on, and enduring the rivals' needs), or
     // nothing held, the usual life.
@@ -1858,32 +2033,18 @@ pub(super) fn weigh(
     let mut seqs = Vec::with_capacity(14);
     seqs.push(base);
     let ctx = (world, rules, body);
-    let project = |seqs: &[Sequence]| -> Vec<State> {
-        let mut ends: Vec<State> = seqs
+    // Every list sleeps in the better of its beds and wakes there (lot
+    // P3: the night's place weighed in the group; the projection: every
+    // list read to tomorrow's wake; weighing step 3: its bed its own).
+    let project = |seqs: &[Sequence]| -> Vec<(State, bool, i64)> {
+        let mut ends: Vec<(State, bool, i64)> = seqs
             .iter()
-            .map(|q| {
-                let mut s = start;
-                for (p, part) in q.steps {
-                    if let Some(p) = p {
-                        laws.piece(ctx, &mut s, &p, part);
-                    }
-                }
-                // Back where its usual life goes on (a simplification,
-                // named: where it stands, H's place, or home when it walks
-                // home by its choice).
-                laws.walk(world, rules, body, &mut s, life);
-                // Every list sleeps in tonight's bed and wakes there (lot
-                // P3: the night's place weighed in the group; the
-                // projection: every list read to tomorrow's wake).
-                laws.to_bed(ctx, &mut s);
-                laws.wake(&mut s);
-                s
-            })
+            .map(|q| to_wake(&laws, ctx, (start, &q.steps), (life, beds)))
             .collect();
         // One moment for every list: tomorrow's wake, the latest of them;
         // the others rest till then, their needs rising.
-        let horizon = ends.iter().map(|s| s.min).max().unwrap_or(0).max(1);
-        for s in &mut ends {
+        let horizon = ends.iter().map(|(s, ..)| s.min).max().unwrap_or(0).max(1);
+        for (s, ..) in &mut ends {
             laws.rest_to(s, horizon);
         }
         ends
@@ -1915,14 +2076,15 @@ pub(super) fn weigh(
             (id, body),
             mind,
             (None, all, None),
-            (life, dark_of, night),
+            (life, dark_of, beds),
         );
         if let Some(w) = without.as_mut() {
             w.recall_dead = dead;
         }
         return without;
     }
-    let values = |ends: &[State]| -> Vec<i64> { ends.iter().map(|s| s.value).collect() };
+    let values =
+        |ends: &[(State, bool, i64)]| -> Vec<i64> { ends.iter().map(|(s, ..)| s.value).collect() };
     // The best rival weighed whole; the second only if its bound beats
     // what the best gained over the baseline. A rival left unweighed keeps
     // what its bound lacked, for its need's glance.
@@ -1979,6 +2141,21 @@ pub(super) fn weigh(
     let with = values(&ends);
     let (win, above) = pick(&with);
     let q = &seqs[win];
+    // What follows reads its winner's pieces in its winner's night.
+    let sleeps_home = ends[win].1;
+    let end = q
+        .steps
+        .iter()
+        .rev()
+        .find_map(|(p, _)| p.map(|p| p.key.at))
+        .unwrap_or(here);
+    laws.night.set(match beds.home {
+        Some(night) if sleeps_home => night,
+        _ => Night {
+            bed: end,
+            warmth: (beds.warmth)(end),
+        },
+    });
     let moment = q.moment;
     let first_piece = q.steps[0].0;
     let first = match (first_piece, q.rival) {
@@ -2095,6 +2272,9 @@ pub(super) fn weigh(
         first,
         glance,
         rest,
+        sleeps_home,
+        out_over_home: ends[win].2,
+        bed: None,
         recalled: recall.is_some(),
         recall_dead: false,
         served,
@@ -2159,6 +2339,7 @@ impl Act {
             Kind::Gesture | Kind::Way => Act::Hands,
             Kind::Project => Act::Other,
             Kind::Endure => Act::Stay,
+            Kind::Bed => Act::Home,
         }
     }
 }
@@ -2207,9 +2388,8 @@ pub(super) fn open(
     (id, body): (BodyId, &Body),
     mind: &Mind,
     (hold, rivals, home): (Option<Piece>, &[(i64, Rival)], Option<Pos>),
-    (dark_of, night): (&dyn Fn(Pos) -> (i64, i64), Night),
+    (dark_of, night): (&DarkOf<'_>, Night),
 ) -> Open {
-    let here = body.pos();
     // The options: what it holds, every rival offered, its home (walked to
     // now, its own heaps eaten there as it remembers them when hungry),
     // and staying here.
@@ -2245,31 +2425,9 @@ pub(super) fn open(
         .map(|p| p.kj)
         .max();
     let laws = Laws::of(world, rules, body, mind, offered, (dark_of, night));
-    let gut = mind.soi.gut_felt(rules, body);
-    let press = mind.soi.press_form(rules, body);
-    let start = State {
-        min: 0,
-        pos: here,
-        thirst: i64::from(c.thirst.points()) * 1000,
-        hunger: i64::from(c.hunger.points()) * 1000,
-        gut,
-        urgency: mind.soi.lean(rules, body) * 1000,
-        fat_owed: mind.soi.lean(rules, body) * 1000,
-        carried: carried_kj(world, rules, id),
-        share: mind.home_seen.0,
-        store_left: mind.home_seen.1,
-        thirst_owed: i64::from(c.thirst.points()) * 1000,
-        hunger_owed: u64::from(c.hunger.points()) * u64::from(rules.needs.kj_per_hunger_point),
-        liver: press.lack(c.liver_signal_ppm(&rules.needs), &gut),
-        press_owed: press.level(press.lack(c.liver_signal_ppm(&rules.needs), &gut), &gut),
-        spent: c.felt_spent(&rules.needs),
-        sleep: c.fatigue.points(),
-        fed: rules.needs.fed(c.gut_j),
-        ate_kj: 0,
-        value: 0,
-    };
+    let start = start_of(world, rules, (id, body), mind);
     let ctx = (world, rules, body);
-    let bed = laws.night.bed;
+    let bed = laws.night.get().bed;
     // Each option's act, then each departure for its bed.
     let mut courses: Vec<(usize, State)> = Vec::with_capacity(options.len() * 3);
     for (i, (_, pieces, _)) in options.iter().enumerate() {
@@ -2430,10 +2588,18 @@ mod tests {
             (hold, rivals, None),
             (
                 life,
-                &|_| dark,
-                Night {
-                    bed: mind.ways.home,
-                    warmth: 0,
+                &|_, _| dark,
+                // One bed, its home: these tests read the lists' pieces.
+                &Beds {
+                    home: Some(Night {
+                        bed: mind.ways.home,
+                        warmth: 0,
+                    }),
+                    out: false,
+                    camp: mind.ways.home,
+                    at_camp: &|_| false,
+                    warmth: &|_| 0,
+                    price: &|_, _| 0,
                 },
             ),
         )

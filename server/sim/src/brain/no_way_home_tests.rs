@@ -6,7 +6,7 @@
 //! that turned home by day, hungry by a ripe bramble, gathers it.
 
 use super::{
-    Brains, Doing, Store, TripChoice, Why, clear_line, clock, place_of, place_side, today, weigh,
+    Brains, Doing, TripChoice, Why, clear_line, clock, place_of, place_side, thought_alone, today,
 };
 use crate::content::Content;
 use crate::crops::tests::{body_by, run_to, valley_with};
@@ -43,29 +43,24 @@ fn no_way_home_known_is_weighed_as_such_and_hunger_is_heard_on_the_way_home() {
     let mut mind = brains.minds.remove(&id).unwrap();
     let guess = mind.home_way(&world, &rules, here);
     assert!(guess.is_some(), "a way home believed: its guess");
+    let mut guessing = mind.clone();
+    thought_alone(&world, &rules, id, &mut guessing);
+    assert_eq!(
+        guessing.out.map(|o| o.1),
+        Some(TripChoice::Home),
+        "with its guess, its list sleeps home"
+    );
+    // Weighing step 3 (23 December 2026): its bed is its list's last
+    // objective; with no way home it knows, home is no bed (before,
+    // « home is no plan » of `weigh::plans`).
     mind.give_up(camp);
     assert_eq!(mind.home_way(&world, &rules, here), None, "no way known");
-    let body = world.body(id).unwrap().clone();
-    let plans = |home_tiles| {
-        weigh::plans(
-            &world,
-            &rules,
-            (id, &body, here, camp),
-            &mind,
-            &Store::new(),
-            weigh::Seen {
-                sighted: false,
-                wanted_kj: 0,
-                hearth_kj: 0,
-                home_tiles,
-                room_kj: u64::MAX,
-            },
-        )
-    };
-    assert!(plans(guess).home.is_some(), "with its guess, home weighed");
-    let lost = plans(mind.home_way(&world, &rules, here));
-    assert!(lost.home.is_none(), "no way known, no plan home");
-    assert_ne!(lost.chosen(Some(true)), weigh::Plan::Home);
+    thought_alone(&world, &rules, id, &mut mind);
+    assert!(
+        matches!(mind.out, Some((_, c)) if c != TripChoice::Home),
+        "no way known, its list lies out: {:?}",
+        mind.out
+    );
 
     // 2. Turned home by day, hungry by a ripe bramble: its hunger rivals
     // its walk home in the one weighing, and it gathers.
