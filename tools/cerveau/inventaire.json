@@ -2031,9 +2031,9 @@
        "code": "illness.sick_pace_percent"
       },
       {
-       "nom": "mortalité maigre / faible",
-       "valeur": "× 2,5 / × 5",
-       "code": "illness.thin_death_percent, weak_death_percent"
+       "nom": "mortalité selon le poids perdu",
+       "valeur": "adulte × 1,3 à 8,6 % du poids perdu, × 2 à 20 % ; moins de cinq ans × 1,6 / × 3,4 / × 11,6",
+       "code": "illness.grown_death_by_loss, young_death_by_loss"
       }
      ],
      "etat": "construit",

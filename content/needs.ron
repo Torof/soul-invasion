@@ -190,6 +190,14 @@
 //                          one after the other, a simplification, named.
 //                          Before, a day killed once the fat was spent
 //                          (starving_per_day, lot 3, 16 November 2026).
+// fat_kj_per_kg:           39400 — what a kilo of fat and a kilo of the
+// lean_kj_per_kg:          4300    lean mass hold (the figures reserve_kj,
+//                          muscle_kj and last_fat_kj were counted with):
+//                          they turn what a body lacks into the weight it
+//                          lost, read by illness. A man's reserve is 4.4
+//                          kg, 8.6 % of his weight (his whole fat, 6.9 kg
+//                          or 13.5 %, less the 2.5 kg of the healthy
+//                          floor); a woman's 6.1 kg, 14.1 % of hers.
 // thin_percent:            50 — thin under half its reserve: whole pace
 //                          above it (lot S2, 16 December 2026: the lean
 //                          tissue, the muscle, is spent mostly once the
@@ -276,6 +284,8 @@
     thrift_at_spent_permille: 667,
     muscle_kj: 60000,
     last_fat_kj: 59000,
+    fat_kj_per_kg: 39400,
+    lean_kj_per_kg: 4300,
     thin_percent: 50,
     weak_percent: 20,
     weak_pace_percent: 70,
@@ -334,6 +344,15 @@
         slow_pace_percent: 70,
         carrying_pace_percent: 75,
         infant_mass_g: (3500, 12000),
+        // The weight a body should have, full (a law of the body, 23
+        // December 2026: illness reads the gap from it): 3.5 kg at birth
+        // and 12 kg at two (infant_mass_g), 27 kg at ten (Hadza children
+        // gain 1.8 to 1.9 kg a year from three to ten, Walker et al. 2006,
+        // laid from the 12 kg; the same paper's other reading, 40 to 45 %
+        // of the adult size at ten, would give about 21 kg: the
+        // uncertainty), 50.9 kg grown (Pontzer et al. 2012); a woman
+        // woman_percent of it, 43.3 kg (43.4 kg, Pontzer et al. 2012).
+        weight_g_by_age: [(0, 3500), (2, 12000), (10, 27000), (18, 50900)],
     ),
     // Births, background deaths and kinship (lot 3 C, decided by the
     // project lead on 21 November 2026; D49). Placeholders (D30). Played
@@ -442,9 +461,31 @@
     // about twice a child's day, 1 to 2 L more for a grown body); a thirst
     // of 27 at a dawn of the episode (80 before the gauge ran to death, lot
     // S1: the same water lost) dries it, and dried it dies three
-    // times as often (no own figure found, a placeholder). At the end it dies with its age's chance an episode (times 2.5 thin,
-    // under half its reserve; times 5 weak, under a fifth: Pelletier et al.
-    // 1995, 2.4 and 4.6 for mildly and moderately thin children), or heals
+    // times as often (no own figure found, a placeholder). At the end it dies with its
+    // age's chance an episode, times what the gap between its weight and
+    // the weight it should have makes of it (a law of the body, 23
+    // December 2026, replacing times 2.5 thin and times 5 weak at every
+    // age, a figure of underweight children laid on lean grown bodies).
+    // The gap: the kilos of its fat and of its last reserve spent, over
+    // its full weight (ages.weight_g_by_age), for every body. A grown
+    // body (grown_death_by_loss, thousandths of weight lost, percent): 1
+    // full, 1.3 at 8.6 % lost (a man's fat reserve empty), 2 at 20 %
+    // (Global BMI Mortality Collaboration 2016: 1.13 at a body-mass index
+    // of 18.5 to 20, 1.51 at 15 to 18.5; Zheng et al. 2011: 2.2 to 2.4 at
+    // 15 and under; Bhaskaran et al. 2018), so a woman's reserve empty,
+    // 14.1 % of her weight, reads 1.64. Under five (young_death_by_loss):
+    // 1.6, 3.4 and 11.6 one, two and three steps under the normal
+    // weight-for-height (Olofin et al. 2013), each band at its middle
+    // (1.5, 2.5 and 3.5 steps), a step read on the WHO's 2006 standard (at
+    // 79 cm: 8.4 %, 15.9 % and 22.5 % of the weight under); one curve to
+    // five (Thurstans et al. 2022: no difference between 6 to 23 and 24 to
+    // 59 months). Flat beyond each curve's last point: no source beyond.
+    // Between five and eighteen, where the body is grown, the two curves
+    // mixed along the age by a straight line: RÉGLÉ, no source found for
+    // those ages. The point 1 is the full body: the base chance is a lean
+    // forager's. The side of the too heavy (1.28 for 5 points of index
+    // above 26, Bhaskaran et al. 2018) waits for a body that can exceed
+    // its full weight. Else it heals
     // and is safe from that ailment 4 days. From the old age the death
     // curve kills alone, as before; the old still fall ill and pass it on.
     // The gut's exposure: 1 + the body-nights slept at its hearth's place
@@ -481,8 +522,10 @@
             (40, 750), (54, 750), (55, 1875),
         ],
         death_compression: 40,
-        thin_death_percent: 250,
-        weak_death_percent: 500,
+        young_death_by_loss: [(0, 100), (123, 160), (193, 340), (256, 1160)],
+        young_to_years: 5,
+        grown_death_by_loss: [(0, 100), (86, 130), (200, 200)],
+        grown_from_years: 18,
         gut_days: 2,
         chest_days: 4,
         gut_season_percent: (spring: 100, summer: 150, autumn: 100, winter: 70),

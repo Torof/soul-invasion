@@ -587,7 +587,8 @@ impl World {
         let reserve_percent =
             u32::try_from(c.reserve_left_j(needs) * 100 / c.reserve_j(needs).max(1)).unwrap_or(100);
         let dry = c.sick.is_some_and(|s| s.dry);
-        let ppm = death_ppm(illness, (c.is_thin(needs), c.is_weak(needs)), age, rules)
+        let lost = c.weight_lost_ppm(needs, age, self.bodies[index].sex);
+        let ppm = death_ppm(illness, lost, age, rules)
             * if dry {
                 u64::from(illness.dry_death_percent)
             } else {
@@ -684,21 +685,16 @@ impl World {
 }
 
 /// The chance an episode ending kills, in millionths: the content's at
-/// `age` (the real one times the clock's compression), times
-/// `thin_death_percent` thin or `weak_death_percent` weak; none from the
-/// life rule's old age.
-fn death_ppm(illness: &Illness, (thin, weak): (bool, bool), age: u64, rules: &Content) -> u64 {
+/// `age` (the real one times the clock's compression), times what the
+/// gap between the body's weight and the weight it should have makes of
+/// it at that age (`lost_ppm` millionths of that weight lost); none from
+/// the life rule's old age.
+fn death_ppm(illness: &Illness, lost_ppm: u64, age: u64, rules: &Content) -> u64 {
     if age / 1000 >= u64::from(rules.needs.life.old_age_from_years) {
         return 0;
     }
-    let times = if weak {
-        illness.weak_death_percent
-    } else if thin {
-        illness.thin_death_percent
-    } else {
-        100
-    };
-    (illness.death_ppm(age) * u64::from(times) / 100).min(MILLION)
+    let times = illness.underweight_death_ppm(age, lost_ppm);
+    (illness.death_ppm(age) * times / MILLION).min(MILLION)
 }
 
 /// What `roll` (under a million) falls on along the day's chances laid end
@@ -1316,26 +1312,48 @@ mod tests {
         assert_eq!(chances(&mut w, &rules, id)[1].0, 12_500, "safe no more");
     }
 
+    /// The gap from the weight a body should have, from what exists: a
+    /// man's fat reserve is 8.6 % of his 50.9 kg, a woman's 14.1 % of her
+    /// 43.3 kg, a child of two's 14.6 % of its 12 kg; and an episode's
+    /// death follows that gap, on a curve steeper for the young.
     #[test]
-    fn an_episode_kills_by_age_three_times_more_thin_and_five_weak() {
+    fn an_episode_kills_by_age_and_by_the_weight_the_body_lost() {
         let rules = rules();
-        let ill = illness(&rules);
-        let fat = death_ppm(ill, (false, false), 30_000, &rules);
+        let (ill, needs) = (illness(&rules), &rules.needs);
+        let empty = |age, sex| needs.weight_lost_ppm((1_000_000, 0), age, sex);
+        assert_eq!(needs.weight_lost_ppm((0, 0), 30_000, Sex::Male), 0);
+        assert_eq!(empty(30_000, Sex::Male), 85_756);
+        assert_eq!(empty(30_000, Sex::Female), 141_245);
+        assert_eq!(empty(2_000, Sex::Male), 145_500);
+        assert_eq!(
+            needs.weight_lost_ppm((1_000_000, 1_000_000), 30_000, Sex::Male),
+            389_292,
+            "all a man can lose: his fat and his last reserve"
+        );
+        let full = death_ppm(ill, 0, 30_000, &rules);
         // 375 millionths at thirty, the real one, times the compression.
         assert_eq!(ill.death_compression, 40);
-        assert_eq!(fat, 15_000, "15 ‰ an episode at thirty");
+        assert_eq!(full, 15_000, "15 ‰ an episode at thirty");
+        // A grown body: 1.3 times at 8.6 % lost, twice at 20 % and beyond.
+        assert_eq!(death_ppm(ill, 86_000, 30_000, &rules), full * 130 / 100);
+        assert_eq!(death_ppm(ill, 43_000, 30_000, &rules), full * 115 / 100);
+        assert_eq!(death_ppm(ill, 200_000, 30_000, &rules), full * 2);
+        assert_eq!(death_ppm(ill, 390_000, 30_000, &rules), full * 2);
+        // Under five: Olofin's bands at their middles.
+        let young = death_ppm(ill, 0, 3_000, &rules);
+        assert_eq!(young, 55_000);
+        assert_eq!(death_ppm(ill, 123_000, 3_000, &rules), young * 160 / 100);
+        assert_eq!(death_ppm(ill, 193_000, 3_000, &rules), young * 340 / 100);
+        assert_eq!(death_ppm(ill, 256_000, 3_000, &rules), young * 1160 / 100);
+        assert_eq!(death_ppm(ill, 500_000, 3_000, &rules), young * 1160 / 100);
+        // Between five and grown, the two curves mixed along the age
+        // (réglé): at 19.3 % lost, 3.4 times at five, 1.96 at eighteen.
+        assert_eq!(ill.underweight_death_ppm(5_000, 193_000), 3_400_000);
+        assert_eq!(ill.underweight_death_ppm(18_000, 193_000), 1_957_017);
+        assert_eq!(ill.underweight_death_ppm(11_500, 193_000), 2_678_508);
+        assert_eq!(death_ppm(ill, 0, 0, &rules), 200_000, "a newborn");
         assert_eq!(
-            death_ppm(ill, (true, false), 30_000, &rules),
-            fat * 250 / 100
-        );
-        assert_eq!(death_ppm(ill, (true, true), 30_000, &rules), fat * 5);
-        assert_eq!(
-            death_ppm(ill, (false, false), 0, &rules),
-            200_000,
-            "a newborn"
-        );
-        assert_eq!(
-            death_ppm(ill, (true, true), 70_000, &rules),
+            death_ppm(ill, 390_000, 70_000, &rules),
             0,
             "from the old age the curve kills alone"
         );

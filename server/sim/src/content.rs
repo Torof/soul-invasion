@@ -1000,6 +1000,16 @@ pub struct Needs {
     /// `reserve_kj`). 0 when absent.
     #[serde(default)]
     pub last_fat_kj: u32,
+    /// What a kilo of body fat holds, in kilojoules, and a kilo of the
+    /// lean mass burnt with the last reserve (the figures `reserve_kj`,
+    /// `muscle_kj` and `last_fat_kj` were counted with): they turn what a
+    /// body lacks into the weight it lost ([`Needs::weight_lost_ppm`]).
+    /// 0 when absent: no weight read, a body never under its own.
+    #[serde(default)]
+    pub fat_kj_per_kg: u32,
+    /// See `fat_kj_per_kg`.
+    #[serde(default)]
+    pub lean_kj_per_kg: u32,
     /// Under this share of its reserve, in percent, a body is thin. 50
     /// when absent.
     #[serde(default = "percent_50")]
@@ -6025,6 +6035,13 @@ pub struct Ages {
     /// An infant's mass on its carrier, in grams: (at birth, weaned),
     /// straight between.
     pub infant_mass_g: (u32, u32),
+    /// The weight a man should have by his age, full, in grams: (years,
+    /// grams), the ages rising, straight lines between them, the last held
+    /// after; a woman's `woman_percent` of it from `woman_from_years`.
+    /// Read by the gap between a body's weight and this one
+    /// ([`Needs::weight_lost_ppm`]). Empty: no weight read.
+    #[serde(default)]
+    pub weight_g_by_age: Vec<(u32, u32)>,
 }
 
 impl Default for Ages {
@@ -6042,6 +6059,7 @@ impl Default for Ages {
             slow_pace_percent: 100,
             carrying_pace_percent: 100,
             infant_mass_g: (0, 0),
+            weight_g_by_age: Vec::new(),
         }
     }
 }
@@ -6237,8 +6255,8 @@ pub struct Illness {
     pub gut_by_age: Vec<(u32, u32)>,
     /// The same for the chest.
     pub chest_by_age: Vec<(u32, u32)>,
-    /// The real chance an episode kills a body with more than
-    /// `thin_percent` of its reserve, by age (years, in millionths), under
+    /// The real chance an episode kills a body at the weight it should
+    /// have, by age (years, in millionths), under
     /// the life rule's `old_age_from_years`; from it, the old age curve
     /// kills alone. Played times `death_compression`.
     pub death_real_ppm_by_age: Vec<(u32, u32)>,
@@ -6248,10 +6266,24 @@ pub struct Illness {
     /// ones, and each is this many times as deadly, for the deaths an
     /// age-year to stay a real people's.
     pub death_compression: u32,
-    /// That chance for a thin body, in percent of the above.
-    pub thin_death_percent: u32,
-    /// That chance for a weak body, in percent of the above.
-    pub weak_death_percent: u32,
+    /// That chance by the gap between a body's weight and the weight it
+    /// should have (a law of the body, 23 December 2026), under
+    /// `young_to_years`: (thousandths of its weight lost, percent of the
+    /// above), the losses rising, straight lines between them, the last
+    /// held beyond (no source beyond). Olofin et al. 2013, the bands of
+    /// weight-for-height at their middles.
+    pub young_death_by_loss: Vec<(u32, u32)>,
+    /// The age the curve above holds to, in years.
+    pub young_to_years: u32,
+    /// The same for a grown body, from `grown_from_years` (Global BMI
+    /// Mortality Collaboration 2016, Zheng et al. 2011, Bhaskaran et al.
+    /// 2018). The side of the too heavy waits for a body that can exceed
+    /// its full weight.
+    pub grown_death_by_loss: Vec<(u32, u32)>,
+    /// The age the grown curve holds from, in years. Between the two ages
+    /// the two curves are mixed along the age, a straight line: réglé, no
+    /// source found for those ages.
+    pub grown_from_years: u32,
     /// Days an episode of the gut lasts.
     pub gut_days: u32,
     /// Days an episode of the chest lasts.
@@ -6322,11 +6354,33 @@ impl Illness {
         }
     }
 
-    /// The chance an episode kills a fat body at `age_milli` as played, in
-    /// millionths: the real one times the clock's compression.
+    /// The chance an episode kills a body at the weight it should have,
+    /// at `age_milli`, as played, in millionths: the real one times the
+    /// clock's compression.
     #[must_use]
     pub fn death_ppm(&self, age_milli: u64) -> u64 {
         along(&self.death_real_ppm_by_age, age_milli, 1) * u64::from(self.death_compression)
+    }
+
+    /// What that chance is multiplied by for a body `age_milli` old that
+    /// lost `lost_ppm` millionths of the weight it should have, in
+    /// millionths: the young's curve to `young_to_years`, the grown's
+    /// from `grown_from_years`, the two mixed along the age between
+    /// (réglé).
+    #[must_use]
+    pub fn underweight_death_ppm(&self, age_milli: u64, lost_ppm: u64) -> u64 {
+        let young = along(&self.young_death_by_loss, lost_ppm, 10_000);
+        let grown = along(&self.grown_death_by_loss, lost_ppm, 10_000);
+        let from = u64::from(self.young_to_years) * 1000;
+        let to = u64::from(self.grown_from_years) * 1000;
+        if age_milli <= from {
+            young
+        } else if age_milli >= to {
+            grown
+        } else {
+            let (at, span) = (age_milli - from, to - from);
+            (young * (span - at) + grown * at) / span
+        }
     }
 
     /// The journées from catching `ailment` to its signs, the least and the
@@ -6374,6 +6428,11 @@ impl Illness {
                 .iter()
                 .all(|p| u64::from(p.1) * u64::from(self.death_compression) <= 1_000_000);
         let incubation = |(least, most): (u32, u32)| least >= 1 && least <= most;
+        let curve = |points: &[(u32, u32)]| {
+            !points.is_empty()
+                && points.windows(2).all(|p| p[0].0 < p[1].0)
+                && points.iter().all(|p| p.0 <= 1000 && p.1 <= 100_000)
+        };
         if !table(&self.gut_by_age)
             || !table(&self.chest_by_age)
             || !deaths
@@ -6388,6 +6447,9 @@ impl Illness {
             || self.sick_tire_percent < 100
             || self.gut_days == 0
             || self.chest_days == 0
+            || !curve(&self.young_death_by_loss)
+            || !curve(&self.grown_death_by_loss)
+            || self.young_to_years > self.grown_from_years
         {
             return Err(ContentError::Needs(
                 "illness: the episodes' tables not empty, their ages rising and their per mille at \
@@ -6396,7 +6458,9 @@ impl Illness {
                  fouling_keep_permille under 1000; night_near_permille and day_near_permille at \
                  most 1000; each incubation one journée at least, its least not over its most; \
                  sick_appetite_percent from 1 to 100; sick_tire_percent at least 100; gut_days \
-                 and chest_days positive",
+                 and chest_days positive; young_death_by_loss and grown_death_by_loss not empty, \
+                 their losses rising to 1000 at most, their percents 100,000 at most; \
+                 young_to_years not over grown_from_years",
             ));
         }
         Ok(())
@@ -6507,6 +6571,21 @@ impl Ages {
         self.scaled_permille(age_milli, sex, self.woman_reserve_percent)
     }
 
+    /// The weight a body `age_milli` thousandths of a year old, of `sex`,
+    /// should have, full, in grams (`weight_g_by_age`). 0 with no table.
+    #[must_use]
+    pub fn weight_g(&self, age_milli: u64, sex: Sex) -> u64 {
+        if self.weight_g_by_age.is_empty() {
+            return 0;
+        }
+        let grams = along(&self.weight_g_by_age, age_milli, 1);
+        if sex == Sex::Female && age_milli >= u64::from(self.woman_from_years) * 1000 {
+            grams * u64::from(self.woman_percent) / 100
+        } else {
+            grams
+        }
+    }
+
     fn scaled_permille(&self, age_milli: u64, sex: Sex, woman_percent: u32) -> u32 {
         let mut size = if self.need_by_age.is_empty() {
             1000
@@ -6593,11 +6672,16 @@ impl Ages {
             || !(1..=100).contains(&self.slow_pace_percent)
             || !(1..=100).contains(&self.carrying_pace_percent)
             || self.infant_mass_g.0 > self.infant_mass_g.1
+            || !self.weight_g_by_age.windows(2).all(|p| p[0].0 < p[1].0)
+            || self
+                .weight_g_by_age
+                .iter()
+                .any(|p| p.1 == 0 || p.1 > 1_000_000_000)
         {
             return Err(ContentError::Needs(
                 "ages: need_by_age not empty, its ages rising and its percents positive; \
                  woman_percent and woman_reserve_percent positive, nursing_percent at least 100, slow_pace_percent and carrying_pace_percent 1 to 100, \
-                 infant_mass_g rising",
+                 infant_mass_g rising; weight_g_by_age's ages rising and its grams from 1 to a thousand million",
             ));
         }
         Ok(())
@@ -6757,6 +6841,39 @@ impl Needs {
     pub fn last_reserve_j(&self, size_permille: u32, reserve_ppm: u32) -> u64 {
         u64::from(self.muscle_kj) * u64::from(size_permille.min(1000))
             + u64::from(self.last_fat_kj) * u64::from(reserve_ppm) / 1000
+    }
+
+    /// The weight a body lost, in millionths of the weight it should have
+    /// (a law of the body, 23 December 2026): the kilos of its fat spent
+    /// (`fat_spent_ppm` millionths of its reserve) and of its last reserve
+    /// spent (`last_spent_ppm`: its muscle to its size, its last fat to
+    /// its own fat), over its full weight at `age_milli` and `sex`
+    /// ([`Ages::weight_g`]). 0 with no weight or no kilo's energy told.
+    #[must_use]
+    pub fn weight_lost_ppm(
+        &self,
+        (fat_spent_ppm, last_spent_ppm): (u64, u64),
+        age_milli: u64,
+        sex: Sex,
+    ) -> u64 {
+        let weight = self.ages.weight_g(age_milli, sex);
+        let (fat_kj, lean_kj) = (
+            u64::from(self.fat_kj_per_kg),
+            u64::from(self.lean_kj_per_kg),
+        );
+        if weight == 0 || fat_kj == 0 || lean_kj == 0 {
+            return 0;
+        }
+        let size = u64::from(self.ages.size_permille(age_milli, sex).min(1000));
+        let fat = u64::from(self.ages.reserve_permille(age_milli, sex));
+        // Grams: kilojoules times a body's thousandths, over a kilo's.
+        let reserve_g = u64::from(self.reserve_kj) * fat / fat_kj;
+        let last_g =
+            u64::from(self.muscle_kj) * size / lean_kj + u64::from(self.last_fat_kj) * fat / fat_kj;
+        let gone_g = (reserve_g * fat_spent_ppm.min(1_000_000)
+            + last_g * last_spent_ppm.min(1_000_000))
+            / 1_000_000;
+        (gone_g * 1_000_000 / weight).min(1_000_000)
     }
 
     /// What the resting burn of a body that spent `spent_ppm` millionths
@@ -7478,6 +7595,8 @@ impl Content {
             ("freezing_per_day", needs.freezing_per_day),
             ("vitality_regain_per_day", needs.vitality_regain_per_day),
             ("kj_per_hunger_point", needs.kj_per_hunger_point),
+            ("fat_kj_per_kg", needs.fat_kj_per_kg),
+            ("lean_kj_per_kg", needs.lean_kj_per_kg),
         ] {
             at_most("needs.ron", field, value, MILLION)?;
         }
