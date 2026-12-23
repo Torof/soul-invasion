@@ -266,15 +266,6 @@ impl FeltHunger {
     pub fn felt(self) -> bool {
         self.appetite > 0 || self.day > 0 || self.fat > 0
     }
-
-    /// Whether its hunger presses (weighing step 4, 23 December 2026): its
-    /// pressing hunger at a whole point of its gauge, the gauge's own
-    /// step, as a thirst is felt. What opens « my hunger calmed »; its
-    /// appetite only bounds the meal.
-    #[must_use]
-    pub fn presses(self) -> bool {
-        self.day >= 1000
-    }
 }
 
 /// The state of a body: what hurts and what kills (D34).
@@ -1219,22 +1210,49 @@ impl Condition {
         if needs.stomach_g == 0 {
             return wanted;
         }
+        // 1 − gain × S, in millionths.
+        let share = 1_000_000 - self.satiety_ppm(needs);
+        wanted.min(self.need_j_per_day(needs) * share / 1_000_000)
+    }
+
+    /// Its satiety, in millionths of a day's need stilled (gain × S of
+    /// [`Condition::room_j`]): its stomach's fill and its intestine's
+    /// content against its steady one, by the leptin's gain; none with no
+    /// stomach kept.
+    #[must_use]
+    pub fn satiety_ppm(&self, needs: &content::Needs) -> u64 {
+        if needs.stomach_g == 0 {
+            return 0;
+        }
         let whole = self.stomach_g(needs).max(1);
         let fill = self.gut_g.min(whole);
         let reserve = self.reserve_j(needs).max(1);
         let left = self.reserve_left_j(needs).min(reserve);
         let gain = satiety_gain_ppm(left * 1_000_000 / reserve);
-        // Its satiety in millionths: the stomach's fill and the intestine's
-        // content against its steady one.
         let stomach = fill * 1_000_000 / whole;
         let intestine = self.intestine_signal_ppm(needs);
         let satiety = (stomach * STOMACH_SATIETY_PERMILLE
             + intestine * (1000 - STOMACH_SATIETY_PERMILLE))
             / 1000;
-        // 1 − gain × S, in millionths.
         let sated = u128::from(satiety) * u128::from(gain) / 1_000_000;
-        let share = 1_000_000 - u64::try_from(sated.min(1_000_000)).unwrap_or(1_000_000);
-        wanted.min(self.need_j_per_day(needs) * share / 1_000_000)
+        u64::try_from(sated.min(1_000_000)).unwrap_or(1_000_000)
+    }
+
+    /// Whether it is hungry (weighing step 4, 23 December 2026): hunger
+    /// opens a meal and satiety closes it, two signals of the body. Awake
+    /// and with some appetite, its appetite outweighs its satiety (both
+    /// shares of a day's need), or its pressing hunger is felt, a whole
+    /// point of its gauge as a thirst is. A body short of fat is less
+    /// sated by the same meal (the leptin's gain, [`satiety_gain_ppm`]),
+    /// so it is hungry sooner. Réglé: the two signals at equal weight; no
+    /// source gives the crossing.
+    #[must_use]
+    pub fn hungry(&self, needs: &content::Needs) -> bool {
+        if self.asleep || self.sated() {
+            return false;
+        }
+        let appetite = self.room_j(needs) * 1_000_000 / self.need_j_per_day(needs).max(1);
+        self.hunger_felt(needs) >= 1000 || appetite > self.satiety_ppm(needs)
     }
 
     /// Its small intestine's signal of satiety, in millionths: what it
@@ -12226,6 +12244,44 @@ mod tests {
         assert!(condition(&w).deep_points(n) > 0, "not yet at 2 h 10");
         w.advance(20, &rules, &mut events);
         assert_eq!(condition(&w).deep_points(n), 0, "full again at 2 h 38");
+    }
+
+    #[test]
+    fn hunger_opens_where_the_appetite_outweighs_the_satiety_and_a_body_short_of_fat_sooner() {
+        // Weighing step 4 (23 December 2026): the edge the runs cannot
+        // show, the crossing itself. A grown stomach holds 1,500 g; the
+        // intestine not yet answering, a fill of f stills 0.8 × f × the
+        // leptin's gain of a day's hunger.
+        let rules = reserve_rules();
+        let n = &rules.needs;
+        let w = fed_world();
+        let at = |deficit_j: u64, gut_g: u64, asleep: bool| {
+            let mut c = condition(&w).clone();
+            c.deficit_j = deficit_j;
+            c.gut_g = gut_g;
+            c.gut_j = gut_g * 2_500;
+            c.intestine_j = 0;
+            c.sugar_lack_j = 0;
+            c.asleep = asleep;
+            c.set_appetite(n);
+            c.hungry(n)
+        };
+        // 20 MJ short of 172, 88 % left (gain 0.96). Its stomach full: its
+        // appetite 23 %, its satiety 77 %; a third full: 74 % against 26 %.
+        assert!(!at(20_000_000, 1_500, false), "sated on a full stomach");
+        assert!(at(20_000_000, 500, false), "hungry at a third");
+        assert!(at(20_000_000, 0, false), "hungry on an empty stomach");
+        assert!(!at(20_000_000, 0, true), "asleep, it feels none");
+        // At 1,000 g its satiety (51 %) still outweighs its appetite; a
+        // body with 43 % of its fat left (gain 0.71) is hungry there, 62 %
+        // against 38 %: sooner.
+        assert!(!at(20_000_000, 1_000, false));
+        assert!(at(98_000_000, 1_000, false), "short of fat, sooner");
+        // With 15 % left (gain 0.37) it is hungry on a full stomach, were
+        // there room (Keys et al. 1950, from memory, to verify).
+        assert!(at(146_000_000, 1_480, false));
+        // Its fat full, it has no appetite: no hunger.
+        assert!(!at(0, 0, false));
     }
 
     #[test]
