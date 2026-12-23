@@ -14196,7 +14196,7 @@ fn course_felt(world: &World, rules: &Content, body: &Body, mind: &Mind) -> cour
     let c = body.condition();
     course::Felt {
         thirst: c.thirst.points() > 0,
-        hunger: c.felt_hunger(&rules.needs).felt() && c.can_eat(&rules.needs),
+        hunger: c.felt_hunger(&rules.needs).presses() && c.can_eat(&rules.needs),
         project: mind.goal.is_some(),
         home: fire::at_home(mind, body.pos()),
         hour: mind.turned_home(today(world)),

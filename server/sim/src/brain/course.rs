@@ -54,7 +54,8 @@ use crate::inventory::Inventory;
 pub(super) struct Felt {
     /// Its thirst is felt.
     pub(super) thirst: bool,
-    /// Its hunger is felt and its stomach has room.
+    /// Its hunger presses and its stomach has room (weighing step 4, 23
+    /// December 2026: before, any appetite and any room).
     pub(super) hunger: bool,
     /// It holds a project not reached.
     pub(super) project: bool,

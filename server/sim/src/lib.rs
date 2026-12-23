@@ -266,6 +266,15 @@ impl FeltHunger {
     pub fn felt(self) -> bool {
         self.appetite > 0 || self.day > 0 || self.fat > 0
     }
+
+    /// Whether its hunger presses (weighing step 4, 23 December 2026): its
+    /// pressing hunger at a whole point of its gauge, the gauge's own
+    /// step, as a thirst is felt. What opens « my hunger calmed »; its
+    /// appetite only bounds the meal.
+    #[must_use]
+    pub fn presses(self) -> bool {
+        self.day >= 1000
+    }
 }
 
 /// The state of a body: what hurts and what kills (D34).
