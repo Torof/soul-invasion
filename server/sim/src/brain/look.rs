@@ -294,35 +294,30 @@ pub(super) fn chosen(
         (Some(at), _) => (at, None),
         (None, None) => (mind.far_looks.held?, None),
     };
-    let worth = match worth {
-        Some(worth) => worth,
-        // Going on: looked from there, its look is made; stopped short
-        // of it, it gives it up.
-        None => {
-            let on = mind.far_looks.held == Some(at);
-            if mind.far_looks.made_at(at) || (on && mind.stopped && !super::within(here, at, 1)) {
-                mind.far_looks.held = None;
-                return None;
-            }
-            if on {
-                return Some(Decision {
-                    intention: Intention::move_to(id, at),
-                    why: Why::Explore,
-                });
-            }
+    // Its first step: chosen, told. Going on: looked from there, its
+    // look is made; stopped short of it, it gives it up.
+    let on = worth.is_none() && mind.far_looks.held == Some(at);
+    if worth.is_none()
+        && (mind.far_looks.made_at(at) || (on && mind.stopped && !super::within(here, at, 1)))
+    {
+        mind.far_looks.held = None;
+        return None;
+    }
+    if !on {
+        let worth = worth.unwrap_or_else(|| {
             let sight = super::sight_at(world, rules, here);
             let light = super::light_seen(world, rules, here);
             worth_at(world, rules, (id, mind), at, (light, sight))
-        }
-    };
-    news.push(News::Look {
-        body: id,
-        step: LookStep::Chosen {
-            tiles: u32::try_from(super::far(at, here).isqrt()).unwrap_or(u32::MAX),
-            worth,
-        },
-        at: world.tick().0,
-    });
+        });
+        news.push(News::Look {
+            body: id,
+            step: LookStep::Chosen {
+                tiles: u32::try_from(super::far(at, here).isqrt()).unwrap_or(u32::MAX),
+                worth,
+            },
+            at: world.tick().0,
+        });
+    }
     if super::within(here, at, 1) {
         mind.far_looks.held = None;
         news.extend(look(world, rules, (id, here), mind, How::Chosen));
