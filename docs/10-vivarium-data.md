@@ -312,6 +312,8 @@ clock, the only field no seed decides.
 | `people[].copied` | Ways it copied from camp-mates | count |
 | `people[].thin_hours` | Hours its fat reserve was under half | person-hours |
 | `people[].weak_hours` | Hours it was under a fifth | person-hours |
+| `people[].fat_by_journee.first` | Its fat reserve at each journée's end (24 December 2026, the same study): the first journée it has a gauge in, from 1; `null` with none. The fasts of a journée or more are `hunger_signals.fasts_over_a_journee` | day |
+| `people[].fat_by_journee.percent` | One figure a journée it lived from `first` on: the last of the journée's 24 gauges, in percent of its own whole reserve (the gauge read at a journée's last tick closes that journée) | `[0 to 100, …]` |
 | `people[].gathered_kj` | What it gathered over the run | kJ |
 | `people[].meals` | Meals eaten | count |
 | `people[].drinks` | Times it drank | count |
@@ -720,6 +722,9 @@ clock, the only field no seed decides.
 | `bearers.kinds` | The kinds of plants and trees that bear something, in the order of their first meeting | `["apple", …]` |
 | `bearers.cells` | Each covered chunk with bearers, placed as the world places them for the bodies: `cx`, `cy` (a chunk's column and row), the bearers in season in each of the four seasons (a kind is in season in a season when it bears on some day of it, in the world's second year), and the three most numerous kinds with their counts, the most numerous first (`kind` an index into `kinds`) | `[[cx, cy, [sp, su, au, wi], [[kind, count], …]], …]` |
 | `land_food.ring_tiles` | The land's food (25 November 2026, measures only): what the trees and plants hold, day by day, had nobody picked any (D45, D48), worked out once after the run on the chunks of the food map (`bearers`) and every chunk within the wider ring of a tribe's camp at some noon. The two rings around a camp, on the longer axis | `[500, 1000]` tiles |
+| `land_food.grid.cell_tiles` | The whole map by cells (24 December 2026, the study of tribe B's lean spring: is there food farther than the rings, and how far): the side of a cell. Every chunk of the map is read for the grid, once, after the run; `chunks`, `plants`, `bears_g`, `days` and `camps` still count only the land measured | 256 tiles |
+| `land_food.grid.cells` | Each cell's column and row, in the order of `days_kj`'s figures | `[[column, row], …]` |
+| `land_food.grid.days_kj` | For each noon in the order of `days`, the kilojoules on the plants of each cell, untouched as `days` is | `[[kJ, …], …]` |
 | `land_food.chunks` | The chunks measured (a chunk is 32 × 32 tiles, about 0.001 km²) | count |
 | `land_food.crops` | The crops, in the order of `content/crops.ron`: `"kind/material"` | `["hazel/hazelnuts", …]` |
 | `land_food.kj_per_kg` | Each crop's material's energy (`materials.ron`), in the same order | kJ a kg |

@@ -34,6 +34,11 @@ use sim::time::Tick;
 /// a metre): half a kilometre and a kilometre.
 pub const RING_TILES: [u32; 2] = [500, 1000];
 
+/// The side of a cell of the whole map's grid, in tiles: what the land
+/// holds farther than the rings (24 December 2026, the study of tribe B's
+/// lean spring: is there food farther, and how far).
+pub const GRID_TILES: u32 = 256;
+
 /// The land's food (its block of the data file).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct LandFood {
@@ -60,6 +65,12 @@ pub struct LandFood {
     /// What each tribe picked, season by season of the run: the season
     /// (from 0, the first spring), the tribe, and each crop's grams.
     pub picked_g: Vec<(u64, u8, Vec<u64>)>,
+    /// The whole map by cells of [`GRID_TILES`]: each cell's column and
+    /// row, in the order of [`LandFood::grid_days`]' figures.
+    pub grid_cells: Vec<(u32, u32)>,
+    /// Each noon, in the order of `days`: the kilojoules on the plants of
+    /// each cell of the grid, untouched.
+    pub grid_days: Vec<Vec<u64>>,
 }
 
 /// One noon of [`LandFood`].
@@ -131,6 +142,8 @@ pub struct Measure {
     years: u64,
     /// Per chunk measured: its centre and its grams by `(crop, year)`.
     chunks: Vec<(Pos, Grams)>,
+    /// Per cell of the whole map's grid, `(row, column)`: its grams.
+    grid: BTreeMap<(u32, u32), Grams>,
     /// What is measured on the whole land.
     out: LandFood,
 }
@@ -149,6 +162,7 @@ impl Measure {
             of_kind,
             years,
             chunks: Vec::new(),
+            grid: BTreeMap::new(),
             out: LandFood {
                 crops: content
                     .crops
@@ -172,25 +186,60 @@ impl Measure {
         }
     }
 
-    /// Counts the chunk at column `cx`, row `cy`, with its bearers.
-    pub fn add(&mut self, world: &World, (cx, cy): (u32, u32), bearers: &sim::crops::Bearers) {
+    /// Counts the chunk at column `cx`, row `cy`, with its bearers: into
+    /// the grid of the whole map always, and into the land measured (the
+    /// food map's chunks and the camps' rings) when `measured`.
+    pub fn add(
+        &mut self,
+        world: &World,
+        (cx, cy): (u32, u32),
+        bearers: &sim::crops::Bearers,
+        measured: bool,
+    ) {
         let mut here = Grams::new();
+        let per_cell = (GRID_TILES / CHUNK_SIZE).max(1);
+        let cell = self.grid.entry((cy / per_cell, cx / per_cell)).or_default();
         for i in 0..bearers.len() {
             let Some(crops) = self.of_kind.get(&**bearers.kind(i)) else {
                 continue;
             };
             let bearer = bearers.get(i).expect("within");
             for &crop in crops {
-                self.out.plants[crop] += 1;
+                self.out.plants[crop] += u64::from(measured);
                 for year in 1..=self.years {
                     let g = u64::from(world.bears_of_crop(&bearer, crop, year).unwrap_or(0));
-                    *here.entry((crop, year)).or_insert(0) += g;
-                    self.out.bears_g[crop][usize::try_from(year - 1).unwrap_or(0)] += g;
+                    *cell.entry((crop, year)).or_insert(0) += g;
+                    if measured {
+                        *here.entry((crop, year)).or_insert(0) += g;
+                        self.out.bears_g[crop][usize::try_from(year - 1).unwrap_or(0)] += g;
+                    }
                 }
             }
         }
-        self.out.chunks += 1;
-        self.chunks.push((centre(cx, cy), here));
+        if measured {
+            self.out.chunks += 1;
+            self.chunks.push((centre(cx, cy), here));
+        }
+    }
+
+    /// The kilojoules on the plants of each cell of the whole map's grid,
+    /// with each crop's year and share on its plant then (`on`).
+    fn grid_kj(&self, on: &[Option<(u64, u64)>]) -> Vec<u64> {
+        self.grid
+            .values()
+            .map(|grams| {
+                let mut sum: u128 = 0;
+                for (&(crop, year), &g) in grams {
+                    if let Some((_, share)) = on[crop].filter(|&(y, _)| y == year) {
+                        sum += u128::from(g)
+                            * u128::from(share)
+                            * u128::from(self.out.kj_per_kg[crop])
+                            / (u128::from(sim::crops::WHOLE) * 1000);
+                    }
+                }
+                u64::try_from(sum).unwrap_or(u64::MAX)
+            })
+            .collect()
     }
 
     /// The days' noons, with each tribe's camp at each: what is on the
@@ -266,12 +315,18 @@ impl Measure {
                     Some((camp, [fit(rings[0]), fit(rings[1])]))
                 })
                 .collect();
+            self.out.grid_days.push(self.grid_kj(&on));
             self.out.days.push(LandDay {
                 day: *day,
                 map_kj: u64::try_from(map_kj).unwrap_or(u64::MAX),
                 near,
             });
         }
+        self.out.grid_cells = self
+            .grid
+            .keys()
+            .map(|&(row, column)| (column, row))
+            .collect();
         // Each camp met, with each crop's grams within each ring.
         let years = usize::try_from(self.years).unwrap_or(1);
         for camp in camps.iter().flat_map(|(_, c)| c.iter().flatten()) {
@@ -302,6 +357,11 @@ impl LandFood {
     pub fn json(&self) -> Value {
         json!({
             "ring_tiles": RING_TILES,
+            "grid": {
+                "cell_tiles": GRID_TILES,
+                "cells": self.grid_cells,
+                "days_kj": self.grid_days,
+            },
             "chunks": self.chunks,
             "crops": self.crops,
             "kj_per_kg": self.kj_per_kg,
