@@ -1148,6 +1148,12 @@ pub struct Needs {
     /// Absent: nothing is learnt, bit for bit as before.
     #[serde(default, deserialize_with = "present")]
     pub learning: Option<Learning>,
+    /// The body's desire and the act for two (the appreciation's lot 4a,
+    /// 24 December 2026): a readiness of the body a person wakes, calmed
+    /// by the act for a time. Absent: no body desires, bit for bit as
+    /// before.
+    #[serde(default, deserialize_with = "present")]
+    pub desire: Option<Desire>,
     /// The search for an absent kin (D56, amended 27 November 2026): a
     /// close one out longer than it is known to stay out is noticed, and
     /// those of its kin moved enough go to the last place they knew it
@@ -1588,6 +1594,78 @@ impl StartingAbsences {
             ));
         }
         Ok(())
+    }
+}
+
+/// The body's desire (the appreciation's lot 4a, 24 December 2026; the
+/// card `appreciation-etude-globale-2026-12-24.md`, « Lot 4 : point
+/// d'arrêt »). A readiness of the body, not a hunger: abstinence creates
+/// no need of the tissues (Beach 1956); a body ready and a person
+/// perceived or remembered make the desire (the incentive model, Singer
+/// and Toates 1987; Toates 2009), and the act calms it for a time. The
+/// figures are in `needs.ron`, each with its source or marked réglé.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Desire {
+    /// The age a body is grown at, in years: no readiness before, and the
+    /// world's act exists only between two bodies that old. A line of
+    /// ours, named.
+    pub from_years: u32,
+    /// The readiness by age: (years, per mille), read between the points,
+    /// the first held before and the last after.
+    pub by_age_permille: Vec<(u32, u32)>,
+    /// The innate strength, drawn even from the seed and the body's id
+    /// between these two, per mille of the mean (the spread: réglé).
+    pub strength_permille: (u32, u32),
+    /// How far the men's mean stands above the women's, per mille of the
+    /// draw's standard deviation (Frankenbach et al. 2022).
+    pub sexes_apart_permille: u32,
+    /// What is left of it while nursing an infant, per mille (réglé).
+    pub nursing_permille: u32,
+    /// The body's minutes with no desire at all after an act, a man's by
+    /// his age: (years, minutes), read between the points, the first
+    /// held before and the last after. Empty: none.
+    pub nil_minutes_men: Vec<(u32, u32)>,
+    /// A woman's, the same form. Empty: none (no time at nil is
+    /// established for women).
+    pub nil_minutes_women: Vec<(u32, u32)>,
+    /// The body's minutes the desire then takes to come back whole.
+    pub return_minutes: u32,
+    /// The game minutes of the act (réglé).
+    pub act_minutes: u32,
+    /// What a desire wholly awake is worth calmed, in per mille of a day
+    /// of need (réglé, never tuned on births).
+    pub worth_permille: u32,
+}
+
+impl Desire {
+    /// The readiness of a body `age_milli` thousandths of a year old, per
+    /// mille: none before it is grown.
+    #[must_use]
+    pub fn by_age(&self, age_milli: u64) -> u64 {
+        if age_milli < u64::from(self.from_years) * 1000 {
+            return 0;
+        }
+        along(&self.by_age_permille, age_milli, 1)
+    }
+
+    /// The body's minutes at nil after an act, for a body of `sex` that
+    /// old.
+    #[must_use]
+    pub fn nil_minutes(&self, sex: Sex, age_milli: u64) -> u64 {
+        let points = match sex {
+            Sex::Male => &self.nil_minutes_men,
+            Sex::Female => &self.nil_minutes_women,
+        };
+        if points.is_empty() {
+            return 0;
+        }
+        along(points, age_milli, 1)
+    }
+
+    /// Whether a body that old is grown: the line of the act.
+    #[must_use]
+    pub fn grown(&self, age_milli: u64) -> bool {
+        age_milli >= u64::from(self.from_years) * 1000
     }
 }
 

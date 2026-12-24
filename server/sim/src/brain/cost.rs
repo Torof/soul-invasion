@@ -258,10 +258,10 @@ pub struct Chain {
 pub struct Expected {
     /// The news of a result far worse than usual, by kind of objective
     /// ([`super::ShadowKind::ALL`]'s order).
-    pub news: [u64; 10],
+    pub news: [u64; 11],
     /// The corrections, by the holder of the belief
     /// ([`super::BeliefHolder::ALL`]'s order).
-    pub corrected: [u64; 6],
+    pub corrected: [u64; 7],
     /// The weighings after one that changed what it does first.
     pub changed: u64,
 }
@@ -398,7 +398,7 @@ pub const CORNER_PLANTS_MAX: usize = 31;
 
 /// What a thought woken by an arrival was about, in
 /// [`Cost::arrived_by`]'s order (step 0 of gathering by patch).
-pub const ARRIVED_DOING: [&str; 13] = [
+pub const ARRIVED_DOING: [&str; 14] = [
     "nothing",
     "to_drink",
     "to_eat",
@@ -412,6 +412,7 @@ pub const ARRIVED_DOING: [&str; 13] = [
     "to_feed",
     "search",
     "carer",
+    "embrace",
 ];
 
 /// The age group of an age in thousandths of a year: under 3, under 16,
@@ -505,7 +506,7 @@ pub struct Cost {
     pub corner_ends_plants: [u64; 22],
     /// The thoughts woken by an arrival, by what the mind was about
     /// ([`ARRIVED_DOING`]'s order).
-    pub arrived_by: [u64; 13],
+    pub arrived_by: [u64; 14],
     /// Wall time of each part, in nanoseconds.
     pub nanos: Parts,
     /// The mental maps' room and shortest ways (keep what is read, 7

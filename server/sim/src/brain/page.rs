@@ -44,7 +44,7 @@ use super::{Brains, Mind, need_kj_per_day, sight_at, within};
 use crate::{Body, BodyId, Content, Event, ItemId, Place, Pos, World};
 
 /// The needs a page is written in, by their names in the report.
-pub const NEEDS: [&str; 4] = ["hunger", "cold", "company", "own"];
+pub const NEEDS: [&str; 5] = ["hunger", "cold", "company", "own", "desire"];
 
 /// How far a fire's warmth is read, in tiles (the world's own reach).
 const WARMTH_TILES: i32 = 10;
@@ -57,6 +57,10 @@ pub(super) enum Need {
     Company = 2,
     /// What is its own (the food it laid).
     Own = 3,
+    /// Its body's desire calmed (the appreciation's lot 4a,
+    /// [`super::desire`]): the one column a mind reads, to remember with
+    /// whom ([`Pages::first_of`]).
+    Desire = 4,
 }
 
 /// Who a mind holds as a cause of a move of its need.
@@ -75,9 +79,9 @@ pub(super) enum Cause {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Page {
     /// What it gained by it.
-    pub good: [i64; 4],
+    pub good: [i64; 5],
     /// What it lost by it, unweighed by its fear of losing.
-    pub harm: [i64; 4],
+    pub harm: [i64; 5],
 }
 
 /// The door's counter, by need: the moves written (a cause seen), those
@@ -86,13 +90,13 @@ pub struct Page {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Tally {
     /// Moves written: a person seen as a cause.
-    pub seen: [u64; 4],
+    pub seen: [u64; 5],
     /// Of those, the moves with several persons seen.
-    pub several: [u64; 4],
+    pub several: [u64; 5],
     /// Moves of its own deed alone.
-    pub own: [u64; 4],
+    pub own: [u64; 5],
     /// Moves with no cause seen: written on nobody.
-    pub unseen: [u64; 4],
+    pub unseen: [u64; 5],
     /// Things taken that the weighing has no price for.
     pub unpriced: u64,
 }
@@ -143,6 +147,22 @@ impl Pages {
         if seen.len() > 1 {
             tally.several[n] += 1;
         }
+    }
+
+    /// The good it holds of `who` in `need`.
+    pub(super) fn good_of(&self, who: BodyId, need: Need) -> i64 {
+        self.of.get(&who).map_or(0, |p| p.good[need as usize])
+    }
+
+    /// The person its memory gives first for `need`: the one it holds
+    /// the most good of in it, if any (as its thirst recalls the place
+    /// where it ceased).
+    pub(super) fn first_of(&self, need: Need) -> Option<BodyId> {
+        self.of
+            .iter()
+            .filter(|(_, p)| p.good[need as usize] > 0)
+            .max_by_key(|(who, p)| (p.good[need as usize], std::cmp::Reverse(who.0)))
+            .map(|(who, _)| *who)
     }
 
     /// A dawn: the page of one it lived nothing with keeps `keep` per

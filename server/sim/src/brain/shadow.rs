@@ -128,12 +128,16 @@ pub enum Kind {
     /// Its bed, the last objective of its list (weighing step 3, 23
     /// December 2026): the walk to where its list sleeps.
     Bed,
+    /// The act for two with a person that wakes its body's desire, or
+    /// that turned to it (the appreciation's lot 4a, 24 December 2026,
+    /// `brain::desire`): the walk to that person, then its wait there.
+    Embrace,
 }
 
 impl Kind {
     /// Every kind of objective there is, in the order of the measures
     /// ([`Kind::index`], whose match refuses a kind not listed).
-    pub const ALL: [Kind; 10] = [
+    pub const ALL: [Kind; 11] = [
         Kind::Drink,
         Kind::EatCarried,
         Kind::EatHearth,
@@ -144,6 +148,7 @@ impl Kind {
         Kind::Project,
         Kind::Endure,
         Kind::Bed,
+        Kind::Embrace,
     ];
 
     /// Its place in [`Kind::ALL`].
@@ -160,6 +165,7 @@ impl Kind {
             Kind::Project => 7,
             Kind::Endure => 8,
             Kind::Bed => 9,
+            Kind::Embrace => 10,
         }
     }
 
@@ -177,6 +183,7 @@ impl Kind {
             Kind::Project => "project",
             Kind::Endure => "endure",
             Kind::Bed => "bed",
+            Kind::Embrace => "embrace",
         }
     }
 
@@ -323,6 +330,8 @@ pub(super) struct Piece {
     /// A way of doing: what its count says it is worth, in thousandths of
     /// a per mille of a day of need, signed (lot 1 of « apprendre »).
     gain: i64,
+    /// The person an act for two is with.
+    who: Option<BodyId>,
 }
 
 impl Piece {
@@ -336,7 +345,26 @@ impl Piece {
             done: 0,
             doubt: 0,
             gain: 0,
+            who: None,
         }
+    }
+
+    /// The act for two with `who`, standing at `at`: the walk there, its
+    /// `minutes`, worth `gain` thousandths of a per mille of a day of
+    /// need calmed (the appreciation's lot 4a, [`super::desire`]).
+    pub(super) fn embrace(at: Pos, who: BodyId, minutes: u64, gain: i64) -> Self {
+        Piece {
+            minutes,
+            stop: minutes,
+            gain,
+            who: Some(who),
+            ..Piece::at(Kind::Embrace, at, 0)
+        }
+    }
+
+    /// The person its act for two is with.
+    pub(super) fn who(&self) -> Option<BodyId> {
+        self.who
     }
 
     /// A piece looked for: where it lies is not known; the walk counted is
@@ -787,6 +815,10 @@ enum Spend {
     Gather,
     Hands,
     Rest,
+    /// The act for two: awake, at an effort of gathering's order (D73).
+    Act,
+    /// Awake and still, waiting for a person: no minute of it is slept.
+    Awake,
 }
 
 /// A sequence's state as it is projected.
@@ -896,6 +928,7 @@ pub(super) fn gather_at(mind: &Mind, kj: u64, (at, store, want_kj): (Pos, bool, 
         done: 0,
         doubt: 0,
         gain: 0,
+        who: None,
     }
 }
 
@@ -951,6 +984,7 @@ pub(super) fn held(
                 done: full.saturating_sub(left),
                 doubt: 0,
                 gain: 0,
+                who: None,
             }),
         };
     }
@@ -993,6 +1027,10 @@ pub(super) fn held(
             .map(|p| p.doubted(place_doubt(world, rules, mind, p.key.at))),
         Doing::ToDrink(place) => Some(Piece::at(Kind::Drink, place.stand, 0)),
         Doing::ToEat(_, at) => Some(Piece::at(Kind::Eat, at, u64::MAX)),
+        // The act for two it went for or waits at: as it was offered.
+        Doing::ToEmbrace(who) | Doing::Embracing(who) => {
+            mind.embrace.held.filter(|p| p.who == Some(who))
+        }
         _ => None,
     };
     // Its project, held while nothing else is (decision lot 4): the walk
@@ -1091,9 +1129,9 @@ impl<'a> Laws<'a> {
                 load_permille: 0,
                 m_per_hour: self.m_per_hour,
             },
-            Spend::Gather => Exertion::Gather,
+            Spend::Gather | Spend::Act => Exertion::Gather,
             Spend::Hands => Exertion::Hands,
-            Spend::Rest => Exertion::Rest { asleep: false, fed },
+            Spend::Rest | Spend::Awake => Exertion::Rest { asleep: false, fed },
         }
     }
 
@@ -1349,7 +1387,7 @@ impl<'a> Laws<'a> {
                     slept,
                 );
             }
-            if spend != Spend::Rest {
+            if !matches!(spend, Spend::Rest | Spend::Awake) {
                 // D61: an hour of effort, tired_permille_per_hour at full
                 // fatigue felt.
                 s.value -= mi * self.tired_permille_per_hour * 1000 * self.felt(s) / 100 / 60;
@@ -1633,6 +1671,28 @@ impl<'a> Laws<'a> {
                     s.value += p.gain * chance / 100;
                 }
             }
+            Kind::Embrace => {
+                // The act for two: its minutes by the person, whose past
+                // answers are the least it expects to wait again (one
+                // more holder, [`super::expect`]); worth the desire it
+                // calms, at its chance.
+                let Some(who) = p.who else {
+                    return;
+                };
+                let person = (Holder::Person, expect::person(who));
+                let least = self
+                    .mind
+                    .expect
+                    .of(Holder::Person)
+                    .least(person.1, self.today);
+                // Awake all along, the night too: its wait still, the
+                // act at its effort.
+                self.pass(s, least.saturating_sub(minutes), Spend::Awake, person);
+                self.pass(s, minutes, Spend::Act, person);
+                if part != Part::ToStop || p.stop == p.minutes {
+                    s.value += p.gain * chance / 100;
+                }
+            }
             Kind::Project | Kind::Endure | Kind::Bed => {}
         }
     }
@@ -1791,7 +1851,7 @@ pub(super) fn bound(
         Kind::EatHearth => food(piece.kj),
         Kind::Eat => food(u64::MAX),
         Kind::Store => i64::try_from(mind.home_seen.1 * 1_000_000 / need).unwrap_or(0),
-        Kind::Way | Kind::Project => piece.gain,
+        Kind::Way | Kind::Project | Kind::Embrace => piece.gain,
         Kind::Gesture | Kind::Endure | Kind::Bed => 0,
     };
     relief * (100 - i64::from(piece.doubt) / 2) / 100 - walk
@@ -2647,7 +2707,7 @@ impl Act {
             Kind::EatCarried | Kind::EatHearth | Kind::Eat => Act::Eat,
             Kind::Store => Act::Store,
             Kind::Gesture | Kind::Way => Act::Hands,
-            Kind::Project => Act::Other,
+            Kind::Project | Kind::Embrace => Act::Other,
             Kind::Endure => Act::Stay,
             Kind::Bed => Act::Home,
         }
@@ -3227,6 +3287,7 @@ mod tests {
             done: 0,
             doubt: 0,
             gain: 0,
+            who: None,
         }
     }
 
@@ -3315,6 +3376,7 @@ mod tests {
                 done: 0,
                 doubt: 0,
                 gain: 0,
+                who: None,
             };
             let rival = (
                 1,
@@ -3474,6 +3536,7 @@ mod tests {
             },
             Kind::Way => Piece::way(at, 30, 5),
             Kind::Project => Piece::project(at, 5),
+            Kind::Embrace => Piece::embrace(at, BodyId(2), 15, 5),
         };
         let read = |kind: Kind, at: Pos| {
             let mut s = start;
@@ -3536,5 +3599,89 @@ mod tests {
             ],
             "the kinds priced at no minute to their state at hand"
         );
+    }
+    /// The appreciation's lot 4a, its laws together on a small world: a
+    /// woman and a man in each other's sight, neither wed nor kin, fed
+    /// and rested. The body of each is woken by the other; one walks to
+    /// the other and turns to it, the other answers of its own weighing,
+    /// and the act made calms both and is written, as any good lived, on
+    /// the page each holds of the other. Nobody is sent: one whose body
+    /// the other does not wake (its kin, marked from childhood) is never
+    /// weighed.
+    #[test]
+    fn two_in_sight_whose_bodies_wake_meet_make_the_act_and_write_it_on_each_others_page() {
+        use super::super::circle::Kinship;
+        use super::super::page::Need;
+        let (mut world, rules, mut brains, woman) = one(8);
+        let camp = world.bodies[0].pos();
+        let man = world.spawn_near(camp).expect("room by the camp");
+        let years = u64::from(world.calendar().days_per_age_year());
+        world.set_birth(man, 30 * years, crate::content::Sex::Male);
+        brains.adopt_at(&world, &rules, man, camp);
+        brains.minds.get_mut(&man).expect("his mind").home_seen = (0, 10_000);
+        morning(&mut world, &rules, &mut brains, woman);
+        morning(&mut world, &rules, &mut brains, man);
+        let felt = |w: &World, id| w.desire_permille(&rules, w.body(id).expect("alive"));
+        assert!(felt(&world, woman) > 0 && felt(&world, man) > 0);
+        // Kin marked from childhood wakes nothing, a spouse does.
+        {
+            let (her, him) = (world.body(woman).unwrap(), world.body(man).unwrap());
+            let mind = brains.minds.get_mut(&woman).unwrap();
+            assert!(super::super::desire::wakes(
+                &world,
+                &rules,
+                (her, mind),
+                him
+            ));
+            mind.known_kin.push((man, Kinship::Sibling));
+            assert!(!super::super::desire::wakes(
+                &world,
+                &rules,
+                (her, mind),
+                him
+            ));
+            mind.known_kin.pop();
+            mind.known_kin.push((man, Kinship::Spouse));
+            assert!(super::super::desire::wakes(
+                &world,
+                &rules,
+                (her, mind),
+                him
+            ));
+            mind.known_kin.pop();
+        }
+        let (mut events, mut made, mut asked) = (Vec::new(), Vec::new(), 0);
+        for _ in 0..1_200 {
+            events.clear();
+            world.step(&rules, &mut events);
+            for (_, decision) in brains.think(&world, &rules, &events) {
+                world.queue(decision.intention.clone());
+            }
+            for e in &events {
+                match *e {
+                    crate::Event::EmbraceAsked { .. } => asked += 1,
+                    crate::Event::Embraced { calmed, .. } => made.push(calmed),
+                    _ => {}
+                }
+            }
+            if !made.is_empty() {
+                break;
+            }
+        }
+        assert!(asked >= 1, "one turned to the other");
+        assert_eq!(made.len(), 1, "the other answered: the act");
+        assert!(made[0].0 > 0 && made[0].1 > 0, "{made:?}");
+        assert_eq!(felt(&world, woman), 0, "calmed");
+        assert_eq!(felt(&world, man), 0, "calmed");
+        // Lot 2's door wrote the good of the act, and nothing else of it.
+        let worth = i64::from(rules.needs.desire.as_ref().unwrap().worth_permille);
+        for (who, other, calmed) in [(woman, man, made[0]), (man, woman, made[0])] {
+            let good = brains.minds[&who].pages.good_of(other, Need::Desire);
+            assert!(
+                good == worth * i64::from(calmed.0) || good == worth * i64::from(calmed.1),
+                "{good}"
+            );
+            assert_eq!(brains.minds[&who].pages.first_of(Need::Desire), Some(other));
+        }
     }
 }

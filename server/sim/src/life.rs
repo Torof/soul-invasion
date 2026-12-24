@@ -183,8 +183,11 @@ impl World {
         }
         let needs = &rules.needs;
         let keep = usize::try_from(needs.life.conceive_gain_days).unwrap_or(usize::MAX);
+        // Every body's since the desire (the appreciation's lot 4a): its
+        // readiness follows the same balance. Before, the women's alone.
+        let all = needs.desire.is_some();
         for woman in &mut self.bodies {
-            if woman.sex != Sex::Female {
+            if woman.sex != Sex::Female && !all {
                 continue;
             }
             let left = woman.condition.reserve_left_j(needs);
@@ -1170,9 +1173,13 @@ mod tests {
     }
 
     #[test]
-    fn a_womans_dawns_are_kept_for_her_gain_never_a_mans_nor_with_life_off() {
+    fn a_womans_dawns_are_kept_for_her_gain_a_mans_only_for_his_desire_none_with_life_off() {
         let mut rules = fed_rules();
         rules.needs.life.conceive_percent_by_gain.clear();
+        // No body desires here: a man's dawns serve nothing and none is
+        // kept. With the desire, his readiness reads them as hers.
+        let desire = rules.needs.desire.take();
+        assert!(desire.is_some(), "the content's");
         // Her gain read in the content's day's need (these rules burn none).
         let mut needs = rules.needs.clone();
         needs.hunger_per_day = 100;
@@ -1204,6 +1211,16 @@ mod tests {
                 assert_eq!(her.reserve_gain_percent(&needs), 0);
             }
         }
+        rules.needs.desire = desire;
+        let mut w = world_with(true);
+        let (_, husband) = couple_of(&mut w);
+        for _ in 0..3 {
+            to_dawn(&mut w, &rules, &mut events);
+        }
+        assert!(
+            !w.body(husband).unwrap().reserve_dawns.is_empty(),
+            "his body's readiness follows his balance"
+        );
     }
 
     #[test]

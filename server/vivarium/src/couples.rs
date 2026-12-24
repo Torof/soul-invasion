@@ -65,6 +65,14 @@ pub struct Lived {
     pages: Vec<(u64, PagesHeld)>,
     /// The counter of the pages' door, since the start.
     tally: PagesTally,
+    /// Each turning to another for the act for two (the appreciation's
+    /// lot 4a, `sim::desire`): the tick, who, to whom, whether the world
+    /// wrote them spouses then, and the desire of who turned, per mille.
+    asks: Vec<[u64; 5]>,
+    /// Each act for two ended: the tick, who turned first, who answered,
+    /// whether the world wrote them spouses then, what it calmed of each
+    /// (per mille), and whether it was night.
+    acts: Vec<[u64; 7]>,
 }
 
 /// A body's night: at its own campement, at another's, out, never lain.
@@ -134,6 +142,16 @@ impl Lived {
     pub fn pages(&mut self, day: u64, pages: PagesHeld, tally: PagesTally) {
         self.pages.push((day, pages));
         self.tally = tally;
+    }
+
+    /// One turned to another for the act for two (`sim::desire`).
+    pub fn asked(&mut self, row: [u64; 5]) {
+        self.asks.push(row);
+    }
+
+    /// An act for two ended (`sim::desire`).
+    pub fn embraced(&mut self, row: [u64; 7]) {
+        self.acts.push(row);
     }
 
     /// The JSON block: the pairs ever written spouses or ever lain within
@@ -211,6 +229,8 @@ impl Lived {
             "bodies": bodies,
             "pairs": pairs,
             "standings": standings,
+            "asks": self.asks,
+            "acts": self.acts,
         })
     }
 }

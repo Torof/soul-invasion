@@ -82,6 +82,10 @@ pub(super) enum Step {
     /// A look, where it stands or at a point in view (lot 2 of
     /// « apprendre »): a rival of the weighing only, never in the rank.
     Look,
+    /// The act for two with a person that wakes its body's desire, or
+    /// that turned to it (the appreciation's lot 4a, [`super::desire`]):
+    /// a rival of the weighing only, never in the rank.
+    Embrace,
     /// The day's plan said at the fire: the move, a group's turn, a look
     /// out.
     FirePlan,
@@ -116,6 +120,7 @@ impl Step {
             Step::SearchKin => "search_kin",
             Step::Hands => "hands",
             Step::Look => "look",
+            Step::Embrace => "embrace",
             Step::FirePlan => "fire_plan",
             Step::GatherStore => "gather_store",
             Step::NothingWorth => "nothing_worth",
@@ -592,7 +597,9 @@ fn rank_act(offer: &Offer, mind: &Mind) -> shadow::Act {
         | Step::SearchKin
         // Its problems' acts, not proposed by the open weighing yet.
         | Step::Hands
-        | Step::FirePlan => Act::Other,
+        | Step::FirePlan
+        // The act for two: an act of its own.
+        | Step::Embrace => Act::Other,
     }
 }
 
@@ -631,7 +638,7 @@ fn propose(step: Step, t: &mut Thought<'_>, mind: &mut Mind) -> Option<Offer> {
         Step::Hunger => hunger(t, mind),
         Step::SearchKin => search_kin(t, mind),
         Step::Hands => hands(t, mind),
-        Step::Look => None,
+        Step::Look | Step::Embrace => None,
         Step::FirePlan => fire_plan(t, mind),
         Step::GatherStore => gather_store(t, mind),
         Step::NothingWorth => nothing_worth(t, mind),
@@ -926,6 +933,7 @@ fn weighed_first(t: &mut Thought<'_>, mind: &mut Mind, kept: Kept, store: bool) 
             Doing::Gathering(_) => Some(Offer::of(None)),
             Doing::ToDrink(place) => thirst_at(t, mind, Some(place.stand)),
             Doing::ToEat(..) => hunger(t, mind),
+            Doing::ToEmbrace(who) | Doing::Embracing(who) => embrace(t, mind, who),
             Doing::ToGather(_) if !store => hunger(t, mind),
             // A walk to gather for its store: its own step re-reads it.
             _ => None,
@@ -952,9 +960,71 @@ fn weighed_first(t: &mut Thought<'_>, mind: &mut Mind, kept: Kept, store: bool) 
                 super::look::chosen(t.world, t.rules, (t.id, t.here), mind, t.news, held)
                     .map(|d| Offer::of(Some(d)))
             }
+            // The act for two of its list, or the one just offered: with
+            // the person it was weighed with.
+            Step::Embrace => {
+                let piece = kept
+                    .entry
+                    .filter(|e| e.key().kind == SKind::Embrace)
+                    .map(|e| e.piece)
+                    .or(mind.embrace.offered);
+                let who = piece.and_then(|p| p.who())?;
+                mind.embrace.held = piece;
+                embrace(t, mind, who)
+            }
             _ => None,
         },
     }
+}
+
+/// The act for two with `who`, its weighing having chosen it (the
+/// appreciation's lot 4a, [`super::desire`]): within its reach, it turns
+/// to that person, and waits turned to it; in its sight, it walks to it;
+/// out of its sight, to where it last saw it. Come there and not seeing
+/// it, it answers nothing: news.
+fn embrace(t: &mut Thought<'_>, mind: &mut Mind, who: BodyId) -> Option<Offer> {
+    let (world, rules, id, here) = (t.world, t.rules, t.id, t.here);
+    let sight = sight_at(world, rules, here);
+    let seen = world
+        .body(who)
+        .filter(|b| b.condition().vitality.points() > 0 && within(b.pos(), here, sight));
+    if let Some(other) = seen {
+        if within(other.pos(), here, 1) {
+            if other.condition().asleep {
+                return None;
+            }
+            // Turned to it already: it waits.
+            if mind.doing == Doing::Embracing(who) && t.body.turned_to() == Some(who) {
+                return Some(Offer::of(None));
+            }
+            return Some(
+                Offer::of(decided(
+                    Intention::Embrace {
+                        body: id,
+                        other: who,
+                    },
+                    Why::Desire,
+                ))
+                .doing(Doing::Embracing(who)),
+            );
+        }
+        return Some(
+            Offer::of(decided(Intention::move_to(id, other.pos()), Why::Desire))
+                .doing(Doing::ToEmbrace(who)),
+        );
+    }
+    let last = mind
+        .own
+        .iter()
+        .find(|c| c.who == who)
+        .and_then(|c| c.seen)?;
+    if within(last.at, here, 1) {
+        return None;
+    }
+    Some(
+        Offer::of(decided(Intention::move_to(id, last.at), Why::Desire))
+            .doing(Doing::ToEmbrace(who)),
+    )
 }
 
 /// The next act of a way of doing it keeps, its weighing having chosen it
@@ -1486,6 +1556,14 @@ fn rivals(t: &mut Thought<'_>, mind: &mut Mind) -> (Vec<(i64, Rival)>, Option<i6
             mind.far_looks.offered = Some((at, worth));
             offer(&mut out, mind, Step::Look, Piece::way(at, minutes, worth));
         }
+    }
+    // The act for two, if a person wakes its body's desire (the
+    // appreciation's lot 4a, [`super::desire`]): weighed as any act, the
+    // walk to the person paid by the weighing.
+    mind.embrace.offered = None;
+    if let Some((b, rival)) = super::desire::offer(world, rules, (id, body, here), mind, carried) {
+        mind.embrace.offered = Some(rival.piece);
+        out.push((b, rival));
     }
     out.sort_by_key(|(b, _)| std::cmp::Reverse(*b));
     // A drink not among the two weighed lacks what parts its bound from

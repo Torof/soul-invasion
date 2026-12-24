@@ -67,6 +67,8 @@ pub(super) struct Felt {
     pub(super) home: bool,
     /// The hour it set itself for its walk to its bed came.
     pub(super) hour: bool,
+    /// A desire of its body is left to wake ([`crate::desire`]).
+    pub(super) desire: bool,
 }
 
 impl Felt {
@@ -79,6 +81,7 @@ impl Felt {
             Kind::Eat | Kind::EatCarried | Kind::EatHearth => !self.hunger,
             Kind::Project => !self.project,
             Kind::Bed => self.home,
+            Kind::Embrace => !self.desire,
             // What it gathers for its store, its hands' deeds: no state
             // read here; their proposers answer, or do not.
             Kind::Store | Kind::Gesture | Kind::Way | Kind::Endure => false,
@@ -320,7 +323,7 @@ mod tests {
     const NOW: Now = Now {
         tick: 0,
         per_minute: 10,
-        worst: [0; 6],
+        worst: [0; 7],
     };
 
     const THIRSTY_HUNGRY: Felt = Felt {
@@ -330,6 +333,7 @@ mod tests {
         project: false,
         home: false,
         hour: false,
+        desire: false,
     };
 
     fn entry(kind: Kind, x: i32) -> Entry {
