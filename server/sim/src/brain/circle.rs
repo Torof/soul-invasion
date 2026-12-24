@@ -631,6 +631,35 @@ impl Brains {
     }
 }
 
+/// Each mind's figure and its own in the order of their ties, as read for
+/// the measures: the mind, the one it turns to if any, its own from the
+/// heaviest tie.
+pub type StandingsHeld = Vec<(BodyId, Option<BodyId>, Vec<BodyId>)>;
+
+impl Brains {
+    /// Each mind's figure (`Mind::attachment`) and its own by the rank
+    /// of their ties (`Mind::ranks`, 1 first), nobody held dead, as the
+    /// night's reading does (the appreciation's lot 1, 24 December 2026:
+    /// where each of a couple stands on the other's page). A reading for
+    /// the vivarium's measures, never the source of a decision.
+    #[must_use]
+    pub fn standings_held(&self, world: &World, rules: &Content) -> StandingsHeld {
+        self.minds
+            .iter()
+            .filter_map(|(&id, mind)| {
+                let body = world.body(id)?;
+                let held = mind.attachment(world, rules, body, &|_| true);
+                let own = mind
+                    .ranks(world, rules, body, (&held, &|_| true))
+                    .into_iter()
+                    .map(|(who, _)| who)
+                    .collect();
+                Some((id, held.figure, own))
+            })
+            .collect()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

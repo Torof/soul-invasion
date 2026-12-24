@@ -78,6 +78,7 @@ pub mod json;
 pub mod land_food;
 pub mod lands;
 // --- the hearth's pooling (25 November 2026): its own module ---
+pub mod couples;
 mod hunger_signals;
 pub mod nights;
 pub mod place;
@@ -3496,6 +3497,9 @@ pub fn run_watched(
             well_probe.season_ended((&world, &brains), (tick / ticks_per_day, alive), season);
             trust_probe.season_ended((&world, &brains, content), tick / ticks_per_day);
             circles.push((tick / ticks_per_day, brains.circles_held(&world, content)));
+            nights_probe
+                .lived
+                .season_ended(tick / ticks_per_day, brains.standings_held(&world, content));
             wood_probe.take((&world, &brains), tick / ticks_per_day);
         }
         // The age-year whose ticks are elapsing, from 1 (D57's measures).
