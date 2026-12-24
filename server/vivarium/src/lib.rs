@@ -99,6 +99,10 @@ pub mod problems;
 pub mod objectives;
 // --- end of the objective slot ---
 pub mod pyramid;
+// --- the theatre (D74, 24 December 2026): its own modules ---
+pub mod theatre;
+pub mod turn;
+// --- end of the theatre ---
 
 /// Nanoseconds since `started`, saturated: a measure.
 fn elapsed_ns(started: Instant) -> u64 {
@@ -391,6 +395,10 @@ pub struct Settings {
     /// (written beside the JSON, `*.pesee.json`) tells what it would have
     /// chosen, by situation and by the rank's step. Off, the default.
     pub pesee: bool,
+    /// A scene of the theatre (D74): the run is replayed to its instant,
+    /// copied there and played on for its minutes only; `days` is not
+    /// read. `None`, the default: an ordinary run, as it was.
+    pub scene: Option<theatre::Scene>,
 }
 
 /// How a camp's people are born at the start.
@@ -480,6 +488,7 @@ impl Default for Settings {
             count_trust: false,
             shadow: false,
             pesee: false,
+            scene: None,
         }
     }
 }
@@ -505,6 +514,8 @@ pub enum RunError {
     Prepare(String),
     /// A map's recipe does not hold together.
     Recipe(PathBuf, String),
+    /// A scene of the theatre cannot be set (D74).
+    Scene(String),
 }
 
 impl std::fmt::Display for RunError {
@@ -520,6 +531,7 @@ impl std::fmt::Display for RunError {
             Self::Calendar(source) => write!(f, "calendar: {source:?}"),
             Self::Prepare(why) => write!(f, "{why}"),
             Self::Recipe(path, why) => write!(f, "the recipe {}: {why}", path.display()),
+            Self::Scene(why) => write!(f, "the scene: {why}"),
         }
     }
 }
@@ -2438,6 +2450,8 @@ pub struct Report {
     /// The one weighing in shadow (lot 3.0, `--pesee`): written beside the
     /// JSON, not in it.
     pub pesee: Option<serde_json::Value>,
+    /// The scene of the theatre played, if one was asked (D74).
+    pub scene: Option<theatre::Played>,
     /// Gathering by patch, step 0 (7 December 2026): each body's rates
     /// an hour out and in the hand, what the looks did, the corners' runs
     /// and why they ended, the arrivals by what the mind was about.
@@ -3312,7 +3326,20 @@ pub fn run_watched(
     // A sample 24 times a day: the day is 7,200 game seconds, so a
     // "hour" of the curves is a twenty-fourth of it, 300 game seconds.
     let ticks_per_sample = (calendar.ticks_per_day() / 24).max(1);
-    let ticks = u64::from(settings.days) * calendar.ticks_per_day();
+    // A scene of the theatre (D74): the run stops at its end.
+    let scene_hours = settings
+        .scene
+        .as_ref()
+        .map(|s| theatre::Hours::of(content, &calendar, s.at.0));
+    let scene_tick = settings
+        .scene
+        .as_ref()
+        .zip(scene_hours)
+        .map(|(s, hours)| s.tick(hours));
+    let ticks = settings.scene.as_ref().zip(scene_hours).map_or(
+        u64::from(settings.days) * calendar.ticks_per_day(),
+        |(s, hours)| s.tick(hours) + s.turns(hours),
+    );
     let mut samples = vec![sample(&world, content, &mut people)];
     // The helpers set off from the camps before the first tick.
     if let Some(placer) = &placer {
@@ -3325,7 +3352,9 @@ pub fn run_watched(
     // The campements told the world once they are first known (5 December
     // 2026): the beasts' camps from the first night, not from the first
     // dawn's eve.
-    let mut camps_told = false;
+    let mut turn = turn::Turn::new(settings, ticks_per_day, camps[0]);
+    let mut stage: Option<theatre::Stage> = None;
+    let mut reached_s = 0.0;
     let mut cost = cost::CostProbe::default();
     // What grows (7 December 2026): counted at the start, at each cycle's
     // end and at the end.
@@ -3349,74 +3378,16 @@ pub fn run_watched(
             cost.day(&world);
         }
         events.clear();
-        // A spouse believed dead, or one back who finds itself so (D49,
-        // amended 7 December 2026): its link undone, told as a parting.
-        for (a, b) in brains.take_unlinked() {
-            if world.unlink(a, b) {
-                events.push(Event::Parted { a, b });
-            }
-        }
-        // The homes the minds hold, told before each dawn (D49, amended
-        // 24 November 2026): spouses part by their homes, not by where
-        // they slept.
-        let first_camps = !camps_told && brains.campements().camps().next().is_some();
-        if (world.tick().0 + 1).is_multiple_of(ticks_per_day) || first_camps {
-            camps_told = true;
-            let homes: Vec<(BodyId, Pos)> = world
-                .bodies()
-                .iter()
-                .filter_map(|b| brains.mind(b.id()).map(|m| (b.id(), m.home())))
-                .collect();
-            world.set_homes(homes);
-            // Their campements and fires (D64): the hearths of the
-            // weddings and of the contagion.
-            let camps: Vec<(BodyId, u32, Pos)> = brains
-                .campements()
-                .camps()
-                .flat_map(|c| c.members.iter().map(move |&m| (m, c.id, c.fire)))
-                .collect();
-            world.set_camps(camps);
-            // The things the minds remember (block 2, lot B1): a piece of
-            // dead wood none remembers goes back into the ground at dawn.
-            world.set_remembered(brains.remembered_things());
-        }
+        // The turn's glue, shared with a scene's fork ([`turn::Turn`]): a
+        // couple undone, the homes and camps told before each dawn.
+        turn.open(&mut world, &mut brains, &mut events);
         // --- the conceptions (25 November 2026) ---
         conception.before(&world, content, &people);
         // --- end of the conceptions ---
-        // Lightning placed by hand (`--strike`): at mid-afternoon of the
-        // journées asked, by the home most of the people hold.
-        if let Some(law) = content.burning.as_ref() {
-            let next = world.tick().0 + 1;
-            let afternoon = ticks_per_day * 15 / 24;
-            if next % ticks_per_day == afternoon
-                && settings
-                    .strikes
-                    .iter()
-                    .any(|d| u64::from(*d) == next / ticks_per_day + 1)
-            {
-                // Where the band lives now: the home most minds hold
-                // (the camp may have moved since the start).
-                let mut homes: BTreeMap<Pos, u32> = BTreeMap::new();
-                for b in world.bodies() {
-                    if let Some(m) = brains.mind(b.id()) {
-                        *homes.entry(m.home()).or_default() += 1;
-                    }
-                }
-                let home = homes
-                    .iter()
-                    .max_by_key(|(p, n)| (**n, std::cmp::Reverse((p.y, p.x))))
-                    .map_or(camps[0], |(p, _)| *p);
-                world.lightning_strike(home, law, content);
-            }
-        }
+        // Lightning placed by hand (`--strike`).
+        turn.strike(&mut world, &brains, content);
         let stepped = Instant::now();
-        world.step(content, &mut events);
-        if settings.fed {
-            let ids: Vec<BodyId> = world.bodies().iter().map(sim::Body::id).collect();
-            for id in ids {
-                world.set_reserve_percent(id, 100, content);
-            }
-        }
+        turn.step(&mut world, content, &mut events);
         cost.step_ns += elapsed_ns(stepped);
         // --- the conceptions (25 November 2026) ---
         conception.after(&world, content, &events);
@@ -3789,9 +3760,7 @@ pub fn run_watched(
                         ),
                     };
                     chronicle.push(entry.clone());
-                    if settings.brain {
-                        brains.adopt_born(&world, content, *body, *mother);
-                    }
+                    turn.born(&world, &mut brains, content, event);
                     let child = people.entry(*body).or_default();
                     child.tribe = tribe;
                     child.born_at = Some(*at);
@@ -3901,7 +3870,7 @@ pub fn run_watched(
         cost.think_ns += elapsed_ns(thinking);
         // The nights held at the fires, logged now (D55, amended 7
         // December 2026).
-        let nights_held = brains.take_nights();
+        let (nights_held, batch) = turn::Turn::settle(&mut world, &mut brains);
         hands.nights(&nights_held);
         hearth_log.add(
             &brains,
@@ -3910,21 +3879,16 @@ pub fn run_watched(
             (hearth_keep, calendar.days_per_cycle()),
         );
         camps_probe.tick(&mut brains);
-        // A spouse learnt the death (D49, amended 1 December 2026).
-        for id in brains.take_widowed() {
-            world.widow(id);
-        }
         water_probe.thoughts(&world, &decisions);
         // The trials (D50): what the brains tried, judged and copied, in
         // the chronicle, on the person's page and in the counters.
-        let batch = brains.news();
         journal.write((&world, content), (tick, day), &events, &batch);
         // --- the food carried home (25 November 2026) ---
         carried.thoughts((&world, &brains, content), &decisions, &batch);
         // --- end of the food carried home ---
         walks_probe.decisions(&world, &brains, &decisions);
-        for (body, decision) in decisions {
-            people.entry(body).or_default().note(
+        for (body, decision) in &decisions {
+            people.entry(*body).or_default().note(
                 Entry {
                     tick,
                     day,
@@ -3932,8 +3896,9 @@ pub fn run_watched(
                 },
                 every_line,
             );
-            world.queue(decision.intention);
         }
+        let staged = stage.is_some().then(|| decisions.clone());
+        turn::Turn::queue(&mut world, decisions);
         // --- the mental map (4 December 2026) ---
         for news in &batch {
             carte.news(news, &brains);
@@ -4581,7 +4546,33 @@ pub fn run_watched(
                 wills_of(&world, &brains, &mut people, (t, year), content, &mut tally);
             }
         }
+        // --- the theatre (D74): the instant copied at its turn's end, the
+        // scene of origin played, and the run's own turns kept after it
+        // for the fidelity line ---
+        if let Some((scene, hours)) = settings.scene.as_ref().zip(scene_hours) {
+            if Some(tick) == scene_tick {
+                reached_s = looping.elapsed().as_secs_f64();
+                stage = Some(theatre::Stage::open(
+                    scene,
+                    (settings.seed, &settings.world.key()),
+                    (&world, &brains, &turn),
+                    content,
+                    hours,
+                )?);
+            } else if let (Some(stage), Some(decisions)) = (stage.as_mut(), staged.as_ref()) {
+                stage.original(&world, decisions);
+            }
+        }
+        // --- end of the theatre ---
     }
+    let scene = match stage {
+        Some(stage) => {
+            let mut played = stage.close(content)?;
+            played.reached_s = reached_s;
+            Some(played)
+        }
+        None => None,
+    };
     for (id, person) in &mut people {
         if let Some(mind) = brains.mind(*id) {
             person.will = Some(mind.will());
@@ -4746,6 +4737,7 @@ pub fn run_watched(
         place: place_probe,
         night_classes: nights_probe,
         pesee: settings.pesee.then(|| pesee_probe.json()),
+        scene,
         walks: {
             walks_probe.finish(&world);
             walks_probe
@@ -6343,7 +6335,7 @@ fn name(people: &BTreeMap<BodyId, Person>, id: BodyId) -> String {
 }
 
 /// A body's own name spelled (D72), empty when it has none.
-fn spelled(world: &World, content: &Content, id: BodyId) -> String {
+pub(crate) fn spelled(world: &World, content: &Content, id: BodyId) -> String {
     world
         .body(id)
         .and_then(|b| content.names.spell(b.names().own))
@@ -8195,6 +8187,7 @@ mod tests {
             count_trust: false,
             shadow: false,
             pesee: false,
+            scene: None,
         }
     }
 
@@ -8725,6 +8718,27 @@ mod tests {
         let html = control.fixed();
         assert!(!html.contains(" tries a way: "));
         assert!(html.contains("<b>The trials</b> (D50): off"));
+    }
+
+    /// The theatre's own test (D74): on a tiny world, the copy of an
+    /// instant left as it is replays the run turn for turn, every
+    /// decision and every body. Nothing is expected of any person.
+    #[test]
+    fn a_scene_left_as_it_is_replays_the_run() {
+        let settings = Settings {
+            scene: Some(theatre::Scene {
+                at: (1, 9, 0),
+                watch: vec!["1".to_owned(), "2".to_owned()],
+                minutes: 4,
+                variants: vec![theatre::Variant::parse("food 500 near 1").unwrap()],
+                content: String::new(),
+                sources: String::new(),
+            }),
+            ..small()
+        };
+        let played = run_with(&settings, content()).unwrap().scene.unwrap();
+        assert!(played.faithful, "{}", played.texts[0].story);
+        assert_eq!(played.texts.len(), 2);
     }
 
     /// D50's tiny first (the brief of 22 November 2026): one band of 25

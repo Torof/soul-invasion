@@ -929,6 +929,7 @@ mod tests {
             count_trust: false,
             shadow: false,
             pesee: false,
+            scene: None,
         };
         let mut content = content().clone();
         content.needs.reserve_kj = 60_000;

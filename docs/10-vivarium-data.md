@@ -1679,6 +1679,30 @@ target after looking again); `skirt` (it walks along an obstacle, seeing no way 
 (it lies down to sleep). A turn or an arrival on the tile of the point before is not written;
 a point of the same tick and tile as the one before replaces it.
 
+## Beside the data: a scene of the theatre (`--scene-at`)
+
+With `--scene-at D:H:M --scene-watch A,B` (D74, 24 December 2026) the vivarium writes no report:
+it replays the run to that instant, copies it and plays the copy `--scene-minutes` game minutes
+(30 by default). The stories are printed; with `--scene-out DIR` each copy's two texts are written,
+in French, under `DIR/origine/` (nothing changed) and `DIR/variante-N/` (one `--scene-variant`
+each: `food <kJ> near <person>`, `fire near <person>`, `fat <percent> of <person>`):
+
+- `histoire.txt`: the cast (name, age, ties, state in words), the place and the hour, then what
+  happens, a sentence a fact, in order. A sentence told again keeps its first line with
+  « (N fois, jusqu'à H) ». After a variant's story, its first difference with the scene of origin.
+- `trace.txt`: a line a thought of a watched person (`tick`, hour, who, `réveil`: what woke it;
+  `marche`: the rank's step; `rang` and `ouverte`: the class the rank took and the one the open
+  weighing would; the seven classes' values, `-` where none; `acte` and `pourquoi`; then the
+  gauges: `faim`, `soif`, `sommeil`, `froid`, `souffle` in points, `graisse` in percent of its
+  reserve, `douleur`), a line « sans pensée depuis H » when a gauge crosses a tenth with no thought
+  since, and a line `nouvelle` for every other news of the person.
+
+Both begin with the scene's address (seed, journée, hour, persons, world, content, the sources'
+commit) and the **fidelity line**: the copy left as it is against the run going on for the same
+minutes, turn by turn; ✅ identical, or ❌ with the first turn and what differs. Nothing else in a
+scene's texts is a verdict. Hours and minutes are the body clock's; a journée begins at dawn, so
+`59:21:10` is in the night that ends journée 59.
+
 ## Beside the data: the lab's series file
 
 The laboratory (D52) keeps a series in `<runs-dir>/<series>/serie.json` (the full layout is in

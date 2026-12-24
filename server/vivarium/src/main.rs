@@ -3,6 +3,7 @@
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+use vivarium::theatre::{Played, Scene, Variant};
 use vivarium::{Settings, Start, WorldKind, map_sheet, prepare, run};
 
 const USAGE: &str = "\
@@ -191,6 +192,21 @@ vivarium [options]   runs a world of the simulation headless and accelerated,
   --page minimal|full      the page: minimal (default since lab 6: the
                            settings, the end, the map; the lab reads the
                            data) or full (the long page of before)
+  --scene-at D:H:M         the theatre (D74): replay the run to journée D at
+                           H h M of the game clock, copy that instant and
+                           play it on, watching a few persons; the run
+                           stops there (--days and --out are not read).
+                           The story is printed in French; nothing is
+                           judged but the copy's fidelity to the run
+  --scene-watch A,B        the persons watched, each by its number or its
+                           name (needed with --scene-at)
+  --scene-minutes N        game minutes played from the instant (default 30)
+  --scene-variant FORM     one more copy with one thing of the frame
+                           changed (repeatable): \"food <kJ> near <person>\",
+                           \"fire near <person>\", \"fat <percent> of <person>\"
+  --scene-out DIR          write each copy's histoire.txt and trace.txt
+                           under DIR (origine/, variante-1/…); without it
+                           the stories are only printed
   --help                   this";
 
 /// What the command line asks.
@@ -203,6 +219,8 @@ struct Options {
     prepare: bool,
     /// Draw the map to this file, run nothing (`--map-png`).
     map_png: Option<PathBuf>,
+    /// Where a scene's texts are written (`--scene-out`).
+    scene_out: Option<PathBuf>,
 }
 
 #[allow(
@@ -218,6 +236,12 @@ fn parse(args: &[String]) -> Result<Option<Options>, String> {
     let mut prepare = false;
     let mut map_png = None;
     let mut tribes: Option<u32> = None;
+    // The theatre (D74): the scene asked, piece by piece.
+    let mut scene_at: Option<(u64, u32, u32)> = None;
+    let mut scene_watch: Vec<String> = Vec::new();
+    let mut scene_minutes = 30;
+    let mut scene_variants = Vec::new();
+    let mut scene_out = None;
     // The start asked, and whether a founders' flag was given.
     let mut start: Option<Start> = None;
     let mut founders_flag = false;
@@ -329,6 +353,36 @@ fn parse(args: &[String]) -> Result<Option<Options>, String> {
             "--seed" => settings.seed = number(value(&mut i, "--seed")?, "--seed")?,
             "--content" => settings.content = Some(PathBuf::from(value(&mut i, "--content")?)),
             "--out" => out = PathBuf::from(value(&mut i, "--out")?),
+            "--scene-at" => {
+                let text = value(&mut i, "--scene-at")?;
+                let parts: Vec<u32> = text
+                    .split(':')
+                    .map(|p| p.parse().map_err(|_| ()))
+                    .collect::<Result<_, _>>()
+                    .map_err(|()| format!("--scene-at: D:H:M, not {text}"))?;
+                match parts.as_slice() {
+                    [day, hour, minute] if *day >= 1 && *hour < 24 && *minute < 60 => {
+                        scene_at = Some((u64::from(*day), *hour, *minute));
+                    }
+                    _ => return Err(format!("--scene-at: D:H:M, not {text}")),
+                }
+            }
+            "--scene-watch" => {
+                scene_watch = value(&mut i, "--scene-watch")?
+                    .split(',')
+                    .map(|w| w.trim().to_owned())
+                    .filter(|w| !w.is_empty())
+                    .collect();
+            }
+            "--scene-minutes" => {
+                scene_minutes = small(&mut i, "--scene-minutes", "too long")?;
+            }
+            "--scene-variant" => {
+                scene_variants.push(Variant::parse(&value(&mut i, "--scene-variant")?)?);
+            }
+            "--scene-out" => {
+                scene_out = Some(PathBuf::from(value(&mut i, "--scene-out")?));
+            }
             "--page" => {
                 full_page = match value(&mut i, "--page")?.as_str() {
                     "minimal" => false,
@@ -396,13 +450,94 @@ fn parse(args: &[String]) -> Result<Option<Options>, String> {
     settings
         .calendar()
         .map_err(|e| format!("the calendar: {e}"))?;
+    match scene_at {
+        Some(at) => {
+            if scene_watch.is_empty() {
+                return Err("--scene-at needs --scene-watch A,B".to_owned());
+            }
+            settings.days = u32::try_from(at.0).map_err(|_| "--scene-at: too late".to_owned())?;
+            settings.scene = Some(Scene {
+                at,
+                watch: scene_watch,
+                minutes: scene_minutes.max(1),
+                variants: scene_variants,
+                content: String::new(),
+                sources: String::new(),
+            });
+        }
+        None if !scene_watch.is_empty() || !scene_variants.is_empty() || scene_out.is_some() => {
+            return Err(
+                "--scene-watch, --scene-variant and --scene-out need --scene-at".to_owned(),
+            );
+        }
+        None => {}
+    }
     Ok(Some(Options {
         settings,
         out,
         full_page,
         prepare,
         map_png,
+        scene_out,
     }))
+}
+
+/// The sources this binary was built from, as they stand now: their git
+/// commit, and whether they hold changes not committed (the scene's
+/// address, D74).
+fn sources() -> String {
+    let git = |args: &[&str]| {
+        std::process::Command::new("git")
+            .arg("-C")
+            .arg(env!("CARGO_MANIFEST_DIR"))
+            .args(args)
+            .output()
+            .ok()
+            .filter(|o| o.status.success())
+            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_owned())
+    };
+    match git(&["rev-parse", "--short=8", "HEAD"]) {
+        Some(commit) => match git(&["status", "--porcelain", "--untracked-files=no"]) {
+            Some(changes) if !changes.is_empty() => {
+                format!("{commit} avec des changements non commités")
+            }
+            _ => commit,
+        },
+        None => "commit inconnu".to_owned(),
+    }
+}
+
+/// A scene's texts printed, and written under `out` if given (D74).
+fn scene_told(played: &Played, out: Option<&Path>, wall_s: f64) -> ExitCode {
+    for text in &played.texts {
+        println!("{}", text.story);
+        if let Some(out) = out {
+            let dir = out.join(&text.name);
+            let written = std::fs::create_dir_all(&dir)
+                .and_then(|()| std::fs::write(dir.join("histoire.txt"), &text.story))
+                .and_then(|()| std::fs::write(dir.join("trace.txt"), &text.trace));
+            if let Err(error) = written {
+                eprintln!("vivarium: cannot write {}: {error}", dir.display());
+                return ExitCode::FAILURE;
+            }
+        }
+    }
+    match out {
+        Some(out) => println!("Les textes : {}", out.display()),
+        None => println!("La trace n'est pas écrite : donner --scene-out DIR."),
+    }
+    println!(
+        "Temps réels : {:.1} s pour arriver à l'instant ; par copie jouée : {} ; {:.1} s en tout.",
+        played.reached_s,
+        played
+            .copy_s
+            .iter()
+            .map(|s| format!("{s:.1} s"))
+            .collect::<Vec<_>>()
+            .join(", "),
+        wall_s
+    );
+    ExitCode::SUCCESS
 }
 
 /// Where the report's data goes: beside the page, the same stem with
@@ -413,7 +548,7 @@ fn json_path(out: &Path) -> PathBuf {
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let options = match parse(&args) {
+    let mut options = match parse(&args) {
         Ok(Some(options)) => options,
         Ok(None) => {
             println!("{USAGE}");
@@ -454,6 +589,12 @@ fn main() -> ExitCode {
             }
         };
     }
+    let content = vivarium::content_dir(&options.settings)
+        .map_or_else(|_| "?".to_owned(), |dir| dir.display().to_string());
+    if let Some(scene) = options.settings.scene.as_mut() {
+        scene.content = content;
+        scene.sources = sources();
+    }
     let report = match run(&options.settings) {
         Ok(report) => report,
         Err(error) => {
@@ -461,6 +602,9 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    if let Some(played) = &report.scene {
+        return scene_told(played, options.scene_out.as_deref(), report.wall_s);
+    }
     let page = if options.full_page {
         report.full_html()
     } else {
