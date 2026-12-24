@@ -1593,8 +1593,14 @@ pub(super) fn seek(
     if body.making().is_some() {
         return None;
     }
-    // In a trial of its hands, its walk back is the trial's.
-    let trying = mind.trial.is_some_and(|t| t.way == Way::Hands);
+    // What came of its last gesture is read here as at every thought of
+    // its hands ([`hands_look`]; 24 December 2026): before, setting off
+    // home, nothing read it, and neither « done » nor « it gave nothing »
+    // reached its mind. Person 42 of the run of seed 733 struck a flint
+    // worn down to a gram 392 times over nine journées, by day and by
+    // night, the same blow found again at each thought. In a trial of its
+    // hands, its walk back is the trial's.
+    let (trying, in_arms) = hands_look(world, rules, (id, here), mind, news);
     let now = super::causes::perceived(world, rules, id);
     let worth = mind
         .counts
@@ -1607,7 +1613,7 @@ pub(super) fn seek(
         return None;
     }
     let near = i32::try_from(rules.needs.hands.near_tiles).unwrap_or(4);
-    let have = at_hand(world, rules, here, mind, carried(world, rules, id));
+    let have = at_hand(world, rules, here, mind, in_arms);
     let deeds = wanted(rules, mind, trying);
     let ends = ends(rules, mind, After::of(rules, mind, trying));
     let (found, lacked) = walk_back(
@@ -1646,6 +1652,10 @@ pub(super) fn seek(
         if worth <= paid(detour(at)) {
             return None;
         }
+        // Done for what it gives, it is remembered of the thing it is done
+        // on, should that thing not give it, as at its hands' own thought
+        // ([`hands_think`], amended 28 November 2026).
+        mind.handwork.sought = (deed.gesture != Gesture::PickUp).then(|| (deed, target.thing()));
         let decision = go_do(world, rules, (id, here), (target, deed), mind, news);
         go_on_after(mind, &decision);
         return Some(decision);
