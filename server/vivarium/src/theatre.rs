@@ -247,6 +247,20 @@ impl Names {
         }
     }
 
+    /// « de Mimi », « d'Ithanul ».
+    fn de(&self, id: BodyId) -> String {
+        let name = self.name(id);
+        let vowel = name
+            .chars()
+            .next()
+            .is_some_and(|c| "aeiouyhAEIOUYHÉé".contains(c));
+        if vowel {
+            format!("d'{name}")
+        } else {
+            format!("de {name}")
+        }
+    }
+
     fn numbered(&self, id: BodyId) -> String {
         format!("{} ({})", self.name(id), id.0)
     }
@@ -424,6 +438,18 @@ enum Fact {
     Follows(BodyId),
     /// Reads a [`Decision`] of any other gesture of the hands.
     Handles(&'static str),
+    /// Reads [`Event::EmbraceAsked`], told of the one who turns.
+    Asks(BodyId),
+    /// Reads [`Event::EmbraceAsked`], told of the one turned to, who alone
+    /// perceives it.
+    AskedBy(BodyId),
+    /// Reads [`Event::Embraced`]: the act for two ended, told of either.
+    Together(BodyId),
+    /// Reads the mind's page of a person ([`Page::answers`]): an ask made
+    /// of it ended with no answer, one occasion more in what it expects
+    /// of that person. The ask left and the refusal seen write the same;
+    /// the refusal seen has no event of its own.
+    Unanswered(BodyId),
     /// Reads [`Event::BodyAte`].
     Ate,
     /// Reads [`Event::BodyDrank`] and [`Event::DrankFrom`].
@@ -526,8 +552,11 @@ fn page_words(need: usize, good: bool) -> &'static str {
         ("cold", false) => "plus de froid",
         ("company", true) => "une nuit moins seule",
         ("company", false) => "une nuit plus seule",
-        (_, true) => "une chose à soi retrouvée",
-        (_, false) => "une chose à soi perdue",
+        ("own", true) => "une chose à soi retrouvée",
+        ("own", false) => "une chose à soi perdue",
+        ("desire", true) => "son désir calmé",
+        (_, true) => "un besoin calmé",
+        (_, false) => "un besoin laissé sans réponse",
     }
 }
 
@@ -588,6 +617,7 @@ fn words(fact: &Fact, she: bool, names: &Names) -> String {
                 Why::Hands => " pour un travail de ses mains",
                 Why::Search => " à la recherche d'un proche absent",
                 Why::Rest => "",
+                Why::Desire => ", par désir",
                 Why::Carer => " pour rester près de qui le garde",
             };
             let start = if *gives_up {
@@ -604,17 +634,28 @@ fn words(fact: &Fact, she: bool, names: &Names) -> String {
         Fact::PicksUp => "ramasse quelque chose".into(),
         Fact::PutsDown => "pose ce qu'".to_owned() + il + " portait",
         Fact::Feeds(p) => format!("donne à manger à {}", names.name(*p)),
-        Fact::FedBy(p) => format!("reçoit à manger de {}", names.name(*p)),
+        Fact::FedBy(p) => format!("reçoit à manger {}", names.de(*p)),
         Fact::Carries(p) => format!("prend {} dans ses bras", names.name(*p)),
         Fact::Follows(p) => format!("suit {}", names.name(*p)),
         Fact::Handles(what) => (*what).to_owned(),
+        Fact::Asks(p) => format!("se tourne vers {} et lui demande", names.name(*p)),
+        Fact::AskedBy(p) => format!(
+            "voit {} se tourner vers {} et lui demander",
+            names.name(*p),
+            if she { "elle" } else { "lui" }
+        ),
+        Fact::Together(p) => format!("et {} s'isolent un moment", names.name(*p)),
+        Fact::Unanswered(p) => format!(
+            "attendait une réponse {}, elle n'est pas venue : {il} est déçu{e}",
+            names.de(*p)
+        ),
         Fact::Ate => "mange".into(),
         Fact::Drank => "boit".into(),
         Fact::FallsAsleep => "s'endort".into(),
         Fact::WakesUp => "se réveille".into(),
         Fact::WokenBy { by, tiles } => format!(
-            "est réveillé{e} par le bruit de {}, qui bouge à {}",
-            names.name(*by),
+            "est réveillé{e} par le bruit {}, qui bouge à {}",
+            names.de(*by),
             metres(*tiles)
         ),
         Fact::Refused => "veut faire un geste, et le monde le lui refuse".into(),
@@ -634,13 +675,13 @@ fn words(fact: &Fact, she: bool, names: &Names) -> String {
         Fact::Hurts { more: true } => "a mal".into(),
         Fact::Hurts { more: false } => "a moins mal".into(),
         Fact::Good { by, need } => format!(
-            "garde un bien de {} : {}",
-            names.name(*by),
+            "garde un bien {} : {}",
+            names.de(*by),
             page_words(*need, true)
         ),
         Fact::Harm { by, need } => format!(
-            "garde un tort de {} : {}",
-            names.name(*by),
+            "garde un tort {} : {}",
+            names.de(*by),
             page_words(*need, false)
         ),
         Fact::FarWorse => format!(
@@ -653,7 +694,7 @@ fn words(fact: &Fact, she: bool, names: &Names) -> String {
         Fact::FearHeard => "entend la peur d'un autre dans la nuit".into(),
         Fact::Lost => "ne retrouve plus son chemin dans le noir".into(),
         Fact::CarerLost(p) => format!("ne voit plus {}, qui le garde", names.name(*p)),
-        Fact::Widowed(p) => format!("apprend la mort de {}", names.name(*p)),
+        Fact::Widowed(p) => format!("apprend la mort {}", names.de(*p)),
         Fact::TakenFrom(Some(p)) => {
             format!("voit que {} a pris ce qu'{il} avait posé", names.name(*p))
         }
@@ -1002,7 +1043,11 @@ impl<'a> Watcher<'a> {
                     Goal::Somewhere
                 };
                 (
-                    format!("walk {target:?} {:?}", decision.why),
+                    // A walk after a person who moves is one walk told once.
+                    match to {
+                        Goal::Person(p) => format!("walk to {} {:?}", p.0, decision.why),
+                        _ => format!("walk {target:?} {:?}", decision.why),
+                    },
                     Fact::Walks {
                         to,
                         tiles: tiles_between(w.state.at, *target),
@@ -1025,7 +1070,12 @@ impl<'a> Watcher<'a> {
             }
             // The mouthful and the draught are told when the world makes
             // them ([`Fact::Ate`], [`Fact::Drank`]).
-            Intention::Eat { .. } | Intention::Drink { .. } | Intention::DrinkFrom { .. } => {
+            // So is the turn to another and the act for two
+            // ([`Fact::Asks`], [`Fact::Together`]).
+            Intention::Eat { .. }
+            | Intention::Drink { .. }
+            | Intention::DrinkFrom { .. }
+            | Intention::Embrace { .. } => {
                 return None;
             }
             Intention::Cut { .. } => ("cut".into(), Fact::Handles("coupe du bois")),
@@ -1045,6 +1095,18 @@ impl<'a> Watcher<'a> {
         let mut facts = Vec::new();
         for event in events {
             let fact = match event {
+                Event::EmbraceAsked { body, of } if *body == id => {
+                    (format!("asks {}", of.0), Fact::Asks(*of))
+                }
+                Event::EmbraceAsked { body, of } if *of == id => {
+                    (format!("asked by {}", body.0), Fact::AskedBy(*body))
+                }
+                Event::Embraced { body, with, .. } if *body == id => {
+                    (format!("together {}", with.0), Fact::Together(*with))
+                }
+                Event::Embraced { body, with, .. } if *with == id => {
+                    (format!("together {}", body.0), Fact::Together(*body))
+                }
                 Event::BodyAte { body, .. } if *body == id => ("ate".to_owned(), Fact::Ate),
                 Event::BodyDrank { body, .. } | Event::DrankFrom { body, .. } if *body == id => {
                     ("drank".to_owned(), Fact::Drank)
@@ -1263,6 +1325,19 @@ impl<'a> Watcher<'a> {
                         self.tell(tick, id, format!("harm {} {need}", by.0), &fact, None);
                     }
                 }
+                // An ask made of that person ended: one occasion more in
+                // what it expects of it; with no act ended between the two
+                // this turn, it had no answer.
+                let occasion = page.answers.lived > was.answers.lived
+                    || page.answers.swung != was.answers.swung;
+                let together = events.iter().any(|e| {
+                    matches!(e, Event::Embraced { body, with, .. }
+                        if (*body == id && *with == by) || (*body == by && *with == id))
+                });
+                if occasion && !together {
+                    let fact = Fact::Unanswered(by);
+                    self.tell(tick, id, format!("unanswered {}", by.0), &fact, None);
+                }
             }
             self.watched[k].pages = pages;
             for (key, fact) in Self::news_facts(id, news) {
@@ -1371,16 +1446,13 @@ fn cast_words(
             let Some(o) = world.body(other) else {
                 continue;
             };
-            let name = names.name(other);
+            let name = names.de(other);
             if body.spouse() == Some(other) {
-                ties.push(format!(
-                    "{} de {name}",
-                    if she { "épouse" } else { "époux" }
-                ));
+                ties.push(format!("{} {name}", if she { "épouse" } else { "époux" }));
             } else if body.mother() == Some(other) || body.father() == Some(other) {
-                ties.push(format!("{} de {name}", if she { "fille" } else { "fils" }));
+                ties.push(format!("{} {name}", if she { "fille" } else { "fils" }));
             } else if o.mother() == Some(id) || o.father() == Some(id) {
-                ties.push(format!("{} de {name}", if she { "mère" } else { "père" }));
+                ties.push(format!("{} {name}", if she { "mère" } else { "père" }));
             }
         }
         let mut traits = vec![
@@ -1464,7 +1536,7 @@ fn cast_words(
         },
         match (fire, cast.first()) {
             (Some(tiles), Some(id)) =>
-                format!(", un feu brûle à {} de {}", metres(tiles), names.name(*id)),
+                format!(", un feu brûle à {} {}", metres(tiles), names.de(*id)),
             _ => ", sans feu proche".to_owned(),
         }
     );
@@ -1683,9 +1755,9 @@ impl Stage {
                 world.spawn_item(&material, grams, tile);
                 Ok(format!(
                     "{kj} kJ de nourriture ({grams} g de « {material} », la nourriture la plus \
-                     présente dans le monde à cet instant) posés par terre à {} de {}",
+                     présente dans le monde à cet instant) posés par terre à {} {}",
                     metres(tiles_between(at, tile)),
-                    self.names.name(id)
+                    self.names.de(id)
                 ))
             }
             Variant::Fire { near } => {
@@ -1698,23 +1770,23 @@ impl Stage {
                 let item = world.spawn_item(&law.tree.drop_material, law.tree.drop_g, tile);
                 let lit = world.set_burning(item, content);
                 Ok(format!(
-                    "une branche {} à {} de {}",
+                    "une branche {} à {} {}",
                     if lit {
                         "allumée"
                     } else {
                         "posée, qui n'a pas pris feu,"
                     },
                     metres(tiles_between(at, tile)),
-                    self.names.name(id)
+                    self.names.de(id)
                 ))
             }
             Variant::Fat { percent, of } => {
                 let (id, _) = body(world, of)?;
                 world.set_reserve_percent(id, *percent, content);
                 Ok(format!(
-                    "la réserve de graisse de {} mise à {percent} % (état posé à la main, \
+                    "la réserve de graisse {} mise à {percent} % (état posé à la main, \
                      inventé : il n'a pas été vécu)",
-                    self.names.name(id)
+                    self.names.de(id)
                 ))
             }
         }
