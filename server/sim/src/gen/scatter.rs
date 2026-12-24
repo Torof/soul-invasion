@@ -146,6 +146,9 @@ pub(crate) mod purpose {
     /// The run's seed mixed into the map's for the life rule's draws
     /// (`World::set_life_seed`), so runs on one land live apart.
     pub(crate) const LIFE_SEED: u64 = 0x11fe_5eed;
+    /// A body's innate strength of desire (`crate::desire`), salted
+    /// apart from the life rule's draws.
+    pub(crate) const DESIRE_STRENGTH: u64 = 0x11fe_de51;
     /// See `LIFE_HOUR`.
     pub(crate) const LIFE_CONCEIVE: u64 = 0x11fe_c04c;
     /// See `LIFE_HOUR`.

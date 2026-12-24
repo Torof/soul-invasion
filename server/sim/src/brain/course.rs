@@ -67,6 +67,8 @@ pub(super) struct Felt {
     pub(super) home: bool,
     /// The hour it set itself for its walk to its bed came.
     pub(super) hour: bool,
+    /// A desire of its body is left to wake ([`crate::desire`]).
+    pub(super) desire: bool,
 }
 
 impl Felt {
@@ -79,6 +81,7 @@ impl Felt {
             Kind::Eat | Kind::EatCarried | Kind::EatHearth => !self.hunger,
             Kind::Project => !self.project,
             Kind::Bed => self.home,
+            Kind::Embrace => !self.desire,
             // What it gathers for its store, its hands' deeds: no state
             // read here; their proposers answer, or do not.
             Kind::Store | Kind::Gesture | Kind::Way | Kind::Endure => false,
@@ -310,6 +313,21 @@ impl Course {
     pub(super) fn erase(&mut self, key: Key) {
         self.asleep.retain(|a| a.entry.key() != key);
     }
+
+    /// The act for two with `who` was asked and not answered, seen: every
+    /// objective of its list that was that act, weighed before the
+    /// answer, is gone with what it was weighed on; offered again, it is
+    /// weighed at what is now expected of that person
+    /// ([`super::desire`]).
+    pub(super) fn unanswered(&mut self, who: crate::BodyId) {
+        let with = |e: &Entry| e.piece.who() == Some(who);
+        self.asleep.retain(|a| !with(&a.entry));
+        self.rest.retain(|e| !with(e));
+        if self.head.as_ref().is_some_and(with) {
+            self.head = None;
+            self.serving = None;
+        }
+    }
 }
 
 #[cfg(test)]
@@ -320,7 +338,7 @@ mod tests {
     const NOW: Now = Now {
         tick: 0,
         per_minute: 10,
-        worst: [0; 6],
+        worst: [0; 7],
     };
 
     const THIRSTY_HUNGRY: Felt = Felt {
@@ -330,6 +348,7 @@ mod tests {
         project: false,
         home: false,
         hour: false,
+        desire: false,
     };
 
     fn entry(kind: Kind, x: i32) -> Entry {

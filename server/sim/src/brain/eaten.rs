@@ -87,10 +87,10 @@ impl Eater {
     /// What the mind believes it eats in a journée, kJ: its counted
     /// belief, else `begin`; never under the least it expects, worn as a
     /// memory is ([`carte::hold`], as [`super::expect`] wears its own).
-    fn believed(&self, begin: u64, today: u32) -> u64 {
-        let value = self
-            .eats
-            .map_or(begin, |k| u64::try_from(k.value).unwrap_or(0));
+    fn believed(&self, begin: u64, (today, season): (u32, u32)) -> u64 {
+        let value = self.eats.map_or(begin, |k| {
+            u64::try_from(k.read(u64::from(today) * 1000, season)).unwrap_or(0)
+        });
         let least = self.least.map_or(0, |(kj, day)| {
             kj * carte::hold(1, day, today).isqrt() / 1000
         });
@@ -171,7 +171,7 @@ pub(super) fn look(world: &World, rules: &Content, (body, here): (&Body, Pos), m
         let Some((hunger, begin)) = shown else {
             continue;
         };
-        let believed = e.believed(begin, today);
+        let believed = e.believed(begin, (today, super::season_days(world)));
         let spent = e.ate + hunger;
         let worst = e.gaps.iter().copied().max().unwrap_or(0);
         if !e.rang && hunger > 0 && believed > 0 && spent * 1000 > believed * (1000 + worst) {
@@ -201,7 +201,7 @@ pub(super) fn asked(world: &World, rules: &Content, body: &Body, mind: &Mind) ->
             continue;
         }
         let left = e
-            .believed(begin(body, mind, size), today)
+            .believed(begin(body, mind, size), (today, super::season_days(world)))
             .saturating_sub(e.ate);
         let tie = u64::try_from(super::others::tie(world, rules, (body, mind), c)).unwrap_or(0);
         sum += left * tie / 1000;
@@ -240,13 +240,14 @@ pub(super) fn day_closed(
                 count: INNATE_COUNT,
                 last: day.0,
                 lived: 0,
+                ..Known::default()
             });
-            let expected = u64::try_from(eats.value).unwrap_or(0);
+            let expected = u64::try_from(eats.read(u64::from(day.0) * 1000, day.1)).unwrap_or(0);
             // The measure, of those tonight asks for (an infant takes the
             // breast).
             if !infant(world, rules, mind, e.who) {
                 learnt.named_days += 1;
-                learnt.named_believed_kj += e.believed(begin, day.0);
+                learnt.named_believed_kj += e.believed(begin, day);
                 learnt.named_seen_kj += e.ate;
                 learnt.named_sight_milli += weight;
                 learnt.named_eaten_kj += eaten.get(&e.who).copied().unwrap_or(0);
@@ -258,7 +259,11 @@ pub(super) fn day_closed(
                 clock::overran(&mut e.gaps, found.saturating_sub(expected), expected);
                 e.least = None;
             }
-            eats.pool(i64::try_from(found).unwrap_or(i64::MAX), weight, day);
+            eats.pool(
+                i64::try_from(found).unwrap_or(i64::MAX),
+                weight,
+                super::soi::At::of(world, rules),
+            );
             e.eats = Some(eats);
         }
         e.ate = 0;
@@ -434,7 +439,13 @@ mod tests {
         let e = &brains.minds[&mother].eaters[0];
         let least = e.least.expect("the least she expects").0;
         assert!(least > own / 2 + bite, "what she ate and her hunger shown");
-        assert_eq!(e.believed(own / 2, today_u32(&world)), least);
+        assert_eq!(
+            e.believed(
+                own / 2,
+                (today_u32(&world), super::super::season_days(&world))
+            ),
+            least
+        );
     }
 
     #[test]
@@ -459,7 +470,7 @@ mod tests {
                 &BTreeMap::new(),
                 &mut learnt,
             );
-            mind.eaters[0].believed(0, today_u32(&world))
+            mind.eaters[0].believed(0, (today_u32(&world), super::super::season_days(&world)))
         };
         let begin = own / 2;
         assert_eq!(brains.minds[&mother].eaters[0].who, child);

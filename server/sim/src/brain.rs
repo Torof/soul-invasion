@@ -119,6 +119,7 @@ pub mod counted;
 mod course;
 mod deaths;
 mod dependence;
+mod desire;
 mod dials;
 mod doubt;
 mod ears;
@@ -399,6 +400,10 @@ pub enum Why {
     /// A young child keeps to its carer it sees, or looks for her where it
     /// last saw her (O16, amended 1 December 2026).
     Carer,
+    /// A person wakes its body's desire, or turned to it: it walks to
+    /// that person, or turns to it for the act for two (the
+    /// appreciation's lot 4a, `crate::desire`).
+    Desire,
 }
 
 /// A thought: what a body was asked, and why.
@@ -447,6 +452,10 @@ enum Doing {
     /// A young child walking behind its carer, to her, or to where it
     /// last saw her (O16, amended 1 December 2026).
     Carer(BodyId),
+    /// Walking to a person for the act for two ([`desire`]).
+    ToEmbrace(BodyId),
+    /// Turned to a person within its reach for the act for two.
+    Embracing(BodyId),
 }
 
 /// What its map answers to « can I get there, which way » (lot 3 of the
@@ -4031,6 +4040,8 @@ pub struct Mind {
     /// looked from, the waters it saw only from afar, a look offered or
     /// under way.
     far_looks: look::Looks,
+    /// Its desire between two thoughts ([`desire`]).
+    embrace: desire::Held,
     /// The deaths of its own it saw, where and how heavy (lot D1, law 3).
     deaths_seen: Vec<place::DeathSeen>,
     /// The circle of its own (lot D2 of the moves, law 4): the people it
@@ -4584,6 +4595,7 @@ impl Mind {
             reach: (0, 0),
             stay: place::Stay::new(home),
             far_looks: look::Looks::default(),
+            embrace: desire::Held::default(),
             deaths_seen: Vec::new(),
             own: Vec::new(),
             beds: Vec::new(),
@@ -7607,6 +7619,9 @@ pub struct Brains {
     soi_lived: u64,
     /// The counter of the pages' door ([`page::Tally`], a measure).
     pages_tally: page::Tally,
+    /// The asks for the act for two perceived by the one asked and not
+    /// yet answered by its weighing: who asked, of whom ([`desire`]).
+    embrace_asks: Vec<(BodyId, BodyId)>,
     soi_told: u64,
     /// The journées a body learnt what its effort costs from (K13).
     effort_learnt: u64,
@@ -8821,6 +8836,7 @@ impl Brains {
             stores_learnt: store::StoresLearnt::default(),
             soi_lived: 0,
             pages_tally: page::Tally::default(),
+            embrace_asks: Vec::new(),
             soi_told: 0,
             effort_learnt: 0,
             camp_waters: BTreeMap::new(),
@@ -9477,6 +9493,7 @@ impl Brains {
         }
         self.notice(events, world, rules);
         self.note_place(events);
+        self.note_embraces(events, world, rules);
         self.pages_events(events, world, rules);
         self.hearth_events(events, world, rules);
         self.see_eaten(events, world, rules);
@@ -9909,6 +9926,7 @@ impl Brains {
         }
         self.owed += used.saturating_sub(allowance);
         self.work = used;
+        self.see_answers(world, rules);
         self.pending.extend(pending);
         // Who found a body learnt the death itself (B20, amended 2
         // December 2026): it grieves, or is widowed, at the next turn.
@@ -14263,6 +14281,7 @@ fn course_felt(world: &World, rules: &Content, body: &Body, mind: &Mind) -> cour
         project: mind.goal.is_some(),
         home: fire::at_home(mind, body.pos()),
         hour: mind.turned_home(today(world)),
+        desire: world.desire_permille(rules, body) > 0,
     }
 }
 
@@ -15003,6 +15022,7 @@ fn doing_index(doing: Doing) -> usize {
         Doing::ToFeed(_) => 10,
         Doing::Search => 11,
         Doing::Carer(_) => 12,
+        Doing::ToEmbrace(_) | Doing::Embracing(_) => 13,
     }
 }
 

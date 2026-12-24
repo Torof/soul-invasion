@@ -587,7 +587,11 @@ fn publish(shared: &Shared, world: &World, rules: &Content, event: &Event) {
         // Where one lies (D70) is the vivarium's for now: a body refused
         // its place, a sleeper woken by a neighbour.
         | Event::PlaceTaken { .. }
-        | Event::WokenBy { .. } => {}
+        | Event::WokenBy { .. }
+        // The act for two is never on the wire (D73): nothing shown,
+        // nothing said.
+        | Event::EmbraceAsked { .. }
+        | Event::Embraced { .. } => {}
         Event::DrinkRefused { body, at, reason } => {
             shared.tell_pilot(*body, drink_refused_view(*body, *at, *reason));
         }

@@ -70,28 +70,36 @@ pub enum Holder {
     /// The sky as it knows it: the light left cut its work short of its
     /// state.
     Sky,
+    /// A person: how long it takes to give what is wanted of it (the
+    /// appreciation's lot 4a, 24 December 2026, law 3 of its card brought
+    /// forward for this holder: « à chaque fois qu'il y a une déception,
+    /// l'espoir baisse »). One more holder of the one mechanism, nothing
+    /// of its own: what was spent by a person without the state coming
+    /// is the least expected of it again, worn as every memory is.
+    Person,
 }
 
 impl Holder {
     /// Every holder, in the order of the measures.
-    pub const ALL: [Holder; 6] = [
+    pub const ALL: [Holder; 7] = [
         Holder::Way,
         Holder::Place,
         Holder::Count,
         Holder::Gesture,
         Holder::Body,
         Holder::Sky,
+        Holder::Person,
     ];
 
     /// Whether the minutes its belief prices reach the state wanted: a
-    /// way to its end, a place until it gave what was wanted. A count and
+    /// way to its end, a place or a person until it gave what was wanted. A count and
     /// a gesture price the step under way of a work, not the work to its
     /// state (`shadow`: « no worth of the gesture is kept: its time », a
     /// simplification, named), its body's rest is no cost, and a work the
     /// light cuts short is not read to its state: nothing to compare to
     /// the state.
     const fn to_state(self) -> bool {
-        matches!(self, Holder::Way | Holder::Place)
+        matches!(self, Holder::Way | Holder::Place | Holder::Person)
     }
 
     /// Its name in the report.
@@ -104,13 +112,19 @@ impl Holder {
             Holder::Gesture => "gesture",
             Holder::Body => "body",
             Holder::Sky => "sky",
+            Holder::Person => "person",
         }
     }
 }
 
 /// Where a belief applies, as its holder keys it: the point a way goes
-/// to, a grove, the point of a deed.
+/// to, a grove, the point of a deed, a person ([`person`]).
 pub(super) type Address = ((i32, i32), (i32, i32));
+
+/// The address of what is expected of the person `who`.
+pub(super) fn person(who: crate::BodyId) -> Address {
+    ((0, 0), (i32::try_from(who.0).unwrap_or(i32::MAX), 0))
+}
 
 /// Minutes of an objective and who priced them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -193,7 +207,7 @@ impl Expectation {
 pub(super) struct Now {
     pub(super) tick: u64,
     pub(super) per_minute: u64,
-    pub(super) worst: [u64; 6],
+    pub(super) worst: [u64; 7],
 }
 
 /// What it spent on a leg whose state did not come: news.
@@ -397,7 +411,7 @@ impl Holds for Lived {
 /// Every holder's lived gaps and floors, in a mind.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub(super) struct Beliefs {
-    held: [Lived; 6],
+    held: [Lived; 7],
 }
 
 impl Beliefs {
@@ -423,7 +437,9 @@ impl Beliefs {
 
     /// A founder's lived past for its walks (the start kit,
     /// `trips.lived_overruns_permille`: the overruns of an estimated
-    /// duration).
+    /// duration). The other holders' fill by its own life, a person's
+    /// too (the appreciation's lot 4a: a way's overruns were first given
+    /// for it, a borrowed number, undone the same day).
     pub(super) fn kit(&mut self, overruns: &[u64]) {
         self.held[Holder::Way as usize].gaps = overruns.to_vec();
     }
@@ -444,7 +460,7 @@ mod tests {
     const WAY: Address = ((3, 4), (120, 77));
 
     fn now(tick: u64, worst_way: u64) -> Now {
-        let mut worst = [0; 6];
+        let mut worst = [0; 7];
         worst[Holder::Way as usize] = worst_way;
         Now {
             tick,
