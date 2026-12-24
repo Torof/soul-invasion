@@ -1,0 +1,458 @@
+//! The good and the harm seen of a person, in shadow (the appreciation's
+//! lot 2, 24 December 2026; the card
+//! `content/ai-reserve/review/plan/cerveau/appreciation-etude-globale-2026-12-24.md`,
+//! law 2: « what I gain or lose, when I see who caused it, is written on
+//! that person's page, in the unit of my own needs »).
+//!
+//! **The door** ([`Pages::moved`]) reads three things and nothing else:
+//! which need of the body moved, by how much in the weighing's own unit
+//! (thousandths of a per mille of a day of need, D61), and who the mind
+//! holds as its causes ([`Cause`]). It knows no act: a gain is written in
+//! the column of good, a loss in the column of harm, split among every
+//! cause, the share of a cause not seen written on nobody. A page is
+//! opened only for a person seen as a cause at that moment; nobody is
+//! reviewed.
+//!
+//! **A need moves through a person in two ways**, both facts of the
+//! world: through **a thing** (the cause is whoever the mind saw lay it,
+//! [`super::whose`], or sees take it, [`Brains::pages_events`]) or
+//! through **a body within reach** (the hand that feeds it, those lying
+//! in its night: [`Brains::hand_on`], [`super::Brains::feel_company`]).
+//!
+//! **The readings**, one a need the body feels and the weighing prices:
+//! its hunger at a meal ([`super::shadow::FoodLaw`]), the night's cold a
+//! fire spares it (the price of [`super::shadow`]'s cold, by what it
+//! believes of its body), the night's company (D53,
+//! [`crate::content::Company::lacking_permille`]) and a thing of its own
+//! lost (food it laid, its kilojoules as days of its need). Its thirst
+//! has no reading: nobody is the cause of a drink today. The intimate
+//! and the relational lacks ([`super::worlds::ties`]) are read from the
+//! page itself and write nothing on it. A need added to the body adds
+//! its reading and its price; an act added to the world adds nothing
+//! here.
+//!
+//! **In shadow**: the pages are kept beside the notebook
+//! ([`super::circle`]), fade as it does on a dawn apart, kin as anyone,
+//! and are read by nothing but the vivarium's measure
+//! ([`Brains::pages_held`]). Simplified, said: a fire's warmth is read
+//! once an hour and split among the things burning near then, each
+//! alike; the loss weighs its fear of losing only when read.
+
+use std::collections::BTreeMap;
+
+use super::{Brains, Mind, need_kj_per_day, sight_at, within};
+use crate::{Body, BodyId, Content, Event, ItemId, Place, Pos, World};
+
+/// The needs a page is written in, by their names in the report.
+pub const NEEDS: [&str; 4] = ["hunger", "cold", "company", "own"];
+
+/// How far a fire's warmth is read, in tiles (the world's own reach).
+const WARMTH_TILES: i32 = 10;
+
+/// A need of the body the weighing prices.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Need {
+    Hunger = 0,
+    Cold = 1,
+    Company = 2,
+    /// What is its own (the food it laid).
+    Own = 3,
+}
+
+/// Who a mind holds as a cause of a move of its need.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Cause {
+    /// Itself: its own deed.
+    Own,
+    /// Another it saw.
+    Seen(BodyId),
+    /// It saw nobody.
+    Unseen,
+}
+
+/// What a mind holds of one person: the good and the harm seen of it, by
+/// need, in thousandths of a per mille of a day of its need.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Page {
+    /// What it gained by it.
+    pub good: [i64; 4],
+    /// What it lost by it, unweighed by its fear of losing.
+    pub harm: [i64; 4],
+}
+
+/// The door's counter, by need: the moves written (a cause seen), those
+/// with several persons seen, those of its own deed alone, those with no
+/// cause seen; and the things taken that the weighing has no price for.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Tally {
+    /// Moves written: a person seen as a cause.
+    pub seen: [u64; 4],
+    /// Of those, the moves with several persons seen.
+    pub several: [u64; 4],
+    /// Moves of its own deed alone.
+    pub own: [u64; 4],
+    /// Moves with no cause seen: written on nobody.
+    pub unseen: [u64; 4],
+    /// Things taken that the weighing has no price for.
+    pub unpriced: u64,
+}
+
+/// A mind's pages, beside its notebook.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(super) struct Pages {
+    of: BTreeMap<BodyId, Page>,
+    /// The warmth it felt since its last reading, per mille minutes.
+    warm: u64,
+}
+
+impl Pages {
+    /// The door: `need` moved by `amount` (a gain above zero, a loss
+    /// below), `causes` held of it.
+    pub(super) fn moved(&mut self, need: Need, amount: i64, causes: &[Cause], tally: &mut Tally) {
+        let n = need as usize;
+        if amount == 0 || causes.is_empty() {
+            return;
+        }
+        let mut seen: Vec<BodyId> = causes
+            .iter()
+            .filter_map(|c| match c {
+                Cause::Seen(who) => Some(*who),
+                _ => None,
+            })
+            .collect();
+        if seen.is_empty() {
+            if causes.contains(&Cause::Unseen) {
+                tally.unseen[n] += 1;
+            } else {
+                tally.own[n] += 1;
+            }
+            return;
+        }
+        let share = amount / i64::try_from(causes.len()).unwrap_or(i64::MAX);
+        for &who in &seen {
+            let page = self.of.entry(who).or_default();
+            if share > 0 {
+                page.good[n] = page.good[n].saturating_add(share);
+            } else {
+                page.harm[n] = page.harm[n].saturating_sub(share);
+            }
+        }
+        seen.sort_unstable();
+        seen.dedup();
+        tally.seen[n] += 1;
+        if seen.len() > 1 {
+            tally.several[n] += 1;
+        }
+    }
+
+    /// A dawn: the page of one it lived nothing with keeps `keep` per
+    /// mille of itself, as its notebook's does; an empty page is gone.
+    pub(super) fn dawn(&mut self, keep: i64, lived: &dyn Fn(BodyId) -> bool) {
+        let fade = |x: &mut i64| *x = *x * keep / 1000;
+        self.of.retain(|&who, page| {
+            if !lived(who) {
+                page.good.iter_mut().for_each(fade);
+                page.harm.iter_mut().for_each(fade);
+            }
+            page.good.iter().chain(&page.harm).any(|&x| x != 0)
+        });
+    }
+}
+
+/// Each mind's pages, as read for the measures: the mind, its fear of
+/// losing in percent of a gain, and each person's page.
+pub type PagesHeld = Vec<(BodyId, i64, Vec<(BodyId, Page)>)>;
+
+/// What a meal of `kj` is worth to `body`, as its weighing prices it: its
+/// kilojoules as days of its need, and the share of its road's death they
+/// walk back.
+fn meal_worth(world: &World, rules: &Content, (body, mind): (&Body, &Mind), kj: u64) -> i64 {
+    let need = need_kj_per_day(rules, body).max(1);
+    let law = super::shadow::FoodLaw::of(world, rules, (body, &mind.soi), mind.loss_percent(rules));
+    let lean = mind.soi.lean(rules, body).saturating_mul(1000);
+    let days = i64::try_from(kj.saturating_mul(1_000_000) / need).unwrap_or(i64::MAX);
+    days.saturating_add(law.relief(lean, days))
+}
+
+/// Whether `mind`'s body, awake, has `at` in its sight.
+fn sees(world: &World, rules: &Content, id: BodyId, at: Pos) -> bool {
+    world.body(id).is_some_and(|b| {
+        !b.condition().asleep && within(b.pos(), at, sight_at(world, rules, b.pos()))
+    })
+}
+
+impl Brains {
+    /// The body whose hand is on `thing` for `body` now, at its touch
+    /// (the one reading of « this body acts on mine »): whoever holds it
+    /// out to it, alive and a tile away at most.
+    fn hand_on(&self, world: &World, body: &Body, thing: ItemId) -> Option<BodyId> {
+        let giver = self.ties.feeding.get(&thing).copied()?;
+        world
+            .body(giver)
+            .filter(|g| {
+                giver != body.id()
+                    && g.condition().vitality.points() > 0
+                    && within(g.pos(), body.pos(), 1)
+            })
+            .map(|_| giver)
+    }
+
+    /// Who `eater` holds as the causes of `thing` reaching it: the hand it
+    /// sees on it; carried, itself; lying, whoever it saw lay it and
+    /// itself if it laid there too (a heap two laid on is of both),
+    /// nobody otherwise.
+    fn causes_of(&self, world: &World, eater: &Body, (thing, lay): (ItemId, bool)) -> Vec<Cause> {
+        if let Some(hand) = self.hand_on(world, eater, thing) {
+            return vec![Cause::Seen(hand)];
+        }
+        let Some(mind) = self.minds.get(&eater.id()) else {
+            return vec![Cause::Unseen];
+        };
+        if !lay {
+            return vec![Cause::Own];
+        }
+        let mut causes: Vec<Cause> = mind
+            .whose
+            .laid_by(thing)
+            .map(Cause::Seen)
+            .into_iter()
+            .collect();
+        if mind.handwork.laid.iter().any(|l| l.item == thing) {
+            causes.push(Cause::Own);
+        }
+        if causes.is_empty() {
+            causes.push(Cause::Unseen);
+        }
+        causes
+    }
+
+    /// A thing of food `kj` left where `owner` laid it, by the hand of
+    /// `by` at `at`: its loss, on the page of `by` if it saw it. No loss
+    /// when it saw `by` lay on that heap too: it holds it as of both, and
+    /// keeps no shares of it (a simplification, named).
+    fn lost(
+        &mut self,
+        world: &World,
+        rules: &Content,
+        (thing, kj): (ItemId, u64),
+        (by, at): (BodyId, Pos),
+    ) {
+        let owners: Vec<BodyId> = self
+            .minds
+            .iter()
+            .filter(|&(&id, mind)| {
+                id != by
+                    && mind.whose.laid_by(thing) != Some(by)
+                    && mind.handwork.laid.iter().any(|l| l.item == thing)
+            })
+            .map(|(&id, _)| id)
+            .collect();
+        for owner in owners {
+            // Its own hand holding it out is no loss.
+            if self.ties.feeding.get(&thing) == Some(&owner) {
+                continue;
+            }
+            let Some(body) = world.body(owner) else {
+                continue;
+            };
+            if kj == 0 {
+                self.pages_tally.unpriced += 1;
+                continue;
+            }
+            let need = need_kj_per_day(rules, body).max(1);
+            let worth = i64::try_from(kj.saturating_mul(1_000_000) / need).unwrap_or(i64::MAX);
+            let cause = if sees(world, rules, owner, at) {
+                Cause::Seen(by)
+            } else {
+                Cause::Unseen
+            };
+            if let Some(mind) = self.minds.get_mut(&owner) {
+                mind.pages
+                    .moved(Need::Own, -worth, &[cause], &mut self.pages_tally);
+            }
+        }
+    }
+
+    /// What the tick moved of each body's needs through a thing, and the
+    /// warmth of the minute (the readings of hunger, of its own, of the
+    /// cold).
+    pub(super) fn pages_events(&mut self, events: &[Event], world: &World, rules: &Content) {
+        let food_kj = |material: &str, grams: u32| {
+            rules
+                .material(material)
+                .and_then(|m| m.food)
+                .map_or(0, |f| u64::from(f.energy_kj(grams)))
+        };
+        for event in events {
+            match event {
+                Event::BodyAte {
+                    body,
+                    item,
+                    energy_kj,
+                    ..
+                } => {
+                    let Some(eater) = world.body(*body) else {
+                        continue;
+                    };
+                    let lay = world
+                        .item(*item)
+                        .is_some_and(|i| matches!(i.place(), Place::Ground { .. }))
+                        || events
+                            .iter()
+                            .any(|e| matches!(e, Event::ItemRemoved { item: i, .. } if i == item));
+                    let causes = self.causes_of(world, eater, (*item, lay));
+                    let kj = u64::from(*energy_kj);
+                    if let Some(mind) = self.minds.get(body) {
+                        let worth = meal_worth(world, rules, (eater, mind), kj);
+                        if let Some(mind) = self.minds.get_mut(body) {
+                            mind.pages
+                                .moved(Need::Hunger, worth, &causes, &mut self.pages_tally);
+                        }
+                    }
+                    self.lost(world, rules, (*item, kj), (*body, eater.pos()));
+                }
+                Event::ItemRemoved {
+                    item,
+                    at,
+                    by: Some(by),
+                    ..
+                } if !eaten(events, *item) => {
+                    let kj = world
+                        .item(*item)
+                        .map_or(0, |i| food_kj(i.material(), i.mass_g()));
+                    self.lost(world, rules, (*item, kj), (*by, *at));
+                }
+                Event::ItemChanged {
+                    item,
+                    material,
+                    lost_g,
+                    at,
+                    by: Some(by),
+                    ..
+                } if !eaten(events, *item) => {
+                    self.lost(
+                        world,
+                        rules,
+                        (*item, food_kj(material, *lost_g)),
+                        (*by, *at),
+                    );
+                }
+                _ => {}
+            }
+        }
+        self.pages_warmth(world, rules);
+    }
+
+    /// The warmth each body felt this minute; once an hour, the cold it
+    /// spared, on the pages of those it saw lay what burns near it.
+    fn pages_warmth(&mut self, world: &World, rules: &Content) {
+        let per_minute = (world.calendar().ticks_per_day() / 1_440).max(1);
+        if !world.tick().0.is_multiple_of(per_minute) {
+            return;
+        }
+        let hour = world.tick().0.is_multiple_of(per_minute * 60);
+        let season = world.time().season;
+        let burning: Vec<(ItemId, Pos)> = if hour {
+            world.burning_things().collect()
+        } else {
+            Vec::new()
+        };
+        for (&id, mind) in &mut self.minds {
+            let Some(body) = world.body(id) else {
+                continue;
+            };
+            mind.pages.warm += u64::from(world.warmth_permille(id));
+            if !hour || mind.pages.warm == 0 {
+                continue;
+            }
+            // The cold those minutes of warmth spared it, as its weighing
+            // prices a night's cold.
+            let warm = i64::try_from(std::mem::take(&mut mind.pages.warm)).unwrap_or(i64::MAX);
+            let relief = i64::from(mind.soi.cold_relief(rules));
+            if relief == 0 {
+                continue;
+            }
+            let rise = i64::from(mind.soi.night_cold(rules, season));
+            let spared = warm.saturating_mul(rise).saturating_mul(1000) / (1_440 * relief);
+            let mut causes: Vec<Cause> = burning
+                .iter()
+                .filter(|&&(_, at)| within(at, body.pos(), WARMTH_TILES))
+                .map(|&(thing, _)| {
+                    if let Some(by) = mind.whose.laid_by(thing) {
+                        Cause::Seen(by)
+                    } else if mind.handwork.laid.iter().any(|l| l.item == thing) {
+                        Cause::Own
+                    } else {
+                        Cause::Unseen
+                    }
+                })
+                .collect();
+            if causes.is_empty() {
+                causes.push(Cause::Unseen);
+            }
+            mind.pages
+                .moved(Need::Cold, spared, &causes, &mut self.pages_tally);
+        }
+    }
+
+    /// Each mind's pages and its fear of losing, as read for the measures
+    /// (the appreciation's lot 2): never the source of a decision.
+    #[must_use]
+    pub fn pages_held(&self, rules: &Content) -> PagesHeld {
+        self.minds
+            .iter()
+            .map(|(&id, mind)| {
+                let pages = mind.pages.of.iter().map(|(&who, &p)| (who, p)).collect();
+                (id, mind.loss_percent(rules), pages)
+            })
+            .collect()
+    }
+
+    /// The door's counter since the start (a measure).
+    #[must_use]
+    pub fn pages_tally(&self) -> Tally {
+        self.pages_tally
+    }
+}
+
+/// Whether `item` was eaten this tick: its change is a meal, not a taking.
+fn eaten(events: &[Event], item: ItemId) -> bool {
+    events
+        .iter()
+        .any(|e| matches!(e, Event::BodyAte { item: i, .. } if *i == item))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_move_is_split_among_its_causes_and_written_only_on_who_was_seen() {
+        let mut pages = Pages::default();
+        let mut tally = Tally::default();
+        let (a, b) = (BodyId(1), BodyId(2));
+        // A gain of three causes, two seen: a third each, the rest on nobody.
+        pages.moved(
+            Need::Cold,
+            900,
+            &[Cause::Seen(a), Cause::Own, Cause::Seen(b)],
+            &mut tally,
+        );
+        assert_eq!(pages.of[&a].good[Need::Cold as usize], 300);
+        assert_eq!(pages.of[&b].good[Need::Cold as usize], 300);
+        // A loss goes to the column of harm, unweighed.
+        pages.moved(Need::Own, -500, &[Cause::Seen(a)], &mut tally);
+        assert_eq!(pages.of[&a].harm[Need::Own as usize], 500);
+        // No cause seen, or its own deed: nothing written, nobody's page opened.
+        pages.moved(Need::Hunger, 700, &[Cause::Unseen], &mut tally);
+        pages.moved(Need::Hunger, 700, &[Cause::Own], &mut tally);
+        assert_eq!(pages.of.len(), 2);
+        assert_eq!((tally.seen[1], tally.several[1]), (1, 1));
+        assert_eq!((tally.seen[3], tally.unseen[0], tally.own[0]), (1, 1, 1));
+        // A dawn apart fades a page as the notebook's; one lived with keeps.
+        pages.dawn(500, &|who| who == b);
+        assert_eq!(pages.of[&a].good[1], 150);
+        assert_eq!(pages.of[&a].harm[3], 250);
+        assert_eq!(pages.of[&b].good[1], 300);
+    }
+}
