@@ -145,6 +145,17 @@ impl Known {
         self.last = day.0;
         true
     }
+
+    /// One occasion lived, whole: `seen` pooled at an occasion's weight.
+    pub(super) fn occasion(&mut self, seen: i64, day: (u32, u32)) {
+        self.pool(seen, ONE, day);
+    }
+
+    /// The occasions it rests on now, whole ones in thousandths, worn as
+    /// every memory is ([`belief::aged`]).
+    pub(super) fn occasions(&self, day: (u32, u32)) -> u64 {
+        self.aged(day)
+    }
 }
 
 /// Its gut as the head holds it (lot 2 follow-up): what it lacks, what

@@ -40,6 +40,7 @@
 
 use std::collections::BTreeMap;
 
+use super::soi::Known;
 use super::{Brains, Mind, need_kj_per_day, sight_at, within};
 use crate::{Body, BodyId, Content, Event, ItemId, Place, Pos, World};
 
@@ -82,6 +83,10 @@ pub struct Page {
     pub good: [i64; 5],
     /// What it lost by it, unweighed by its fear of losing.
     pub harm: [i64; 5],
+    /// What it expects that person to give when asked, counted as every
+    /// belief of its body is (`soi::Known`): the asks answered, per mille of
+    /// the asks it made, and the occasions it rests on, worn as they are.
+    pub answers: Known,
 }
 
 /// The door's counter, by need: the moves written (a cause seen), those
@@ -150,6 +155,7 @@ impl Pages {
     }
 
     /// The good it holds of `who` in `need`.
+    #[cfg(test)]
     pub(super) fn good_of(&self, who: BodyId, need: Need) -> i64 {
         self.of.get(&who).map_or(0, |p| p.good[need as usize])
     }
@@ -174,8 +180,25 @@ impl Pages {
                 page.good.iter_mut().for_each(fade);
                 page.harm.iter_mut().for_each(fade);
             }
-            page.good.iter().chain(&page.harm).any(|&x| x != 0)
+            page.good.iter().chain(&page.harm).any(|&x| x != 0) || page.answers.count != 0
         });
+    }
+
+    /// An ask made of `who` ended, `answered` or not: one occasion more
+    /// in what it expects of that person (a success raises it, a
+    /// disappointment lowers it, each its share of all, [`Known::pool`]).
+    pub(super) fn asked(&mut self, who: BodyId, answered: bool, day: (u32, u32)) {
+        let seen = if answered { 1000 } else { 0 };
+        self.of.entry(who).or_default().answers.occasion(seen, day);
+    }
+
+    /// What it expects of `who` when asked: the asks answered per mille,
+    /// and the occasions that rests on now (thousandths). Never asked:
+    /// no occasion.
+    pub(super) fn answers_of(&self, who: BodyId, day: (u32, u32)) -> (i64, u64) {
+        self.of
+            .get(&who)
+            .map_or((0, 0), |p| (p.answers.value, p.answers.occasions(day)))
     }
 }
 

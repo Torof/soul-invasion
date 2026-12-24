@@ -23,9 +23,21 @@
 //!    nobody, and nothing is born until someone passes.
 //!
 //! One who turned to it ([`Event::EmbraceAsked`]) is weighed the same
-//! way, standing there. A person with whom it never lived the act is as
-//! likely as not to give it (D66's doubt of what was never lived); one
-//! with whom it did, held sure.
+//! way, standing there.
+//!
+//! **What a person is expected to give is a counted belief like every
+//! other** (the project lead, 22 December 2026: « à chaque fois qu'il y a
+//! une déception, l'espoir baisse… un succès le fait monter », « un fait
+//! vérifié est un fait avéré »): the asks that person answered over the
+//! asks it made of it, on its page ([`super::page::Page::answers`], the
+//! body's own counted belief, [`super::soi::Known`], worn as it is). An
+//! ask left unanswered, its wait ended by anything but the act, is one
+//! disappointment; an act, one success. A short count is doubted as
+//! D66's short counts are (under `each_side` occasions, the content's),
+//! and what is doubted is as likely as not: so is a person never asked,
+//! and one whose refusals have worn away. No threshold, no count of
+//! refusals, no term to the wait: the chance prices the piece, and the
+//! weighing does the rest.
 //!
 //! **In the one weighing** ([`super::shadow::Kind::Embrace`]): the walk
 //! to the person, then the act's minutes by the person, worth the desire
@@ -57,7 +69,44 @@ pub(super) struct Held {
     /// The act for two its last weighing was offered: the piece.
     pub(super) offered: Option<Piece>,
     /// The act for two it went for or waits at, as it was offered.
-    pub(super) held: Option<Piece>,
+    pub(super) kept: Option<Piece>,
+    /// The person it turned to and waits for, its ask not yet ended.
+    pub(super) asked: Option<BodyId>,
+}
+
+/// The chance, per mille, that `who` answers `mind`'s ask: what its count
+/// of that person says (asks answered over asks made), as far as the
+/// count is not short; the short of it as likely as not (D66: a side
+/// under `each_side` occasions is doubted by what it lacks).
+pub(super) fn chance(rules: &Content, mind: &Mind, who: BodyId, day: (u32, u32)) -> i64 {
+    let (answered, occasions) = mind.pages.answers_of(who, day);
+    let each_side = rules.needs.causes.as_ref().map_or(3, |c| c.each_side);
+    let need = i64::from(each_side.max(1)) * 1000;
+    let held = i64::try_from(occasions).unwrap_or(i64::MAX).min(need);
+    (answered * held + 500 * (need - held)) / need
+}
+
+/// `mind`'s ask ended without the act (it waits turned to that person no
+/// more): one disappointment in what it expects of that person.
+pub(super) fn settle(mind: &mut Mind, day: (u32, u32)) {
+    if let Some(who) = mind.embrace.asked
+        && mind.doing != super::Doing::Embracing(who)
+    {
+        left(mind, None, day);
+    }
+}
+
+/// `mind` turns to `to` (or, `None`, to nobody): the ask it had made
+/// ends there, unanswered, unless it still waits turned to that same
+/// person (one it stopped waiting for, walked after and asks again was
+/// not answered the first time).
+pub(super) fn left(mind: &mut Mind, to: Option<BodyId>, day: (u32, u32)) {
+    if let Some(who) = mind.embrace.asked
+        && (to != Some(who) || mind.doing != super::Doing::Embracing(who))
+    {
+        mind.pages.asked(who, false, day);
+    }
+    mind.embrace.asked = to;
 }
 
 /// Whether `mind` holds `who` as one it grew up with or raised.
@@ -82,17 +131,25 @@ pub(super) fn wakes(
             .desire_traits(rules, body)
             .is_some_and(|t| t.toward.wakes(body.sex(), other.sex()))
         && !marked(mind, other.id())
+        // PROVISIONAL, named (D73), the project lead, 24 December 2026: a
+        // written rule, « pas de lien sexuel entre parents directs »
+        // ([`World::direct_kin`]).
+        && !world.direct_kin(body.id(), other.id())
 }
 
 /// What the act for two with `who` standing at `at` is to `mind` now: its
 /// piece, worth the desire of its body it would calm (`felt`, per mille).
-fn piece(rules: &Content, mind: &Mind, (who, at): (BodyId, Pos), felt: u32) -> Option<Piece> {
+fn piece(
+    rules: &Content,
+    mind: &Mind,
+    (who, at): (BodyId, Pos),
+    (felt, day): (u32, (u32, u32)),
+) -> Option<Piece> {
     let desire = rules.needs.desire.as_ref()?;
-    let gain = i64::from(desire.worth_permille) * i64::from(felt);
-    // Never lived with that person: as likely as not (D66).
-    let lived = mind.pages.good_of(who, Need::Desire) > 0;
-    let doubt = if lived { 0 } else { 100 };
-    Some(Piece::embrace(at, who, u64::from(desire.act_minutes), gain).doubted(doubt))
+    // At the chance that person answers, by what was lived with it.
+    let gain =
+        i64::from(desire.worth_permille) * i64::from(felt) * chance(rules, mind, who, day) / 1000;
+    Some(Piece::embrace(at, who, u64::from(desire.act_minutes), gain))
 }
 
 /// The act for two the body `id` at `here` is offered now, if a person
@@ -110,6 +167,7 @@ pub(super) fn offer(
         return None;
     }
     let sight = sight_at(world, rules, here);
+    let felt = (felt, (super::today_u32(world), super::season_days(world)));
     let mut best: Option<(i64, Piece)> = None;
     let mut weigh = |p: Piece| {
         let b = shadow::bound((world, rules), body, mind, &p, carried);
@@ -178,10 +236,15 @@ impl Brains {
                 Event::Embraced {
                     body, with, calmed, ..
                 } => {
+                    let day = (super::today_u32(world), super::season_days(world));
                     for (who, other, felt) in [(body, with, calmed.0), (with, body, calmed.1)] {
                         let Some(mind) = self.minds.get_mut(&who) else {
                             continue;
                         };
+                        // Asked and answered: one success; an ask it had
+                        // made of anyone else ended unanswered.
+                        left(mind, Some(other), day);
+                        mind.pages.asked(other, true, day);
                         let gain = i64::from(desire.worth_permille) * i64::from(felt);
                         mind.pages.moved(
                             Need::Desire,
@@ -202,5 +265,48 @@ impl Brains {
                 _ => {}
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// What a person is expected to give, counted: never asked, as
+    /// likely as not; each ask left unanswered lowers it, an act raises
+    /// it, each its share of all; and a count left to wear goes back to
+    /// as likely as not, as every memory does.
+    #[test]
+    fn what_a_person_is_expected_to_give_falls_by_disappointments_and_rises_by_successes() {
+        let rules = Content::sample();
+        let each_side = rules.needs.causes.as_ref().map_or(3, |c| c.each_side);
+        let (who, day, season) = (BodyId(7), 10, 16);
+        let mut mind = Mind::new(Pos::new(0, 0));
+        let chance = |mind: &Mind, today: u32| super::chance(&rules, mind, who, (today, season));
+        assert_eq!(chance(&mind, day), 500, "never asked");
+        let mut last = 500;
+        for _ in 0..each_side {
+            mind.embrace.asked = Some(who);
+            settle(&mut mind, (day, season));
+            assert!(mind.embrace.asked.is_none());
+            let now = chance(&mind, day);
+            assert!(now < last, "a disappointment: {last} -> {now}");
+            last = now;
+        }
+        assert_eq!(last, 0, "a count no longer short, never answered");
+        // Left to wear: back toward as likely as not.
+        let worn = chance(&mind, day + season);
+        assert!(worn > 0 && worn < 500, "{worn}");
+        assert!(chance(&mind, day + 20 * season) > worn);
+        // A success raises it.
+        mind.pages.asked(who, true, (day, season));
+        assert!(chance(&mind, day) > 0);
+        // Still turned to that person: the ask has not ended.
+        mind.embrace.asked = Some(who);
+        mind.doing = super::super::Doing::Embracing(who);
+        let before = chance(&mind, day);
+        settle(&mut mind, (day, season));
+        assert_eq!(mind.embrace.asked, Some(who));
+        assert_eq!(chance(&mind, day), before);
     }
 }

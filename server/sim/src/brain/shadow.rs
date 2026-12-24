@@ -1029,7 +1029,7 @@ pub(super) fn held(
         Doing::ToEat(_, at) => Some(Piece::at(Kind::Eat, at, u64::MAX)),
         // The act for two it went for or waits at: as it was offered.
         Doing::ToEmbrace(who) | Doing::Embracing(who) => {
-            mind.embrace.held.filter(|p| p.who == Some(who))
+            mind.embrace.kept.filter(|p| p.who == Some(who))
         }
         _ => None,
     };
@@ -3650,6 +3650,20 @@ mod tests {
             ));
             mind.known_kin.pop();
         }
+        // Direct kin by the world's lineage wakes nothing either (the
+        // written rule, provisional, [`World::direct_kin`]).
+        world.set_parents(man, Some(woman), None);
+        {
+            let (her, him) = (world.body(woman).unwrap(), world.body(man).unwrap());
+            let mind = &brains.minds[&woman];
+            assert!(!super::super::desire::wakes(
+                &world,
+                &rules,
+                (her, mind),
+                him
+            ));
+        }
+        world.set_parents(man, None, None);
         let (mut events, mut made, mut asked) = (Vec::new(), Vec::new(), 0);
         for _ in 0..1_200 {
             events.clear();

@@ -192,9 +192,43 @@ impl World {
         u32::try_from(ready * (1000 - calm) / 1000).unwrap_or(u32::MAX)
     }
 
+    /// Whether `a` and `b` are direct kin by the world's own lineage, both
+    /// ways: parent and child, grandparent and grandchild, brothers and
+    /// sisters (one shared parent is enough).
+    ///
+    /// PROVISIONAL, named (D73), the project lead, 24 December 2026: a
+    /// WRITTEN rule, said as such, to be replaced by what a brain makes
+    /// of those it grew up with. His words: « pour l'instant, on va la
+    /// laisser en règle écrite, ça sera très bien. C'est pas de lien
+    /// sexuel entre parents directs. Frères et sœurs, parents, enfants,
+    /// grands-parents, petits-enfants, c'est non. Le reste, bien sûr que
+    /// ça peut être envisageable, sans problème. Cousin, et autres, c'est
+    /// ok. »
+    ///
+    /// Simplified, said: a grandparent is found through the parent's own
+    /// record, kept while that parent lives and among the last fallen
+    /// ([`World::fallen`]); the founders' kin are what the departure gave
+    /// them ([`World::set_parents`]).
+    #[must_use]
+    pub fn direct_kin(&self, a: BodyId, b: BodyId) -> bool {
+        let parents = |id: BodyId| {
+            let body = self.body(id).or_else(|| self.fallen(id));
+            [body.and_then(Body::mother), body.and_then(Body::father)]
+        };
+        let (of_a, of_b) = (parents(a), parents(b));
+        let has = |set: [Option<BodyId>; 2], who: BodyId| set.contains(&Some(who));
+        let shared = of_a.iter().flatten().any(|&p| has(of_b, p));
+        let grand = |set: [Option<BodyId>; 2], who: BodyId| {
+            set.iter().flatten().any(|&p| has(parents(p), who))
+        };
+        a != b && (has(of_a, b) || has(of_b, a) || shared || grand(of_a, b) || grand(of_b, a))
+    }
+
     /// [`crate::Intention::Embrace`]: `id` turns to `other` for the act
     /// for two. Two grown bodies, awake, neither carried, within reach:
-    /// nothing else is asked (neither sex, nor desire, nor marriage).
+    /// nothing else is asked (neither sex, nor desire, nor marriage),
+    /// but that they are not direct kin (PROVISIONAL, a written rule,
+    /// [`World::direct_kin`]).
     /// The other turned to it already, the act begins; else the other
     /// perceives it. Refused without a word otherwise.
     pub(crate) fn embrace(
@@ -216,6 +250,7 @@ impl World {
         };
         let (pa, pb) = (self.bodies[a].pos(), self.bodies[b].pos());
         if a == b
+            || self.direct_kin(id, other)
             || !fit(self, a)
             || !fit(self, b)
             || (pa.x - pb.x).abs() > 1
@@ -481,6 +516,71 @@ mod tests {
             acts(&both_ask(&mut w, &rules, (man, woman), ticks)).len(),
             1
         );
+    }
+
+    /// PROVISIONAL, a written rule (D73; the project lead, 24 December
+    /// 2026: « pas de lien sexuel entre parents directs »): the world
+    /// makes no act between parent and child, grandparent and
+    /// grandchild, brothers and sisters, a shared parent being enough,
+    /// both ways; cousins make it.
+    #[test]
+    fn no_act_between_direct_kin_and_one_between_cousins() {
+        let rules = rules();
+        let ticks = u64::from(rules.needs.desire.as_ref().unwrap().act_minutes) + 2;
+        let mut w = world();
+        // Each pair stands side by side; those between them, further off.
+        let mut x = 0;
+        let mut next = |w: &mut World, sex: Sex| {
+            x += 1;
+            person(w, x, 30, sex)
+        };
+        let mut pair = |w: &mut World| (next(w, Sex::Female), next(w, Sex::Male));
+        let mut tried = Vec::new();
+        // Parent and child.
+        let (a, b) = pair(&mut w);
+        w.set_parents(a, None, Some(b));
+        tried.push((a, b, true, "a parent and its child"));
+        // Grandparent and grandchild.
+        let (a, b) = pair(&mut w);
+        let between = person(&mut w, 40, 50, Sex::Female);
+        w.set_parents(between, None, Some(b));
+        w.set_parents(a, Some(between), None);
+        tried.push((a, b, true, "a grandparent and its grandchild"));
+        // Brother and sister, and by one parent only.
+        let (a, b) = pair(&mut w);
+        let (mother, father) = (
+            person(&mut w, 42, 50, Sex::Female),
+            person(&mut w, 43, 50, Sex::Male),
+        );
+        w.set_parents(a, Some(mother), Some(father));
+        w.set_parents(b, Some(mother), Some(father));
+        tried.push((a, b, true, "brother and sister"));
+        let (a, b) = pair(&mut w);
+        let other = person(&mut w, 45, 50, Sex::Female);
+        w.set_parents(a, Some(mother), Some(father));
+        w.set_parents(b, Some(other), Some(father));
+        tried.push((a, b, true, "brother and sister by one parent"));
+        // Cousins, uncle and niece: the rest is untouched.
+        let (a, b) = pair(&mut w);
+        let (aunt, uncle) = (
+            person(&mut w, 47, 50, Sex::Female),
+            person(&mut w, 48, 50, Sex::Male),
+        );
+        w.set_parents(aunt, Some(mother), Some(father));
+        w.set_parents(uncle, Some(mother), Some(father));
+        w.set_parents(a, Some(aunt), None);
+        w.set_parents(b, None, Some(uncle));
+        tried.push((a, b, false, "cousins"));
+        let (a, b) = pair(&mut w);
+        w.set_parents(b, Some(mother), Some(father));
+        w.set_parents(a, Some(aunt), None);
+        tried.push((a, b, false, "uncle and niece"));
+        for (a, b, kin, tie) in tried {
+            assert_eq!(w.direct_kin(a, b), kin, "{tie}");
+            assert_eq!(w.direct_kin(b, a), kin, "{tie}, the other way");
+            let made = acts(&both_ask(&mut w, &rules, (a, b), ticks)).len();
+            assert_eq!(made, usize::from(!kin), "{tie}");
+        }
     }
 
     /// The act is an effort in the body (the project lead, 24 December

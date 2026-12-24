@@ -969,7 +969,7 @@ fn weighed_first(t: &mut Thought<'_>, mind: &mut Mind, kept: Kept, store: bool) 
                     .map(|e| e.piece)
                     .or(mind.embrace.offered);
                 let who = piece.and_then(|p| p.who())?;
-                mind.embrace.held = piece;
+                mind.embrace.kept = piece;
                 embrace(t, mind, who)
             }
             _ => None,
@@ -997,6 +997,11 @@ fn embrace(t: &mut Thought<'_>, mind: &mut Mind, who: BodyId) -> Option<Offer> {
             if mind.doing == Doing::Embracing(who) && t.body.turned_to() == Some(who) {
                 return Some(Offer::of(None));
             }
+            super::desire::left(
+                mind,
+                Some(who),
+                (super::today_u32(world), super::season_days(world)),
+            );
             return Some(
                 Offer::of(decided(
                     Intention::Embrace {
@@ -1560,6 +1565,7 @@ fn rivals(t: &mut Thought<'_>, mind: &mut Mind) -> (Vec<(i64, Rival)>, Option<i6
     // The act for two, if a person wakes its body's desire (the
     // appreciation's lot 4a, [`super::desire`]): weighed as any act, the
     // walk to the person paid by the weighing.
+    super::desire::settle(mind, (super::today_u32(world), super::season_days(world)));
     mind.embrace.offered = None;
     if let Some((b, rival)) = super::desire::offer(world, rules, (id, body, here), mind, carried) {
         mind.embrace.offered = Some(rival.piece);
