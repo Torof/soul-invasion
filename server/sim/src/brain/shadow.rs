@@ -2141,9 +2141,8 @@ fn start_of(world: &World, rules: &Content, (id, body): (BodyId, &Body), mind: &
 /// A list read to tomorrow's wake in each bed it could sleep in, and the
 /// better of them (weighing step 3, 23 December 2026, [`Beds`]): its state
 /// there, whether it sleeps at home, and lying out against home, in per
-/// mille of a day of need (0 with one bed only). Home: back where its usual life
-/// goes on (`life`), to its bed in the light when it can, the night, the
-/// wake. Lying out where the list ends: the night there, the wake, then
+/// mille of a day of need (0 with one bed only). Home: from where the list
+/// ends to its bed, in the light when it can, the night, the wake. Lying out where the list ends: the night there, the wake, then
 /// its walk home.
 ///
 /// PROVISIONAL, named, to be replaced: a list that lies out is read on to
@@ -2156,7 +2155,7 @@ fn to_wake(
     laws: &Laws<'_>,
     ctx: (&World, &Content, &Body),
     (start, steps): (State, &[(Option<Piece>, Part); 3]),
-    (life, beds): (Pos, &Beds<'_>),
+    beds: &Beds<'_>,
 ) -> (State, bool, i64) {
     let (world, rules, body) = ctx;
     let pieces = |night: Night| {
@@ -2170,11 +2169,17 @@ fn to_wake(
         s
     };
     let home = beds.home.map(|night| {
+        // From where its list ends, to its bed (24 December 2026: a place
+        // is walked back to only when the list still holds something to
+        // do there, and then that is a piece of it). Before, every list
+        // was first walked back « where its usual life goes on », the
+        // place of what it held: the same list cost a walk more or less by
+        // what was held, the list doing the other thing first always
+        // spared it, and a body thirsty and hungry turned round at each
+        // thought between food 50 tiles behind it and its water 1,400
+        // ahead, 220 times in a journée, and died of thirst (seed 611,
+        // person 33, journée 28).
         let mut s = pieces(night);
-        // Back where its usual life goes on (a simplification, named:
-        // where it stands, H's place, or home when it walks home by its
-        // choice).
-        laws.walk(world, rules, body, &mut s, life);
         laws.to_bed(ctx, &mut s);
         laws.wake(&mut s);
         s.value -= (beds.price)(night.bed, false);
@@ -2221,7 +2226,7 @@ pub(super) fn stays_home(
     rules: &Content,
     (id, body): (BodyId, &Body),
     mind: &Mind,
-    (life, dark_of, beds): (Pos, &DarkOf<'_>, &Beds<'_>),
+    (dark_of, beds): (&DarkOf<'_>, &Beds<'_>),
 ) -> (bool, i64) {
     let laws = Laws::of(
         world,
@@ -2237,7 +2242,7 @@ pub(super) fn stays_home(
         &laws,
         (world, rules, body),
         (start, &[none, none, none]),
-        (life, beds),
+        beds,
     );
     (home, balance)
 }
@@ -2254,7 +2259,7 @@ pub(super) fn weigh(
     (id, body): (BodyId, &Body),
     mind: &Mind,
     (hold, all, recall): (Option<Piece>, &[(i64, Rival)], Option<Recall>),
-    (life, dark_of, beds): (Pos, &DarkOf<'_>, &Beds<'_>),
+    (dark_of, beds): (&DarkOf<'_>, &Beds<'_>),
 ) -> Option<Weighed> {
     // Nothing held, an objective not done may come back to its mind
     // (law 6): weighed as what it holds, if it pays its recall (below).
@@ -2317,7 +2322,7 @@ pub(super) fn weigh(
     let project = |seqs: &[Sequence]| -> Vec<(State, bool, i64)> {
         let mut ends: Vec<(State, bool, i64)> = seqs
             .iter()
-            .map(|q| to_wake(&laws, ctx, (start, &q.steps), (life, beds)))
+            .map(|q| to_wake(&laws, ctx, (start, &q.steps), beds))
             .collect();
         // One moment for every list: tomorrow's wake, the latest of them;
         // the others rest till then, their needs rising.
@@ -2354,7 +2359,7 @@ pub(super) fn weigh(
             (id, body),
             mind,
             (None, all, None),
-            (life, dark_of, beds),
+            (dark_of, beds),
         );
         if let Some(w) = without.as_mut() {
             w.recall_dead = dead;
@@ -3144,7 +3149,6 @@ mod tests {
     ) -> Weighed {
         let mind = brains.minds.get(&id).expect("its mind");
         let body = world.body(id).expect("its body");
-        let life = hold.map_or(body.pos(), |h| h.key.at);
         weigh(
             world,
             rules,
@@ -3152,7 +3156,6 @@ mod tests {
             mind,
             (hold, rivals, None),
             (
-                life,
                 &|_, _| dark,
                 // One bed, its home: these tests read the lists' pieces.
                 &Beds {
