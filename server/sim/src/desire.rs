@@ -229,6 +229,8 @@ impl World {
     /// nothing else is asked (neither sex, nor desire, nor marriage),
     /// but that they are not direct kin (PROVISIONAL, a written rule,
     /// [`World::direct_kin`]).
+    /// It stands where it is, a walk under way ended (24 December 2026:
+    /// before, one who turned to a person as it walked walked on).
     /// The other turned to it already, the act begins; else the other
     /// perceives it. Refused without a word otherwise.
     pub(crate) fn embrace(
@@ -260,6 +262,17 @@ impl World {
         }
         if self.embracing.iter().any(|&(x, y, _)| x == id || y == id) {
             return;
+        }
+        // Turned to a person, a body stands: its walk under way ends
+        // where it is, as when it lies down.
+        let body = &mut self.bodies[a];
+        if !body.route.is_empty() {
+            body.forget_way();
+            body.route.clear();
+            events.push(Event::BodyStopped {
+                body: id,
+                at: body.at,
+            });
         }
         self.bodies[a].asks = Some(other);
         if self.bodies[b].asks == Some(id) {
