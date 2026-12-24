@@ -3726,4 +3726,74 @@ mod tests {
             assert_eq!(brains.minds[&who].pages.first_of(Need::Desire), Some(other));
         }
     }
+
+    /// The edge the runs cannot show cleanly (24 December 2026,
+    /// [`super::super::eye::person_ahead`]): two in each other's sight,
+    /// some tiles apart, each walking to the other at the same moment.
+    /// Each sees the other as it walks: they meet on the way, one turns
+    /// to the other there, and neither comes to where the other stood.
+    /// (Before, each walked to the tile the other had left and looked at
+    /// nothing on its way: they passed each other and never met.)
+    #[test]
+    fn two_walking_to_each_other_meet_on_the_way_and_one_asks() {
+        // Two tiles apart, each a tick's walk from the other's tile (the
+        // scene of the defect); and farther, an odd and an even gap.
+        for gap in [2, 5, 8] {
+            meet_on_the_way(gap);
+        }
+    }
+
+    /// [`two_walking_to_each_other_meet_on_the_way_and_one_asks`], the
+    /// two `gap` tiles apart.
+    fn meet_on_the_way(gap: i32) {
+        use super::super::Why;
+        let (mut world, rules, mut brains, woman) = one(8);
+        let from_her = world.bodies[0].pos();
+        let from_him = Pos::new(from_her.x + gap, from_her.y);
+        let man = world.spawn_body(from_him);
+        let years = u64::from(world.calendar().days_per_age_year());
+        world.set_birth(man, 30 * years, crate::content::Sex::Male);
+        brains.adopt_at(&world, &rules, man, from_her);
+        brains.minds.get_mut(&man).expect("his mind").home_seen = (0, 10_000);
+        morning(&mut world, &rules, &mut brains, woman);
+        morning(&mut world, &rules, &mut brains, man);
+        let at = |w: &World, id| w.body(id).expect("alive").pos();
+        let (mut events, mut walked, mut asked) = (Vec::new(), [0_u32; 2], None);
+        for _ in 0..600 {
+            events.clear();
+            world.step(&rules, &mut events);
+            for (id, decision) in brains.think(&world, &rules, &events) {
+                if decision.why == Why::Desire
+                    && matches!(decision.intention, crate::Intention::MoveTo { .. })
+                {
+                    walked[usize::from(id == man)] += 1;
+                }
+                world.queue(decision.intention.clone());
+            }
+            assert!(
+                at(&world, woman) != from_him && at(&world, man) != from_her,
+                "{gap} apart: one came to where the other stood, they passed each other"
+            );
+            if events
+                .iter()
+                .any(|e| matches!(e, crate::Event::EmbraceAsked { .. }))
+            {
+                asked = Some((at(&world, woman), at(&world, man)));
+                break;
+            }
+        }
+        assert!(
+            walked[0] >= 1 && walked[1] >= 1,
+            "{gap} apart, both walked: {walked:?}"
+        );
+        let (her, him) = asked.unwrap_or_else(|| panic!("{gap} apart: nobody turned to the other"));
+        assert!(
+            (her.x - him.x).abs() <= 1 && (her.y - him.y).abs() <= 1,
+            "{gap} apart, within reach of each other: {her:?} {him:?}"
+        );
+        assert!(
+            her != from_her && him != from_him,
+            "{gap} apart, each had walked a part of the way: {her:?} {him:?}"
+        );
+    }
 }

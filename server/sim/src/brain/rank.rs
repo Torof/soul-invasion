@@ -979,9 +979,11 @@ fn weighed_first(t: &mut Thought<'_>, mind: &mut Mind, kept: Kept, store: bool) 
 
 /// The act for two with `who`, its weighing having chosen it (the
 /// appreciation's lot 4a, [`super::desire`]): within its reach, it turns
-/// to that person, and waits turned to it; in its sight, it walks to it;
-/// out of its sight, to where it last saw it. Come there and not seeing
-/// it, it answers nothing: news.
+/// to that person, and waits turned to it; in its sight, it walks to
+/// within its reach of it, its eye on that person as it walks
+/// ([`super::eye::person_ahead`]: read again here when that person comes
+/// within its reach on its way); out of its sight, to where it last saw
+/// it. Come there and not seeing it, it answers nothing: news.
 fn embrace(t: &mut Thought<'_>, mind: &mut Mind, who: BodyId) -> Option<Offer> {
     let (world, rules, id, here) = (t.world, t.rules, t.id, t.here);
     let sight = sight_at(world, rules, here);
@@ -1009,8 +1011,23 @@ fn embrace(t: &mut Thought<'_>, mind: &mut Mind, who: BodyId) -> Option<Offer> {
                 .doing(Doing::Embracing(who)),
             );
         }
+        // Its walk goes to within its reach of that person, not onto the
+        // tile it stands on: the tile beside it on its own side, where
+        // one can stand and nothing is seen burning; else that person's
+        // tile (24 December 2026: before, always the tile of the other,
+        // and two a few tiles apart walking to each other crossed within
+        // one tick, each come to the other's tile, never within reach).
+        let at = other.pos();
+        let beside = Pos::new(
+            at.x + (here.x - at.x).signum(),
+            at.y + (here.y - at.y).signum(),
+        );
+        let open = super::walkable(world.map(), rules, beside)
+            && !world.is_trunk(beside)
+            && super::fears::burning_seen(world, rules, here, beside).is_none();
+        let to = if open { beside } else { at };
         return Some(
-            Offer::of(decided(Intention::move_to(id, other.pos()), Why::Desire))
+            Offer::of(decided(Intention::move_to(id, to), Why::Desire))
                 .doing(Doing::ToEmbrace(who)),
         );
     }

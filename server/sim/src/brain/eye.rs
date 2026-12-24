@@ -44,12 +44,19 @@
 //!   step there (`heed`, its fear of the burn). The least way round can
 //!   cost nothing, so any price could change its way;
 //! - **the place it walks to**, open as it knew it, seen spent or closed,
-//!   or barred by what its map keeps.
+//!   or barred by what its map keeps;
+//! - **the person it walks to** (24 December 2026, [`person_ahead`]):
+//!   seen within its reach, its walk is over where it stands, on its way
+//!   as at its last tile. It is no news: its walk's end, read as any
+//!   arrival, and what it holds reads the person again with no weighing.
+//!   (Before, a walk to a person looked at nothing on its way: two
+//!   walking to each other passed each other and stood, each where the
+//!   other had been, a night long.)
 //!
 //! The one weighing decides at the thought: drink on the way, go round,
 //! walk on. One not thirsty, or who never learnt the burn, does not think:
-//! it may be wrong and get burnt. A person seen has no worth in the
-//! weighing yet, and wakes nothing.
+//! it may be wrong and get burnt. A person seen that its walk is not for
+//! has no worth in the weighing yet, and wakes nothing.
 //!
 //! It replaces three readings of one case each: the world's own look at
 //! what burns ahead (#591, `World::see_burning_ahead`, fire only, the way
@@ -62,7 +69,7 @@ use std::collections::BTreeSet;
 use super::shadow::{self, Kind, Piece};
 use super::{
     Doing, Mind, PlaceKey, Why, carried_kj, food_rough, place_centre, place_of, place_open,
-    place_rough, place_side, plant_sight_at, sight_at,
+    place_rough, place_side, plant_sight_at, sight_at, within,
 };
 use crate::content::Content;
 use crate::{Body, BodyId, ChunkPos, ItemId, Pos, World, map};
@@ -358,6 +365,24 @@ pub(super) fn danger_ahead(world: &World, rules: &Content, body: &Body, mind: &m
     }
     mind.eye.fires.extend(seen);
     true
+}
+
+/// Whether, from the tile it stands on, it sees the person its walk goes
+/// to (the module's law) within its reach: its walk's end. The same
+/// sight as the thought that set it off ([`sight_at`]); a person out of
+/// its sight, or one it walks to no more, is nothing to its eye. Where
+/// that person is seen to have moved is read at its walk's end, as
+/// before. A pure read.
+pub(super) fn person_ahead(world: &World, rules: &Content, body: &Body, mind: &Mind) -> bool {
+    let Doing::ToEmbrace(who) = mind.doing else {
+        return false;
+    };
+    let here = body.pos();
+    world
+        .body(who)
+        .filter(|b| b.condition().vitality.points() > 0)
+        .map(Body::pos)
+        .is_some_and(|at| within(at, here, sight_at(world, rules, here)) && within(at, here, 1))
 }
 
 /// Whether one of `tiles` lies on the body's way ahead: its route's legs

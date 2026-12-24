@@ -1037,6 +1037,21 @@ impl<'a> Watcher<'a> {
                     .bodies()
                     .iter()
                     .find(|b| b.id() != w.id && b.pos() == *target)
+                    .or_else(|| {
+                        // A walk by desire ends within reach of its
+                        // person: on the tile beside that person, on the
+                        // walker's own side. Named when one person only
+                        // stands so.
+                        let here = world.body(w.id)?.pos();
+                        let mut so = world.bodies().iter().filter(|b| {
+                            let at = b.pos();
+                            decision.why == Why::Desire
+                                && b.id() != w.id
+                                && target.x == at.x + (here.x - at.x).signum()
+                                && target.y == at.y + (here.y - at.y).signum()
+                        });
+                        so.next().filter(|_| so.next().is_none())
+                    })
                 {
                     Goal::Person(other.id())
                 } else {

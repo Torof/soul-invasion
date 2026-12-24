@@ -84,7 +84,9 @@ pub(super) fn same_again(
 pub enum Wake {
     /// Its walk was blocked or refused.
     Blocked,
-    /// It stopped: arrived, or stopped short.
+    /// It stopped: arrived, or stopped short; or its walk to a person
+    /// ended on its way, that person seen within its reach (the eye on
+    /// its walk, `eye::person_ahead`).
     Arrived,
     /// It ate or drank (a mouthful, a draught).
     Ate,

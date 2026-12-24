@@ -10024,6 +10024,11 @@ impl Brains {
             if seen {
                 mind.wake(Wake::Seen);
                 due.push(id);
+            } else if eye::person_ahead(world, rules, body, mind) {
+                // The person it walks to, within its reach: its walk's
+                // end, what it holds reads that person again.
+                mind.wake(Wake::Arrived);
+                due.push(id);
             }
         }
         due.sort_unstable();
