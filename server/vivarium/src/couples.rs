@@ -52,7 +52,7 @@ pub struct Lain {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Lived {
     scales: Scales,
-    /// The journée of each night's dawn, in order.
+    /// The journées elapsed at each night's dawn, in order.
     days: Vec<u64>,
     /// Each grown body's nights, one letter a night of `days`.
     bodies: BTreeMap<BodyId, Vec<u8>>,
@@ -101,8 +101,8 @@ fn pair_letter(one: &Lain, other: &Lain, scales: Scales) -> u8 {
 }
 
 impl Lived {
-    /// A dawn: the night of journée `day` counted, from where each grown
-    /// body lay last (`lain`, by id).
+    /// A dawn, `day` journées elapsed: the night counted, from where each
+    /// grown body lay last (`lain`, by id).
     pub fn dawn(&mut self, day: u64, scales: Scales, lain: &[Lain]) {
         self.scales = scales;
         let night = self.days.len();

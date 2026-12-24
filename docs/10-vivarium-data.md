@@ -1594,7 +1594,7 @@ are marked, never used to choose what is counted.
 | `couples_lived.tiles.side` | A night's nearness, the nearest scale: lying side by side (`place.bond_felt_tiles`) | tiles, straight distance |
 | `couples_lived.tiles.near` | Near: the night that counts on a page (`moving.circle_near_tiles`) | tiles |
 | `couples_lived.tiles.voice` | Within voice (`trials.imitate_tiles`) | tiles |
-| `couples_lived.days[]` | The journée of each counted night's dawn, in order: the index of every letter below | journées |
+| `couples_lived.days[]` | The journées elapsed at each counted night's dawn (the journée that night closes), in order: the index of every letter below | journées |
 | `couples_lived.bodies[]` | Each grown body, `[id, nights]`: one letter a night of `days`, by its last lay: `c` in its own campement (by the chain, `camps.chain_tiles`, D64), `o` in another's, `x` beyond every campement, `-` never lain down, `_` not in the measure that night (not grown yet, dead) | list of pairs |
 | `couples_lived.pairs[]` | Each pair of grown bodies ever written spouses or ever lain within voice, `[a, b, nights]`, the lower id first: one letter a night of `days`, the nearest scale that holds between their last lays: `s` side by side, `n` near, `v` within voice, `h` in one campement by the chain, `a` apart, `z` one of them never lay down, `_` one of them not in the measure. **Upper case when the world wrote them spouses that night** (either's `spouse` names the other: a man's first wife keeps naming him after he took a second). The pairs never written and never within voice are left out | list of triples |
 | `couples_lived.standings[]` | One a season's end, as `circles[]` | list of objects |
