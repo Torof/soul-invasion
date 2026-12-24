@@ -197,27 +197,39 @@ impl Brains {
             .map(|_| giver)
     }
 
-    /// Who `eater` holds as the cause of `thing` reaching it: the hand it
-    /// sees on it; lying, whoever it saw lay it, itself if it did, nobody
-    /// otherwise; carried, itself.
-    fn cause_of(&self, world: &World, eater: &Body, (thing, lay): (ItemId, bool)) -> Cause {
+    /// Who `eater` holds as the causes of `thing` reaching it: the hand it
+    /// sees on it; carried, itself; lying, whoever it saw lay it and
+    /// itself if it laid there too (a heap two laid on is of both),
+    /// nobody otherwise.
+    fn causes_of(&self, world: &World, eater: &Body, (thing, lay): (ItemId, bool)) -> Vec<Cause> {
         if let Some(hand) = self.hand_on(world, eater, thing) {
-            return Cause::Seen(hand);
+            return vec![Cause::Seen(hand)];
         }
         let Some(mind) = self.minds.get(&eater.id()) else {
-            return Cause::Unseen;
+            return vec![Cause::Unseen];
         };
-        if let Some(by) = mind.whose.laid_by(thing) {
-            Cause::Seen(by)
-        } else if !lay || mind.handwork.laid.iter().any(|l| l.item == thing) {
-            Cause::Own
-        } else {
-            Cause::Unseen
+        if !lay {
+            return vec![Cause::Own];
         }
+        let mut causes: Vec<Cause> = mind
+            .whose
+            .laid_by(thing)
+            .map(Cause::Seen)
+            .into_iter()
+            .collect();
+        if mind.handwork.laid.iter().any(|l| l.item == thing) {
+            causes.push(Cause::Own);
+        }
+        if causes.is_empty() {
+            causes.push(Cause::Unseen);
+        }
+        causes
     }
 
     /// A thing of food `kj` left where `owner` laid it, by the hand of
-    /// `by` at `at`: its loss, on the page of `by` if it saw it.
+    /// `by` at `at`: its loss, on the page of `by` if it saw it. No loss
+    /// when it saw `by` lay on that heap too: it holds it as of both, and
+    /// keeps no shares of it (a simplification, named).
     fn lost(
         &mut self,
         world: &World,
@@ -228,7 +240,11 @@ impl Brains {
         let owners: Vec<BodyId> = self
             .minds
             .iter()
-            .filter(|&(&id, mind)| id != by && mind.handwork.laid.iter().any(|l| l.item == thing))
+            .filter(|&(&id, mind)| {
+                id != by
+                    && mind.whose.laid_by(thing) != Some(by)
+                    && mind.handwork.laid.iter().any(|l| l.item == thing)
+            })
             .map(|(&id, _)| id)
             .collect();
         for owner in owners {
@@ -284,13 +300,13 @@ impl Brains {
                         || events
                             .iter()
                             .any(|e| matches!(e, Event::ItemRemoved { item: i, .. } if i == item));
-                    let cause = self.cause_of(world, eater, (*item, lay));
+                    let causes = self.causes_of(world, eater, (*item, lay));
                     let kj = u64::from(*energy_kj);
                     if let Some(mind) = self.minds.get(body) {
                         let worth = meal_worth(world, rules, (eater, mind), kj);
                         if let Some(mind) = self.minds.get_mut(body) {
                             mind.pages
-                                .moved(Need::Hunger, worth, &[cause], &mut self.pages_tally);
+                                .moved(Need::Hunger, worth, &causes, &mut self.pages_tally);
                         }
                     }
                     self.lost(world, rules, (*item, kj), (*body, eater.pos()));
