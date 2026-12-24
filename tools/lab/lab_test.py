@@ -1035,6 +1035,25 @@ class SeriesReading(unittest.TestCase):
             srv.server_close()
 
 
+class MovesKinds(unittest.TestCase):
+    def test_a_bed_shifted_is_no_move_and_the_real_moves_are_sorted(self):
+        d = {"meta": {"days_per_year": 8}, "people": [{"id": 1, "tribe": "A"}, {"id": 3, "tribe": "B"}],
+             "home_changes": [
+                 {"day": 5, "body": 1, "tribe": 0, "from": [100, 100], "to": [108, 100], "joined_people": 0, "left_people": 0},    # a bed shifted
+                 {"day": 6, "body": 2, "tribe": 0, "from": [100, 100], "to": [300, 100], "joined_people": 0, "left_people": 3},   # a few, to an empty place
+                 {"day": 7, "body": 3, "tribe": 1, "from": [500, 500], "to": [900, 500], "joined_people": 4, "left_people": 0},   # joining
+                 {"day": 8, "body": 4, "tribe": 1, "from": [500, 600], "to": [900, 900], "joined_people": 0, "left_people": 0},   # the whole camp
+                 {"day": 9, "body": 2, "tribe": 0, "from": [300, 100], "to": [102, 100], "joined_people": 0, "left_people": 1},   # back to where it left
+                 {"day": 9, "body": 5, "tribe": 0, "from": [10, 10], "to": [400, 400]}]}                                                            # an old run: no detail
+        self.assertEqual(panels.bed_shifts(d), {"A": 1})
+        groups, _ = panels.moves_groups(d)
+        self.assertEqual(sorted((g["tribe"], g["kind"]) for g in groups),
+                         
+                         sorted([("A", "alone"), ("A", "back"), ("A", "blind"), ("B", "join"), ("B", "whole")]))
+        html = panels.moves_html(d)
+        self.assertIn("1 couche déplacée dans le camp", html)
+
+
 class Version(unittest.TestCase):
     def test_version_of_reads_git_or_says_inconnu(self):
         v = lab.version_of(None, "/nonexistent/vivarium", "rien")
