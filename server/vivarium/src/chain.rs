@@ -738,6 +738,7 @@ mod tests {
             count_trust: false,
             shadow: false,
             pesee: false,
+            scene: None,
         }
     }
 

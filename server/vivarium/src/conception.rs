@@ -521,6 +521,7 @@ mod tests {
             count_trust: false,
             shadow: false,
             pesee: false,
+            scene: None,
         };
         let report = run_with(&settings, &content).expect("the run runs");
         let probe = &report.conception;
