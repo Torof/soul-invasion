@@ -2334,6 +2334,82 @@ def camp_lives(d):
     return lives
 
 
+BED_TILES = GROUP_TILES   # reading threshold of this tool (not a game figure): a home change shorter than this stays inside one camp, a bed shifted, not a move
+
+MOVE_KINDS = (("alone", "quelques-uns vers un lieu vide"), ("join", "rejoindre des gens déjà installés"),
+              ("whole", "le camp entier qui part ensemble"), ("back", "retour à un lieu quitté avant"), ("blind", "sans détail (run plus ancien)"))
+
+
+def is_bed_shift(c):
+    """A home change shorter than BED_TILES: a bed moved inside the same camp."""
+    a, b = c.get("from"), c.get("to")
+    if not a or not b:
+        return False
+    return math.hypot(b[0] - a[0], b[1] - a[1]) < BED_TILES
+
+
+def move_kind(g, before):
+    """The kind of a departure: back to a place the first body left before, else joining people
+    already there (`joined_people`), else the whole camp together (nobody left behind), else a few
+    to an empty place; "blind" when the run did not record those fields."""
+    if any(math.hypot((x.get("from") or [0, 0])[0] - g["to"][0], (x.get("from") or [0, 0])[1] - g["to"][1]) < BED_TILES for x in before):
+        return "back"
+    if not g.get("has_detail"):
+        return "blind"
+    if g["joined"] > 0:
+        return "join"
+    if g["left"] == 0:
+        return "whole"
+    return "alone"
+
+
+def bed_shifts(d):
+    """The beds shifted inside a camp, by tribe letter: `{letter: n}`; None when the run has no home changes."""
+    hc = d.get("home_changes")
+    if not isinstance(hc, list):
+        return None
+    ts = reading.tribes(d)
+    out = {}
+    for c in hc:
+        if is_bed_shift(c):
+            t = c.get("tribe")
+            k = ts[t] if isinstance(t, int) and 0 <= t < len(ts) else t
+            out[k] = out.get(k, 0) + 1
+    return out
+
+
+def standing_camps(d, lives, days=(16, 32, 48, 64, 80, 96)):
+    """The campements standing at each of `days`, by tribe letter, counting only those that lived
+    more than one journée: `({day: {letter: n}}, one_journée_left_out)`. A campement's tribe: the
+    one of its people at the cycles' ends, else of the home changes that went to it."""
+    ts = reading.tribes(d) or ["A", "B"]
+    votes = {}
+    for c in d.get("home_changes") or []:
+        t = c.get("tribe")
+        if c.get("camp_to") is not None and isinstance(t, int) and 0 <= t < len(ts):
+            v = votes.setdefault(c["camp_to"], [0] * len(ts))
+            v[t] += 1
+    real = {}
+    short = 0
+    for k, life in lives.items():
+        if (life["end"] - life["start"]) <= 1:
+            short += 1
+            continue
+        v = life["by"] if any(life["by"]) else votes.get(k)
+        real[k] = (life, ts[max(range(len(ts)), key=lambda i: v[i])] if v and any(v) else None)
+    run = reading.run_days(d) or 0
+    rows = {}
+    for day in days:
+        if day > run:
+            continue
+        r = {t: 0 for t in ts}
+        for life, t in real.values():
+            if life["start"] <= day and (day < life["end"] or life["end"] >= run):
+                r[t] = r.get(t, 0) + 1   # t None: no one of this campement is known, so no tribe
+        rows[day] = r
+    return rows, short
+
+
 def moves_groups(d):
     """The departures: the homes changed the same day, by one tribe, to homes within GROUP_TILES
     of each other, as `{"day", "cycle", "tribe", "bodies", "from", "to", "dist", "camp_from",
@@ -2345,6 +2421,7 @@ def moves_groups(d):
     hc = d.get("home_changes")
     if not isinstance(hc, list):
         return None
+    hc = [c for c in hc if not is_bed_shift(c)]
     ts = reading.tribes(d)
     yd = reading.year_days(d)
     groups = []
@@ -2356,9 +2433,12 @@ def moves_groups(d):
                      and abs(g["to"][0] - to[0]) <= GROUP_TILES and abs(g["to"][1] - to[1]) <= GROUP_TILES), None)
         if same is not None:
             same["bodies"].append(c.get("body"))
+            same["joined"] = max(same["joined"], c.get("joined_people") or 0)
+            same["left"] = None if c.get("left_people") is None or same["left"] is None else max(same["left"], c.get("left_people"))
         else:
             groups.append({"day": c.get("day") or 0, "tribe": letter, "bodies": [c.get("body")], "from": c.get("from") or [0, 0], "to": to,
-                           "measured": ("camp_to" in c), "m_from": c.get("camp_from"), "m_to": c.get("camp_to")})
+                           "measured": ("camp_to" in c), "m_from": c.get("camp_from"), "m_to": c.get("camp_to"),
+                           "joined": c.get("joined_people") or 0, "left": c.get("left_people"), "has_detail": "joined_people" in c})
     by_body = {}
     for c in sorted(hc, key=lambda c: c.get("day") or 0):
         by_body.setdefault(c.get("body"), []).append(c)
@@ -2389,6 +2469,7 @@ def moves_groups(d):
             g["camp_to"] = next((x for x in (near(g["to"], c), member(b, c), near(g["to"], c + 1)) if x is not None), None)
         life = lives.get(g["camp_to"])
         g["new"] = life is not None and life["start"] >= g["day"] - 1 and g["camp_to"] != g["camp_from"]
+        g["kind"] = move_kind(g, [x for x in by_body.get(b, []) if (x.get("day") or 0) < g["day"]])
         later = [x for x in by_body.get(b, []) if (x.get("day") or 0) > g["day"]]
         if not later:
             g["end"], g["end_day"] = "stayed", last
@@ -2558,15 +2639,37 @@ def moves_html(d):
     if got is None:
         return '<p class=muted>Les changements de foyer ne sont pas mesurés dans ce run (il est plus ancien que cette mesure).</p>'
     groups, lives = got
+    shifts = bed_shifts(d) or {}
+    head = []
+    if any(shifts.values()):
+        head.append("<p class=muted>" + " ; ".join(f'tribu {h(t)} : {fmt(n)} couche{"s" if n > 1 else ""} déplacée{"s" if n > 1 else ""} dans le camp'
+                                                 for t, n in sorted(shifts.items()) if n) + f' (moins de {BED_TILES} m : ce n’est pas un déménagement, et ils ne sont pas comptés ci-dessous).</p>')
+    stand = standing_camps(d, lives)
+    standing = ""
+    if stand[0]:
+        tl = [t for t in (reading.tribes(d) or []) ] or sorted({t for r in stand[0].values() for t in r})
+        standing = ('<h3>Les campements qui tiennent en même temps</h3><table class=plain><thead><tr><th>tribu</th>'
+                    + "".join(f'<th class=n>journée {x}</th>' for x in stand[0]) + "</tr></thead><tbody>"
+                    + "".join(f'<tr><td>{reading.tribe_chip(t)}</td>' + "".join(f'<td class=n>{fmt(r.get(t, 0))}</td>' for r in stand[0].values()) + "</tr>" for t in tl)
+                    + f'</tbody></table><p class=caption>Un campement compte s’il a vécu plus d’une journée ; {fmt(stand[1])} campement{"s" if stand[1] > 1 else ""} d’une journée {"sont écartés" if stand[1] > 1 else "est écarté"}.'
+                    + ("" if not any(r.get(None) for r in stand[0].values()) else " Les campements dont on ne connaît aucun habitant ne sont dans aucune tribu : " + ", ".join(f'journée {x} : {r[None]}' for x, r in stand[0].items() if r.get(None)) + ".") + '</p>')
     if not groups:
-        return "<p>Personne n’a changé de foyer.</p>"
+        return "".join(head) + "<p>Personne n’a changé de foyer.</p>" + standing
     yd = reading.year_days(d)
     ncy = max(1, math.ceil((reading.run_days(d) or 1) / yd))
     ts = reading.tribes(d)
     alone = sum(1 for g in groups if len(g["bodies"]) == 1)
     back = sum(1 for g in groups if g["end"] == "back")
     nb = sum(len(g["bodies"]) for g in groups)
-    out = [f'<p><b>{fmt(nb)}</b> adulte{"s" if nb > 1 else ""} {"ont" if nb > 1 else "a"} changé de foyer, en <b>{fmt(len(groups))}</b> départ{"s" if len(groups) > 1 else ""} : '
+    kinds = {}
+    for g in groups:
+        kinds.setdefault(g["tribe"], {}).setdefault(g["kind"], 0)
+        kinds[g["tribe"]][g["kind"]] += 1
+    shown = [(k, lab) for k, lab in MOVE_KINDS if k != "blind" or any(k in v for v in kinds.values())]
+    kt = ('<table class=plain><thead><tr><th>tribu</th>' + "".join(f'<th class=n>{h(lab)}</th>' for _, lab in shown) + '<th class=n>départs</th></tr></thead><tbody>'
+          + "".join(f'<tr><td>{reading.tribe_chip(t)}</td>' + "".join(f'<td class=n>{fmt(v.get(k, 0))}</td>' for k, _ in shown) + f'<td class=n>{fmt(sum(v.values()))}</td></tr>'
+                    for t, v in sorted(kinds.items(), key=lambda kv: str(kv[0]))) + '</tbody></table>')
+    out = head + [standing, '<h3>Les départs, par sorte</h3>' + kt] + [f'<p><b>{fmt(nb)}</b> adulte{"s" if nb > 1 else ""} {"ont" if nb > 1 else "a"} changé de foyer, en <b>{fmt(len(groups))}</b> départ{"s" if len(groups) > 1 else ""} : '
            f'<b>{fmt(len(groups) - alone)}</b> en groupe, <b>{fmt(alone)}</b> seul{"s" if alone > 1 else ""} ; '
            + ("aucun n’est revenu à l’ancien foyer.</p>" if not back else f'<b>{fmt(back)}</b> {"sont revenus" if back > 1 else "est revenu"} à l’ancien foyer.</p>')]
     # a count a cycle
