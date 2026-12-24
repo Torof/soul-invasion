@@ -8575,11 +8575,13 @@ mod tests {
         // nobody lays wood on the fire in six days. The law did its work
         // and the draw fell elsewhere; the draw is missed on one seed in
         // seven without that news and on four in seven with it (seeds 1
-        // to 7). What is told here is the report: seed 5, where the draw
-        // falls.
+        // to 7). What is told here is the report: a seed where the draw
+        // falls. Seed 5 until 24 December 2026; since a counted belief of
+        // the body takes a share of each surprise (`soi::Known`'s fresh
+        // swing), the draw falls elsewhere on seed 5 and again on seed 1.
         let settings = Settings {
             days: 6,
-            seed: 5,
+            seed: 1,
             ..small()
         };
         // Every body tries from its first dawn, in distress or not: what is

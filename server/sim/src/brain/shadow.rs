@@ -3609,6 +3609,7 @@ mod tests {
     /// the other does not wake (its kin, marked from childhood) is never
     /// weighed.
     #[test]
+    #[allow(clippy::too_many_lines)]
     fn two_in_sight_whose_bodies_wake_meet_make_the_act_and_write_it_on_each_others_page() {
         use super::super::circle::Kinship;
         use super::super::page::Need;
@@ -3664,6 +3665,33 @@ mod tests {
             ));
         }
         world.set_parents(man, None, None);
+        // An ask the other's weighing did not answer is seen by the asker
+        // who sees it: one disappointment, and the act held no more; the
+        // other not having weighed yet, nothing is seen.
+        {
+            use super::super::Doing;
+            let day = super::super::soi::At::of(&world, &rules);
+            let chance = |b: &super::super::Brains| {
+                super::super::desire::chance(&rules, &b.minds[&woman], man, day)
+            };
+            let her = brains.minds.get_mut(&woman).unwrap();
+            her.embrace.asked = Some(man);
+            her.doing = Doing::Embracing(man);
+            brains.embrace_asks.push((woman, man));
+            brains.minds.get_mut(&man).unwrap().due = true;
+            brains.see_answers(&world, &rules);
+            assert_eq!(brains.minds[&woman].doing, Doing::Embracing(man));
+            assert_eq!(chance(&brains), 500);
+            let his = brains.minds.get_mut(&man).unwrap();
+            (his.due, his.doing) = (false, Doing::Nothing);
+            brains.see_answers(&world, &rules);
+            assert_eq!(brains.minds[&woman].doing, Doing::Nothing);
+            assert!(brains.minds[&woman].embrace.asked.is_none());
+            assert!(chance(&brains) < 500, "one disappointment");
+            assert_eq!(brains.embrace_asks.len(), 0);
+            // Nothing of it is left for what follows.
+            brains.minds.get_mut(&woman).unwrap().pages = super::super::page::Pages::default();
+        }
         let (mut events, mut made, mut asked) = (Vec::new(), Vec::new(), 0);
         for _ in 0..1_200 {
             events.clear();

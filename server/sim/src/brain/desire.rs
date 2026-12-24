@@ -43,7 +43,10 @@
 //! to the person, then the act's minutes by the person, worth the desire
 //! it calms at the content's price (`desire.worth_permille`, réglé). The
 //! answer is the other's own weighing: yes is the same order, no is going
-//! on with what it held. **A refusal has no rule**: the objective held its
+//! on with what it held, **and the asker who sees it has its answer in
+//! that moment** ([`Brains::see_answers`]: what a person does in one's
+//! sight is seen; no timer, no cap on the wait, no price added to it).
+//! **A refusal has no rule**: the objective held its
 //! expectation ([`super::expect`]), a person is one more holder of it,
 //! and what was spent by that person without the act is the least
 //! expected of it again, worn as every memory is.
@@ -60,6 +63,7 @@ use super::circle::Kinship;
 use super::page::{Cause, Need};
 use super::rank::Step;
 use super::shadow::{self, Piece, Rival};
+use super::soi::At;
 use super::{Brains, Mind, Pos, sight_at, within};
 use crate::{Body, BodyId, Content, Event, World};
 
@@ -78,7 +82,7 @@ pub(super) struct Held {
 /// of that person says (asks answered over asks made), as far as the
 /// count is not short; the short of it as likely as not (D66: a side
 /// under `each_side` occasions is doubted by what it lacks).
-pub(super) fn chance(rules: &Content, mind: &Mind, who: BodyId, day: (u32, u32)) -> i64 {
+pub(super) fn chance(rules: &Content, mind: &Mind, who: BodyId, day: At) -> i64 {
     let (answered, occasions) = mind.pages.answers_of(who, day);
     let each_side = rules.needs.causes.as_ref().map_or(3, |c| c.each_side);
     let need = i64::from(each_side.max(1)) * 1000;
@@ -88,7 +92,7 @@ pub(super) fn chance(rules: &Content, mind: &Mind, who: BodyId, day: (u32, u32))
 
 /// `mind`'s ask ended without the act (it waits turned to that person no
 /// more): one disappointment in what it expects of that person.
-pub(super) fn settle(mind: &mut Mind, day: (u32, u32)) {
+pub(super) fn settle(mind: &mut Mind, day: At) {
     if let Some(who) = mind.embrace.asked
         && mind.doing != super::Doing::Embracing(who)
     {
@@ -100,7 +104,7 @@ pub(super) fn settle(mind: &mut Mind, day: (u32, u32)) {
 /// ends there, unanswered, unless it still waits turned to that same
 /// person (one it stopped waiting for, walked after and asks again was
 /// not answered the first time).
-pub(super) fn left(mind: &mut Mind, to: Option<BodyId>, day: (u32, u32)) {
+pub(super) fn left(mind: &mut Mind, to: Option<BodyId>, day: At) {
     if let Some(who) = mind.embrace.asked
         && (to != Some(who) || mind.doing != super::Doing::Embracing(who))
     {
@@ -143,7 +147,7 @@ fn piece(
     rules: &Content,
     mind: &Mind,
     (who, at): (BodyId, Pos),
-    (felt, day): (u32, (u32, u32)),
+    (felt, day): (u32, At),
 ) -> Option<Piece> {
     let desire = rules.needs.desire.as_ref()?;
     // At the chance that person answers, by what was lived with it.
@@ -167,7 +171,7 @@ pub(super) fn offer(
         return None;
     }
     let sight = sight_at(world, rules, here);
-    let felt = (felt, (super::today_u32(world), super::season_days(world)));
+    let felt = (felt, At::of(world, rules));
     let mut best: Option<(i64, Piece)> = None;
     let mut weigh = |p: Piece| {
         let b = shadow::bound((world, rules), body, mind, &p, carried);
@@ -213,6 +217,58 @@ pub(super) fn offer(
 }
 
 impl Brains {
+    /// What a person does in one's sight is seen: the one asked weighed
+    /// the ask it perceived ([`Brains::note_embraces`]); the act did not
+    /// win there and it goes on with its own, a fact of the world. The
+    /// asker who sees it (the asked one in its sight, as every seen
+    /// thing) has its answer in that moment: news, the state wanted did
+    /// not come. That is its disappointment, written once in what it
+    /// expects of that person; it holds the act no more and weighs
+    /// again. The asked one's weighing not yet made (the tick's share of
+    /// work spent, [`super::tick_share`]), nothing is seen yet and the
+    /// wait goes on; the asker not seeing it, likewise, while it waits.
+    pub(super) fn see_answers(&mut self, world: &World, rules: &Content) {
+        if self.embrace_asks.is_empty() {
+            return;
+        }
+        let day = At::of(world, rules);
+        let asks = std::mem::take(&mut self.embrace_asks);
+        for (asker, of) in asks {
+            let waits = self.minds.get(&asker).is_some_and(|m| {
+                m.embrace.asked == Some(of) && m.doing == super::Doing::Embracing(of)
+            });
+            let Some(answer) = self.minds.get(&of).filter(|_| waits) else {
+                continue;
+            };
+            if answer.due {
+                // Not weighed yet.
+                self.embrace_asks.push((asker, of));
+                continue;
+            }
+            if answer.doing == super::Doing::Embracing(asker) {
+                continue;
+            }
+            let seen = match (world.body(asker), world.body(of)) {
+                (Some(a), Some(o)) => {
+                    !a.condition().asleep
+                        && within(o.pos(), a.pos(), sight_at(world, rules, a.pos()))
+                }
+                _ => false,
+            };
+            if !seen {
+                self.embrace_asks.push((asker, of));
+                continue;
+            }
+            if let Some(mind) = self.minds.get_mut(&asker) {
+                left(mind, None, day);
+                mind.course.unanswered(of);
+                mind.embrace.kept = None;
+                mind.doing = super::Doing::Nothing;
+                mind.wake(super::Wake::Other);
+            }
+        }
+    }
+
     /// The act for two perceived and felt ([`crate::desire`]): one turned
     /// to wakes the mind it turned to, which weighs its answer; the act
     /// ended, each feels its desire fall and sees by whom: the door of
@@ -229,14 +285,14 @@ impl Brains {
                         // It perceives who turned to it (`body`, within
                         // its reach, in its sight): it thinks, and that
                         // one is weighed as anyone in its sight.
-                        let _ = body;
                         mind.wake(super::Wake::Other);
+                        self.embrace_asks.push((body, of));
                     }
                 }
                 Event::Embraced {
                     body, with, calmed, ..
                 } => {
-                    let day = (super::today_u32(world), super::season_days(world));
+                    let day = At::of(world, rules);
                     for (who, other, felt) in [(body, with, calmed.0), (with, body, calmed.1)] {
                         let Some(mind) = self.minds.get_mut(&who) else {
                             continue;
@@ -282,12 +338,13 @@ mod tests {
         let each_side = rules.needs.causes.as_ref().map_or(3, |c| c.each_side);
         let (who, day, season) = (BodyId(7), 10, 16);
         let mut mind = Mind::new(Pos::new(0, 0));
-        let chance = |mind: &Mind, today: u32| super::chance(&rules, mind, who, (today, season));
+        let chance =
+            |mind: &Mind, today: u32| super::chance(&rules, mind, who, At::on((today, season), 0));
         assert_eq!(chance(&mind, day), 500, "never asked");
         let mut last = 500;
         for _ in 0..each_side {
             mind.embrace.asked = Some(who);
-            settle(&mut mind, (day, season));
+            settle(&mut mind, At::on((day, season), 0));
             assert!(mind.embrace.asked.is_none());
             let now = chance(&mind, day);
             assert!(now < last, "a disappointment: {last} -> {now}");
@@ -299,13 +356,13 @@ mod tests {
         assert!(worn > 0 && worn < 500, "{worn}");
         assert!(chance(&mind, day + 20 * season) > worn);
         // A success raises it.
-        mind.pages.asked(who, true, (day, season));
+        mind.pages.asked(who, true, At::on((day, season), 0));
         assert!(chance(&mind, day) > 0);
         // Still turned to that person: the ask has not ended.
         mind.embrace.asked = Some(who);
         mind.doing = super::super::Doing::Embracing(who);
         let before = chance(&mind, day);
-        settle(&mut mind, (day, season));
+        settle(&mut mind, At::on((day, season), 0));
         assert_eq!(mind.embrace.asked, Some(who));
         assert_eq!(chance(&mind, day), before);
     }

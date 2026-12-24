@@ -40,7 +40,7 @@
 
 use std::collections::BTreeMap;
 
-use super::soi::Known;
+use super::soi::{At, Known};
 use super::{Brains, Mind, need_kj_per_day, sight_at, within};
 use crate::{Body, BodyId, Content, Event, ItemId, Place, Pos, World};
 
@@ -187,7 +187,7 @@ impl Pages {
     /// An ask made of `who` ended, `answered` or not: one occasion more
     /// in what it expects of that person (a success raises it, a
     /// disappointment lowers it, each its share of all, [`Known::pool`]).
-    pub(super) fn asked(&mut self, who: BodyId, answered: bool, day: (u32, u32)) {
+    pub(super) fn asked(&mut self, who: BodyId, answered: bool, day: At) {
         let seen = if answered { 1000 } else { 0 };
         self.of.entry(who).or_default().answers.occasion(seen, day);
     }
@@ -195,10 +195,13 @@ impl Pages {
     /// What it expects of `who` when asked: the asks answered per mille,
     /// and the occasions that rests on now (thousandths). Never asked:
     /// no occasion.
-    pub(super) fn answers_of(&self, who: BodyId, day: (u32, u32)) -> (i64, u64) {
-        self.of
-            .get(&who)
-            .map_or((0, 0), |p| (p.answers.value, p.answers.occasions(day)))
+    pub(super) fn answers_of(&self, who: BodyId, at: At) -> (i64, u64) {
+        self.of.get(&who).map_or((0, 0), |p| {
+            (
+                p.answers.read(at.milli, at.day.1).clamp(0, 1000),
+                p.answers.occasions(at.day),
+            )
+        })
     }
 }
 

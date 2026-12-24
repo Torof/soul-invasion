@@ -313,6 +313,21 @@ impl Course {
     pub(super) fn erase(&mut self, key: Key) {
         self.asleep.retain(|a| a.entry.key() != key);
     }
+
+    /// The act for two with `who` was asked and not answered, seen: every
+    /// objective of its list that was that act, weighed before the
+    /// answer, is gone with what it was weighed on; offered again, it is
+    /// weighed at what is now expected of that person
+    /// ([`super::desire`]).
+    pub(super) fn unanswered(&mut self, who: crate::BodyId) {
+        let with = |e: &Entry| e.piece.who() == Some(who);
+        self.asleep.retain(|a| !with(&a.entry));
+        self.rest.retain(|e| !with(e));
+        if self.head.as_ref().is_some_and(with) {
+            self.head = None;
+            self.serving = None;
+        }
+    }
 }
 
 #[cfg(test)]

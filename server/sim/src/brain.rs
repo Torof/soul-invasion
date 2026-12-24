@@ -7619,6 +7619,9 @@ pub struct Brains {
     soi_lived: u64,
     /// The counter of the pages' door ([`page::Tally`], a measure).
     pages_tally: page::Tally,
+    /// The asks for the act for two perceived by the one asked and not
+    /// yet answered by its weighing: who asked, of whom ([`desire`]).
+    embrace_asks: Vec<(BodyId, BodyId)>,
     soi_told: u64,
     /// The journées a body learnt what its effort costs from (K13).
     effort_learnt: u64,
@@ -8833,6 +8836,7 @@ impl Brains {
             stores_learnt: store::StoresLearnt::default(),
             soi_lived: 0,
             pages_tally: page::Tally::default(),
+            embrace_asks: Vec::new(),
             soi_told: 0,
             effort_learnt: 0,
             camp_waters: BTreeMap::new(),
@@ -9922,6 +9926,7 @@ impl Brains {
         }
         self.owed += used.saturating_sub(allowance);
         self.work = used;
+        self.see_answers(world, rules);
         self.pending.extend(pending);
         // Who found a body learnt the death itself (B20, amended 2
         // December 2026): it grieves, or is widowed, at the next turn.

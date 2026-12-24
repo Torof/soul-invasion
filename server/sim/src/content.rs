@@ -1154,6 +1154,12 @@ pub struct Needs {
     /// before.
     #[serde(default, deserialize_with = "present")]
     pub desire: Option<Desire>,
+    /// The share of a surprise a counted belief takes at once, per mille
+    /// (`brain::soi::Known`: the last result weighs more than the old
+    /// ones, and fades as every memory does). 0 or absent: none, each
+    /// occasion its share of all, bit for bit as before.
+    #[serde(default)]
+    pub surprise_share_permille: u32,
     /// The search for an absent kin (D56, amended 27 November 2026): a
     /// close one out longer than it is known to stay out is noticed, and
     /// those of its kin moved enough go to the last place they knew it

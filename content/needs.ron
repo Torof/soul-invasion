@@ -3148,4 +3148,17 @@
         act_minutes: 25,
         worth_permille: 130,
     ),
+    // surprise_share_permille: 250 — RÉGLÉ. The share of a surprise (what
+    //   was seen less what was believed) a counted belief takes at once,
+    //   beside its slow value where each occasion has its share of all:
+    //   the last result weighs more than the old ones, and fades as every
+    //   memory does (the project lead, 24 December 2026: « Un non, deux
+    //   non, trois non, la déception monte de plus en plus jusqu'à se
+    //   décider d'abandonner l'acte »). Learning by prediction error moves
+    //   a belief by a share of the surprise (Rescorla and Wagner 1972),
+    //   which gives no value for it; the fits on humans we know of run
+    //   from 0.2 to 0.5 (not opened): a quarter, a number of ours. Its
+    //   fade is the forgetting the counts already have (half at a season,
+    //   Wixted and Ebbesen 1991), no number added.
+    surprise_share_permille: 250,
 )
