@@ -111,7 +111,50 @@ pub const NAMES: [&str; BELIEFS] = [
     "press",
 ];
 
+/// The moment a counted belief is moved or read at: the journée and the
+/// season's journées (the wear of its occasions, [`belief::aged`]), the
+/// same moment in thousandths of a journée (the fade of its fresh swing,
+/// the same law read finer), and the share of a surprise it takes at
+/// once (`needs.surprise_share_permille`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct At {
+    pub(super) day: (u32, u32),
+    pub(super) milli: u64,
+    pub(super) share: u32,
+}
+
+impl At {
+    /// The start of the journée `day.0`, a season of `day.1` journées.
+    #[cfg(test)]
+    pub(super) fn on(day: (u32, u32), share: u32) -> At {
+        At {
+            day,
+            milli: u64::from(day.0) * 1000,
+            share,
+        }
+    }
+
+    pub(super) fn of(world: &World, rules: &Content) -> At {
+        let per_day = world.calendar().ticks_per_day().max(1);
+        At {
+            day: (today_u32(world), super::season_days(world)),
+            milli: world.tick().0.saturating_mul(1000) / per_day,
+            share: rules.needs.surprise_share_permille.min(1000),
+        }
+    }
+}
+
 /// One counted belief of its body.
+///
+/// **The last result weighs more than the old ones, and fades** (the
+/// project lead, 24 December 2026: « Un non, deux non, trois non, la
+/// déception monte de plus en plus »; learning by prediction error moves
+/// a belief by a share of the surprise, Rescorla and Wagner 1972): beside
+/// its slow value, where each occasion has its share of all, it holds a
+/// fresh **swing**: at each occasion a share of what was seen less what
+/// was believed (`needs.surprise_share_permille`, réglé), fading between
+/// occasions as every memory does ([`belief::aged`], half at a season).
+/// What it believes is the two together ([`Known::read`]).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Known {
     /// What it believes, in the belief's unit.
@@ -123,6 +166,10 @@ pub struct Known {
     /// The occasions it lived since its last fire, in thousandths: what
     /// it tells there.
     pub lived: u64,
+    /// Its fresh swing, in the belief's unit, as it was at `swung`.
+    pub swing: i64,
+    /// The moment its swing last moved, thousandths of a journée.
+    pub swung: u64,
 }
 
 impl Known {
@@ -131,19 +178,68 @@ impl Known {
         belief::aged(self.count, today.saturating_sub(self.last), season)
     }
 
+    /// Its swing at `milli` (thousandths of a journée), faded since it
+    /// last moved as its occasions are, the season read as finely.
+    fn swing_at(&self, milli: u64, season: u32) -> i64 {
+        if self.swing == 0 {
+            return 0;
+        }
+        let age = u32::try_from(milli.saturating_sub(self.swung)).unwrap_or(u32::MAX);
+        let left = belief::aged(self.swing.unsigned_abs(), age, season.saturating_mul(1000));
+        i64::try_from(left).unwrap_or(i64::MAX) * self.swing.signum()
+    }
+
+    /// What it believes at `milli`: its slow value and its fresh swing.
+    pub(super) fn read(&self, milli: u64, season: u32) -> i64 {
+        self.value + self.swing_at(milli, season)
+    }
+
     /// `seen` over `weight` thousandths of an occasion: each occasion its
-    /// share of all.
-    pub(super) fn pool(&mut self, seen: i64, weight: u64, day: (u32, u32)) -> bool {
+    /// share of all in its slow value, and a share of the surprise in its
+    /// swing (by the occasion's weight, one at most; none when nothing
+    /// was believed yet). What it believes never passes what was seen,
+    /// and reaches it: the swing's step is never rounded to nothing.
+    pub(super) fn pool(&mut self, seen: i64, weight: u64, at: At) -> bool {
         if weight == 0 {
             return false;
         }
-        let count = self.aged(day);
+        let count = self.aged(at.day);
+        let before = self.read(at.milli, at.day.1);
+        let slow = self.value;
         let total = count.saturating_add(weight);
         let moved = i128::from(seen - self.value) * i128::from(weight) / i128::from(total.max(1));
         self.value += i64::try_from(moved).unwrap_or(0);
         self.count = total;
-        self.last = day.0;
+        self.last = at.day.0;
+        if at.share > 0 && count > 0 {
+            let faded = before - slow;
+            let surprise = seen - before;
+            let share = i128::from(at.share) * i128::from(weight.min(ONE)) / i128::from(ONE);
+            let mut step = i64::try_from(i128::from(surprise) * share / 1000).unwrap_or(0);
+            if step == 0 {
+                step = surprise.signum();
+            }
+            let mut swing = faded + step;
+            // Never past what was seen.
+            let now = self.value + swing;
+            if (surprise >= 0 && now > seen) || (surprise <= 0 && now < seen) {
+                swing = seen - self.value;
+            }
+            self.swing = swing;
+            self.swung = at.milli;
+        }
         true
+    }
+
+    /// One occasion lived, whole: `seen` pooled at an occasion's weight.
+    pub(super) fn occasion(&mut self, seen: i64, at: At) {
+        self.pool(seen, ONE, at);
+    }
+
+    /// The occasions it rests on now, whole ones in thousandths, worn as
+    /// every memory is ([`belief::aged`]).
+    pub(super) fn occasions(&self, day: (u32, u32)) -> u64 {
+        self.aged(day)
     }
 }
 
@@ -406,6 +502,9 @@ struct Tally {
 pub struct Soi {
     /// Its beliefs; none set (a mind never adopted), the species' form.
     known: Option<Box<[Known; BELIEFS]>>,
+    /// The moment it reads them at: thousandths of a journée, and the
+    /// season's journées ([`Soi::now`], set as it thinks and as it feels).
+    clock: (u64, u32),
     look: Option<Look>,
     tally: Box<Tally>,
     /// What its meals eaten since its last look gave: grams, kilojoules.
@@ -526,6 +625,7 @@ impl Soi {
             count: if sick_half(i) { 0 } else { INNATE_COUNT },
             last: today,
             lived: 0,
+            ..Known::default()
         });
         Soi {
             known: Some(Box::new(known)),
@@ -556,6 +656,7 @@ impl Soi {
                 count,
                 last: 0,
                 lived: 0,
+                ..Known::default()
             }
         });
         Soi {
@@ -564,11 +665,21 @@ impl Soi {
         }
     }
 
+    /// The moment it reads its beliefs at, from now on.
+    pub(super) fn now(&mut self, at: At) {
+        self.clock = (at.milli, at.day.1);
+    }
+
+    /// Belief `i` as it holds it now, its fresh swing in it.
+    fn held(&self, k: &[Known; BELIEFS], i: usize) -> i64 {
+        k[i].read(self.clock.0, self.clock.1)
+    }
+
     /// Belief `i`: its own, or the species' form when it has none.
     fn v(&self, rules: &Content, i: usize) -> i64 {
         self.known
             .as_ref()
-            .map_or_else(|| species(rules, None)[i], |k| k[i].value)
+            .map_or_else(|| species(rules, None)[i], |k| self.held(k, i))
     }
 
     /// Of a pair, the half for the state it feels: sick while its illness
@@ -576,7 +687,7 @@ impl Soi {
     fn half(&self, rules: &Content, i: usize, body: &Body) -> i64 {
         let sick = body.condition().showing().is_some();
         match &self.known {
-            Some(k) if sick && k[i + 1].count > 0 => k[i + 1].value,
+            Some(k) if sick && k[i + 1].count > 0 => self.held(k, i + 1),
             _ => self.v(rules, i),
         }
     }
@@ -871,7 +982,7 @@ impl Soi {
         clippy::too_many_lines,
         reason = "each feeling of the minute, top to bottom, one law"
     )]
-    fn felt(&mut self, world: &World, rules: &Content, body: &Body, day: (u32, u32)) -> u32 {
+    fn felt(&mut self, world: &World, rules: &Content, body: &Body, day: At) -> u32 {
         let n = &rules.needs;
         let c = body.condition();
         let effort = world.effort_today(body.id());
@@ -985,9 +1096,10 @@ impl Soi {
             );
         }
         // Its stomach: a meal fills its share; between meals, it empties.
+        let clock = self.clock;
         let whole_belief = |soi: &[Known; BELIEFS], sick: bool| {
             let i = STOMACH + usize::from(sick && soi[STOMACH + 1].count > 0);
-            u64::try_from(soi[i].value.max(1)).unwrap_or(1)
+            u64::try_from(soi[i].read(clock.0, clock.1).max(1)).unwrap_or(1)
         };
         if now.stomach_g > 0 {
             let share =
@@ -1104,10 +1216,12 @@ impl Soi {
                 parts(toiled),
                 parts(rested),
             );
-            let restores = self
-                .known
-                .as_ref()
-                .map_or([1000, 1000], |k| [k[RESTORES].value, k[RESTORES + 1].value]);
+            let restores = self.known.as_ref().map_or([1000, 1000], |k| {
+                [
+                    k[RESTORES].read(clock.0, clock.1),
+                    k[RESTORES + 1].read(clock.0, clock.1),
+                ]
+            });
             for part in 0..2 {
                 let felt = now_s[part] - was_s[part];
                 let by_toil = toil_s[part] - was_s[part];
@@ -1128,7 +1242,7 @@ impl Soi {
     /// The dawn: what the journée taught, each belief by the gap between
     /// what it expected and what it felt, weighing the share of the
     /// journée it was felt.
-    fn dawn(&mut self, world: &World, rules: &Content, body: &Body, day: (u32, u32)) -> u32 {
+    fn dawn(&mut self, world: &World, rules: &Content, body: &Body, day: At) -> u32 {
         let need_kj = i128::from(super::need_kj_per_day(rules, body));
         let per_day = i128::from(world.calendar().ticks_per_day().max(1));
         let tally = std::mem::take(&mut *self.tally);
@@ -1231,7 +1345,7 @@ impl Brains {
         if !world.tick().0.is_multiple_of(per_minute) && !dawn {
             return;
         }
-        let day = (today_u32(world), season_days(world));
+        let day = At::of(world, rules);
         let mut moved = 0u64;
         for (id, mind) in &mut self.minds {
             let Some(body) = world.body(*id) else {
@@ -1240,6 +1354,7 @@ impl Brains {
             if mind.soi.known.is_none() {
                 continue;
             }
+            mind.soi.now(day);
             if world.tick().0.is_multiple_of(per_minute) {
                 moved += u64::from(mind.soi.felt(world, rules, body, day));
             }
@@ -1257,6 +1372,7 @@ impl Brains {
     /// share it gives the voice.
     pub(super) fn soi_told(&mut self, world: &World, rules: &Content, present: &[BodyId]) {
         let day = (today_u32(world), season_days(world));
+        let at = At::of(world, rules);
         let mut told: Vec<(BodyId, usize, i64, u64)> = Vec::new();
         for id in present {
             if let Some(k) = self.minds.get_mut(id).and_then(|m| m.soi.known.as_mut()) {
@@ -1279,7 +1395,7 @@ impl Brains {
                 let credit = mind.credit(rules, (id, teller), day.0);
                 let share = u64::from(mind.word_share(rules, credit, age));
                 if let Some(k) = mind.soi.known.as_mut()
-                    && k[i].pool(value, count * share / 1000, day)
+                    && k[i].pool(value, count * share / 1000, at)
                 {
                     self.soi_told += 1;
                 }
@@ -1359,6 +1475,7 @@ mod tests {
                 count: INNATE_COUNT,
                 last: day.0,
                 lived: 0,
+                ..Known::default()
             };
             k[THIRST + season].value
         };
@@ -1403,6 +1520,47 @@ mod tests {
         assert!(founder[RESERVE].count > 10 * INNATE_COUNT);
     }
 
+    /// The last result weighs more than the old ones, and fades: after
+    /// many occasions alike, each one unlike moves what is believed by a
+    /// share of the surprise, further each time, down to what was seen
+    /// and never past it; left alone, the swing fades as every memory
+    /// does and the old occasions show again. No share: as before.
+    #[test]
+    fn the_last_result_weighs_more_than_the_old_ones_and_fades() {
+        let (season, share) = (16, 250);
+        let mut k = Known::default();
+        for day in 0..22 {
+            k.pool(1000, ONE, At::on((day, season), share));
+        }
+        let at = At::on((22, season), share);
+        assert_eq!(k.read(at.milli, season), 1000);
+        let mut slow = k;
+        let mut read = Vec::new();
+        for _ in 0..3 {
+            k.pool(0, ONE, at);
+            slow.pool(0, ONE, At::on((22, season), 0));
+            read.push(k.read(at.milli, season));
+        }
+        assert!(read[0] < 750 && read[1] < 500 && read[2] < 320, "{read:?}");
+        assert!(
+            read[2] < slow.read(at.milli, season) - 400,
+            "the slow count alone"
+        );
+        assert_eq!(slow.swing, 0);
+        assert_eq!(k.value, slow.value, "the slow value is unchanged by it");
+        // A journée later, a little of it; a season later, half of it.
+        let later = |k: &Known, days: u64| k.read(at.milli + days * 1000, season);
+        assert!(later(&k, 1) > read[2] && later(&k, 1) < read[2] + 60);
+        let half = k.value + k.swing / 2;
+        assert!((later(&k, 16) - half).abs() <= 1);
+        // Down to what was seen, and never past it.
+        for _ in 0..60 {
+            k.pool(0, ONE, at);
+            assert!(k.read(at.milli, season) >= 0);
+        }
+        assert_eq!(k.read(at.milli, season), 0);
+    }
+
     #[test]
     fn a_belief_moves_by_its_share_of_its_occasions_and_they_age() {
         let mut k = Known {
@@ -1410,12 +1568,13 @@ mod tests {
             count: 3 * ONE,
             last: 0,
             lived: 0,
+            ..Known::default()
         };
-        assert!(k.pool(2000, ONE, (0, 16)));
+        assert!(k.pool(2000, ONE, At::on((0, 16), 0)));
         assert_eq!((k.value, k.count), (1250, 4 * ONE));
         // A season on, its occasions count half: a new one moves it more.
-        assert!(k.pool(2250, ONE, (16, 16)));
+        assert!(k.pool(2250, ONE, At::on((16, 16), 0)));
         assert_eq!((k.value, k.count), (1583, 3 * ONE));
-        assert!(!k.pool(0, 0, (16, 16)));
+        assert!(!k.pool(0, 0, At::on((16, 16), 0)));
     }
 }

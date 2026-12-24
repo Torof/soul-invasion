@@ -20,6 +20,7 @@ pub mod campement;
 pub mod changes;
 pub mod content;
 pub mod crops;
+pub mod desire;
 pub mod far;
 pub mod flora;
 pub mod geology;
@@ -1533,6 +1534,20 @@ pub struct Body {
     /// reads her gain flat until dawns pass again.
     #[serde(skip)]
     reserve_dawns: Vec<u64>,
+    /// Whom it is turned to for the act for two ([`desire`]), until any
+    /// other order of its own. Never stored.
+    #[serde(skip)]
+    asks: Option<BodyId>,
+    /// The tick of its last act that calmed it ([`desire`]).
+    /// PROVISIONAL, named (D73): never stored, as its reserve's dawns
+    /// are not; a world read back finds it with no calm left. The stored
+    /// field is asked with the lot that changes the snapshot's format.
+    #[serde(skip)]
+    embraced_tick: Option<u64>,
+    /// In an act for two under way ([`desire`]): awake and at its effort.
+    /// Never stored, as the acts under way are not.
+    #[serde(skip)]
+    acting: bool,
     /// Its name and its parents' (D72): given at birth by its parents, or
     /// by the world to a founder. Read by no rule. Absent from a snapshot
     /// when none (a world saved before names: named when read back).
@@ -1677,7 +1692,9 @@ impl Body {
                     .unwrap_or(1000),
                 m_per_hour: 0,
             }
-        } else if gathering {
+        } else if gathering || self.acting {
+            // The act for two is an effort of gathering's order (D73: a
+            // simplification, named).
             content::Exertion::Gather
         } else if hands {
             content::Exertion::Hands
@@ -1688,7 +1705,7 @@ impl Body {
             }
         };
         Toil {
-            toiling: walking || gathering || hands,
+            toiling: walking || gathering || hands || self.acting,
             walking,
             gathering,
             exertion,
@@ -1867,6 +1884,13 @@ impl Body {
     /// Its living spouse, if any (D49).
     pub fn spouse(&self) -> Option<BodyId> {
         self.spouse
+    }
+
+    /// Whom it is turned to for the act for two ([`desire`]): seen by
+    /// one within its reach.
+    #[must_use]
+    pub fn turned_to(&self) -> Option<BodyId> {
+        self.asks
     }
 
     /// The child it carries unborn, if any (D49).
@@ -2268,6 +2292,20 @@ pub enum Intention {
         /// Who carries it from now on.
         carrier: BodyId,
     },
+    /// Turn to `other` for the act for two ([`desire`], the appreciation's
+    /// lot 4a): two grown bodies, awake, within reach of each other; the
+    /// world asks neither sex, nor desire, nor marriage. The other turned
+    /// to the body already, the act begins and lasts the content's
+    /// minutes; else the other perceives it and answers by the same
+    /// order, or does not. Refused without a word otherwise. A gesture of
+    /// the simulation's own (the brains'); no client asks it, and none is
+    /// told of it.
+    Embrace {
+        /// Who turns.
+        body: BodyId,
+        /// To whom.
+        other: BodyId,
+    },
     /// Take a carried item in hand; what was in hand is carried instead.
     Hold {
         /// Who.
@@ -2493,6 +2531,7 @@ impl Intention {
             | Intention::Eat { body, .. }
             | Intention::Feed { body, .. }
             | Intention::Carry { body, .. }
+            | Intention::Embrace { body, .. }
             | Intention::PickUp { body, .. }
             | Intention::Drop { body, .. }
             | Intention::Hold { body, .. }
@@ -2986,6 +3025,27 @@ pub enum Event {
         /// Where.
         at: Pos,
     },
+    /// A body turned to another within its reach for the act for two
+    /// ([`desire`]): perceived by that one alone. Never sent to a client.
+    EmbraceAsked {
+        /// Who turned.
+        body: BodyId,
+        /// To whom.
+        of: BodyId,
+    },
+    /// The act for two ended ([`desire`]): felt by the two. Never sent to
+    /// a client; the vivarium counts it.
+    Embraced {
+        /// Who turned first.
+        body: BodyId,
+        /// Who answered.
+        with: BodyId,
+        /// What it calmed of each body's desire, per mille: `body`'s,
+        /// then `with`'s; none for a body the other's sex does not wake.
+        calmed: (u32, u32),
+        /// Where.
+        at: Pos,
+    },
     /// A pregnant woman grew weak and lost the child (D49).
     PregnancyLost {
         /// Who.
@@ -3366,6 +3426,10 @@ pub struct World {
     /// start of the next one. Never persisted: a restart drops them.
     #[serde(skip)]
     pending: Vec<Intention>,
+    /// The acts for two under way ([`desire`]). Never persisted: a
+    /// restart drops them.
+    #[serde(skip)]
+    embracing: Vec<desire::Embracing>,
     /// Whether the bodies' size, burn and pace must be set again before
     /// the day's first tick ([`World::grow`]): raised whenever what they
     /// follow may have changed between two days (a body added, carried,
@@ -3593,6 +3657,7 @@ impl<'de> serde::Deserialize<'de> for World {
             effort: Efforts::default(),
             spawns: Vec::new(),
             pending: Vec::new(),
+            embracing: Vec::new(),
             grow_due: true,
             hours: Vec::new(),
             searches: Searches::default(),
@@ -3736,6 +3801,7 @@ impl World {
             effort: Efforts::default(),
             spawns: Vec::new(),
             pending: Vec::new(),
+            embracing: Vec::new(),
             grow_due: true,
             hours: Vec::new(),
             searches: Searches::default(),
@@ -4978,6 +5044,9 @@ impl World {
             courting: None,
             pregnant: None,
             reserve_dawns: Vec::new(),
+            asks: None,
+            embraced_tick: None,
+            acting: false,
             names: Names::default(),
             name_side: NameSide::Father,
         });
@@ -5357,8 +5426,10 @@ impl World {
         // want of a way and stopped joins it too, to look again from
         // where it stands. The searches then run in turn under the cap
         // of work (D32).
+        self.embraces_end(rules, events);
         let pending = std::mem::take(&mut self.pending);
         for intention in pending {
+            self.embrace_cut(&intention);
             // An infant does nothing of itself: carried, or left where its
             // carrier died, it cannot walk (lot 3 B).
             let infant = self
@@ -6065,6 +6136,7 @@ impl World {
         }
     }
 
+    #[allow(clippy::too_many_lines, reason = "one arm an intention")]
     fn apply(&mut self, intention: &Intention, rules: &Content, events: &mut Vec<Event>) {
         // An act on an item is judged by the body's reach and eyes before
         // anything is done or told of the item (the security audit of 20
@@ -6132,6 +6204,7 @@ impl World {
                 infant,
                 carrier,
             } => self.hand_infant(id, infant, carrier, rules),
+            Intention::Embrace { body: id, other } => self.embrace(id, other, rules, events),
             Intention::PickUp { body: id, item } => self.pick_up(id, item, rules, events),
             Intention::Drop { body: id, item } => self.drop(id, item, rules, events),
             Intention::Hold { body: id, item } => self.hold(id, item, rules, events),

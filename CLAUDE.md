@@ -42,7 +42,9 @@ never write behaviour.
   ground and the like take light systems.
 - One tolerance only: a provisional rule, named, noted to be replaced. Today:
   marriage made by the world; a body neither takes nor eats food it saw
-  another lay (until reciprocity).
+  another lay (until reciprocity); no act for two between direct kin
+  (parent, child, grandparent, grandchild, sibling; cousins and the rest
+  are free).
 
 **The test, before proposing or coding:** Is it a law, or an order? Is it seen
 in humans or in the real world? Am I describing the behaviour I want to see

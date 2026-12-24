@@ -3485,6 +3485,39 @@ pub fn run_watched(
             if matches!(event, Event::NightFell { .. }) {
                 hands.nightfall((&world, content), &brains, &people, age_year);
             }
+            // The act for two, asked and ended (the appreciation's lot
+            // 4a, `sim::desire`): counted, shown nowhere.
+            let wed = |a: &BodyId, b: &BodyId| {
+                let spouse =
+                    |x: &BodyId, y: &BodyId| world.body(*x).and_then(sim::Body::spouse) == Some(*y);
+                u64::from(spouse(a, b) || spouse(b, a))
+            };
+            match event {
+                Event::EmbraceAsked { body, of } => {
+                    let felt = world
+                        .body(*body)
+                        .map_or(0, |b| world.desire_permille(content, b));
+                    nights_probe.lived.asked([
+                        tick,
+                        u64::from(body.0),
+                        u64::from(of.0),
+                        wed(body, of),
+                        u64::from(felt),
+                    ]);
+                }
+                Event::Embraced {
+                    body, with, calmed, ..
+                } => nights_probe.lived.embraced([
+                    tick,
+                    u64::from(body.0),
+                    u64::from(with.0),
+                    wed(body, with),
+                    u64::from(calmed.0),
+                    u64::from(calmed.1),
+                    u64::from(world.is_night(content)),
+                ]),
+                _ => {}
+            }
             match event {
                 Event::WorkStopped {
                     body,
@@ -4912,6 +4945,7 @@ fn thought(intention: &Intention, why: Why) -> String {
         Why::Search => "a close one absent from the fire",
         Why::Rest => "tired on a walk or at its gathering, it sits a while",
         Why::Carer => "a young child keeps to its carer, or looks for her",
+        Why::Desire => "a person it is drawn to",
     };
     let act = match intention {
         Intention::MoveTo { target, .. } => format!("walks to ({}, {})", target.x, target.y),
@@ -8534,11 +8568,13 @@ mod tests {
         // nobody lays wood on the fire in six days. The law did its work
         // and the draw fell elsewhere; the draw is missed on one seed in
         // seven without that news and on four in seven with it (seeds 1
-        // to 7). What is told here is the report: seed 5, where the draw
-        // falls.
+        // to 7). What is told here is the report: a seed where the draw
+        // falls. Seed 5 until 24 December 2026; since a counted belief of
+        // the body takes a share of each surprise (`soi::Known`'s fresh
+        // swing), the draw falls elsewhere on seed 5 and again on seed 1.
         let settings = Settings {
             days: 6,
-            seed: 5,
+            seed: 1,
             ..small()
         };
         // Every body tries from its first dawn, in distress or not: what is
