@@ -6543,13 +6543,19 @@ fn bearers_map(
     {
         // The land's food (25 November 2026) is measured on the food map's
         // chunks and around the camps, each chunk placed once.
-        for (cy, cx) in chunks.union(rings).copied() {
+        // The whole map's grid (24 December 2026) reads every chunk; the
+        // land measured stays the food map's chunks and the rings.
+        for (cy, cx) in (0..rows).flat_map(|cy| (0..columns).map(move |cx| (cy, cx))) {
             let (x, y) = (
                 i32::try_from(cx).expect("a small map"),
                 i32::try_from(cy).expect("a small map"),
             );
             let here = world.bearers_in(sim::map::ChunkPos::new(x, y));
-            land.add(world, (cx, cy), &here);
+            let measured = chunks.contains(&(cy, cx)) || rings.contains(&(cy, cx));
+            land.add(world, (cx, cy), &here, measured);
+            if !measured {
+                continue;
+            }
             if here.is_empty() || !chunks.contains(&(cy, cx)) {
                 continue;
             }

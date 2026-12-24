@@ -1262,6 +1262,7 @@ impl Report {
         });
         // Beside the macro: one more key passes its recursion limit.
         row["parted"] = Value::Array(parted);
+        row["fat_by_journee"] = self.fat_by_journee(person);
         row
     }
 
@@ -1374,6 +1375,29 @@ impl Report {
 
     /// Hours a person was thin and weak, from its gauges (one a game hour,
     /// 24 a day): its fat reserve under half, under a fifth.
+    /// Its fat reserve at each journée's end, in percent of its own whole
+    /// reserve: the first journée it has a gauge in (from 1), then the
+    /// last gauge of each journée it lived (24 a journée; the gauge read
+    /// at a journée's last tick closes that journée).
+    fn fat_by_journee(&self, person: &Person) -> Value {
+        let per_day = self.ticks_per_day().max(1);
+        let mut first = None;
+        let mut fat: Vec<u32> = Vec::new();
+        let mut last = 0;
+        for g in &person.gauges {
+            // The gauge at a journée's last tick is that journée's.
+            let day = g.0.div_ceil(per_day).max(1);
+            if first.is_none() {
+                first = Some(day);
+            } else if day == last {
+                fat.pop();
+            }
+            fat.push(g.5);
+            last = day;
+        }
+        json!({"first": first, "percent": fat})
+    }
+
     fn thin_weak_hours(person: &Person) -> (u64, u64) {
         let count = |under: u32| {
             u64::try_from(person.gauges.iter().filter(|g| g.5 < under).count()).unwrap_or(0)
