@@ -152,6 +152,7 @@ mod objective;
 #[cfg(test)]
 mod objective_tests;
 mod others;
+mod page;
 mod place;
 mod pooling;
 mod problems;
@@ -203,6 +204,7 @@ pub use look::{How as LookHow, LookStep};
 pub use objective::{
     Means, Objective, ObjectiveEnd, ObjectiveStep, Origin, Quenched, Root, Spot, Thing, Want,
 };
+pub use page::{NEEDS as PAGE_NEEDS, Page, PagesHeld, Tally as PagesTally};
 pub use pooling::FireMoves;
 pub use problems::{Problem, ProblemAim, ProblemStep};
 pub use search::{Quiet, SearchStep, Stayed, Tie};
@@ -4312,6 +4314,9 @@ pub struct Mind {
     /// or served it at the pot, who found it when it was lost. Added to
     /// its notebook at dawn, each once a journée.
     helped: Vec<BodyId>,
+    /// The good and the harm it saw of each person, in shadow (the
+    /// appreciation's lot 2, [`page`]): read by nothing.
+    pages: page::Pages,
     /// The close ones it found alive on a search since its last dawn:
     /// each of them saw it come ([`Brains::feel_own`]).
     found: Vec<BodyId>,
@@ -4665,6 +4670,7 @@ impl Mind {
             hands_seen: Vec::new(),
             expecting: Vec::new(),
             helped: Vec::new(),
+            pages: page::Pages::default(),
             found: Vec::new(),
             home_share: (0, 0, Pos::new(0, 0)),
             known_kin: Vec::new(),
@@ -7591,6 +7597,8 @@ pub struct Brains {
     /// Beliefs of their bodies the minds moved by living, and took in part
     /// from a tale (lot 2): a measure.
     soi_lived: u64,
+    /// The counter of the pages' door ([`page::Tally`], a measure).
+    pages_tally: page::Tally,
     soi_told: u64,
     /// The journées a body learnt what its effort costs from (K13).
     effort_learnt: u64,
@@ -8804,6 +8812,7 @@ impl Brains {
             seed,
             stores_learnt: store::StoresLearnt::default(),
             soi_lived: 0,
+            pages_tally: page::Tally::default(),
             soi_told: 0,
             effort_learnt: 0,
             camp_waters: BTreeMap::new(),
@@ -9460,6 +9469,7 @@ impl Brains {
         }
         self.notice(events, world, rules);
         self.note_place(events);
+        self.pages_events(events, world, rules);
         self.hearth_events(events, world, rules);
         self.see_laid(events, world, rules);
         self.count_gathers(events, world, rules);
@@ -11021,6 +11031,9 @@ impl Brains {
             }
         }
         let mut at: BTreeMap<BodyId, u32> = BTreeMap::new();
+        // Who they were, for the page of each (the appreciation's lot 2,
+        // in shadow).
+        let mut with: BTreeMap<BodyId, Vec<page::Cause>> = BTreeMap::new();
         // What its night lacked it in company and family by the frame's
         // weights (D61): with whom it sees at dawn, at its fire or within
         // the fire's reach of where it lay.
@@ -11034,6 +11047,12 @@ impl Brains {
                 .count();
             let others = u32::try_from(circle.len().saturating_sub(1) + near).unwrap_or(u32::MAX);
             at.insert(id, others);
+            let near = lying
+                .iter()
+                .filter(|&&(o, p)| o != id && !circle.contains(&o) && within(p, here, reach))
+                .map(|&(o, _)| o);
+            let present = circle.iter().copied().filter(|&o| o != id).chain(near);
+            with.insert(id, present.map(page::Cause::Seen).collect());
         }
         for (&id, mind) in &mut self.minds {
             let Some(night) = mind.night.as_mut() else {
@@ -11047,6 +11066,17 @@ impl Brains {
             }
             let others = at.get(&id).copied().unwrap_or(0);
             night.losses[Sense::Company as usize] = company.lacking_permille(mind.sociable, others);
+            // What their presence filled of its night's company, on the
+            // page of each.
+            let filled = company
+                .lacking_permille(mind.sociable, 0)
+                .saturating_sub(company.lacking_permille(mind.sociable, others));
+            mind.pages.moved(
+                page::Need::Company,
+                i64::try_from(filled.saturating_mul(1000)).unwrap_or(i64::MAX),
+                with.get(&id).map_or(&[][..], Vec::as_slice),
+                &mut self.pages_tally,
+            );
             if ties_on {
                 // Its own with it: at its fire's talk, or within the
                 // fire's reach of where it lay (E1 and E2 of the cell).
@@ -11235,6 +11265,10 @@ impl Brains {
             let spouse = world.body(id).and_then(Body::spouse);
             mind.note_kin(world, spouse, &shared);
             mind.circle_dawn(rules, &shared, &alive);
+            mind.pages
+                .dawn(i64::from(moving.circle_keep_permille.min(1000)), &|who| {
+                    shared.iter().any(|s| s.who == who)
+                });
             mind.beds_dawn(&shared, near, today_u32(world));
         }
         self.kin_told(world);

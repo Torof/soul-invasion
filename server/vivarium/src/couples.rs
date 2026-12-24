@@ -19,7 +19,7 @@ use std::collections::BTreeMap;
 
 use serde_json::{Value, json};
 use sim::BodyId;
-use sim::brain::StandingsHeld;
+use sim::brain::{PagesHeld, PagesTally, StandingsHeld};
 use sim::map::Pos;
 
 /// The scales of a night's nearness, in tiles.
@@ -60,6 +60,11 @@ pub struct Lived {
     pairs: BTreeMap<(BodyId, BodyId), Vec<u8>>,
     /// The standings at each season's end, with its journée.
     standings: Vec<(u64, StandingsHeld)>,
+    /// The good and the harm each mind saw of each person at each
+    /// season's end, in shadow (the appreciation's lot 2).
+    pages: Vec<(u64, PagesHeld)>,
+    /// The counter of the pages' door, since the start.
+    tally: PagesTally,
 }
 
 /// A body's night: at its own campement, at another's, out, never lain.
@@ -124,6 +129,13 @@ impl Lived {
         self.standings.push((day, standings));
     }
 
+    /// A season's end: the good and the harm each mind saw of each person
+    /// (the pages of `sim::brain`, in shadow), and the door's counter so far.
+    pub fn pages(&mut self, day: u64, pages: PagesHeld, tally: PagesTally) {
+        self.pages.push((day, pages));
+        self.tally = tally;
+    }
+
     /// The JSON block: the pairs ever written spouses or ever lain within
     /// voice, the others left out.
     #[must_use]
@@ -161,7 +173,35 @@ impl Lived {
                 json!({"day": day, "minds": minds})
             })
             .collect();
+        let pages: Vec<Value> = self
+            .pages
+            .iter()
+            .map(|(day, minds)| {
+                let minds: Vec<Value> = minds
+                    .iter()
+                    .filter(|(_, _, of)| !of.is_empty())
+                    .map(|(body, loss, of)| {
+                        let of: Vec<Value> = of
+                            .iter()
+                            .map(|(who, page)| json!([who.0, page.good, page.harm]))
+                            .collect();
+                        json!([body.0, loss, of])
+                    })
+                    .collect();
+                json!({"day": day, "minds": minds})
+            })
+            .collect();
+        let t = &self.tally;
         json!({
+            "pages": pages,
+            "page_needs": sim::brain::PAGE_NEEDS,
+            "page_moves": {
+                "seen": t.seen,
+                "several": t.several,
+                "own": t.own,
+                "unseen": t.unseen,
+                "unpriced": t.unpriced,
+            },
             "tiles": {
                 "side": self.scales.side,
                 "near": self.scales.near,

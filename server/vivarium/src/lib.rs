@@ -3500,6 +3500,11 @@ pub fn run_watched(
             nights_probe
                 .lived
                 .season_ended(tick / ticks_per_day, brains.standings_held(&world, content));
+            nights_probe.lived.pages(
+                tick / ticks_per_day,
+                brains.pages_held(content),
+                brains.pages_tally(),
+            );
             wood_probe.take((&world, &brains), tick / ticks_per_day);
         }
         // The age-year whose ticks are elapsing, from 1 (D57's measures).

@@ -887,6 +887,15 @@ impl World {
             .collect()
     }
 
+    /// The things burning now and where each is (the pages' reading of a
+    /// fire's warmth, `brain::page`).
+    pub(crate) fn burning_things(&self) -> impl Iterator<Item = (ItemId, Pos)> + '_ {
+        self.fires
+            .things
+            .keys()
+            .filter_map(|&id| Some((id, self.items.get(&id)?.pos()?)))
+    }
+
     /// Whether something flames within `tiles` of `pos` on each axis: a
     /// thing lying or carried, the ground, a tree (the evident sight of a
     /// flame near, 2 December 2026).

@@ -40,7 +40,6 @@ impl Whose {
     }
 
     /// Who it saw lay `item`, if it saw another lay it.
-    #[cfg(test)]
     pub(super) fn laid_by(&self, item: ItemId) -> Option<BodyId> {
         self.seen.get(&item).map(|&(by, _)| by)
     }

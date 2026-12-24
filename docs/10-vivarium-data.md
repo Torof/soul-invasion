@@ -1600,6 +1600,15 @@ are marked, never used to choose what is counted.
 | `couples_lived.standings[]` | One a season's end, as `circles[]` | list of objects |
 | `couples_lived.standings[].day` | Journées elapsed by then; the hours and the help of each page are `circles[]`'s at the same `day` | journées |
 | `couples_lived.standings[].minds[]` | Each mind, `[body, figure, own]`: the one it turns to (`Mind::attachment`, the greatest refuge; `null` with none) and its own from the heaviest tie (`Mind::ranks`, nobody held dead, as the night's reading does) | list of triples |
+| `couples_lived.pages[]` | One a season's end (the appreciation's lot 2, 24 December 2026, in shadow: the pages of `sim::brain`, the good and the harm each mind saw of each person; read by no rule, the run the same to the bit) | list of objects |
+| `couples_lived.pages[].day` | Journées elapsed by then | journées |
+| `couples_lived.pages[].minds[]` | Each mind holding a page, `[body, loss, of]`: its fear of losing in percent of a gain (`Mind::loss_percent`), and each person's page `[who, good, harm]`, `good` and `harm` one figure a need of `page_needs`. A gain or a loss of a need of its body, priced as its weighing prices it, written when it saw who caused it (through a thing: whoever it saw lay it or take it; through a body within reach: the hand that feeds it, those of its night), split among every cause, the share of a cause not seen written on nobody; faded as the notebook's hours on a dawn apart, kin as anyone. The harm is unweighed: read it times `loss` percent | thousandths of a per mille of a day of the mind's need |
+| `couples_lived.page_needs[]` | The needs a page is written in, in order: `hunger` (a meal, `shadow::FoodLaw`), `cold` (the night's cold a fire spares, read once an hour, split among the things burning within its warmth, each alike), `company` (the night's company, D53, split among those present), `own` (food it laid, eaten or taken by another's hand: its kilojoules as days of its need) | names |
+| `couples_lived.page_moves.seen[]` | The door's counter since the start, by need of `page_needs`: the moves written, a person seen as a cause | counts |
+| `couples_lived.page_moves.several[]` | Of those, the moves with more than one person seen | counts |
+| `couples_lived.page_moves.own[]` | The moves of its own deed alone (what it gathered or laid itself) | counts |
+| `couples_lived.page_moves.unseen[]` | The moves with no cause seen: written on nobody | counts |
+| `couples_lived.page_moves.unpriced` | The things of its own taken by another's hand that the weighing has no price for (not food) | count |
 
 The tool that reads it is the chantier's one measuring script (`bilan.py`, kept beside the
 runs): the written couples' nights by nearness against the other grown pairs not kin, the
