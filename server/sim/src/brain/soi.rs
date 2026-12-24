@@ -133,7 +133,7 @@ impl Known {
 
     /// `seen` over `weight` thousandths of an occasion: each occasion its
     /// share of all.
-    fn pool(&mut self, seen: i64, weight: u64, day: (u32, u32)) -> bool {
+    pub(super) fn pool(&mut self, seen: i64, weight: u64, day: (u32, u32)) -> bool {
         if weight == 0 {
             return false;
         }
@@ -211,22 +211,49 @@ impl HungerForm {
         }
     }
 
-    /// Its hunger at `g`, millionths of a point of its gauge.
-    pub(super) fn level(&self, g: &Gut) -> i64 {
+    /// Its satiety at `g` as it believes it, millionths of a day's need
+    /// stilled ([`crate::Condition::satiety_ppm`] on its believed gut):
+    /// none with no stomach kept.
+    fn sated(&self, g: &Gut) -> i128 {
+        if !self.stomach {
+            return 0;
+        }
+        let stomach = i128::from(crate::STOMACH_SATIETY_PERMILLE);
+        let satiety = (i128::from(g.fill.clamp(0, 1_000_000)) * stomach
+            + i128::from(g.intestine.clamp(0, 1_000_000)) * (1000 - stomach))
+            / 1000;
+        (satiety * i128::from(self.gain) / 1_000_000).min(1_000_000)
+    }
+
+    /// What it would eat at `g`, joules ([`crate::Condition::room_j`] on
+    /// its believed gut).
+    fn room(&self, g: &Gut) -> i128 {
         let wanted = i128::from(g.lack_j - g.held_j);
         let need = i128::from(self.need_j.max(1));
         let j = if self.stomach {
-            let stomach = i128::from(crate::STOMACH_SATIETY_PERMILLE);
-            let satiety = (i128::from(g.fill.clamp(0, 1_000_000)) * stomach
-                + i128::from(g.intestine.clamp(0, 1_000_000)) * (1000 - stomach))
-                / 1000;
-            let sated = (satiety * i128::from(self.gain) / 1_000_000).min(1_000_000);
-            wanted.min(need * (1_000_000 - sated) / 1_000_000)
+            wanted.min(need * (1_000_000 - self.sated(g)) / 1_000_000)
         } else {
             wanted
         };
-        let level = j.clamp(0, need) * i128::from(self.points_a_day) * 1_000_000 / need;
+        j.clamp(0, need)
+    }
+
+    /// Its hunger at `g`, millionths of a point of its gauge.
+    pub(super) fn level(&self, g: &Gut) -> i64 {
+        let need = i128::from(self.need_j.max(1));
+        let level = self.room(g) * i128::from(self.points_a_day) * 1_000_000 / need;
         i64::try_from(level).unwrap_or(i64::MAX)
+    }
+
+    /// Whether its appetite outweighs its satiety at `g`, as it believes
+    /// its gut goes (weighing step 6, 23 December 2026): the body's own
+    /// law of a hunger opening ([`crate::Condition::hungry`], both shares
+    /// of a day's need), read on the gut the head holds. No belief of its
+    /// own: its stomach, what it passes and its fat are counted already.
+    pub(super) fn opens(&self, g: &Gut) -> bool {
+        let need = i128::from(self.need_j.max(1));
+        let room = self.room(g);
+        room > 0 && room * 1_000_000 / need > self.sated(g)
     }
 
     /// Its gut `g` after `minutes` with nothing eaten, burning `burn`
@@ -624,7 +651,7 @@ impl Soi {
 
     /// Its gut from what it feels: lacking `lack_j`, its stomach `fill`
     /// full and its intestine's signal at `intestine`, millionths.
-    fn gut_of(
+    pub(super) fn gut_of(
         &self,
         (rules, body): (&Content, &Body),
         lack_j: u64,

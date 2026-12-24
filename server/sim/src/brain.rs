@@ -122,6 +122,7 @@ mod dependence;
 mod dials;
 mod doubt;
 mod ears;
+mod eaten;
 mod effort;
 #[cfg(test)]
 mod evening_tests;
@@ -4395,6 +4396,11 @@ pub struct Mind {
     /// Its dependence count (the children's lot, 3 December 2026): who
     /// fed, carried and lay near it lately, and whom it fed.
     dependence: dependence::Count,
+    /// Those its hand feeds, as it saw them eat: what each eats in a
+    /// journée ([`eaten`], weighing step 6, 24 December 2026).
+    eaters: Vec<eaten::Eater>,
+    /// The tick of its last look at those it feeds ([`eaten::look`]).
+    looked: u64,
     /// Where it lies and the counts of its spot (D70).
     bed: bed::Bed,
     /// Its last inputs to each judgement of each place (the well's lot 1,
@@ -4691,6 +4697,8 @@ impl Mind {
             carer: carer::Carer::default(),
             rests: rests::Rests::default(),
             dependence: dependence::Count::default(),
+            eaters: Vec::new(),
+            looked: 0,
             bed: bed::Bed::default(),
             prints: counted::Prints::default(),
             kin: BTreeMap::new(),
@@ -9471,6 +9479,7 @@ impl Brains {
         self.note_place(events);
         self.pages_events(events, world, rules);
         self.hearth_events(events, world, rules);
+        self.see_eaten(events, world, rules);
         self.see_laid(events, world, rules);
         self.count_gathers(events, world, rules);
         self.count_effort(events, world.tick().0, rules);
