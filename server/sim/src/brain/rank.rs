@@ -451,6 +451,9 @@ pub(super) fn decide_own(
     // Asleep, it sees nobody.
     if !body.condition().asleep {
         super::others::see_own(world, rules, here, mind);
+        // Those its hand feeds, seen eating and seen at all (weighing step
+        // 6, [`super::eaten`]).
+        super::eaten::look(world, rules, (body, here), mind);
     }
     let mut t = Thought {
         world,
@@ -1886,7 +1889,8 @@ fn hands(t: &mut Thought<'_>, mind: &mut Mind) -> Option<Offer> {
     // read where it is seen (amended 21 December 2026,
     // [`pooling::seen_laid_kj`]): out of sight of its camp, what it
     // carries alone.
-    // The reserve it wants, by what it believes (O11).
+    // What tonight asks, by what it believes and saw eaten (weighing step
+    // 6, 24 December 2026; before, the written reserve, O11).
     store::refresh_store(world, rules, id, mind);
     // Knowing nothing yet of what it eats in a journée (no start kit, no
     // journée lived), it has nothing to count by: it gathers what its
@@ -1955,7 +1959,8 @@ fn fire_plan(t: &mut Thought<'_>, mind: &mut Mind) -> Option<Offer> {
 /// Gathering for its store: the act « carry home and lay » done at its
 /// occasion, while it holds it (the store found, 21 December 2026;
 /// [`super::carry`]): without it, it wants no reserve and nothing here
-/// sends it out. How much is still the written reserve (D58).
+/// sends it out. How much: what tonight asks ([`store::refresh_store`],
+/// weighing step 6; before, the written reserve, D58).
 fn gather_store(t: &mut Thought<'_>, mind: &mut Mind) -> Option<Offer> {
     let gather = if t.gathers {
         match t.what_to_gather(mind) {

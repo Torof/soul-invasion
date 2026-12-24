@@ -128,7 +128,7 @@ pub struct Stores {
     eaten: u64,
     /// What it ate the last journées, the latest last.
     days: Vec<u64>,
-    /// The reserve it wants now, kJ ([`refresh_store`]).
+    /// What tonight asks, kJ ([`refresh_store`]; weighing step 6).
     wanted: u64,
     /// The food it last ate: what it reckons by carrying nothing.
     last_eaten: Option<u16>,
@@ -188,7 +188,7 @@ impl Stores {
         self.need.map(|n| n.1)
     }
 
-    /// The reserve it wants now, kJ.
+    /// What tonight asks, kJ.
     #[must_use]
     pub fn wanted(&self) -> u64 {
         self.wanted
@@ -701,8 +701,22 @@ impl Brains {
                 }
                 Event::DayStarted { .. } => {
                     let per_day = world.calendar().ticks_per_day();
+                    // What each truly ate, for the measure of what those
+                    // who feed it believed ([`super::eaten`]).
+                    let eaten: std::collections::BTreeMap<BodyId, u64> = self
+                        .minds
+                        .iter()
+                        .map(|(id, m)| (*id, m.stores.eaten_today()))
+                        .collect();
                     for (id, mind) in &mut self.minds {
                         let body = world.body(*id);
+                        super::eaten::day_closed(
+                            (world, rules),
+                            body,
+                            mind,
+                            &eaten,
+                            &mut self.stores_learnt,
+                        );
                         let thin = body.map(|b| b.condition().deficit_j / 1000);
                         // What its effort cost, felt by the hunger that
                         // follows (K13), before its eating is closed.
@@ -833,6 +847,25 @@ pub struct StoresLearnt {
     pub energies_lived: u64,
     /// A food's kilogram taken from a tale at a fire (N3, K3).
     pub energies_told: u64,
+    /// Journées of one its hand feeds a mind closed with that one seen
+    /// (weighing step 6, the `eaten` module): the pages pooled.
+    pub named_days: u64,
+    /// What those minds believed those ones eat in a journée, kJ, summed.
+    pub named_believed_kj: u64,
+    /// What they saw them eat those journées, kJ, summed.
+    pub named_seen_kj: u64,
+    /// The share of those journées they had them in sight, thousandths
+    /// of a journée, summed: what they saw eaten over it is the journée's
+    /// eating as seen.
+    pub named_sight_milli: u64,
+    /// What those ones truly ate those journées, kJ, summed (the truth,
+    /// for the measure only).
+    pub named_eaten_kj: u64,
+    /// Journées one was seen far worse than usual: fed what was believed
+    /// of it and hungry still.
+    pub named_rang: u64,
+    /// Of those, the ones that left a least expected (a gap lived before).
+    pub named_floors: u64,
 }
 
 /// The beliefs of the living of food's keep and of a journée's eating at
@@ -953,53 +986,45 @@ impl Brains {
     }
 }
 
-/// The reserve `mind` wants now (O11): its usual day's eating times the
-/// journées of the lean season it knows (one, knowing none), at most the
-/// journées it believes the food it carries most of keeps; carrying
-/// nothing, the food it last ate (what it lives on); none known, a
-/// journée's eating. Kept in its [`Stores`] for the rules that read it.
-/// None while it does not hold the act « carry home and lay » (the store
-/// found, 21 December 2026; [`super::carry`]): why one carries food home
-/// is that act, found or held from the kit; how much is still this
-/// written reserve (a provisional rule, named in D58, until lot O3).
+/// What tonight asks of `mind` now, kept in its [`Stores`] for the rules
+/// that read it (weighing step 6, 24 December 2026; the project lead:
+/// « ce qu'ils mangent d'ici demain, d'après ce que je les ai vus
+/// manger »): what will still be eaten before tomorrow's dawn by itself
+/// and by those its hand feeds. For itself, its usual day's eating less
+/// what it ate since dawn; for each one its hand gave to lately, what it
+/// believes that one eats in a journée less what it saw it eat since
+/// dawn ([`super::eaten::asked`]). Two subtractions over what it already
+/// remembers: no hunger imagined, nobody passed in review. None while it
+/// does not hold the act « carry home and lay » (the store found, 21
+/// December 2026; [`super::carry`]).
+///
+/// Before (O11, D58): its usual day's eating times the journées of the
+/// lean season it knew, at most what the food it carried most of keeps,
+/// a multiplication of ours. Its beliefs of what keeps and of the lean
+/// season stay, memories no rule reads for how much it gathers; nothing
+/// here makes a winter's store (named: a way of doing kept by those who
+/// lived a lean season, step 15 of the weighing's plan).
 pub(super) fn refresh_store(world: &World, rules: &Content, id: BodyId, mind: &mut Mind) {
     if !super::carry::holds(rules, mind) {
         mind.stores.wanted = 0;
         return;
     }
-    let need = mind.stores.need_kj();
+    let Some(body) = world.body(id) else {
+        return;
+    };
     // What it carries as its mind holds it, read again only when its arms
-    // changed (gathering by patch, lot 1, 7 December 2026: before, each
-    // item was found again and its material looked for by name, at each
-    // plant of a corner).
-    let most = world.body(id).and_then(|b| {
-        super::read_arms(world, rules, b, mind);
-        mind.arms
-            .items
-            .iter()
-            .filter_map(|c| {
-                let m = c.food?;
-                // By what it believes it feeds (K3).
-                Some((mind.stores.kj_of(m, u64::from(c.grams)), m))
-            })
-            .max()
-    });
-    let keeps = most
-        .map(|(_, m)| m)
-        .or(mind.stores.last_eaten)
-        .and_then(|m| mind.stores.keep(m))
-        .map_or(1, |k| k.days.max(1));
-    // Hold through the lean season it knows, never more than it keeps
-    // (amended 3 December 2026).
-    let lean = mind.stores.lean_days().unwrap_or(1).max(1);
-    mind.stores.wanted = need * u64::from(lean.min(keeps));
+    // changed (gathering by patch, lot 1, 7 December 2026); the rules
+    // that follow read it.
+    super::read_arms(world, rules, body, mind);
+    let own = mind.stores.need_kj().saturating_sub(mind.stores.eaten);
+    mind.stores.wanted = own + super::eaten::asked(world, rules, body, mind);
 }
 
-/// What `mind` wants to carry for its reserve, as its gathering reads it
+/// What `mind` wants to carry for tonight, as its gathering reads it
 /// ([`refresh_store`] first): nothing without the act « carry home and
 /// lay » (the store found, 21 December 2026); knowing nothing yet of what
 /// it eats in a journée (no start kit, no journée lived), what its arms
-/// hold; else its reserve wanted.
+/// hold; else what tonight asks.
 pub(super) fn wanted_now(rules: &Content, mind: &Mind) -> u64 {
     if !super::carry::holds(rules, mind) {
         0
@@ -1349,34 +1374,6 @@ mod tests {
         s.eaten = 2000;
         s.day_closed(Some(16_000));
         assert_eq!(s.days, vec![0, 8000]);
-    }
-
-    #[test]
-    fn the_reserve_wanted_holds_through_the_lean_season_known_never_past_the_keep() {
-        let (mut world, rules, mut brains, ids) = camp(1);
-        let id = ids[0];
-        let (material, _) = berries(&rules);
-        let need = brains.mind(id).unwrap().stores().need_kj();
-        let mind = brains.minds.get_mut(&id).unwrap();
-        super::refresh_store(&world, &rules, id, mind);
-        assert_eq!(mind.stores.wanted(), need, "carrying nothing: a journée");
-        mind.stores.set(material, 5, How::Lived);
-        let item = world.spawn_item("berries", 300, CAMP);
-        world.queue(Intention::PickUp { body: id, item });
-        world.step(&rules, &mut Vec::new());
-        let mind = brains.minds.get_mut(&id).unwrap();
-        super::refresh_store(&world, &rules, id, mind);
-        assert_eq!(
-            mind.stores.wanted(),
-            need,
-            "no lean season known: a journée"
-        );
-        mind.stores.heard_lean(3);
-        super::refresh_store(&world, &rules, id, mind);
-        assert_eq!(mind.stores.wanted(), need * 3, "the lean season known");
-        mind.stores.heard_lean(9);
-        super::refresh_store(&world, &rules, id, mind);
-        assert_eq!(mind.stores.wanted(), need * 5, "never past the keep");
     }
 
     #[test]

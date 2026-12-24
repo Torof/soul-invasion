@@ -1052,6 +1052,13 @@ clock, the only field no seed decides.
 | `stores.wanted_kj_median` | The median of the reserve the living want (a journée's eating times the journées of the lean season they know, at most those the food they carry most of keeps; 3 December 2026); `null` with none | kJ |
 | `stores.rotted` | Over the run: a keep believed shorter, a food having rotted in the arms sooner | count |
 | `stores.ate_good` | Over the run: a keep believed longer, a food eaten still good later | count |
+| `stores.named.days` | Over the run, weighing step 6 (the `eaten` module): the journées of one a mind's hand feeds (an infant apart) closed with that one seen, a page pooled | count |
+| `stores.named.believed_kj` | Summed over those: what the mind believed that one eats in a journée | kJ |
+| `stores.named.seen_kj` | Summed over those: what the mind saw that one eat in the journée | kJ |
+| `stores.named.sight_milli` | Summed over those: the share of the journée the mind had that one in sight; `seen_kj` over it is a journée's eating as seen | thousandths of a journée |
+| `stores.named.eaten_kj` | Summed over those: what that one truly ate in the journée (the truth, no mind reads it) | kJ |
+| `stores.named.rang` | Of those, the journées that one was seen far worse than usual: fed what was believed of it and hungry still | count |
+| `stores.named.floors` | Of those, the ones that left a least expected (a gap lived before) | count |
 | `stores.told` | Over the run: a keep taken from a tale at a fire | count |
 | `stores.lean.lived` | The living who know a lean season they lived: their longest stretch of hungry journées (eating less than half their usual eating; 3 December 2026) | count |
 | `stores.lean.told` | Those who know one heard told at a fire, longer than their own | count |

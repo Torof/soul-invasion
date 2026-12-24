@@ -1192,7 +1192,14 @@ impl<'a> Laws<'a> {
         let small = |kj: u64| u32::try_from(kj).unwrap_or(u32::MAX);
         Tonight {
             to_bed: u32::try_from(s.min).unwrap_or(u32::MAX),
-            hungry: !own_fed && self.press.level(s.liver, &s.gut) >= 1000,
+            // Its hunger open at its bed by its body's whole law
+            // ([`crate::Condition::hungry`]; weighing step 6, 24 December
+            // 2026): its pressing hunger felt, or its appetite outweighing
+            // its satiety, both as it believes its gut goes. Before, the
+            // pressing hunger alone: foreseen 16 % of the evenings, had
+            // 47 % (seed 611).
+            hungry: !own_fed
+                && (self.press.level(s.liver, &s.gut) >= 1000 || self.hunger.opens(&s.gut)),
             thirsty: self.needs.worth.thirst_felt(s.thirst) > 0,
             bed: s.pos,
             carried_kj: small(s.carried),
