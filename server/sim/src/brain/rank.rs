@@ -1014,8 +1014,8 @@ fn bed_chosen(
     );
 }
 
-/// Its weighing by sequences now: what it holds, its rivals, its usual
-/// life and the dark's price ([`shadow::weigh`]).
+/// Its weighing by sequences now: what it holds, its rivals and the
+/// dark's price ([`shadow::weigh`]).
 #[allow(
     clippy::too_many_lines,
     reason = "what it holds, its rivals, tonight's bed and the dark, read once, top to bottom"
@@ -1126,20 +1126,6 @@ fn weigh_now(
             warmth: felt_warmth,
         },
     };
-    // Where its usual life goes on: home when it walks home by its choice
-    // or tonight's plan sleeps there and its walk home is due (lot P3:
-    // tomorrow begins from its bed), else what it holds, else where it
-    // stands.
-    // Its project held, its usual life goes on where it stands: the walk
-    // toward its new home is the project's own piece (decision lot 4).
-    let project = hold.is_some_and(|h| h.key.kind == SKind::Project);
-    let life = if t.going_home || (mind.doing == Doing::Home && !project) {
-        home
-    } else if project {
-        t.here
-    } else {
-        hold.map_or(t.here, |h| h.key.at)
-    };
     // The price of the dark: its fears of a walk in the dark, read of the
     // walk a list makes, by the end of it farthest from its bed, wherever
     // it starts (the projection, 23 December 2026), by the unit of their
@@ -1180,7 +1166,7 @@ fn weigh_now(
         (id, body),
         mind,
         (hold, &rivals, recall),
-        (life, &dark_of, &beds),
+        (&dark_of, &beds),
     );
     // Where its winning list sleeps; nothing held and nothing offered,
     // where staying sleeps.
@@ -1189,7 +1175,7 @@ fn weigh_now(
     } else if let Some(w) = &weighed {
         (w.sleeps_home, w.out_over_home)
     } else {
-        shadow::stays_home(world, rules, (id, body), mind, (life, &dark_of, &beds))
+        shadow::stays_home(world, rules, (id, body), mind, (&dark_of, &beds))
     };
     // Its bed at home is its list's last objective: its walk there goes
     // when its hour came, with no weighing ([`super::course`]).
