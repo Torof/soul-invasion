@@ -810,6 +810,9 @@ impl Report {
         // --- the circles (12 December 2026): last ---
         out.push_str(",\n  \"circles\": ");
         layout_lines(&self.circles_json(), 1, &mut out);
+        // --- the couples as they live (24 December 2026): last ---
+        out.push_str(",\n  \"couples_lived\": ");
+        layout(&self.night_classes.lived.json(), 1, &mut out);
         // --- trust counted (9 December 2026): last, with --count-trust ---
         if self.trust.on {
             out.push_str(",\n  \"trust\": ");

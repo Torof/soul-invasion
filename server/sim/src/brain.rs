@@ -182,7 +182,7 @@ pub use carte::{
     Size as CarteSize,
 };
 pub use causes::{Cause, CountStep, Counted, Counts, Felt, Tally};
-pub use circle::{CirclesHeld, OwnHeld};
+pub use circle::{CirclesHeld, OwnHeld, StandingsHeld};
 pub use cost::{
     AGES, ARRIVED_DOING, CORNER_ENDS, CORNER_PLANTS_MAX, Chain, Cost, DONE, Expected, LOOKS, NEWS,
     NEWS_KINDS, PIECES, Parts, Wake, age_group,

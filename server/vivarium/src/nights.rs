@@ -129,6 +129,8 @@ pub struct NightsProbe {
     nights: u64,
     classes: [Tally; 7],
     couples: Couples,
+    /// The couples as they live ([`crate::couples`], 24 December 2026).
+    pub lived: crate::couples::Lived,
 }
 
 /// The straight distance's square between two tiles.
@@ -343,8 +345,42 @@ impl NightsProbe {
                 (false, false) => c.both_away += 1,
             }
         }
+        self.lived_dawn((world, brains, content));
         self.open.clear();
         self.homes.clear();
+    }
+
+    /// The dawn of the couples as they live ([`crate::couples::Lived`]):
+    /// each living grown body's last lay of the night and its campement
+    /// by the chain.
+    fn lived_dawn(&mut self, (world, brains, content): (&World, &Brains, &Content)) {
+        let needs = &content.needs;
+        let scales = crate::couples::Scales {
+            side: needs.place.as_ref().map_or(1, |p| p.bond_felt_tiles),
+            near: needs.moving.circle_near_tiles,
+            voice: needs.trials.imitate_tiles,
+        };
+        let chain = needs.camps.chain_tiles;
+        let lain: Vec<crate::couples::Lain> = self
+            .open
+            .iter()
+            .filter_map(|(&id, n)| {
+                let b = world
+                    .body(id)
+                    .filter(|b| b.condition().vitality.points() > 0)?;
+                let last = n.lays.last();
+                let fire = last.and_then(|l| brains.campements().fire_by_chain(l.at, chain));
+                Some(crate::couples::Lain {
+                    id,
+                    at: last.map(|l| l.at),
+                    fire,
+                    own: last.is_some_and(|l| l.spot == Spot::Camp),
+                    spouse: b.spouse(),
+                })
+            })
+            .collect();
+        let day = world.tick().0 / world.calendar().ticks_per_day().max(1);
+        self.lived.dawn(day, scales, &lain);
     }
 
     /// The JSON block.
