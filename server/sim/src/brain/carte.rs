@@ -2383,8 +2383,9 @@ fn seed(map: &Map, thing: Blockage, at: Pos, sight: i32) -> Option<Pos> {
 /// of `eyes`' sight: what the body saw run on from there (lot C).
 /// Its tiles are kept on a grid over its eyes' sight, each tile read
 /// once (the lightening pass, 22 December 2026: in an ordered set,
-/// searched again from each neighbour, it was a fifth of a run); by a
-/// hash when that grid would be too wide or `from` lies outside it.
+/// searched again from each neighbour, it was a fifth of a run), what
+/// the eyes cover marked on it first; by a hash, each tile asked of
+/// every eye, when that grid would be too wide or `from` lies outside it.
 fn seen_run(map: &Map, thing: Blockage, from: Pos, eyes: &[(Pos, i32)]) -> Run {
     let seen = |p: Pos| {
         eyes.iter()
@@ -2426,22 +2427,33 @@ fn seen_run(map: &Map, thing: Blockage, from: Pos, eyes: &[(Pos, i32)]) -> Run {
     let cell = |p: Pos| {
         usize::try_from(p.y - lo.y).unwrap_or(0) * wide + usize::try_from(p.x - lo.x).unwrap_or(0)
     };
-    let mut cells = vec![Spot::Unread; wide * usize::try_from(high).unwrap_or(0)];
+    // What its eyes cover, marked once: a tile is read only there (the
+    // lightening pass, 25 December 2026: asked of every eye in turn for
+    // each tile of the run, it was 15 % of a run's instructions and 6 %
+    // of its time).
+    let mut cells = vec![Spot::Out; wide * usize::try_from(high).unwrap_or(0)];
+    for &(e, s) in eyes {
+        for y in e.y - s..=e.y + s {
+            let row = cell(Pos::new(e.x - s, y));
+            let across = usize::try_from(2 * i64::from(s) + 1).unwrap_or(0);
+            cells[row..row + across].fill(Spot::Unread);
+        }
+    }
     let mut ahead = vec![from];
     cells[cell(from)] = Spot::In;
     while let Some(p) = ahead.pop() {
         for dy in -1..=1 {
             for dx in -1..=1 {
                 let q = Pos::new(p.x + dx, p.y + dy);
-                // Outside every eye's sight: not seen.
                 if !inside(q) {
                     continue;
                 }
+                // Outside every eye's sight, or read already.
                 let c = cell(q);
                 if cells[c] != Spot::Unread {
                     continue;
                 }
-                if !of_thing(map, thing, q) || !seen(q) {
+                if !of_thing(map, thing, q) {
                     cells[c] = Spot::Out;
                     continue;
                 }
@@ -2464,7 +2476,8 @@ enum Spot {
     Unread,
     /// Of the run.
     In,
-    /// Read: not of the thing, or out of sight.
+    /// Not of the run: out of every eye's sight, or read and not of the
+    /// thing.
     Out,
 }
 
