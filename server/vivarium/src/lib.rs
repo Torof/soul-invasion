@@ -60,6 +60,7 @@ pub mod learning;
 // --- end of learning causes ---
 // --- the search for an absent kin (27 November 2026): its own module ---
 pub mod search;
+pub mod sectors;
 // --- water held in a hollow (29 November 2026) ---
 pub mod water;
 // --- end of water held in a hollow ---
@@ -2484,6 +2485,9 @@ pub struct Report {
     /// The well counted at each season's end, with `--count-well`
     /// ([`well::WellProbe`], 9 December 2026).
     pub well: well::WellProbe,
+    /// The grid of sectors against the exact count, at each season's end
+    /// ([`sectors::SectorsProbe`], D75, 25 December 2026).
+    pub sectors: sectors::SectorsProbe,
     /// Trust read at each season's end, with `--count-trust`
     /// ([`trust::TrustProbe`], 9 December 2026).
     pub trust: trust::TrustProbe,
@@ -3364,6 +3368,8 @@ pub fn run_watched(
     inventory.take((&world, &brains), "start", (0, 0, days_per_cycle));
     // The well, lot 1 (9 December 2026): counted at each season's end.
     let mut well_probe = well::WellProbe::new(settings.count_well);
+    // The grid of sectors (D75, lot 1): measured at each season's end.
+    let mut sectors_probe = sectors::SectorsProbe::default();
     // Trust, lot 0 (9 December 2026): read at each season's end.
     let mut trust_probe = trust::TrustProbe::new(settings.count_trust);
     let mut circles = Vec::new();
@@ -3477,6 +3483,7 @@ pub fn run_watched(
                 brains.pages_tally(),
             );
             wood_probe.take((&world, &brains), tick / ticks_per_day);
+            sectors_probe.season_ended(&world, tick / ticks_per_day);
         }
         // The age-year whose ticks are elapsing, from 1 (D57's measures).
         let age_year = (tick - 1) / ticks_per_age_year + 1;
@@ -4722,6 +4729,7 @@ pub fn run_watched(
         inventory,
         wood: wood_probe,
         well: well_probe,
+        sectors: sectors_probe,
         trust: trust_probe,
         circles,
         objectives: objectives_probe,

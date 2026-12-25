@@ -802,6 +802,9 @@ impl Report {
             out.extend([",\n  \"", key, "\": "]);
             layout(&value[key], 1, &mut out);
         }
+        // --- the grid of sectors measured (D75, 25 December 2026) ---
+        out.push_str(",\n  \"sectors\": ");
+        layout(&self.sectors.json(), 1, &mut out);
         // --- the well counted (9 December 2026): last, with --count-well ---
         if self.well.on {
             out.push_str(",\n  \"well\": ");

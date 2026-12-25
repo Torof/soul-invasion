@@ -925,6 +925,18 @@ impl Bearers {
         (0..self.len()).map(|i| self.get(i).expect("within"))
     }
 
+    /// Its plants counted by kind: each kind's name with how many of its
+    /// plants the chunk holds, in the order their first plant comes (the
+    /// trees are not among them).
+    #[must_use]
+    pub fn plants_by_kind(&self) -> Vec<(&Arc<str>, u32)> {
+        let mut counts = vec![0u32; self.names.len()];
+        for &kind in &*self.kinds {
+            counts[usize::from(kind)] += 1;
+        }
+        self.names.iter().zip(counts).collect()
+    }
+
     /// The bytes held beside the list itself: the trees, the keys, the
     /// kinds, and the names with their text.
     #[must_use]

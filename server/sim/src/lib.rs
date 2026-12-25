@@ -42,6 +42,7 @@ pub mod names;
 pub mod open_ground;
 pub mod plan;
 pub mod relief;
+pub mod sectors;
 pub mod sky;
 pub mod table;
 pub mod time;
@@ -3564,6 +3565,12 @@ pub struct World {
     /// map, the seed and the content: never persisted, empty on load.
     #[serde(skip)]
     ground_cache: Arc<ground::Ground>,
+    /// The grid of sectors: what the map holds, by kind, in sectors of
+    /// three nested sizes (D75, [`sectors`]). Counted as it is read from
+    /// the map, the seed, the content and what men changed: never
+    /// persisted, empty on load.
+    #[serde(skip)]
+    sectors: sectors::Grid,
     /// What burns now, the strikes still to fall today and what fire did
     /// (D62, [`burning`]). Never persisted: a world read back has no fire,
     /// as it has no cold night counted.
@@ -3688,6 +3695,7 @@ impl<'de> serde::Deserialize<'de> for World {
             crop_keys: Vec::new(),
             pick_numbers: Vec::new(),
             ground_cache: Arc::new(ground::Ground::default()),
+            sectors: sectors::Grid::default(),
             fires: burning::Fires::default(),
         };
         world.place_bodies(0);
@@ -3828,6 +3836,7 @@ impl World {
             crop_keys: Vec::new(),
             pick_numbers: Vec::new(),
             ground_cache: Arc::new(ground::Ground::default()),
+            sectors: sectors::Grid::default(),
             fires: burning::Fires::default(),
         }
     }
@@ -3856,6 +3865,8 @@ impl World {
         self.ground_cache.forget_ways();
         self.flora.clone_from(&content.flora);
         self.crops.clone_from(&content.crops);
+        // What grows is registered again, and counted again as it is read.
+        self.sectors = sectors::Grid::of_content(&self.species, &self.flora);
         // The food lying, sorted out again under the content's materials.
         self.food_materials = Some(
             content
@@ -4244,6 +4255,7 @@ impl World {
         let changes = Arc::make_mut(self.changes.get_or_insert_with(chunk, Arc::default));
         changes.picked.add(source, number, year, grams);
         changes.version += 1;
+        self.sectors.moved(chunk);
     }
 
     /// [`World::record_pick`] of the crop giving `gives` on `source`'s
@@ -4644,6 +4656,7 @@ impl World {
         self.ground_cache.set_version(chunk, changes.version);
         self.ground_cache.set_felled(chunk, &changes.felled);
         self.changes.insert(chunk, Arc::new(changes));
+        self.sectors.moved(chunk);
     }
 
     /// Changes `chunk` as `change` does, and counts it: the chunk's
@@ -4657,6 +4670,7 @@ impl World {
         change(changes);
         changes.version += 1;
         self.ground_cache.set_version(chunk, changes.version);
+        self.sectors.moved(chunk);
     }
 
     /// The seed the ground's natural items are made with: the map's.
