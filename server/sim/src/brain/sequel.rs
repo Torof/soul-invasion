@@ -57,19 +57,23 @@
 //! every belief of the brain has (`moving.known_days`). Nothing recalls
 //! at a date; no sign, no recall.
 //!
-//! **In shadow.** The far moments held and what an hour of gathering food
-//! that keeps would be worth for them (law 5: the need relieved then,
-//! times the chance of the sequel, the food believed to keep until then,
-//! faded by the person's own patience as a stay's journées are,
-//! `place::discounted`) are computed at the journée's close and counted
-//! ([`Run`]). **No weighing, no list, no act reads any of it**: the world
-//! is the same with or without this module.
+//! **Read by the weighing** (the far moment's lot, 25 December 2026,
+//! `brain/far.rs`): each far moment held puts one more moment at the end
+//! of every list weighed, worth what the list leaves that will still be
+//! there (law 5). Before, nothing read a sequel.
 //!
-//! **Not yet** (named): a sequel is not told at the fire (law 2: the lot
-//! that makes the weighing read the far moment); a death and a birth
+//! **Measured beside it.** The far moments held and what an hour of
+//! gathering food that keeps would be worth for them (law 5: the need
+//! relieved then, times the chance of the sequel, the food believed to
+//! keep until then, faded by the person's own patience as a stay's
+//! journées are, `place::discounted`) are computed at the journée's close
+//! and counted ([`Run`]), with the weighings a far moment decided.
+//!
+//! **Not yet** (named): a sequel is not told at the fire (law 2); a death and a birth
 //! have no size (the project lead's to say what one would be); a relief has none either (the unit is of losses); a moment that came far
 //! worse or far sooner than held corrects nothing (law 7's second half,
-//! same lot); no founder remembers any (the kit: that lot too). A tie's
+//! named with it); no founder remembers any (the kit: the project lead's
+//! to decide). A tie's
 //! sequel is counted by kind of note, not by person: two close ones away
 //! at once blur its delay (the absences' own counts stay exact).
 //!
@@ -195,7 +199,7 @@ impl Moment {
     }
 
     /// The journées left to its usual delay on `day`.
-    fn left(&self, day: u32) -> u32 {
+    pub(super) fn left(&self, day: u32) -> u32 {
         (self.since + self.usual).saturating_sub(day)
     }
 }
@@ -260,6 +264,9 @@ pub struct Counted {
     pub moments_came: u32,
     /// Far moments let go past the latest delay their thing ever came at.
     pub moments_passed: u32,
+    /// The weighings a far moment decided (without what it adds another
+    /// list won), by the thing expected.
+    pub far_decided: Vec<((&'static str, u16, bool), u32)>,
 }
 
 /// The classes of size of the measure: 0, then by the bits of the size (1,
@@ -629,6 +636,10 @@ pub struct DayRow {
     pub holding: u32,
     /// The adults' hours, one each.
     pub hours: Vec<(BodyId, Hour)>,
+    /// The journée's weighings made holding a far moment, those a
+    /// gathering for later was offered to, those that chose it, and
+    /// those the far moments decided (without them another list won).
+    pub far: [u32; 4],
 }
 
 /// What the run counted of the sequels (a measure).
@@ -660,6 +671,11 @@ pub(super) fn day_marks(mind: &mut Mind, source: super::noted::Source, marks: [(
 pub(super) fn close(world: &World, rules: &Content, body: &Body, mind: &mut Mind, run: &mut Run) {
     let day = today_u32(world);
     mind.sequels.settle(day, &mut run.counted);
+    let decided = std::mem::take(&mut mind.far_decided);
+    let weighed = std::mem::take(&mut mind.far_weighed);
+    for &n in &decided {
+        bump(&mut run.counted.far_decided, n);
+    }
     if run.days.last().is_none_or(|r| r.day != day) {
         run.days.push(DayRow {
             day,
@@ -674,6 +690,10 @@ pub(super) fn close(world: &World, rules: &Content, body: &Body, mind: &mut Mind
     row.moments += held;
     row.holding += u32::from(held > 0);
     row.hours.extend(hour);
+    for (sum, n) in row.far.iter_mut().zip(weighed) {
+        *sum += n;
+    }
+    row.far[3] += u32::try_from(decided.len()).unwrap_or(0);
 }
 
 /// [`Hour`] for `mind` on `day`.
@@ -934,8 +954,13 @@ mod tests {
         }
     }
 
+    /// The weighing reads the far moments by one door ([`super::super::far`]),
+    /// which names no kind of note: what a list leaves declares the
+    /// gauges it relieves, nothing else. (Before the far moment's lot, 25
+    /// December 2026: no weighing read a sequel at all, the shadow's
+    /// guard.)
     #[test]
-    fn no_weighing_reads_a_sequel() {
+    fn the_weighing_reads_the_far_moments_by_one_door_that_names_no_kind_of_note() {
         for (file, text) in [
             ("shadow.rs", include_str!("shadow.rs")),
             ("rank.rs", include_str!("rank.rs")),
@@ -945,6 +970,16 @@ mod tests {
             ("belief.rs", include_str!("belief.rs")),
         ] {
             assert!(!text.contains("sequel"), "{file} reads the sequels");
+        }
+        let door = include_str!("far.rs");
+        let law = door.split("#[cfg(test)]").next().unwrap_or(door);
+        for named in ["Source::", "Crop", "Lean", "\"hazel", "autumn", "winter"] {
+            assert!(
+                !law.lines()
+                    .filter(|l| !l.trim_start().starts_with("//"))
+                    .any(|l| l.contains(named)),
+                "the far moment's law names {named}"
+            );
         }
     }
 

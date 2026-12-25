@@ -507,6 +507,20 @@ fn corner(
         // 2026, [`pooling::seen_laid_kj`]).
         let full = carried >= wanted
             || carried + pooling::seen_laid_kj(world, rules, here, mind) >= wanted;
+        // What tonight asks met, it gathers on while its far moments
+        // still lack of what its hands are on (the far moment's lot, 25
+        // December 2026, [`super::far`]): past them a kilojoule more
+        // relieves nothing. Before, what tonight asks ended it.
+        super::far::refresh(world, rules, body, mind);
+        let keeps = match mind.doing {
+            Doing::Gathering(aim) | Doing::ToGather(aim) => land
+                .food
+                .kinds
+                .get(usize::from(aim.kind))
+                .map_or(0, |kind| super::shadow::keeps_of(rules, mind, kind, None)),
+            _ => 0,
+        };
+        let full = full && mind.far.lacking(keeps) == 0;
         if full && !on_the_way(world, land.groups, id, mind) {
             return ended(mind, CornerEnd::StoreMet);
         }

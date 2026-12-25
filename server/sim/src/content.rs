@@ -1168,8 +1168,8 @@ pub struct Needs {
     pub search: Option<Search>,
     /// What follows what (D76): each mind counts, of what it notes, what
     /// came after what and at which delay, and is recalled it by the
-    /// sign; read by no choice yet. Absent: nothing is counted, bit for
-    /// bit as before.
+    /// sign; the far moments held are read by the weighing
+    /// (`brain::far`). Absent: nothing is counted, nothing is held.
     #[serde(default, deserialize_with = "present")]
     pub sequel: Option<Sequels>,
     /// The objective slot (D60): each mind holds what it is after, for

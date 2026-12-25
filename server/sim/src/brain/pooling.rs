@@ -304,6 +304,21 @@ pub(super) fn laid_kj(world: &World, rules: &Content, here: Pos, mind: &Mind) ->
         .sum()
 }
 
+/// [`laid_kj`] of the heaps it believes still good at the tick `by`: each
+/// by its age as seen and the keep it believes of its food
+/// ([`Heap::believed_end`]; the far moment, [`super::far`]).
+pub(super) fn kept_kj(world: &World, rules: &Content, here: Pos, mind: &Mind, by: u64) -> u64 {
+    if !on(rules) {
+        return 0;
+    }
+    let per_day = world.calendar().ticks_per_day();
+    own_heaps(world, rules, here, mind)
+        .iter()
+        .filter(|h| h.believed_end(mind, per_day) >= by)
+        .filter_map(|h| Some(mind.stores.kj_of(h.material?, h.grams)))
+        .sum()
+}
+
 /// [`laid_kj`] of the heaps its eyes reach from `here` alone, as they lie
 /// now: its store as it is seen where it stands (21 December 2026, the
 /// project lead: « On calcule pas dans sa tête ce qu'il y a à la réserve

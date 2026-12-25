@@ -451,6 +451,9 @@ pub(super) fn decide_own(
         )
     };
     mind.home_seen = home_seen;
+    // Its far moments, as its weighing reads them (the far moment's lot,
+    // 25 December 2026, [`super::far`]).
+    super::far::refresh(world, rules, body, mind);
     // What it sees of its own now is kept (weighing step 5: the others in
     // its head, [`super::others`]); no choice reads it yet.
     // Asleep, it sees nobody.
@@ -640,7 +643,7 @@ fn propose(step: Step, t: &mut Thought<'_>, mind: &mut Mind) -> Option<Offer> {
         Step::Hands => hands(t, mind),
         Step::Look | Step::Embrace => None,
         Step::FirePlan => fire_plan(t, mind),
-        Step::GatherStore => gather_store(t, mind),
+        Step::GatherStore => gather_store(t, mind, false),
         Step::NothingWorth => nothing_worth(t, mind),
         Step::LieDown => lie_down(t, mind),
         Step::WayHome => way_home(t, mind),
@@ -807,6 +810,9 @@ fn weighed(t: &mut Thought<'_>, mind: &mut Mind) -> Option<Offer> {
             return None;
         };
         mind.weighed = Some(weighed.shade);
+        mind.far_decided.extend(weighed.far_decided);
+        mind.far_weighed[0] += u32::from(!mind.far.is_empty());
+        mind.far_weighed[2] += u32::from(weighed.first == First::Rival(Step::GatherStore));
         mind.need_glance = weighed.glance;
         if weighed.recall_dead
             && let Some((e, _)) = back
@@ -950,6 +956,8 @@ fn weighed_first(t: &mut Thought<'_>, mind: &mut Mind, kept: Kept, store: bool) 
             Step::EatCarried => eat_carried(t, mind),
             Step::EatAtHearth => eat_at_hearth(t, mind),
             Step::Hunger => hunger(t, mind),
+            // A gathering for later its weighing chose: its walk there.
+            Step::GatherStore => gather_store(t, mind, true),
             Step::Hands => kept_way(t, mind),
             // A look of its list: at the place it was weighed at.
             Step::Look => {
@@ -1477,7 +1485,7 @@ fn rivals(t: &mut Thought<'_>, mind: &mut Mind) -> (Vec<(i64, Rival)>, Option<i6
             } else {
                 None
             };
-            let want = shadow::want_kj(rules, body, false, t.home_seen);
+            let want = shadow::want_kj(rules, body, mind, false, 0);
             let burn_kj = mind.effort_j.1 / 1000;
             let piece = match goal {
                 Some(Goal::Plant(target)) => {
@@ -1520,6 +1528,54 @@ fn rivals(t: &mut Thought<'_>, mind: &mut Mind) -> (Vec<(i64, Rival)>, Option<i6
             if let Some(piece) = piece {
                 offer(&mut out, mind, Step::Hunger, piece);
             }
+        }
+    }
+    // A gathering for later, offered as its hunger's is (the far moment's
+    // lot, 25 December 2026): holding a far moment, what it would gather
+    // is weighed against staying, for what tonight still asks of it and
+    // what its far moments give the rest ([`shadow::bound`],
+    // [`super::far`]); it can lose. Before, no gathering for later was
+    // ever offered to the weighing: the rank's own step alone set one
+    // off, up to what tonight asks (`gather_store`).
+    if t.can_carry
+        && !t.fed
+        && !t.night
+        && !t.going_home
+        && !t.held_home
+        && super::carry::holds(rules, mind)
+        && !mind.far.is_empty()
+    {
+        let piece = match t.what_to_gather(mind).0 {
+            Some(Goal::Plant(target)) => {
+                t.food.kinds.get(usize::from(target.aim.kind)).map(|kind| {
+                    let at = target.aim.at.tile();
+                    let keeps = shadow::keeps_of(rules, mind, kind, Some(target.gives));
+                    let want = shadow::want_kj(rules, body, mind, true, keeps);
+                    shadow::gather(rules, mind, (kind, Some(target.gives)), (at, true, want))
+                        .doubted(shadow::place_doubt(world, rules, mind, at))
+                })
+            }
+            Some(Goal::Place(key, stand)) => mind
+                .places
+                .get(&key)
+                .and_then(|p| p.bearing(&mind.seasons))
+                .map(|seen| {
+                    let keeps = t
+                        .food
+                        .kinds
+                        .get(usize::from(seen.kind))
+                        .map_or(0, |kind| shadow::keeps_of(rules, mind, kind, None));
+                    let want = shadow::want_kj(rules, body, mind, true, keeps);
+                    shadow::gather_at(mind, seen.best_kj, (stand, true, want))
+                        .doubted(shadow::place_doubt(world, rules, mind, stand))
+                        .keeping(keeps)
+                }),
+            None => None,
+        };
+        if let Some(piece) = piece {
+            let before = out.len();
+            offer(&mut out, mind, Step::GatherStore, piece);
+            mind.far_weighed[1] += u32::from(out.len() > before);
         }
     }
     // The next act of a way of doing it keeps, priced by its count (lot 1
@@ -2058,8 +2114,30 @@ fn fire_plan(t: &mut Thought<'_>, mind: &mut Mind) -> Option<Offer> {
 /// [`super::carry`]): without it, it wants no reserve and nothing here
 /// sends it out. How much: what tonight asks ([`store::refresh_store`],
 /// weighing step 6; before, the written reserve, D58).
-fn gather_store(t: &mut Thought<'_>, mind: &mut Mind) -> Option<Offer> {
-    let gather = if t.gathers {
+fn gather_store(t: &mut Thought<'_>, mind: &mut Mind, won: bool) -> Option<Offer> {
+    // Its weighing chose it (the far moment's lot, 25 December 2026,
+    // [`rivals`]): it goes, its arms not full. A walk to gather its
+    // weighing chose and still holds goes on past what tonight asks.
+    //
+    // PROVISIONAL, named, to be replaced: reached by the rank with what
+    // tonight asks not met, it still sets off with no weighing, as
+    // before. Removed in a round of this lot (every setting off the
+    // weighing's), the gatherings of spring and summer fell by 40 %: the
+    // weighing reads a gathering under a megajoule an hour at a place it
+    // never gathered at as worth less than staying, hunger at its top
+    // or not, and only this step sent them. It goes when the weighing
+    // prices a slow gathering as a body lives it.
+    let held = matches!(mind.doing, Doing::ToGather(_))
+        && matches!(
+            mind.slot.active().map(|o| o.means),
+            Some(Means::GatherStore)
+        );
+    let goes = if won {
+        t.can_carry
+    } else {
+        t.gathers || (held && t.can_carry && !t.night && !t.fed && !t.going_home && !t.group_home)
+    };
+    let gather = if goes {
         match t.what_to_gather(mind) {
             // A place it knew when it chose home: no news.
             (Some(Goal::Place(..)), _) if t.held_home => {
