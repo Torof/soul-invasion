@@ -71,7 +71,7 @@ fn run(opts: &Options) -> Result<(), BoxError> {
     // The lock on the world file lives as long as this run (D28, amended
     // 20 November 2026).
     let (mut world, persister, lineage, _world_lock) =
-        open_world(opts, &content, Arc::clone(&stop))?;
+        open_world(opts, &content, &content_dir, Arc::clone(&stop))?;
     let calendar = *world.calendar();
     println!(
         "calendar: {} ticks/s, {} s/day ({} ticks/day), {} days/year",
@@ -124,6 +124,7 @@ fn run(opts: &Options) -> Result<(), BoxError> {
 fn open_world(
     opts: &Options,
     content: &Arc<Content>,
+    content_dir: &std::path::Path,
     stop: Arc<AtomicBool>,
 ) -> Result<(World, Persister, Lineage, Option<std::fs::File>), BoxError> {
     let mut world_lock = None;
@@ -187,7 +188,7 @@ fn open_world(
             world
         } else if let Some(test) = opts.world {
             println!("world: new, the test world {test:?} (never for play)");
-            server::test_world::make(test, opts.calendar, content)
+            server::test_world::make_in(test, opts.calendar, content, content_dir)?
         } else {
             // Its seed is the world's secret (F1): chosen here, kept in
             // the snapshot, never printed.
