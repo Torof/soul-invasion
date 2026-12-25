@@ -338,7 +338,7 @@ mod tests {
     const NOW: Now = Now {
         tick: 0,
         per_minute: 10,
-        worst: [0; 8],
+        worst: [0; 9],
     };
 
     const THIRSTY_HUNGRY: Felt = Felt {

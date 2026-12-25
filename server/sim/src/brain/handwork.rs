@@ -452,6 +452,9 @@ pub struct Laid {
     /// looked at it: what it took of it is not missing (in shadow, as
     /// `away`).
     pub(super) own_g: u32,
+    /// Its grams as its hands last saw it lying, any thing (in shadow, as
+    /// `away`: a return is found by quantity); none seen yet, none.
+    pub(super) mass_g: u32,
 }
 
 /// A gesture of the trial under way that gave a thing (D57, amended 28
@@ -942,6 +945,7 @@ impl Handwork {
             held: None,
             away: false,
             own_g: 0,
+            mass_g: 0,
         });
     }
 
@@ -2807,6 +2811,8 @@ fn look_at_laid(
 ) {
     let hands = &mut mind.handwork;
     let (expect, tally) = (&mut mind.expect, &mut mind.left_found);
+    let shadow = &mut mind.heap_shadow;
+    let mut look = super::heap::Look::default();
     let taking = std::mem::take(&mut hands.taking);
     let handful = hands.handful.take();
     if hands.laid.is_empty() {
@@ -2830,24 +2836,36 @@ fn look_at_laid(
         laid.seen = at;
         // « What I left, I find again » (in shadow, [`super::heap`]): a
         // thing gone beyond its hands' sight and back in it is found
-        // again, what it remembered of it against what lies there with
-        // what its own hand took of it. A thing its hands are taking up
-        // is no finding.
+        // again, the grams it remembered of it against the grams lying
+        // there with what its own hand took of it; all that comes back at
+        // this look is one return. A thing its hands are taking up is no
+        // finding.
         let back = std::mem::take(&mut laid.away) && !taking.contains(&item);
         let own = u64::from(std::mem::take(&mut laid.own_g));
         let lies = world
             .item(item)
             .filter(|i| in_arms || i.place == crate::Place::Ground { pos: laid.at })
             .map(|i| u64::from(i.mass_g()));
+        let remembered = laid.food.map_or(laid.mass_g, |f| f.1);
+        let (expected, found) = match remembered {
+            // Never seen lying: the thing alone, there or not.
+            0 => (1, u64::from(lies.is_some())),
+            g => (u64::from(g), lies.unwrap_or(0) + own),
+        };
         if back {
-            let (expected, found) = match laid.food {
-                Some((_, g)) => (u64::from(g), lies.unwrap_or(0) + own),
-                None => (1, u64::from(lies.is_some())),
-            };
-            super::heap::found((expect, &mut *tally), laid.at, (expected, found));
+            look.back(
+                (&mut *shadow, &mut *tally),
+                (laid.at, laid.stays),
+                (expected, found),
+            );
+        }
+        // What it sees missing of the food it laid (a display).
+        if let (Some((material, 1..)), false) = (laid.food, in_arms) {
+            shadow.melt(rules, material, expected.saturating_sub(found));
         }
         match world.item(item).map(|i| (i.place, i.mass_g())) {
             Some((crate::Place::Ground { pos }, grams)) if pos == laid.at => {
+                laid.mass_g = grams;
                 // A heap of food it laid: its grams as it sees them now.
                 if let Some((_, g)) = laid.food.as_mut() {
                     *g = grams;
@@ -2902,6 +2920,7 @@ fn look_at_laid(
             }
         }
     });
+    look.over(expect, shadow);
 }
 
 /// Whether `mind` laid `item` to stay (its heaps where it sleeps, D58):

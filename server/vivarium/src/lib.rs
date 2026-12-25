@@ -3500,7 +3500,7 @@ pub fn run_watched(
             tracts_probe.season_ended((&world, &brains, content), tick / ticks_per_day, |b| {
                 tribe_of(&people, b)
             });
-            heap_probe.season_ended((&world, &brains), tick / ticks_per_day, &people);
+            heap_probe.season_ended((&world, &brains, content), tick / ticks_per_day, &people);
         }
         // The age-year whose ticks are elapsing, from 1 (D57's measures).
         let age_year = (tick - 1) / ticks_per_age_year + 1;
@@ -4709,7 +4709,7 @@ pub fn run_watched(
     let bearers = bearers_map(&world, &content.crops, &presence, &rings, &mut land);
     let land_food = land.finish(&world, content, &land_camps, &land_picks);
     tracts_probe.finish(&land_food);
-    heap_probe.finish((&world, &brains), &people);
+    heap_probe.finish((&world, &brains, content), &people);
     let relief = relief_of(world.map(), map_scale * 2);
     let needs = &content.needs;
     let rates = vec![

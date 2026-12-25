@@ -374,6 +374,13 @@ impl Sequels {
             .map(|i| self.last[i].1)
     }
 
+    /// Whether `thing` was noted on `day` or the journée before: a moment
+    /// held of it and held no more came, it was not let go (a measure's,
+    /// [`super::heap`]).
+    pub(super) fn came(&self, thing: Noted, day: u32) -> bool {
+        self.last_of(thing).is_some_and(|d| d + 1 >= day)
+    }
+
     /// The journée `day` lost `permille` of what `touch` names: said by
     /// whoever closes it, summed when the journée is over.
     pub(super) fn lost(&mut self, day: u32, touch: Touch, permille: u64) {
