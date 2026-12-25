@@ -182,6 +182,8 @@ impl Fars {
 /// its thought, as what home holds for it is.
 pub(super) fn refresh(world: &World, rules: &Content, body: &Body, mind: &mut Mind) {
     mind.far.list.clear();
+    // In shadow: what it had counted for a moment it holds no more.
+    super::heap::moments_gone(world, rules, body, mind);
     if mind
         .sequels
         .held()
@@ -213,6 +215,8 @@ pub(super) fn refresh(world: &World, rules: &Content, body: &Body, mind: &mut Mi
         })
         .collect();
     list.sort_by_key(|f| (f.left, f.thing));
+    // In shadow: the most it counted as laid for each.
+    super::heap::moments_counted(mind, day, list.iter().map(|f| (f.thing, f.have_kj)));
     mind.far.list = list;
 }
 

@@ -20,7 +20,35 @@
 //! any other, and what its own hand ate or took of it is not missing. How a hope is
 //! read from these gaps is the next lot's, with its reader.
 //!
-//! Simplifications, named: what a hollow it laid holds is not compared
+//! **One finding is one return, by quantity** (the lot 2's step in shadow,
+//! 25 December 2026; the card `tas-lot2-2026-12-25.md`). Lot 1 wrote one
+//! gap a thing found again, a small heap eaten up weighing as a great one
+//! found whole: nearly a yes or a no (64 % whole, 26 % gone), and the
+//! law's own reader of a usual (`super::clock::usual`, its will between
+//! the worst and the middle of its last lived) picked 0 or all. A person
+//! coming back looks at what it left there and sees « a quarter is
+//! missing »: all it left that comes back into its hands' sight at one
+//! look is one finding, the grams it remembered against the grams there
+//! (`Look`). The holder keeps that gap; the gap a thing (lot 1's
+//! grain) and the returns' gaps apart for what stays where it sleeps and
+//! for the rest are kept beside, for the measure alone (`Shadow`).
+//!
+//! **What it counted for a far moment, when the moment comes** (the same
+//! step). A share missing at a return of a few hours says nothing of a
+//! moment twenty journées off. The expectation that matters is the one
+//! the far moment carries: « what I count as laid for it will be there ».
+//! While a mind holds a far moment, the most it counted as laid for it is
+//! kept; the moment come (its thing noted) or let go, what it then counts
+//! as laid and still good is the found, what is missing the gap, a share
+//! of the expected, in the one mechanism (`Holder::Counted`, its address
+//! the moment's thing: `moments_gone`, `moments_counted`). No kind
+//! and no act named; nothing is written on any person.
+//!
+//! **What it sees its heaps lose** (a display): at each look of its
+//! hands, what is missing of the food it laid against what it remembered
+//! there, its own eating apart, summed in kilojoules (`Shadow::melt`).
+//!
+//! //! Simplifications, named: what a hollow it laid holds is not compared
 //! (the hollow is found or not); a thing it is taking up itself as its
 //! hands look is no finding; a thing forgotten out of its sight
 //! (`hands.laid_days`) was never found again and leaves no gap.
@@ -35,9 +63,10 @@
 //! list (what it would lay or take on the way is the lot 3's).
 
 use super::expect::{Holder, Holds};
-use super::{Brains, expect};
+use super::noted::Noted;
+use super::{Brains, Mind, clock, expect, pooling, today_u32};
 use crate::content::Content;
-use crate::{Body, BodyId, Event, ItemId, Pos};
+use crate::{Body, BodyId, Event, ItemId, Pos, World};
 
 /// What a mind found again of what it left, since its birth: the
 /// findings whole, less, and gone.
@@ -51,37 +80,242 @@ pub struct Found {
     pub gone: u32,
 }
 
+/// A far moment lived by a mind that had counted food laid for it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Outcome {
+    /// Who noted the moment's thing, and its number there.
+    pub thing: (&'static str, u16),
+    /// The journée it first counted something as laid for it.
+    pub since: u32,
+    /// The journée it came or was let go.
+    pub day: u32,
+    /// The most it had counted as laid for it, kJ.
+    pub counted_kj: u64,
+    /// What it counted as laid and still good then, kJ.
+    pub there_kj: u64,
+    /// Its thing came (noted); else it was let go.
+    pub came: bool,
+}
+
+/// What a mind keeps in shadow beside its holders (the module's text):
+/// written by its hands' look and by its far moments' reading, read by
+/// this module's measure and by no choice.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(super) struct Shadow {
+    /// Its last gaps a thing found again (lot 1's grain), in thousandths.
+    items: Vec<u64>,
+    /// Its last returns' gaps, of what stays where it sleeps and of the
+    /// rest, in thousandths.
+    places: [Vec<u64>; 2],
+    /// Its returns since its birth: whole, less, gone.
+    returns: Found,
+    /// The far moments it holds, each with the most it counted as laid
+    /// for it, kJ, and the journée it first counted something for it.
+    counted: Vec<(Noted, u64, u32)>,
+    /// Its last far moments lived with something counted for them.
+    outcomes: Vec<Outcome>,
+    /// The far moments lived since its birth with something counted.
+    lived: u32,
+    /// What it saw missing of the food it laid, since its birth, kJ.
+    melt_kj: u64,
+}
+
+impl Shadow {
+    /// It sees `grams` missing of a food of `material` it laid (a
+    /// display): their kilojoules, as the food holds them.
+    pub(super) fn melt(&mut self, rules: &Content, material: u16, grams: u64) {
+        let food = rules
+            .materials
+            .get(usize::from(material))
+            .and_then(|m| m.food.as_ref());
+        let grams = u32::try_from(grams).unwrap_or(u32::MAX);
+        let kj = food.map_or(0, |f| u64::from(f.energy_kj(grams)));
+        self.melt_kj = self.melt_kj.saturating_add(kj);
+    }
+}
+
 /// A mind's expectation of what it left, as the measure reads it.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct LeftMeasure {
-    /// Its last lived gaps, each the share missing of what it remembered
-    /// there, in thousandths (the newest last).
+    /// Its will (0 the cautious, 100 the bold): what picks its usual.
+    pub will: u8,
+    /// Its last lived gaps, one a return, each the share missing of what
+    /// it remembered there, in thousandths (the newest last).
     pub gaps: Vec<u64>,
-    /// Its findings since its birth.
+    /// The same of what stays where it sleeps, and of the rest.
+    pub places: [Vec<u64>; 2],
+    /// Its last gaps one a thing found again (lot 1's grain).
+    pub items: Vec<u64>,
+    /// Its findings since its birth, one a thing.
     pub found: Found,
+    /// Its returns since its birth.
+    pub returns: Found,
+    /// What it expects to find again of what it left, in thousandths, by
+    /// the law's reader of a usual: on its returns, on those where it
+    /// sleeps, on the rest, on the things (lot 1's grain); none lived,
+    /// none.
+    pub hope: [Option<u64>; 4],
+    /// The gaps of what it counted for its far moments come or let go, in
+    /// thousandths (the newest last), and the same reader's hope of them.
+    pub counted_gaps: Vec<u64>,
+    /// The hope of what it counts for a far moment, by the same reader.
+    pub counted_hope: Option<u64>,
+    /// Its last far moments lived with something counted for them.
+    pub outcomes: Vec<Outcome>,
+    /// The far moments lived since its birth with something counted.
+    pub moments_lived: u32,
+    /// The far moments it holds now with something counted, and the most
+    /// it counted for one of them, kJ.
+    pub moments_held: (u32, u64),
+    /// The food it remembers laid, as it last saw it, kJ.
+    pub heaps_kj: u64,
+    /// What it saw missing of the food it laid since its birth, kJ.
+    pub melt_kj: u64,
 }
 
-/// It finds again a thing it left at `at`: `found` of the `expected` it
-/// remembered there (grams of a heap; one for a thing alone). The gap
-/// joins its lived ones, as a leg lived joins its holder's.
-pub(super) fn found(
-    (beliefs, tally): (&mut expect::Beliefs, &mut Found),
-    at: Pos,
-    (expected, found): (u64, u64),
-) {
-    if expected == 0 {
+/// What a mind expects to find of what it expected, in thousandths, from
+/// the gaps it lived: the law's own reader of a usual
+/// ([`clock::usual`]: its will between the worst and the middle of its
+/// last lived); none lived, none (it expects all). **Read by the measure
+/// alone.**
+fn hope(gaps: &[u64], will: u8) -> Option<u64> {
+    clock::usual(gaps, will).map(|gap| 1000 - gap.min(1000))
+}
+
+/// One look of a mind's hands at what it laid: what comes back into
+/// their sight of what it left, summed by quantity, what stays where it
+/// sleeps and the rest apart.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(super) struct Look {
+    /// Where the first thing found again lay.
+    at: Option<Pos>,
+    /// Expected and found, of what stays where it sleeps and of the rest.
+    sums: [(u64, u64); 2],
+}
+
+impl Look {
+    /// A thing it left at `at` is back in its hands' sight: `found` of
+    /// the `expected` it remembered of it (grams; one for a thing it
+    /// never saw the weight of), laid to stay there (`stays`) or not. Its
+    /// gap a thing joins lot 1's grain and its tally.
+    pub(super) fn back(
+        &mut self,
+        (shadow, tally): (&mut Shadow, &mut Found),
+        (at, stays): (Pos, bool),
+        (expected, found): (u64, u64),
+    ) {
+        if expected == 0 {
+            return;
+        }
+        let found = found.min(expected);
+        let missing = expected - found;
+        self.at.get_or_insert(at);
+        let sum = &mut self.sums[usize::from(!stays)];
+        *sum = (sum.0 + expected, sum.1 + found);
+        clock::overran(&mut shadow.items, missing, expected);
+        tally.note(missing, expected);
+    }
+
+    /// The look is over: what came back is one return, its gap joins its
+    /// lived ones as a leg lived joins its holder's.
+    pub(super) fn over(self, beliefs: &mut expect::Beliefs, shadow: &mut Shadow) {
+        let Some(at) = self.at else {
+            return;
+        };
+        for (i, &(expected, found)) in self.sums.iter().enumerate() {
+            if expected > 0 {
+                clock::overran(&mut shadow.places[i], expected - found, expected);
+            }
+        }
+        let expected = self.sums[0].0 + self.sums[1].0;
+        let missing = expected - self.sums[0].1 - self.sums[1].1;
+        beliefs
+            .of_mut(Holder::Left)
+            .lived(((0, 0), (at.x, at.y)), expected + missing, expected);
+        shadow.returns.note(missing, expected);
+    }
+}
+
+impl Found {
+    /// One more finding: `missing` of `expected`.
+    fn note(&mut self, missing: u64, expected: u64) {
+        if missing == 0 {
+            self.whole += 1;
+        } else if missing == expected {
+            self.gone += 1;
+        } else {
+            self.less += 1;
+        }
+    }
+}
+
+/// The address of what is expected of the far moment of `thing`.
+fn moment(thing: Noted) -> expect::Address {
+    (
+        (thing.source as i32, i32::from(thing.begins)),
+        (i32::from(thing.what), 0),
+    )
+}
+
+/// The far moments `mind` held with something counted that it holds no
+/// more: come (their thing noted) or let go. What it had counted as laid
+/// for each, at its most, against what it counts as laid and still good
+/// now: the outcome lived of « what I count for it will be there »,
+/// written in the one mechanism (in shadow).
+pub(super) fn moments_gone(world: &World, rules: &Content, body: &Body, mind: &mut Mind) {
+    if mind.heap_shadow.counted.is_empty() {
         return;
     }
-    let missing = expected.saturating_sub(found);
-    beliefs
-        .of_mut(Holder::Left)
-        .lived(((0, 0), (at.x, at.y)), expected + missing, expected);
-    if missing == 0 {
-        tally.whole += 1;
-    } else if missing == expected {
-        tally.gone += 1;
-    } else {
-        tally.less += 1;
+    let held = mind.sequels.held();
+    if mind
+        .heap_shadow
+        .counted
+        .iter()
+        .all(|c| held.iter().any(|m| m.thing == c.0))
+    {
+        return;
+    }
+    let day = today_u32(world);
+    let there = pooling::kept_kj(world, rules, body.pos(), mind, world.tick().0);
+    let counted = std::mem::take(&mut mind.heap_shadow.counted);
+    for (thing, most, since) in counted {
+        if mind.sequels.held().iter().any(|m| m.thing == thing) {
+            mind.heap_shadow.counted.push((thing, most, since));
+            continue;
+        }
+        let missing = most.saturating_sub(there);
+        mind.expect
+            .of_mut(Holder::Counted)
+            .lived(moment(thing), most + missing, most);
+        let shadow = &mut mind.heap_shadow;
+        if shadow.outcomes.len() >= clock::RETURNS_KEPT {
+            shadow.outcomes.remove(0);
+        }
+        shadow.outcomes.push(Outcome {
+            thing: (thing.source.name(), thing.what),
+            since,
+            day,
+            counted_kj: most,
+            there_kj: there.min(most),
+            came: mind.sequels.came(thing, day),
+        });
+        shadow.lived += 1;
+    }
+}
+
+/// `mind` counts `kj` as laid for the far moment of `thing` it holds:
+/// the most it counted for it is kept (in shadow). Nothing counted,
+/// nothing expected of it.
+pub(super) fn moments_counted(mind: &mut Mind, day: u32, held: impl Iterator<Item = (Noted, u64)>) {
+    for (thing, kj) in held {
+        if kj == 0 {
+            continue;
+        }
+        let counted = &mut mind.heap_shadow.counted;
+        match counted.iter_mut().find(|c| c.0 == thing) {
+            Some(c) => c.1 = c.1.max(kj),
+            None => counted.push((thing, kj, day)),
+        }
     }
 }
 
@@ -165,10 +399,45 @@ impl Brains {
 
     /// `id`'s expectation of what it left (a measure for the vivarium).
     #[must_use]
-    pub fn left_measure(&self, id: BodyId) -> Option<LeftMeasure> {
-        self.minds.get(&id).map(|m| LeftMeasure {
-            gaps: m.expect.of(Holder::Left).gaps().to_vec(),
-            found: m.left_found,
+    pub fn left_measure(&self, rules: &Content, id: BodyId) -> Option<LeftMeasure> {
+        self.minds.get(&id).map(|m| {
+            let shadow = &m.heap_shadow;
+            let gaps = m.expect.of(Holder::Left).gaps().to_vec();
+            let counted_gaps = m.expect.of(Holder::Counted).gaps().to_vec();
+            let heaps_kj = m
+                .handwork
+                .laid
+                .iter()
+                .filter_map(|l| {
+                    let (material, grams) = l.food?;
+                    let food = rules.materials.get(usize::from(material))?.food.as_ref()?;
+                    Some(u64::from(food.energy_kj(grams)))
+                })
+                .sum();
+            LeftMeasure {
+                will: m.will,
+                hope: [
+                    hope(&gaps, m.will),
+                    hope(&shadow.places[0], m.will),
+                    hope(&shadow.places[1], m.will),
+                    hope(&shadow.items, m.will),
+                ],
+                counted_hope: hope(&counted_gaps, m.will),
+                gaps,
+                places: shadow.places.clone(),
+                items: shadow.items.clone(),
+                found: m.left_found,
+                returns: shadow.returns,
+                counted_gaps,
+                outcomes: shadow.outcomes.clone(),
+                moments_lived: shadow.lived,
+                moments_held: (
+                    u32::try_from(shadow.counted.len()).unwrap_or(u32::MAX),
+                    shadow.counted.iter().map(|c| c.1).max().unwrap_or(0),
+                ),
+                heaps_kj,
+                melt_kj: shadow.melt_kj,
+            }
         })
     }
 
@@ -220,32 +489,44 @@ impl Brains {
 mod tests {
     use super::*;
 
-    /// The edge the runs cannot show: found whole, less and gone write
-    /// their gaps, the share missing of what it remembered, in the one
-    /// mechanism's form; nothing expected, nothing written.
+    /// The edges the runs cannot show: all that comes back at one look is
+    /// one return, its gap the share missing by quantity, in the one
+    /// mechanism's form, what stays where it sleeps and the rest apart;
+    /// a thing's gap keeps lot 1's grain; nothing back, nothing written;
+    /// and the law's reader of a usual gives the hope: the cautious the
+    /// worst lived, the bold the middle, none lived none.
     #[test]
-    fn what_it_left_found_whole_less_or_gone_writes_the_share_missing() {
+    fn a_return_is_one_finding_by_quantity_read_by_the_law_s_usual() {
         let mut beliefs = expect::Beliefs::default();
+        let mut shadow = Shadow::default();
         let mut tally = Found::default();
         let at = Pos::new(4, 9);
-        found((&mut beliefs, &mut tally), at, (500, 500));
-        found((&mut beliefs, &mut tally), at, (500, 800));
-        found((&mut beliefs, &mut tally), at, (500, 125));
-        found((&mut beliefs, &mut tally), at, (1, 0));
-        found((&mut beliefs, &mut tally), at, (0, 0));
-        assert_eq!(beliefs.of(Holder::Left).gaps(), [0, 0, 750, 1000]);
-        assert_eq!(
-            tally,
-            Found {
-                whole: 2,
-                less: 1,
-                gone: 1
-            }
-        );
+        // A great heap whole and a small one gone, where it sleeps; a
+        // thing gone, laid at its feet: one return, 600 of 10,500 missing.
+        let mut look = Look::default();
+        look.back((&mut shadow, &mut tally), (at, true), (10_000, 12_000));
+        look.back((&mut shadow, &mut tally), (at, true), (400, 0));
+        look.back((&mut shadow, &mut tally), (at, false), (100, 0));
+        look.back((&mut shadow, &mut tally), (at, false), (0, 0));
+        look.over(&mut beliefs, &mut shadow);
+        // Nothing back: nothing written.
+        Look::default().over(&mut beliefs, &mut shadow);
+        assert_eq!(beliefs.of(Holder::Left).gaps(), [47]);
+        assert_eq!(shadow.places, [vec![38], vec![1000]]);
+        assert_eq!(shadow.items, [0, 1000, 1000]);
+        let found = |whole, less, gone| Found { whole, less, gone };
+        assert_eq!(tally, found(1, 0, 2));
+        assert_eq!(shadow.returns, found(0, 1, 0));
         // The other holders lived nothing of it.
         for by in Holder::ALL {
             assert!(by == Holder::Left || beliefs.of(by).gaps().is_empty());
         }
+        // The usual: the cautious expects its worst, the bold its middle.
+        assert_eq!(hope(&[], 50), None);
+        assert_eq!(hope(&[0, 1000, 1000], 0), Some(0));
+        assert_eq!(hope(&[0, 1000, 0, 0], 100), Some(1000));
+        assert_eq!(hope(&[47, 300, 120], 0), Some(700));
+        assert_eq!(hope(&[47, 300, 120], 100), Some(880));
     }
 
     /// The guard of the shadow: no weighing, rank or proposer reads what
@@ -282,6 +563,33 @@ mod tests {
             if name != "heap.rs" {
                 assert_eq!(count(&text, &tally), allowed, "{name} reads its tally");
             }
+            // The second holder, of what it counted for a far moment.
+            let holder = ["Holder", "Counted"].join("::");
+            if !matches!(name.as_str(), "expect.rs" | "heap.rs") {
+                assert_eq!(count(&text, &holder), 0, "{name} names the holder");
+            }
+            // What it keeps in shadow beside them: declared and born in
+            // the mind, borrowed once by the hands' look to be written,
+            // read by this module's measure. The far moments' reading
+            // writes it by two calls that return nothing; the reader of
+            // a hope is this module's own, private to it.
+            let shadow = ["heap", "shadow"].join("_");
+            let allowed = match name.as_str() {
+                "brain.rs" => 2,
+                "handwork.rs" => 1,
+                _ => 0,
+            };
+            if name != "heap.rs" {
+                assert_eq!(count(&text, &shadow), allowed, "{name} reads the shadow");
+            }
+            let written = ["heap", "moments_"].join("::");
+            let allowed = usize::from(name == "far.rs") * 2;
+            assert_eq!(count(&text, &written), allowed, "{name} writes the moments");
+            // The grams remembered of any thing: written and read by
+            // the hands' look alone, for the finding.
+            let grams = ["laid", "mass_g"].join(".");
+            let allowed = usize::from(name == "handwork.rs") * 2;
+            assert_eq!(count(&text, &grams), allowed, "{name} reads the grams");
             // The gaps of what it left leave by this module's measure.
             let measure = ["left", "measure"].join("_");
             if name != "heap.rs" {

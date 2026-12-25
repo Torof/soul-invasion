@@ -85,13 +85,24 @@ pub enum Holder {
     /// expected, what it finds missing the gap, a share of it
     /// (`heap::found`). **In shadow**: written by its hands'
     /// look, read by no weighing, rank or proposer (a test of
-    /// `heap` holds it).
+    /// `heap` holds it). Since its step in shadow of the same day, one
+    /// gap is one return: all it left that comes back into its hands'
+    /// sight at one look, by quantity.
     Left,
+    /// What it counted as laid for a far moment it held: how much of it
+    /// is there when the moment comes or is let go (25 December 2026,
+    /// the heap's lot 2, its step in shadow; the outcome lived of « this
+    /// heap covers that moment »). One more holder of the one mechanism:
+    /// the most it counted for the moment is the expected, what is
+    /// missing then the gap, a share of it (`heap::moments`); its address
+    /// is the moment's thing, no kind named. **In shadow**: read by no
+    /// weighing, rank or proposer (the same test of `heap` holds it).
+    Counted,
 }
 
 impl Holder {
     /// Every holder, in the order of the measures.
-    pub const ALL: [Holder; 8] = [
+    pub const ALL: [Holder; 9] = [
         Holder::Way,
         Holder::Place,
         Holder::Count,
@@ -100,6 +111,7 @@ impl Holder {
         Holder::Sky,
         Holder::Person,
         Holder::Left,
+        Holder::Counted,
     ];
 
     /// Whether the minutes its belief prices reach the state wanted: a
@@ -125,6 +137,7 @@ impl Holder {
             Holder::Sky => "sky",
             Holder::Person => "person",
             Holder::Left => "left",
+            Holder::Counted => "counted",
         }
     }
 }
@@ -219,7 +232,7 @@ impl Expectation {
 pub(super) struct Now {
     pub(super) tick: u64,
     pub(super) per_minute: u64,
-    pub(super) worst: [u64; 8],
+    pub(super) worst: [u64; 9],
 }
 
 /// What it spent on a leg whose state did not come: news.
@@ -423,7 +436,7 @@ impl Holds for Lived {
 /// Every holder's lived gaps and floors, in a mind.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub(super) struct Beliefs {
-    held: [Lived; 8],
+    held: [Lived; 9],
 }
 
 impl Beliefs {
@@ -472,7 +485,7 @@ mod tests {
     const WAY: Address = ((3, 4), (120, 77));
 
     fn now(tick: u64, worst_way: u64) -> Now {
-        let mut worst = [0; 8];
+        let mut worst = [0; 9];
         worst[Holder::Way as usize] = worst_way;
         Now {
             tick,

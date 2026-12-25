@@ -156,6 +156,12 @@ pub struct HeapProbe {
     season: u64,
     dawn_tick: u64,
     last_day: u64,
+    /// By grown body, at each dawn: the journée, the food it remembers
+    /// laid as it last saw it, and what it saw missing of it since its
+    /// birth, kilojoules.
+    seen: BTreeMap<BodyId, Vec<(u64, u64, u64)>>,
+    /// The season each journée sampled was of.
+    seen_seasons: BTreeMap<u64, u64>,
 }
 
 fn kj(content: &Content, material: &str, grams: u64) -> u64 {
@@ -437,6 +443,20 @@ impl HeapProbe {
             self.heaps.remove(&item);
         }
         self.loads(world, &moved, (dawn, dusk));
+        if dawn {
+            self.seen_seasons.insert(day, self.season);
+            for b in world.bodies() {
+                if b.condition().vitality.points() == 0 || world.age_milli(b) < 16_000 {
+                    continue;
+                }
+                if let Some(m) = brains.left_measure(content, b.id()) {
+                    self.seen
+                        .entry(b.id())
+                        .or_default()
+                        .push((day, m.heaps_kj, m.melt_kj));
+                }
+            }
+        }
     }
 
     /// Grams left a heap otherwise than eaten: taken up by `by`, or the
@@ -552,7 +572,7 @@ impl HeapProbe {
     /// left, and what the weighings would have counted.
     pub fn season_ended(
         &mut self,
-        (world, brains): (&World, &Brains),
+        (world, brains, content): (&World, &Brains, &Content),
         day: u64,
         people: &BTreeMap<BodyId, Person>,
     ) {
@@ -563,28 +583,60 @@ impl HeapProbe {
             if b.condition().vitality.points() == 0 || world.age_milli(b) < 16_000 {
                 continue;
             }
-            let Some(m) = brains.left_measure(b.id()) else {
+            let Some(m) = brains.left_measure(content, b.id()) else {
                 continue;
             };
             found[0] += u64::from(m.found.whole);
             found[1] += u64::from(m.found.less);
             found[2] += u64::from(m.found.gone);
-            let n = u64::try_from(m.gaps.len()).unwrap_or(0);
-            let share = (n > 0).then(|| 1000 - m.gaps.iter().sum::<u64>().min(n * 1000) / n);
+            // The mean of its last gaps a thing (lot 1's display).
+            let n = u64::try_from(m.items.len()).unwrap_or(0);
+            let share = (n > 0).then(|| 1000 - m.items.iter().sum::<u64>().min(n * 1000) / n);
             if let Some(share) = share {
                 with += 1;
                 shares.push(share);
             }
+            let outcomes: Vec<Value> = m
+                .outcomes
+                .iter()
+                .map(|o| {
+                    json!([
+                        o.day,
+                        o.counted_kj,
+                        o.there_kj,
+                        o.came,
+                        o.since,
+                        o.thing.0,
+                        o.thing.1
+                    ])
+                })
+                .collect();
             persons.push(json!({
                 "id": b.id().0,
                 "name": people.get(&b.id()).map_or("", |p| p.name.as_str()),
                 "tribe": people.get(&b.id()).map_or(0, |p| p.tribe),
-                "gaps_permille": m.gaps,
+                "will": m.will,
+                "gaps_permille": m.items,
                 "found_share_permille": share,
-                "worst_gap_permille": m.gaps.iter().max(),
+                "worst_gap_permille": m.items.iter().max(),
                 "found_whole": m.found.whole,
                 "found_less": m.found.less,
                 "found_gone": m.found.gone,
+                "return_gaps_permille": m.gaps,
+                "return_gaps_where_it_sleeps_permille": m.places[0],
+                "return_gaps_elsewhere_permille": m.places[1],
+                "returns": [m.returns.whole, m.returns.less, m.returns.gone],
+                "hope_a_things_by_the_usual_permille": m.hope[3],
+                "hope_b_things_mean_permille": share,
+                "hope_c_returns_by_the_usual_permille": m.hope[0],
+                "hope_c_where_it_sleeps_permille": m.hope[1],
+                "hope_c_elsewhere_permille": m.hope[2],
+                "counted_gaps_permille": m.counted_gaps,
+                "hope_counted_by_the_usual_permille": m.counted_hope,
+                "moments_lived": m.moments_lived,
+                "moments_held_counted": m.moments_held.0,
+                "moments_held_most_kj": m.moments_held.1,
+                "outcomes_day_counted_there_came_since_thing": outcomes,
             }));
         }
         shares.sort_unstable();
@@ -620,10 +672,65 @@ impl HeapProbe {
         self.season += 1;
     }
 
+    /// What each grown mind saw its heaps lose, journée by journée (a
+    /// display): by season, the journées of a grown body that woke
+    /// remembering food laid, those it saw some missing on, and the share
+    /// missing of what it remembered at dawn; and each body's journées.
+    fn seen_json(&self, people: &BTreeMap<BodyId, Person>) -> Value {
+        // By season: the shares lost, in thousandths, and
+        // the kilojoules remembered at dawn and seen missing.
+        let mut seasons: BTreeMap<u64, (Vec<u64>, u64, u64)> = BTreeMap::new();
+        let mut persons = Vec::new();
+        for (id, dawns) in &self.seen {
+            let mut days = Vec::new();
+            for w in dawns.windows(2) {
+                let ((day, held, before), (_, _, after)) = (w[0], w[1]);
+                let lost = after.saturating_sub(before);
+                days.push(json!([day, held, lost]));
+                if held == 0 {
+                    continue;
+                }
+                let of = self.seen_seasons.get(&day).copied().unwrap_or(0);
+                let season = seasons.entry(of).or_default();
+                season.0.push((lost * 1000 / held).min(1000));
+                season.1 += held;
+                season.2 += lost;
+            }
+            persons.push(json!({
+                "id": id.0,
+                "name": people.get(id).map_or("", |p| p.name.as_str()),
+                "tribe": people.get(id).map_or(0, |p| p.tribe),
+                "days_day_remembered_kj_seen_missing_kj": days,
+            }));
+        }
+        let by_season: Vec<Value> = seasons
+            .into_iter()
+            .map(|(season, (mut shares, held, lost))| {
+                shares.sort_unstable();
+                let at = |q: usize| {
+                    shares
+                        .get((shares.len().saturating_sub(1)) * q / 100)
+                        .copied()
+                };
+                json!({
+                    "season": season,
+                    "body_days_remembering_food_laid": shares.len(),
+                    "body_days_seeing_some_missing": shares.iter().filter(|&&s| s > 0).count(),
+                    "share_missing_permille": {
+                        "median": at(50), "three_quarters": at(75), "ninth": at(90),
+                    },
+                    "remembered_at_dawn_kj": held,
+                    "seen_missing_kj": lost,
+                })
+            })
+            .collect();
+        json!({ "by_season": by_season, "persons": persons })
+    }
+
     /// The run ended: a season under way is read as it stands.
     pub fn finish(
         &mut self,
-        (world, brains): (&World, &Brains),
+        (world, brains, content): (&World, &Brains, &Content),
         people: &BTreeMap<BodyId, Person>,
     ) {
         let open = self.flows.keys().any(|k| k.0 == self.season)
@@ -632,7 +739,7 @@ impl HeapProbe {
                 .get(&self.season)
                 .is_some_and(|c| c.at[0][0] > 0);
         if open {
-            self.season_ended((world, brains), self.last_day, people);
+            self.season_ended((world, brains, content), self.last_day, people);
         }
     }
 
@@ -755,6 +862,7 @@ impl HeapProbe {
             }).collect::<Vec<Value>>(),
             "by_season_and_tribe": seasons,
             "left_found_again": self.left,
+            "heaps_seen": self.seen_json(people),
             "carried": carried,
             "load_weighed": load,
             "layers": layers,
