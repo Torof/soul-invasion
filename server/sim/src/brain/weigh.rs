@@ -136,23 +136,33 @@ pub(super) fn cold_ticks_tenths(world: &World, rules: &Content, ticks: u64) -> i
     rise * i128::from(ticks) * 1000 * 10_000_000_000 / per_day / relief
 }
 
+/// The one price of the cold (D66; one door, 25 December 2026):
+/// thousandths of points of the gauge in per mille of its day of need. A
+/// point is worth the time its relief takes, `1,000 /
+/// cold_relief_per_day` per mille of a day. The night weighed
+/// ([`night_cold_ahead`]), the fire's branch (`super::fire`) and the note
+/// of the night it slept (`Brains::note_nights`) all read it here: the
+/// same cold has one price.
+pub(super) fn cold_priced(rules: &Content, mind: &Mind, milli_points: u64) -> i64 {
+    let relief = u64::from(mind.soi.cold_relief(rules).max(1));
+    i64::try_from(milli_points / relief).unwrap_or(i64::MAX)
+}
+
 /// The cold the night left will raise in a body out of every warmth, in
 /// per mille of its day of need (the night weighed, 12 December 2026): the
 /// night's cold of the season (`cold_per_day_at_night` ×
 /// `cold_season_percent`) over the share of the night left, at most a
-/// full gauge, priced as D66 prices the cold felt: the time its relief
-/// takes (a point of the gauge is `1,000 / cold_relief_per_day` per mille
-/// of a day). 0 without a cold of the night or its relief.
+/// full gauge, priced as D66 prices the cold felt ([`cold_priced`]). 0
+/// without a cold of the night or its relief.
 pub(super) fn night_cold_ahead(world: &World, rules: &Content, mind: &Mind) -> i64 {
-    let relief = i64::from(mind.soi.cold_relief(rules));
-    if relief == 0 {
+    if mind.soi.cold_relief(rules) == 0 {
         return 0;
     }
     let (left, whole) = night_ahead(world, mind);
     let per_day = world.calendar().ticks_per_day().max(1);
     let rise = u64::from(mind.soi.night_cold(rules, world.time().season));
     let points = (rise * left.min(whole) / per_day).min(100);
-    i64::try_from(points).unwrap_or(100) * 1000 / relief
+    cold_priced(rules, mind, points * 1000)
 }
 
 /// A night out as a body perceives it, for its fears (D, 15 December

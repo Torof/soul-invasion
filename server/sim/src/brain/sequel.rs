@@ -12,14 +12,44 @@
 //! ([`super::noted`]). How long a thing lasts needs no memory of its own:
 //! it is the sequel from its beginning to its end.
 //!
-//! **Law 1, learnt by looking back.** When a change that touches its body
-//! or its ties is noted ([`Noted::touch`], the note's own property), the
-//! mind looks back at everything it noted since that same change last
-//! came, and counts for each « followed by this, at that delay ». A sign
-//! noted again while what followed it has not come since counts
-//! « nothing ». No window, no number of ours: a sign belongs to the first
-//! thing that follows it, once. The count sorts the signs that announce
-//! from those that do not.
+//! **Law 1, learnt by looking back; a thing lived has a size** (lot 1b,
+//! 25 December 2026; the study
+//! `content/ai-reserve/review/plan/cerveau/suite-ce-qui-marque-2026-12-25.md`).
+//! Every thing lived has a size: what it cost the body or its ties from
+//! its beginning to its end, in the weighing's own unit (per mille of a
+//! day of need). No formula of ours: whoever closes a journée says what
+//! it lost by what the loss touches (`Sequels::lost`), and each thing
+//! then going on that touches the same ([`Noted::touch`], the note's own
+//! property, compared and never read) sums it. When the thing ends, the
+//! mind looks back from its beginning as far as the last time a thing
+//! touching the same weighed as much, and counts for each sign it had
+//! noted in between « followed by this, at that delay, of that size »
+//! (what it had noted when the thing began stays with the thing until its
+//! end: nothing is counted before). A sign noted again while what
+//! followed it has not come since counts « nothing ». No window, no
+//! number of ours. A sequel is worth its chance times the size of what
+//! followed ([`Sequel::worth`]); with no room the least worth leaves, and
+//! the far moments held are chosen alike. (Before, lot 1: every mark
+//! weighed the same, the look-back was made on the first journée and
+//! stopped at the same mark's last coming, so a small hunger took the
+//! sign of the great one; and of equals the longest delay left.)
+//!
+//! **One scale** (lot 1c, 25 December 2026; the study
+//! `content/ai-reserve/review/plan/cerveau/prix-du-froid-et-de-la-fonte-2026-12-25.md`).
+//! What takes energy from the body weighs that energy (a body melting:
+//! what the body itself counts taken from it, a day of its need being
+//! 1,000); a discomfort weighs the time its relief takes (the cold of a
+//! night, at the weighing's own price, `weigh::cold_priced`: before, the
+//! note priced a point of cold as a point of hunger, six times the
+//! weighing's, and a winter took every room). A body melting had no
+//! size: it has one, and its mark lives among the sized.
+//!
+//! **What has no size today** ([`super::noted::Touch::sized`]: a death, a
+//! child coming and born) keeps lot 1's counting, at the note
+//! and bounded by the same note's last coming, **apart**: its sequels and
+//! its moments have their own room (the same bounds), ranked by their
+//! chance alone, never weighed against a size. The end of a thing that
+//! has a size is its end and a sign, no longer a thing looked back from.
 //!
 //! **Law 3, recalled by the sign.** The moment a sign is noted, the
 //! sequels kept under it come back, each as a far moment ([`Moment`]): the
@@ -36,20 +66,25 @@
 //! is the same with or without this module.
 //!
 //! **Not yet** (named): a sequel is not told at the fire (law 2: the lot
-//! that makes the weighing read the far moment); a moment that came far
+//! that makes the weighing read the far moment); a death and a birth
+//! have no size (the project lead's to say what one would be); a relief has none either (the unit is of losses); a moment that came far
 //! worse or far sooner than held corrects nothing (law 7's second half,
 //! same lot); no founder remembers any (the kit: that lot too). A tie's
 //! sequel is counted by kind of note, not by person: two close ones away
 //! at once blur its delay (the absences' own counts stay exact).
 //!
 //! Lightness: a note walks the kinds it noted (a few dozen) and its
-//! sequels (`sequel.kept` at most); nothing by tick.
+//! sequels (twice `sequel.kept` at most); a thing going on keeps the
+//! journées of what it had noted (a few dozen pairs, a handful of things
+//! at once); the things past are kept only while none since weighed as
+//! much; nothing by tick.
 
 use super::absences::{BUCKETS, bucket};
 use super::noted::{Need, Noted, Touch};
 use super::{Brains, Mind, season_days, today_u32};
 use crate::content::Content;
 use crate::{Body, BodyId, World};
+use std::cmp::Reverse;
 
 /// The journées of the delays of bucket `b`: 1, 2, 3 to 4, 5 to 8… the
 /// last, open, read to twice its start.
@@ -73,9 +108,39 @@ pub struct Sequel {
     pub after: [u16; BUCKETS],
     /// The times the sign was noted again, the thing not come since.
     pub nothing: u16,
+    /// The sizes of the thing, each time it came, summed: per mille of a
+    /// day of need (0 for a thing with no size).
+    pub lost: u32,
 }
 
 impl Sequel {
+    /// The size of the thing as it came, the mean of its times.
+    #[must_use]
+    pub fn size(&self) -> u32 {
+        self.lost.checked_div(self.came()).unwrap_or(0)
+    }
+
+    /// What it is worth to keep: its chance times the size of what
+    /// followed, in millionths of a day of need (the sizes summed over
+    /// the times the sign came and the prior's).
+    #[must_use]
+    pub fn worth(&self, prior: u32) -> u64 {
+        let all = self.came() + u32::from(self.nothing) + prior;
+        (u64::from(self.lost) * 1000)
+            .checked_div(u64::from(all))
+            .unwrap_or(0)
+    }
+
+    /// What it is ranked by among its like: its worth, a thing with a
+    /// size; its chance alone, a thing with none.
+    fn rank(&self, prior: u32) -> u64 {
+        if self.thing.touch.sized() {
+            self.worth(prior)
+        } else {
+            u64::from(self.chance(prior))
+        }
+    }
+
     /// The times the thing came.
     #[must_use]
     pub fn came(&self) -> u32 {
@@ -114,9 +179,21 @@ pub struct Moment {
     pub usual: u32,
     /// Its chance, per mille.
     pub chance: u32,
+    /// The size it came with, per mille of a day of need (0: none).
+    pub size: u32,
 }
 
 impl Moment {
+    /// What it is ranked by among its like: its chance times its size, a
+    /// thing with a size; its chance alone, a thing with none.
+    fn rank(&self) -> u64 {
+        if self.thing.touch.sized() {
+            u64::from(self.chance) * u64::from(self.size)
+        } else {
+            u64::from(self.chance)
+        }
+    }
+
     /// The journées left to its usual delay on `day`.
     fn left(&self, day: u32) -> u32 {
         (self.since + self.usual).saturating_sub(day)
@@ -126,9 +203,11 @@ impl Moment {
 /// The caps and the prior a note is counted with.
 #[derive(Debug, Clone, Copy)]
 pub struct Caps {
-    /// The sequels kept.
+    /// The sequels kept, of things with a size; as many of things with
+    /// none.
     pub kept: usize,
-    /// The far moments held.
+    /// The far moments held, of things with a size; as many of things
+    /// with none.
     pub held: usize,
     /// The prior's journées.
     pub prior: u32,
@@ -161,8 +240,19 @@ pub struct Counted {
     pub nothing_by_gap: [u32; BUCKETS],
     /// A note noted again, by the journées since its note before.
     pub again_by_gap: [u32; BUCKETS],
-    /// Sequels that found no room, or left for a surer one.
+    /// Sequels that found no room, or left for a worthier one.
     pub left: u32,
+    /// Those of them of a thing with no size.
+    pub left_unsized: u32,
+    /// The things ended, by (source's name, number): how many, by the
+    /// bits of their size ([`SIZES`]), and their sizes summed.
+    pub sizes: Vec<((&'static str, u16), [u32; SIZES], u64)>,
+    /// The look-backs of the things ended, by the journées from the
+    /// thing's beginning back to the last thing that weighed as much
+    /// (doubling lengths).
+    pub back: [u32; BUCKETS],
+    /// Those that found none as heavy: back to its first note.
+    pub back_whole: u32,
     /// Far moments recalled, by (the thing's source's name, number,
     /// begins).
     pub recalls: Vec<((&'static str, u16, bool), u32)>,
@@ -170,6 +260,24 @@ pub struct Counted {
     pub moments_came: u32,
     /// Far moments let go past the latest delay their thing ever came at.
     pub moments_passed: u32,
+}
+
+/// The classes of size of the measure: 0, then by the bits of the size (1,
+/// 2 to 3, 4 to 7… per mille of a day of need), the last open.
+pub const SIZES: usize = 18;
+
+fn sized(list: &mut Vec<((&'static str, u16), [u32; SIZES], u64)>, n: Noted, size: u64) {
+    let key = (n.source.name(), n.what);
+    let at = match list.binary_search_by_key(&key, |e| e.0) {
+        Ok(i) => i,
+        Err(i) => {
+            list.insert(i, (key, [0; SIZES], 0));
+            i
+        }
+    };
+    let bits = usize::try_from(u64::BITS - size.leading_zeros()).unwrap_or(SIZES);
+    list[at].1[bits.min(SIZES - 1)] += 1;
+    list[at].2 += size;
 }
 
 fn bump(list: &mut Vec<((&'static str, u16, bool), u32)>, n: Noted) {
@@ -180,11 +288,41 @@ fn bump(list: &mut Vec<((&'static str, u16, bool), u32)>, n: Noted) {
     }
 }
 
+/// A thing going on: begun, not ended.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Lived {
+    /// The note of its beginning.
+    thing: Noted,
+    /// The journée it began.
+    since: u32,
+    /// What it cost so far, per mille of a day of need.
+    size: u64,
+    /// The last journée the mind had noted each thing when it began.
+    before: Vec<(Noted, u32)>,
+}
+
+/// A thing ended: what it touched, when it began, what it weighed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Past {
+    touch: Touch,
+    since: u32,
+    size: u64,
+}
+
 /// What a mind remembers of what follows what.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Sequels {
     /// Noted where the journée is not at hand: taken at the turn's end.
     pub(super) pending: Vec<Noted>,
+    /// What a journée lost, by what the loss touches, said at its close:
+    /// summed once the journée is over (journée, touch, per mille of a
+    /// day of need).
+    losses: Vec<(u32, Touch, u64)>,
+    /// The things going on.
+    open: Vec<Lived>,
+    /// The things ended, each kept while none of its touch since weighed
+    /// as much.
+    past: Vec<Past>,
     /// The last journée it noted each thing, in the notes' order.
     last: Vec<(Noted, u32)>,
     /// Its sequels.
@@ -215,22 +353,27 @@ impl Sequels {
             .map(|i| self.last[i].1)
     }
 
-    /// How many journées `thing` lasts, as it lived it: the middle of the
-    /// delay its end most often came at after its beginning.
-    fn lasts(&self, thing: Noted) -> Option<u32> {
-        let end = thing.other_end();
-        self.kept
-            .iter()
-            .find(|s| s.sign == thing && s.thing == end)
-            .map(|s| {
-                let (lo, hi) = span(s.usual());
-                u32::midpoint(lo, hi)
-            })
+    /// The journée `day` lost `permille` of what `touch` names: said by
+    /// whoever closes it, summed when the journée is over.
+    pub(super) fn lost(&mut self, day: u32, touch: Touch, permille: u64) {
+        if permille > 0 {
+            self.losses.push((day, touch, permille));
+        }
+    }
+
+    /// Every thing going on that touches `touch` cost `permille` more.
+    fn lose(&mut self, touch: Touch, permille: u64) {
+        for o in &mut self.open {
+            if o.thing.touch == touch {
+                o.size += permille;
+            }
+        }
     }
 
     /// The one door: it noted `n` on `day`. What followed nothing is
-    /// counted, what `n` follows is learnt if it touches its body or its
-    /// ties, and what follows `n` is recalled.
+    /// counted; a thing with a size begins, or ends and is learnt with
+    /// what it weighed; a thing with none is learnt at once; and what
+    /// follows `n` is recalled.
     pub(super) fn note(&mut self, n: Noted, day: u32, caps: Caps, counted: &mut Counted) {
         let before = self.last_of(n);
         bump(&mut counted.notes, n);
@@ -255,16 +398,32 @@ impl Sequels {
         let held = self.held.len();
         self.held.retain(|m| m.thing != n);
         counted.moments_came += u32::try_from(held - self.held.len()).unwrap_or(0);
-        // It touches its body or its ties: it looks back at what it
-        // noted since this last came.
-        if n.touch != Touch::Outside {
+        if n.touch.sized() {
+            if !n.begins {
+                // A thing ends: its size is known, it looks back.
+                if let Some(i) = self.open.iter().position(|o| o.thing == n.other_end()) {
+                    let lived = self.open.remove(i);
+                    self.ended(&lived, caps, counted);
+                }
+            } else if !self.open.iter().any(|o| o.thing == n) {
+                // A thing begins: what it noted before stays with it.
+                self.open.push(Lived {
+                    thing: n,
+                    since: day,
+                    size: 0,
+                    before: self.last.clone(),
+                });
+            }
+        } else if n.touch != Touch::Outside {
+            // It touches its ties or its body and has no size: it looks
+            // back at once at what it noted since this last came.
             for i in 0..self.last.len() {
                 let (sign, at) = self.last[i];
                 if sign == n || before.is_some_and(|b| at <= b) {
                     continue;
                 }
                 let b = bucket(day.saturating_sub(at));
-                self.count(sign, n, b, caps, counted);
+                self.count((sign, n), b, 0, caps, counted);
             }
         }
         // What follows it comes back to mind.
@@ -283,6 +442,7 @@ impl Sequels {
                     latest: span(latest).1,
                     usual: u32::midpoint(lo, hi),
                     chance: s.chance(caps.prior),
+                    size: s.size(),
                 },
                 caps,
             );
@@ -295,10 +455,53 @@ impl Sequels {
         }
     }
 
-    /// `thing` came after `sign` at the delay of bucket `b`. With no room
-    /// left the least sure leaves; of equals, the one of the longest
-    /// delay (what is close in time binds best).
-    fn count(&mut self, sign: Noted, thing: Noted, b: usize, caps: Caps, counted: &mut Counted) {
+    /// A thing lived ended: it looks back from its beginning as far as
+    /// the last time a thing touching the same weighed as much, and each
+    /// sign it had noted in between is counted with its delay and this
+    /// size.
+    fn ended(&mut self, lived: &Lived, caps: Caps, counted: &mut Counted) {
+        let touch = lived.thing.touch;
+        let as_much = self
+            .past
+            .iter()
+            .filter(|p| p.touch == touch && p.size >= lived.size)
+            .map(|p| p.since)
+            .max();
+        sized(&mut counted.sizes, lived.thing, lived.size);
+        match as_much {
+            Some(at) => counted.back[bucket(lived.since.saturating_sub(at))] += 1,
+            None => counted.back_whole += 1,
+        }
+        let size = u32::try_from(lived.size).unwrap_or(u32::MAX);
+        for &(sign, at) in &lived.before {
+            if sign == lived.thing || as_much.is_some_and(|b| at <= b) {
+                continue;
+            }
+            let b = bucket(lived.since.saturating_sub(at));
+            self.count((sign, lived.thing), b, size, caps, counted);
+        }
+        // It hides every lighter thing of its touch before it.
+        self.past
+            .retain(|p| p.touch != touch || p.size > lived.size);
+        self.past.push(Past {
+            touch,
+            since: lived.since,
+            size: lived.size,
+        });
+    }
+
+    /// `thing` came after `sign` at the delay of bucket `b`, weighing
+    /// `size`. With no room left among its like (the things with a size,
+    /// or those with none), the least worth leaves: the newcomer itself
+    /// unless it is worth more.
+    fn count(
+        &mut self,
+        (sign, thing): (Noted, Noted),
+        b: usize,
+        size: u32,
+        caps: Caps,
+        counted: &mut Counted,
+    ) {
         counted.came += 1;
         if let Some(s) = self
             .kept
@@ -306,6 +509,7 @@ impl Sequels {
             .find(|s| s.sign == sign && s.thing == thing)
         {
             s.after[b] = s.after[b].saturating_add(1);
+            s.lost = s.lost.saturating_add(size);
             return;
         }
         let mut new = Sequel {
@@ -313,36 +517,47 @@ impl Sequels {
             thing,
             after: [0; BUCKETS],
             nothing: 0,
+            lost: size,
         };
         new.after[b] = 1;
-        if self.kept.len() < caps.kept {
+        let like = thing.touch.sized();
+        let alike = |s: &Sequel| s.thing.touch.sized() == like;
+        if self.kept.iter().filter(|s| alike(s)).count() < caps.kept {
             self.kept.push(new);
             return;
         }
         counted.left += 1;
-        let rank = |s: &Sequel| (std::cmp::Reverse(s.chance(caps.prior)), s.usual());
-        let worst = (0..self.kept.len()).max_by_key(|&i| (rank(&self.kept[i]), i));
+        counted.left_unsized += u32::from(!like);
+        let worst = (0..self.kept.len())
+            .filter(|&i| alike(&self.kept[i]))
+            .min_by_key(|&i| (self.kept[i].rank(caps.prior), Reverse(i)));
         if let Some(i) = worst
-            && rank(&self.kept[i]) > rank(&new)
+            && self.kept[i].rank(caps.prior) < new.rank(caps.prior)
         {
             self.kept[i] = new;
         }
     }
 
     /// A far moment comes to mind: one a thing, its own sign's latest or
-    /// the surer of two signs'; then the surest are held, of equals the
-    /// nearest.
+    /// the worthier of two signs'; then the worthiest are held, of equals
+    /// the nearest, the things with no size apart.
     fn recall(&mut self, m: Moment, caps: Caps) {
         if let Some(h) = self.held.iter_mut().find(|h| h.thing == m.thing) {
-            if h.sign == m.sign || m.chance >= h.chance {
+            if h.sign == m.sign || m.rank() >= h.rank() {
                 *h = m;
             }
         } else {
             self.held.push(m);
         }
         self.held
-            .sort_by_key(|h| (std::cmp::Reverse(h.chance), h.since + h.usual));
-        self.held.truncate(caps.held);
+            .sort_by_key(|h| (h.thing.touch.sized(), Reverse(h.rank()), h.since + h.usual));
+        let mut room = [caps.held; 2];
+        self.held.retain(|h| {
+            let left = &mut room[usize::from(h.thing.touch.sized())];
+            let stays = *left > 0;
+            *left = left.saturating_sub(1);
+            stays
+        });
     }
 
     /// The moments whose thing did not come by the latest delay it ever
@@ -353,14 +568,27 @@ impl Sequels {
         counted.moments_passed += u32::try_from(held - self.held.len()).unwrap_or(0);
     }
 
-    /// The notes waiting are taken, on `day`.
+    /// The notes waiting are taken, on `day`; then what the journées
+    /// over lost joins the things still going on (a thing noted begun at
+    /// a journée's close, or at the next one's start for the journée
+    /// closed, has that journée's loss; one noted ended has not).
     pub(super) fn take(&mut self, day: u32, caps: Option<Caps>, counted: &mut Counted) {
         let pending = std::mem::take(&mut self.pending);
         let Some(caps) = caps else {
+            self.losses.clear();
             return;
         };
         for n in pending {
             self.note(n, day, caps, counted);
+        }
+        if self.losses.iter().any(|l| l.0 < day) {
+            let (over, rest) = std::mem::take(&mut self.losses)
+                .into_iter()
+                .partition(|l| l.0 < day);
+            self.losses = rest;
+            for (_, touch, permille) in over {
+                self.lose(touch, permille);
+            }
         }
     }
 }
@@ -373,8 +601,8 @@ pub struct Hour {
     /// The kilojoules it believes an hour of the best food that keeps
     /// long enough, bearing now, gives (0: none it knows).
     pub kj: u64,
-    /// What that hour is worth at its far moment of hunger (0: it holds
-    /// none).
+    /// What that hour is worth at its far moment of hunger or of its
+    /// body melting (0: it holds none).
     pub worth: u64,
     /// What the hour costs: its hands' effort at the fatigue it feels,
     /// and what gathering burns above rest.
@@ -383,8 +611,9 @@ pub struct Hour {
     pub chance: u32,
     /// The journées left to it.
     pub left: u32,
-    /// The journées it believes it lasts.
-    pub lasts: u32,
+    /// The size it came with, per mille of a day of need: the most the
+    /// hour can relieve.
+    pub size: u32,
 }
 
 /// A journée's close, counted (a measure).
@@ -399,7 +628,7 @@ pub struct DayRow {
     /// The minds holding one at least.
     pub holding: u32,
     /// The adults' hours, one each.
-    pub hours: Vec<Hour>,
+    pub hours: Vec<(BodyId, Hour)>,
 }
 
 /// What the run counted of the sequels (a measure).
@@ -437,8 +666,8 @@ pub(super) fn close(world: &World, rules: &Content, body: &Body, mind: &mut Mind
             ..DayRow::default()
         });
     }
-    let hour =
-        (world.age_milli(body) >= ADULT_YEARS * 1000).then(|| hour(world, rules, body, mind, day));
+    let hour = (world.age_milli(body) >= ADULT_YEARS * 1000)
+        .then(|| (body.id(), hour(world, rules, body, mind, day)));
     let row = run.days.last_mut().expect("pushed");
     row.minds += 1;
     let held = u32::try_from(mind.sequels.held.len()).unwrap_or(0);
@@ -479,12 +708,16 @@ fn hour(world: &World, rules: &Content, body: &Body, mind: &Mind, day: u32) -> H
         ..Hour::default()
     };
     for m in &mind.sequels.held {
-        if m.thing.touch != Touch::Gauge(Need::Hunger) || !m.thing.begins {
+        // What food relieves: its hunger, and its body melting (lot 1c:
+        // its size is energy, the hour's own unit).
+        let fed = matches!(m.thing.touch, Touch::Gauge(Need::Hunger | Need::Fat));
+        if !fed || !m.thing.begins {
             continue;
         }
         let left = m.left(day);
-        let lasts = mind.sequels.lasts(m.thing).unwrap_or(1);
-        let kj = best(left).min(need * u64::from(lasts));
+        // The need relieved then: what the hour gives, no more than
+        // what the thing cost when it came.
+        let relief = (best(left) * 1000 / need).min(u64::from(m.size));
         let fade = |v: u64| {
             if half == 0 {
                 v
@@ -492,7 +725,7 @@ fn hour(world: &World, rules: &Content, body: &Body, mind: &Mind, day: u32) -> H
                 v * half / (half + u64::from(left))
             }
         };
-        let worth = fade(kj * 1000 / need * u64::from(m.chance) / 1000);
+        let worth = fade(relief * u64::from(m.chance) / 1000);
         if worth >= out.worth {
             out = Hour {
                 kj: best(left),
@@ -500,7 +733,7 @@ fn hour(world: &World, rules: &Content, body: &Body, mind: &Mind, day: u32) -> H
                 cost,
                 chance: m.chance,
                 left,
-                lasts,
+                size: m.size,
             };
         }
     }
@@ -522,6 +755,10 @@ pub struct Head {
     pub recalled: u32,
     /// The kinds of note it ever noted.
     pub noted: u32,
+    /// The things with a size it lived and still looks back to: what
+    /// each touched, the journée it began, its size (each kept while none
+    /// touching the same since weighed as much).
+    pub past: Vec<(Touch, u32, u64)>,
 }
 
 /// The sequels of the living at a moment and what the run counted of
@@ -553,6 +790,12 @@ impl Brains {
                     held: mind.sequels.held.clone(),
                     recalled: mind.sequels.recalled,
                     noted: u32::try_from(mind.sequels.last.len()).unwrap_or(u32::MAX),
+                    past: mind
+                        .sequels
+                        .past
+                        .iter()
+                        .map(|p| (p.touch, p.since, p.size))
+                        .collect(),
                 })
             })
             .collect();
@@ -585,6 +828,8 @@ mod tests {
 
     /// The same life for any sign and thing: the sign on journées 33 and
     /// 97, the thing on 57 and 121, then the sign twice more with nothing.
+    /// A thing with a size costs 100 a journée and ends three journées
+    /// after it began.
     fn lived(sign: Noted, thing: Noted) -> (Sequels, Counted) {
         let (mut s, mut c) = (Sequels::default(), Counted::default());
         for (n, day) in [
@@ -596,6 +841,12 @@ mod tests {
             (sign, 225),
         ] {
             s.note(n, day, CAPS, &mut c);
+            if n == thing && thing.touch.sized() {
+                for _ in 0..3 {
+                    s.lose(thing.touch, 100);
+                }
+                s.note(thing.other_end(), day + 3, CAPS, &mut c);
+            }
         }
         (s, c)
     }
@@ -604,9 +855,12 @@ mod tests {
     fn every_kind_of_note_is_learnt_and_recalled_alike_and_only_what_touches_looks_back() {
         let notes = every_note();
         assert_eq!(notes.len(), Source::ALL.len() * 2);
+        let mut sizes = std::collections::BTreeSet::new();
         for &sign in &notes {
             for &thing in &notes {
-                if sign == thing {
+                // The end of a thing with a size is noted by its life
+                // here: not a sign of its own in this walk.
+                if sign == thing || (thing.touch.sized() && sign == thing.other_end()) {
                     continue;
                 }
                 let (s, c) = lived(sign, thing);
@@ -615,62 +869,234 @@ mod tests {
                     assert!(forward.is_none(), "{thing:?} touches nothing: no look back");
                     continue;
                 }
+                if thing.touch.sized() && !thing.begins {
+                    assert!(forward.is_none(), "{thing:?} is a thing's end, no thing");
+                    continue;
+                }
                 let q = forward.unwrap_or_else(|| panic!("{sign:?} then {thing:?}"));
                 let mut after = [0; BUCKETS];
                 after[bucket(24)] = 2;
                 assert_eq!((q.after, q.nothing), (after, 1), "{sign:?} then {thing:?}");
                 assert_eq!(q.chance(CAPS.prior), 2 * 1000 / 7);
-                // Recalled at each note of the sign once learnt: 97, 161, 225.
+                // Every thing with a size weighs what it cost, whatever
+                // it is; every thing with none weighs nothing.
+                let size = if thing.touch.sized() { 300 } else { 0 };
+                assert_eq!(q.size(), size, "{sign:?} then {thing:?}");
+                sizes.insert(size);
+                // Recalled at each note of the sign once learnt: 97, 161,
+                // 225; and a thing with a size once by its own end, which
+                // its second coming made a sign of it.
                 let recalls: u32 = c
                     .recalls
                     .iter()
                     .filter(|r| r.0 == (thing.source.name(), thing.what, thing.begins))
                     .map(|r| r.1)
                     .sum();
-                assert_eq!(recalls, 3, "{sign:?} then {thing:?}");
+                let own_end = u32::from(thing.touch.sized());
+                assert_eq!(recalls, 3 + own_end, "{sign:?} then {thing:?}");
                 let m = s.held.iter().find(|m| m.thing == thing).expect("held");
                 assert_eq!((m.since, m.usual, m.latest), (225, 24, 32));
+                assert_eq!(m.size, size);
             }
         }
+        assert_eq!(sizes.len(), 2, "things with a size and things with none");
     }
 
     #[test]
-    fn the_law_names_no_kind_of_note() {
+    fn the_law_names_no_kind_of_note_and_no_gauge() {
         let text = include_str!("sequel.rs");
-        let law = text.split("#[cfg(test)]").next().expect("the law");
+        let whole = text.split("#[cfg(test)]").next().expect("the module");
         for s in Source::ALL {
             let name = format!("Source::{s:?}");
-            assert!(!law.contains(&name), "the law names {name}");
+            assert!(!whole.contains(&name), "the law names {name}");
         }
         for (mark, _) in super::super::noted::DAY_MARKS {
             assert!(
-                !law.contains(&format!("\"{mark}\"")),
+                !whole.contains(&format!("\"{mark}\"")),
                 "the law names {mark}"
+            );
+        }
+        // The law itself, above the measure of the hour (which reads the
+        // hunger, being a measure of food): no gauge, no tie named. It
+        // only compares what two notes touch and asks whether it is
+        // sized.
+        let law = whole
+            .split("/// What an hour of gathering")
+            .next()
+            .expect("the law");
+        assert!(law.len() < whole.len(), "the measure's mark moved");
+        for named in ["Need::", "Touch::Gauge", "Touch::Apart", "Touch::Tie"] {
+            let code = law.lines().filter(|l| !l.trim_start().starts_with("//"));
+            assert!(
+                !code.clone().any(|l| l.contains(named)),
+                "the law names {named}"
             );
         }
     }
 
     #[test]
-    fn a_thing_lasts_what_its_end_came_after_its_beginning() {
-        let (mut s, mut c) = (Sequels::default(), Counted::default());
-        let begins = Noted::of(Source::Lean, 0, true);
-        s.note(begins, 57, CAPS, &mut c);
-        s.note(begins.other_end(), 67, CAPS, &mut c);
-        assert_eq!(s.lasts(begins), Some(12), "9 to 16 journées");
+    fn no_weighing_reads_a_sequel() {
+        for (file, text) in [
+            ("shadow.rs", include_str!("shadow.rs")),
+            ("rank.rs", include_str!("rank.rs")),
+            ("worth.rs", include_str!("worth.rs")),
+            ("cost.rs", include_str!("cost.rs")),
+            ("place.rs", include_str!("place.rs")),
+            ("belief.rs", include_str!("belief.rs")),
+        ] {
+            assert!(!text.contains("sequel"), "{file} reads the sequels");
+        }
     }
 
+    /// The small hunger does not take the sign of the great one, and a
+    /// small thirst looks back only to the last as strong.
     #[test]
-    fn with_no_room_the_least_sure_leaves_and_of_equals_the_longest_delay() {
-        let caps = Caps { kept: 2, ..CAPS };
+    fn a_thing_looks_back_from_its_beginning_to_the_last_as_heavy() {
         let (mut s, mut c) = (Sequels::default(), Counted::default());
-        let thing = Noted::of(Source::Lean, 0, true);
-        for (kind, day) in [(1, 10), (2, 40), (3, 50)] {
-            s.note(Noted::of(Source::Crop, kind, true), day, caps, &mut c);
+        let nuts = Noted::of(Source::Crop, 1, true);
+        let frost = Noted::of(Source::Crop, 2, false);
+        let lean = Noted::of(Source::Lean, 0, true);
+        let thirst = Noted::of(Source::Day, 1, true);
+        // A thirsty evening every third journée, each sign of the next.
+        for day in [10, 13, 16] {
+            s.note(thirst, day, CAPS, &mut c);
+            s.lose(thirst.touch, 300);
+            s.note(thirst.other_end(), day + 1, CAPS, &mut c);
         }
-        s.note(thing, 57, caps, &mut c);
-        let signs: Vec<u16> = s.kept.iter().map(|q| q.sign.what).collect();
-        assert_eq!(signs, [3, 2], "the sign 47 journées before found no room");
-        assert_eq!(c.left, 1);
+        let light = *s.kept.iter().find(|q| q.thing == thirst).expect("learnt");
+        assert_eq!((light.came(), light.size()), (2, 300));
+        assert_eq!((c.back_whole, c.back[bucket(3)]), (1, 2));
+        // The nuts come; a hollow journée; then sixteen journées of
+        // hunger, the frost noted meanwhile.
+        s.note(nuts, 33, CAPS, &mut c);
+        s.note(lean, 40, CAPS, &mut c);
+        s.lose(lean.touch, 200);
+        s.note(lean.other_end(), 41, CAPS, &mut c);
+        s.note(lean, 57, CAPS, &mut c);
+        s.note(frost, 60, CAPS, &mut c);
+        for _ in 57..73 {
+            s.lose(lean.touch, 300);
+        }
+        assert!(
+            !s.kept.iter().any(|q| q.thing == lean && q.lost > 200),
+            "nothing is learnt of a thing before it ends"
+        );
+        s.note(lean.other_end(), 73, CAPS, &mut c);
+        // The great hunger looked back over the hollow journée to the
+        // nuts, 24 journées before; the frost, noted after it began, is
+        // no sign of it.
+        let of = |s: &Sequels, sign: Noted| {
+            s.kept
+                .iter()
+                .find(|q| q.sign == sign && q.thing == lean)
+                .copied()
+        };
+        let great = of(&s, nuts).expect("kept");
+        assert_eq!((great.after[bucket(7)], great.after[bucket(24)]), (1, 1));
+        assert_eq!(great.lost, 5000);
+        assert_eq!(of(&s, frost), None);
+        // Come once, against the prior of four, the great hunger is worth
+        // more than the thirst come twice.
+        let once = of(&s, lean.other_end()).expect("kept");
+        assert_eq!((once.came(), once.lost), (1, 4800));
+        assert!(once.worth(CAPS.prior) > light.worth(CAPS.prior));
+        // The hunger is held with the size it came with, by the worthier
+        // of its two signs (its own end, then the nuts come again); a
+        // hollow journée after looks back to the great hunger only.
+        s.note(nuts, 97, CAPS, &mut c);
+        let m = s.held.iter().find(|m| m.thing == lean).expect("held");
+        assert_eq!((m.sign, m.since, m.size), (lean.other_end(), 73, 4800));
+        s.note(lean, 100, CAPS, &mut c);
+        s.lose(lean.touch, 200);
+        s.note(lean.other_end(), 101, CAPS, &mut c);
+        assert_eq!(of(&s, nuts).map(|q| q.came()), Some(3));
+        assert_eq!(of(&s, thirst).map(|q| q.came()), Some(2), "as before");
+        assert_eq!(s.past.len(), 3, "the thirst, the great hunger, the last");
+    }
+
+    /// With no room the least worth leaves: what is sure and light for
+    /// what is heavy, never the reverse.
+    #[test]
+    fn with_no_room_the_least_worth_leaves() {
+        let caps = Caps { kept: 1, ..CAPS };
+        let (mut s, mut c) = (Sequels::default(), Counted::default());
+        let lean = Noted::of(Source::Lean, 0, true);
+        let thirst = Noted::of(Source::Day, 1, true);
+        for day in [10, 13, 16] {
+            s.note(thirst, day, caps, &mut c);
+            s.lose(thirst.touch, 300);
+            s.note(thirst.other_end(), day + 1, caps, &mut c);
+        }
+        assert_eq!((s.kept[0].thing, s.kept[0].came()), (thirst, 2));
+        s.note(lean, 57, caps, &mut c);
+        s.lose(lean.touch, 4800);
+        s.note(lean.other_end(), 73, caps, &mut c);
+        assert_eq!((s.kept[0].thing, s.kept[0].came()), (lean, 1));
+        // A fourth thirst finds no room against it.
+        s.note(thirst, 80, caps, &mut c);
+        s.lose(thirst.touch, 300);
+        s.note(thirst.other_end(), 81, caps, &mut c);
+        assert_eq!((s.kept.len(), s.kept[0].thing), (1, lean));
+    }
+
+    /// A journée's loss joins what was noted begun at its close or at the
+    /// next one's start, not what was noted ended.
+    #[test]
+    fn a_loss_is_summed_once_its_journee_is_over() {
+        let (mut s, mut c) = (Sequels::default(), Counted::default());
+        let thirst = Noted::of(Source::Day, 1, true);
+        let lean = Noted::of(Source::Lean, 0, true);
+        // Nightfall of journée 5: thirsty, and what the journée lost.
+        s.pending.push(thirst);
+        s.lost(5, thirst.touch, 350);
+        s.lost(5, lean.touch, 400);
+        s.take(5, Some(CAPS), &mut c);
+        assert_eq!(s.open[0].size, 0, "the journée is not over");
+        // Journée 6 starts: the eating of journée 5 closes, hungry.
+        s.pending.push(lean);
+        s.take(6, Some(CAPS), &mut c);
+        let sizes: Vec<u64> = s.open.iter().map(|o| o.size).collect();
+        assert_eq!(sizes, [350, 400]);
+        // Nightfall of journée 6: no longer thirsty; its loss is not the
+        // thirst's.
+        s.pending.push(thirst.other_end());
+        s.lost(6, thirst.touch, 90);
+        s.take(6, Some(CAPS), &mut c);
+        s.take(7, Some(CAPS), &mut c);
+        assert_eq!(
+            c.sizes,
+            [(
+                ("day", 1),
+                {
+                    let mut by = [0; SIZES];
+                    by[9] = 1;
+                    by
+                },
+                350
+            )]
+        );
+        assert_eq!(s.open.len(), 1);
+    }
+
+    /// What has no size keeps its own room and its first counting.
+    #[test]
+    fn a_thing_with_no_size_is_counted_at_once_and_apart() {
+        let caps = Caps { kept: 1, ..CAPS };
+        let (mut s, mut c) = (Sequels::default(), Counted::default());
+        let dead = Noted::of(Source::Dead, 0, true);
+        let lean = Noted::of(Source::Lean, 0, true);
+        assert!(!dead.touch.sized() && lean.touch.sized());
+        s.note(Noted::of(Source::Crop, 1, true), 10, caps, &mut c);
+        s.note(dead, 12, caps, &mut c);
+        assert_eq!(s.kept.len(), 1, "learnt at the note");
+        s.note(lean, 20, caps, &mut c);
+        s.lose(lean.touch, 5000);
+        s.note(lean.other_end(), 30, caps, &mut c);
+        // The heavy thing took its own room, not the death's; the second
+        // sign of the hunger found none, worth no more than the first.
+        let things: Vec<Noted> = s.kept.iter().map(|q| q.thing).collect();
+        assert_eq!(things, [dead, lean]);
+        assert_eq!((c.left, c.left_unsized), (1, 0));
     }
 
     #[test]

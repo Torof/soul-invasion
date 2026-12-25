@@ -1603,7 +1603,9 @@ At each season's end (D75, lot 1, 25 December 2026): what the world's grid of se
 | `sequels.again_by_gap` | A note taken again, by the journées since the same note before (doubling lengths): the first cases are beliefs that flicker, the cycle's return falls in 33–64 | counts |
 | `sequels.came`, `sequels.nothing` | The times a sequel counted its thing come, and the times a sign came again with nothing since | count |
 | `sequels.nothing_by_gap` | Those « nothing », by the journées since the sign's note before: within a few journées, a flickering belief is refuting a sequel (a defect counted, not mended) | counts |
-| `sequels.left` | Sequels that found no room among the 16 or left for a surer one | count |
+| `sequels.left`, `sequels.left_unsized` | Sequels that found no room among the 16 of their like or left for a worthier one; those of them whose thing has no size | count |
+| `sequels.sizes[].source`, `.what`, `.by_bits`, `.sum_permille` | The things with a size that ended over the run, by kind (lot 1b): how many by the bits of their size (0; 1; 2–3; 4–7; … 256–511 is the tenth class; the last open), and their sizes summed. A size is what the journées the thing lasted lost of what it touches | count; ‰ of a day of need |
+| `sequels.back`, `sequels.back_whole` | The look-backs of those things, by the journées from the thing's beginning back to the last thing touching the same that weighed as much (doubling lengths); and those that found none as heavy, back to the mind's first note | counts |
 | `sequels.recalls[].source`, `.what`, `.begins`, `.count` | Far moments recalled by a sign, by the thing recalled | count |
 | `sequels.recalls_total`, `sequels.person_days`, `sequels.recalls_per_1000_person_days` | All the recalls; the journées closed by a mind (infants apart); the recalls for a thousand of them | count |
 | `sequels.moments_came`, `sequels.moments_passed` | Far moments let go because their thing came; and those let go past the latest delay their thing ever came at | count |
@@ -1611,13 +1613,15 @@ At each season's end (D75, lot 1, 25 December 2026): what the world's grid of se
 | `sequels.pairs[].sign_source`, `.thing`, `.sequels`, `.came`, `.nothing` | At the end, the sequels kept by the source of their sign and by their thing: how many, their times come and nothing | count |
 | `sequels.pairs[].again`, `.once`, `.refuted`, `.mixed` | How those stand: came twice or more at one delay and never failed; came once, never failed; failed as often as it came; neither. Only a crop's sign follows the world's calendar: a sequel true against it is a `crop` sign standing `again`, which needs two cycles lived | count |
 | `sequels.people[].body`, `.years`, `.noted`, `.recalled` | Each living mind with a sequel or a recall: its age, the kinds of note it ever took, the far moments it was recalled | count |
-| `sequels.people[].held[].sign`, `.thing`, `.since`, `.usual`, `.latest`, `.chance_permille` | The far moments it holds: the sign that recalled it, the thing, the journée recalled, the usual and the latest delay, its chance | journées; ‰ |
-| `sequels.people[].kept` | Its sequels, each `[sign, thing, the times come by delay, the times nothing]` | — |
+| `sequels.people[].held[].sign`, `.thing`, `.since`, `.usual`, `.latest`, `.chance_permille`, `.size_permille` | The far moments it holds: the sign that recalled it, the thing, the journée recalled, the usual and the latest delay, its chance, the size the thing came with (0: a thing with no size) | journées; ‰; ‰ of a day of need |
+| `sequels.people[].past` | The things with a size it lived and still looks back to, each `[what it touched, the journée it began, its size]`: one is kept while none touching the same since weighed as much, so the first of each is the heaviest it ever lived | —; journée; ‰ of a day of need |
+| `sequels.people[].kept` | Its sequels, each `[sign, thing, the times come by delay, the times nothing, the sizes of the thing summed over its times in ‰ of a day of need, whether the thing has a size]` | — |
 | `sequels.days[].day`, `.minds`, `.moments`, `.holding` | Each journée's close: the minds, the far moments they hold, the minds holding one at least | count |
 | `sequels.days[].adults`, `.adults_knowing_food_that_keeps`, `.hour_kj_median` | The adults (16 years and more); those who believe a food bearing now, of which they know the keep and the hour; what an hour of the best gives, the median | count; kJ |
 | `sequels.days[].cost_permille_median` | What an hour of gathering costs an adult: its hands' effort at the fatigue it feels, and what gathering burns above rest | ‰ of a day of need |
-| `sequels.days[].adults_with_worth`, `.worth_permille_median`, `.worth_over_cost` | The adults holding a far moment of hunger for which a food they know keeps long enough; what an hour of it would be worth then (law 5: its share of a day of need, at most the journées the hunger lasts, times the chance, faded by the adult's patience); those for whom it passes the cost. In shadow: nobody acts on it | count; ‰ of a day of need |
-| `sequels.days[].chance_permille_median`, `.left_days_median`, `.lasts_days_median` | Of those moments: the chance, the journées left to the usual delay, the journées the hunger is believed to last | ‰; journées |
+| `sequels.days[].adults_with_worth`, `.worth_permille_median`, `.worth_over_cost` | The adults holding a far moment of hunger or of their body melting (lot 1c) for which a food they know keeps long enough; what an hour of it would be worth then (law 5: its share of a day of need, at most the size the hunger came with, times the chance, faded by the adult's patience); those for whom it passes the cost. In shadow: nobody acts on it | count; ‰ of a day of need |
+| `sequels.days[].chance_permille_median`, `.left_days_median`, `.size_permille_median` | Of those moments: the chance, the journées left to the usual delay, the size the hunger came with | ‰; journées; ‰ of a day of need |
+| `sequels.days[].hours[]` | Each of those adults: `[body, worth, cost, chance, journées left, size]` | ‰ of a day of need; ‰; journées |
 
 ## The memory of tracts measured
 

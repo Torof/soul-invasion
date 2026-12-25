@@ -6,9 +6,12 @@
 //! A note says **who noted it** ([`Source`]), **its own number there** (a
 //! kind of plant, a mark of the day), whether the thing **begins or
 //! ends**, and what the change **touches** ([`Touch`]): one of its body's
-//! gauges, one of its ties, or nothing of its own (a thing seen outside
-//! it). That last property is the note's own, declared by its noter: the
-//! law of the sequel reads it and never the source.
+//! gauges, its own apart from it, one of its ties made or lost, or nothing
+//! of its own (a thing seen outside it). That last property is the note's
+//! own, declared by its noter: the law of the sequel reads it and never
+//! the source, and only ever asks whether two notes touch the same thing
+//! and whether the brain says what a journée lost of it
+//! ([`Touch::sized`]).
 //!
 //! The season perceived (`causes::Perceived::season`) is no note: it
 //! would be the calendar read.
@@ -33,8 +36,33 @@ pub enum Touch {
     Outside,
     /// One of its body's gauges, felt.
     Gauge(Need),
-    /// One of its ties.
+    /// Its own apart from it: a close one away, missed at night.
+    Apart,
+    /// One of its ties made or lost: a death, a child coming and born.
     Tie,
+}
+
+impl Touch {
+    /// Whether the brain already says, at each journée's close, what was
+    /// lost of this in the weighing's unit (per mille of a day of need):
+    /// the hunger and the thirst left at nightfall, the cold the night
+    /// left at the weighing's own price, what its body melted (the energy
+    /// the body itself counts taken from it, a day of its need being
+    /// 1,000; lot 1c), its own lacking at night (`Brains::close_day`,
+    /// `Brains::note_nights`). A thing lived that touches it has a size:
+    /// the sum of those, from its beginning to its end
+    /// ([`super::sequel`]).
+    ///
+    /// **None today, and none invented** (25 December 2026): a tie made or
+    /// lost (a death, a birth: no beginning and end on a loss). Those keep
+    /// the sequel's first counting, apart.
+    #[must_use]
+    pub fn sized(self) -> bool {
+        match self {
+            Touch::Gauge(_) | Touch::Apart => true,
+            Touch::Tie | Touch::Outside => false,
+        }
+    }
 }
 
 /// Who notes: the places of the brain that already write a change down.
@@ -108,7 +136,8 @@ impl Source {
             Source::Day => DAY_MARKS
                 .get(usize::from(what))
                 .map_or(Touch::Outside, |m| Touch::Gauge(m.1)),
-            Source::Close | Source::Dead | Source::Child => Touch::Tie,
+            Source::Close => Touch::Apart,
+            Source::Dead | Source::Child => Touch::Tie,
         }
     }
 }

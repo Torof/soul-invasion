@@ -4409,6 +4409,10 @@ pub struct Mind {
     absences: absences::Absences,
     /// What it remembers of what follows what (D76): read by nothing yet.
     sequels: sequel::Sequels,
+    /// What its body had taken from itself at its last journée's close,
+    /// in joules (D76, lot 1c): read to say what a journée melted, to the
+    /// sequels alone.
+    taken_closed: Option<u64>,
     /// Its objective slot (D60): the active one, those waiting.
     slot: objective::Slot,
     /// A young child: what its eyes give of its carer (O16, amended 1
@@ -4732,6 +4736,7 @@ impl Mind {
             findings: Vec::new(),
             absences: absences::Absences::default(),
             sequels: sequel::Sequels::default(),
+            taken_closed: None,
         }
     }
 
@@ -10636,6 +10641,32 @@ impl Brains {
                         (before.hungry, hungry),
                     ],
                 );
+                // What this journée lost, by what the loss touches, in
+                // the unit its nights are noted in (lot 1b): the hunger
+                // and the thirst left at nightfall, its own lacking the
+                // night before. The cold is said at dawn.
+                // What its body melted since its last close (lot 1c): the
+                // energy the body itself counts taken from it (its fat,
+                // then its last reserve), a day of its need being 1,000.
+                let taken = c.lack_j();
+                let melted = mind.taken_closed.map_or(0, |b| taken.saturating_sub(b)) * 1000
+                    / c.need_j_per_day(&rules.needs).max(1);
+                mind.taken_closed = Some(taken);
+                if let Some(night) = &mind.night {
+                    let (food, water) = (
+                        night.losses[Sense::Food as usize],
+                        night.losses[Sense::Water as usize],
+                    );
+                    let today = today_u32(world);
+                    for (touch, lost) in [
+                        (noted::Touch::Gauge(noted::Need::Hunger), food),
+                        (noted::Touch::Gauge(noted::Need::Thirst), water),
+                        (noted::Touch::Gauge(noted::Need::Fat), melted),
+                        (noted::Touch::Apart, ties),
+                    ] {
+                        mind.sequels.lost(today, touch, lost);
+                    }
+                }
                 sequel::close(world, rules, body, mind, &mut self.sequel_run);
             }
             let (day_of, kin_of) = (
@@ -11442,7 +11473,21 @@ impl Brains {
             let Some(body) = world.body(*id) else {
                 continue;
             };
-            night.losses[Sense::Warmth as usize] = u64::from(body.condition().cold.points()) * 10;
+            // The cold the night left, at the weighing's own price (one
+            // price for the same cold, 25 December 2026; before, the
+            // gauge's points × 10, a point of hunger's worth, six times
+            // what the weighing counts).
+            let cold = u64::from(body.condition().cold.points()) * 1000;
+            night.losses[Sense::Warmth as usize] =
+                u64::try_from(weigh::cold_priced(rules, mind, cold)).unwrap_or(0);
+            // Said to what follows what (D76, lot 1b).
+            if rules.needs.sequel.is_some() {
+                mind.sequels.lost(
+                    closed.saturating_add(1),
+                    noted::Touch::Gauge(noted::Need::Cold),
+                    night.losses[Sense::Warmth as usize],
+                );
+            }
             let near = |at: Pos| {
                 let tiles = u64::try_from(far(at, mind.ways.home)).unwrap_or(0).isqrt();
                 mind.walk_milliminutes(tiles) <= GROVE_NEAR_MINUTES * 1000
@@ -38049,10 +38094,23 @@ mod tests {
             &night_with([0, 0, 0, 0], 0, vec![]),
             950,
         );
-        lived_at(&mut turned, (0, 0), 30, &night_with(COLD, 0, vec![]), 950);
+        // A night cold through is noted at the weighing's own price (one
+        // price for the same cold, 25 December 2026): a full gauge, the
+        // time its relief takes, a sixth of a day at `cold_relief_per_day`
+        // 600; before, 1,000, a point of cold priced as one of hunger.
+        let rules = rules();
+        let full = u64::try_from(weigh::cold_priced(&rules, &turned, 100_000)).unwrap();
+        assert_eq!(full, 100_000 / u64::from(rules.needs.cold_relief_per_day));
+        lived_at(
+            &mut turned,
+            (0, 0),
+            30,
+            &night_with([0, 0, full, 0], 0, vec![]),
+            950,
+        );
         let l = turned.lived[0];
         assert!(
-            l.per_night(l.losses[Sense::Warmth as usize]) >= 700,
+            l.per_night(l.losses[Sense::Warmth as usize]) * 10 >= full * 7,
             "{l:?}"
         );
         // Not gathered there any more: its days fade away and it goes.

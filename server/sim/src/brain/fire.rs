@@ -283,11 +283,10 @@ fn cold_per_minute(world: &World, rules: &Content, mind: &Mind) -> u64 {
     u64::from(mind.soi.night_cold(rules, world.time().season)) * 1000 / 1_440
 }
 
-/// Thousandths of points of cold priced in per mille of a day of need: a
-/// point is `1,000 / cold_relief_per_day`.
+/// Thousandths of points of cold priced in per mille of a day of need:
+/// the weighing's one price ([`super::weigh::cold_priced`]).
 fn priced(rules: &Content, mind: &Mind, milli_points: u64) -> i64 {
-    let relief = u64::from(mind.soi.cold_relief(rules).max(1));
-    i64::try_from(milli_points / relief).unwrap_or(i64::MAX)
+    super::weigh::cold_priced(rules, mind, milli_points)
 }
 
 /// The fire as `branch_worth` reads it.
