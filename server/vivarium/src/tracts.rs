@@ -1,4 +1,4 @@
-//! The memory of tracts measured (D76, lot 2 of the perception, 25
+//! The memory of tracts measured (D77, lot 2 of the perception, 25
 //! December 2026): at each season's end, what each living mind keeps of
 //! its land by tracts (`sim::brain`'s tracts: squares of eight places,
 //! filled by what its eye reads, read by no choice yet).

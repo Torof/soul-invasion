@@ -150,6 +150,7 @@ mod look;
 mod look_tests;
 #[cfg(test)]
 mod no_way_home_tests;
+pub mod noted;
 mod objective;
 #[cfg(test)]
 mod objective_tests;
@@ -166,6 +167,7 @@ mod search;
 #[cfg(test)]
 mod search_tests;
 mod seeing;
+pub mod sequel;
 mod shadow;
 mod soi;
 mod store;
@@ -1653,6 +1655,9 @@ struct Seasons {
     /// By kind, in kind order: the lengths it lived of the kind's crops
     /// (K6, K12, 2 December 2026).
     spans: Vec<CropsLived>,
+    /// Kinds first seen or told bearing since the last turn: no change of
+    /// a belief, so nothing noted (D76; a measure).
+    first_sights: u32,
 }
 
 /// What a body lived of a kind's crops (K6, K12 of the study
@@ -1731,6 +1736,7 @@ impl Seasons {
             Err(i) => {
                 if bears.is_some() {
                     self.comings = self.comings.wrapping_add(1);
+                    self.first_sights += 1;
                 }
                 self.kinds.insert(i, (kind, bears, day));
                 self.lived_mut(kind).saw(bears, day);
@@ -4042,7 +4048,7 @@ pub struct Mind {
     /// looked from, the waters it saw only from afar, a look offered or
     /// under way.
     far_looks: look::Looks,
-    /// The tracts of its land (D76): what its eye read, kept by squares of
+    /// The tracts of its land (D77): what its eye read, kept by squares of
     /// eight places; read by no choice yet.
     tracts: tracts::Tracts,
     /// Its desire between two thoughts ([`desire`]).
@@ -4401,6 +4407,8 @@ pub struct Mind {
     /// What it learnt of absences: who came back after how long, who
     /// died away, whom it believes dead (7 December 2026).
     absences: absences::Absences,
+    /// What it remembers of what follows what (D76): read by nothing yet.
+    sequels: sequel::Sequels,
     /// Its objective slot (D60): the active one, those waiting.
     slot: objective::Slot,
     /// A young child: what its eyes give of its carer (O16, amended 1
@@ -4723,6 +4731,7 @@ impl Mind {
             search: None,
             findings: Vec::new(),
             absences: absences::Absences::default(),
+            sequels: sequel::Sequels::default(),
         }
     }
 
@@ -7631,6 +7640,10 @@ pub struct Brains {
     soi_told: u64,
     /// The journées a body learnt what its effort costs from (K13).
     effort_learnt: u64,
+    /// What the run counted of the sequels (D76; a measure).
+    sequel_run: sequel::Run,
+    /// Kinds first seen bearing, no sign of anything (D76; a measure).
+    sequel_first_sights: u32,
     /// The drinking places around each camp, found once (O66, 3 December
     /// 2026): one a chunk, the nearest first; the rings of chunks read
     /// around the camp's, all those within their tiles found.
@@ -8845,6 +8858,8 @@ impl Brains {
             embrace_asks: Vec::new(),
             soi_told: 0,
             effort_learnt: 0,
+            sequel_run: sequel::Run::default(),
+            sequel_first_sights: 0,
             camp_waters: BTreeMap::new(),
             heard_going: Vec::new(),
             bearers: Placed::new(),
@@ -9299,6 +9314,17 @@ impl Brains {
                 mind.handwork.fade(today, fade_days);
             }
             mind.handwork.today = today;
+            // What it noted this turn goes through the sequel's one door
+            // (D76): a crop's change, and what its other notes left.
+            self.sequel_first_sights += std::mem::take(&mut mind.seasons.first_sights);
+            for &(kind, on, _) in &mind.seasons.noted {
+                mind.sequels
+                    .pending
+                    .push(noted::Noted::of(noted::Source::Crop, kind, on));
+            }
+            mind.sequels.pending.append(&mut mind.absences.noted);
+            mind.sequels
+                .take(today, sequel::Caps::of(rules), &mut self.sequel_run.counted);
             for (kind, on, told) in std::mem::take(&mut mind.seasons.noted) {
                 let truth = self.food.now(kind).is_some() == on;
                 let after = truth.then(|| {
@@ -10579,6 +10605,7 @@ impl Brains {
             }
             mind.deaths_seen.retain(|d| d.weight > 0);
             let ties = std::mem::take(&mut mind.ties_night);
+            let before = mind.days.last().copied().unwrap_or_default();
             mind.keep_day(
                 trials,
                 per_year,
@@ -10596,6 +10623,21 @@ impl Brains {
                     },
                 },
             );
+            // The marks of its day that changed are noted, and what it
+            // holds of far moments is counted, read by nothing (D76).
+            if rules.needs.sequel.is_some() {
+                sequel::day_marks(
+                    mind,
+                    noted::Source::Day,
+                    [
+                        (before.thin, c.is_thin(&rules.needs)),
+                        (before.thirsty, thirsty),
+                        (before.cold, cold),
+                        (before.hungry, hungry),
+                    ],
+                );
+                sequel::close(world, rules, body, mind, &mut self.sequel_run);
+            }
             let (day_of, kin_of) = (
                 (day, gathered_kj, now),
                 (kin.get(&id).copied(), season, indirect.contains(&id)),
@@ -14434,6 +14476,11 @@ fn expect_glance(world: &World, body: &Body, mind: &mut Mind, (now, per_minute):
                 .at_least(rang.address, rang.minutes, today_u32(world));
         mind.far_worse = Some((head.key().kind.index(), kept.then_some(rang.by), head.key()));
         mind.missed = mind.missed.or(Some(cost::News::FarWorse));
+        mind.sequels.pending.push(noted::Noted::of(
+            noted::Source::Worse,
+            u16::try_from(head.key().kind.index()).unwrap_or(u16::MAX),
+            true,
+        ));
         mind.wake(Wake::Again);
     }
 }

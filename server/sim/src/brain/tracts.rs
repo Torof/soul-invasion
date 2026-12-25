@@ -1,4 +1,4 @@
-//! The memory of tracts (D76, lot 2 of the perception, 25 December 2026;
+//! The memory of tracts (D77, lot 2 of the perception, 25 December 2026;
 //! the project lead: « il ne voit quasiment pas de la carte… ils ne savent
 //! pas retenir ce qu'il y a », « Il se dit, ah bah là, ça a l'air assez
 //! vide… Il avance et là il voit un coin riche », « Le fait qu'un endroit
@@ -207,7 +207,7 @@ pub struct TractHeld {
 pub type TractsHeld = Vec<(BodyId, u64, Vec<TractHeld>)>;
 
 impl Brains {
-    /// Each living mind's tracts (D76). A reading for the vivarium's
+    /// Each living mind's tracts (D77). A reading for the vivarium's
     /// measures, never the source of a decision.
     #[must_use]
     pub fn tracts_held(&self, world: &World, rules: &Content) -> TractsHeld {
@@ -272,7 +272,7 @@ mod tests {
 
     #[test]
     fn no_line_of_the_brain_names_the_tracts_but_their_three_writes() {
-        // D76's guard: in this lot no weighing, no search, no move reads
+        // D77's guard: in this lot no weighing, no search, no move reads
         // a tract. Outside this file the brain names this memory at its
         // module, its field in the mind, what the measures read of it,
         // and the three lines where the eye writes a place. The lot that

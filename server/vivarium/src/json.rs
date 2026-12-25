@@ -805,7 +805,10 @@ impl Report {
         // --- the grid of sectors measured (D75, 25 December 2026) ---
         out.push_str(",\n  \"sectors\": ");
         layout(&self.sectors.json(), 1, &mut out);
-        // --- the memory of tracts measured (D76, 25 December 2026) ---
+        // --- what follows what (D76, 25 December 2026) ---
+        out.push_str(",\n  \"sequels\": ");
+        layout(&self.sequels, 1, &mut out);
+        // --- the memory of tracts measured (D77, 25 December 2026) ---
         out.push_str(",\n  \"tracts\": ");
         layout(&self.tracts.json(), 1, &mut out);
         // --- the well counted (9 December 2026): last, with --count-well ---

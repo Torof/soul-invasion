@@ -1166,6 +1166,12 @@ pub struct Needs {
     /// to be. Absent: nobody notices, bit for bit as before.
     #[serde(default, deserialize_with = "present")]
     pub search: Option<Search>,
+    /// What follows what (D76): each mind counts, of what it notes, what
+    /// came after what and at which delay, and is recalled it by the
+    /// sign; read by no choice yet. Absent: nothing is counted, bit for
+    /// bit as before.
+    #[serde(default, deserialize_with = "present")]
+    pub sequel: Option<Sequels>,
     /// The objective slot (D60): each mind holds what it is after, for
     /// whom and because of what, one objective active and a few waiting,
     /// and tells when one is born, interrupted, resumed or ended. Absent:
@@ -1512,6 +1518,17 @@ impl ObjectiveSlot {
         }
         Ok(())
     }
+}
+
+/// What follows what (D76; `brain::sequel`): the two bounds of a memory
+/// that otherwise has no number of ours. Both réglé, named and explained
+/// in `content/needs.ron`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Sequels {
+    /// The sequels a mind keeps.
+    pub kept: u32,
+    /// The far moments a mind holds at once.
+    pub held: u32,
 }
 
 /// The search for an absent kin (D56, amended 27 November 2026; the
