@@ -50,6 +50,72 @@ impl Whose {
     }
 }
 
+/// Whose a thing lying is, as a mind believes it (the model « whose a
+/// thing is », its lot 1, 25 December 2026, D78 amended; the project
+/// lead's choice 1: « posé se voit »). **In shadow: read by the measure
+/// alone ([`super::heap`]), by no choice.**
+///
+/// The belief is never kept: it is read, when asked, of what the mind
+/// itself perceived. The world shows that a thing was laid by a hand,
+/// never by whom; a mind lays what is its own where it sleeps, and
+/// believes a thing laid of whoever it has itself seen sleep there
+/// ([`Mind::bed_of`]: the nights it lay near it, counted). The law names
+/// no sort of thing and no use of it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum Believed {
+    /// Nobody's: the ground's own, laid by no hand.
+    Nobody,
+    /// Its own: its hands remember laying it.
+    Own,
+    /// Of the one it saw lay it, and remembers.
+    SeenLaid(BodyId),
+    /// Of those it believes sleep there, all together; and whether it
+    /// sleeps there itself.
+    Sleepers(Vec<BodyId>, bool),
+    /// Someone's it does not know: laid by a hand where it knows no
+    /// sleeper.
+    Someone,
+}
+
+/// Whose `mind` believes the thing `item` lying at `at`, `laid` by a
+/// hand or not as it shows ([`Believed`]). There: within the tiles of a
+/// night lying near (`moving.circle_near_tiles`), the grain its counted
+/// nights have. One it believes dead sleeps nowhere.
+pub(super) fn believed(
+    rules: &Content,
+    mind: &Mind,
+    (today, season): (u32, u32),
+    (item, at, laid): (ItemId, Pos, bool),
+) -> Believed {
+    if mind.handwork.laid.iter().any(|l| l.item == item) {
+        return Believed::Own;
+    }
+    if let Some(by) = mind.whose.laid_by(item) {
+        return Believed::SeenLaid(by);
+    }
+    if !laid {
+        return Believed::Nobody;
+    }
+    let near = i32::try_from(rules.needs.moving.circle_near_tiles).unwrap_or(i32::MAX);
+    let mut sleepers: Vec<BodyId> = mind
+        .beds
+        .iter()
+        .map(|b| b.who)
+        .filter(|&who| !mind.absences.assumes(who))
+        .filter(|&who| {
+            mind.bed_of(who, today, season)
+                .is_some_and(|bed| super::within(bed, at, near))
+        })
+        .collect();
+    sleepers.sort_unstable();
+    sleepers.dedup();
+    let among = super::within(mind.ways.home, at, near);
+    if sleepers.is_empty() && !among {
+        return Believed::Someone;
+    }
+    Believed::Sleepers(sleepers, among)
+}
+
 /// The owner's loss (the possession card's step 2, decision lot 2, 19
 /// December 2026): losing `worth` (per mille of a day of need) of what is
 /// its own and tied to it weighs its fear of losing times the worth
@@ -358,5 +424,87 @@ mod tests {
         let going = frame(Pos::new(home.x + 100, home.y));
         assert!(going.left > 0, "{going:?}");
         assert_eq!(frame(home).left, 0, "staying, nothing is left");
+    }
+
+    /// The edges of the belief the runs cannot show apart (the model
+    /// « whose a thing is », lot 1, 25 December 2026): a thing no hand
+    /// laid is nobody's; laid where the mind saw one sleep, that one's;
+    /// where it sleeps itself, its own too; where it knows no sleeper,
+    /// someone's; seen laid, of the one seen, wherever it lies.
+    #[test]
+    fn a_thing_laid_is_believed_of_whoever_the_mind_saw_sleep_there() {
+        use super::{Believed, believed};
+        let mut rules = Content::sample();
+        rules.needs.moving.circle_near_tiles = 4;
+        let (bed, far) = (Pos::new(40, 20), Pos::new(80, 80));
+        let (_, mut brains, ids) = field(&rules, &[Pos::new(20, 20), bed]);
+        let (me, other) = (ids[0], ids[1]);
+        let mind = brains.minds.get_mut(&me).unwrap();
+        mind.beds.push(super::super::circle::Bed {
+            who: other,
+            at: bed,
+            nights: 3,
+            last: 0,
+        });
+        let thing = ItemId(900);
+        let of = |mind: &super::Mind, at: Pos, laid: bool| {
+            believed(&rules, mind, (0, 16), (thing, at, laid))
+        };
+        let by = Pos::new(bed.x + 2, bed.y);
+        assert_eq!(of(mind, by, false), Believed::Nobody);
+        assert_eq!(of(mind, by, true), Believed::Sleepers(vec![other], false));
+        assert_eq!(of(mind, far, true), Believed::Someone);
+        let home = mind.ways.home;
+        assert_eq!(of(mind, home, true), Believed::Sleepers(Vec::new(), true));
+        mind.whose.seen.insert(thing, (other, 0));
+        assert_eq!(of(mind, far, true), Believed::SeenLaid(other));
+    }
+
+    /// The guard of the shadow (lot 1, 25 December 2026): no weighing,
+    /// rank or proposer reads whose a thing is believed, nor what « take »
+    /// would have weighed: the belief is named by this module and by the
+    /// heap's measure alone. And the belief names no sort of thing and no
+    /// need: its text holds none of their words.
+    #[test]
+    fn no_choice_reads_whose_a_thing_is_believed_and_it_names_no_kind_nor_need() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut files = vec![dir.join("brain.rs")];
+        files.extend(
+            std::fs::read_dir(dir.join("brain"))
+                .expect("the brain's sources")
+                .map(|e| e.expect("a file").path()),
+        );
+        assert!(files.len() > 60, "{}", files.len());
+        let words = [
+            ["whose", "believed"].join("::"),
+            ["whose", "Believed"].join("::"),
+            ["Believed", "Sleepers"].join("::"),
+            ["Believed", "Someone"].join("::"),
+            ["would", "take"].join("_"),
+            ["WouldTake", ""].join(""),
+            ["far", "count()"].join("."),
+        ];
+        for path in files {
+            let name = path.file_name().unwrap().to_str().unwrap().to_owned();
+            let text = std::fs::read_to_string(&path).expect("a source");
+            if !matches!(name.as_str(), "whose.rs" | "heap.rs") {
+                for word in &words {
+                    assert!(!text.contains(word.as_str()), "{name} reads {word}");
+                }
+            }
+            if name != "whose.rs" {
+                continue;
+            }
+            let from = text.find("pub(super) enum Believed").expect("the belief");
+            let to = text.find("/// The owner's loss").expect("its end");
+            let belief = &text[from..to];
+            assert!(belief.contains("fn believed("));
+            for word in [
+                "food", "Food", "hunger", "thirst", "kj", "material", "Need", "need_", "eat",
+                "Gauge", "worth", "fire", "wood",
+            ] {
+                assert!(!belief.contains(word), "the belief names {word}");
+            }
+        }
     }
 }

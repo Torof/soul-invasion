@@ -23,6 +23,16 @@
 //! 4. **What the weighing would have counted with the true load**
 //!    ([`Brains::load_weighed`]).
 //!
+//! 5. **Whose a heap is, and what « take » would have weighed** (the
+//!    model « whose a thing is », its lot 1, 25 December 2026). For
+//!    every bite eaten off a lying heap another laid: by which door the
+//!    eater believed whose it was (`sim::brain::heap::Door`), the belief
+//!    scored against who truly laid it (the truth is read here only),
+//!    and what « take » would have weighed ([`Brains::would_take`]): by
+//!    season, by what the eater is to the layer, by its tie, by whether
+//!    the heap exceeds what its own far moments would ask of it. Bites
+//!    of one eater at one heap less than an hour apart are one meal.
+//!
 //! It reads the world's truth, the brains and the events: a run gives
 //! the same world with it as without it, and nothing here is given to a
 //! mind.
@@ -31,9 +41,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::{Value, json};
 use sim::brain::Brains;
-use sim::brain::heap::LoadWeighed;
+use sim::brain::heap::{Door, LoadWeighed, WouldTake};
 use sim::content::Content;
-use sim::{BodyId, Event, ItemId, World};
+use sim::{BodyId, Event, ItemId, Pos, World};
 
 use crate::Person;
 
@@ -44,6 +54,28 @@ const SEEN: [&str; 3] = ["remembers_seeing", "saw_once", "never_saw"];
 /// The bands of load, in kilograms.
 const BANDS: [&str; 6] = ["0", "0-5", "5-10", "10-15", "15-20", "20+"];
 
+/// By which door the eater believed whose the heap was.
+const DOORS: [&str; 5] = [
+    "own_too",
+    "seen_laid",
+    "by_the_sleeper",
+    "someone_s_unknown",
+    "nobody_s",
+];
+/// The belief against the truth.
+const RIGHT: [&str; 3] = ["right", "wrong", "names_nobody"];
+/// What the eater is to the layer (the truth).
+const KIN: [&str; 4] = ["household", "same_camp", "other_camp", "layer_dead"];
+/// Its tie with those it believed the heap of.
+const TIES: [&str; 2] = ["a_tie", "no_tie"];
+/// What « take » would have weighed.
+const VERDICTS: [&str; 4] = [
+    "holds_no_far_moment",
+    "heap_exceeds",
+    "heap_short_take_wins",
+    "heap_short_take_loses",
+];
+
 /// A heap lying where its layers sleep.
 #[derive(Debug, Clone, Default)]
 struct Heap {
@@ -52,6 +84,99 @@ struct Heap {
     shares: Vec<(BodyId, u64)>,
     /// Who ever remembered seeing another lay into it.
     saw: BTreeSet<BodyId>,
+    /// Where it lies; none in arms.
+    lying: Option<Pos>,
+    /// The tick it was gathered, as last read.
+    made: u64,
+}
+
+/// Whose the heaps were believed and what « take » would have weighed,
+/// of the bites eaten off a lying heap another laid: kilojoules.
+#[derive(Debug, Clone, Copy, Default)]
+struct Whose {
+    /// By door and by the belief against the truth.
+    doors: [[u64; 3]; 5],
+    /// By what the eater is to the layer, its tie, and the verdict.
+    weighed: [[[u64; 4]; 2]; 4],
+    /// Those that would have lost at the strongest of its ties.
+    most: u64,
+    /// Those it believed its own too, sleeping there itself.
+    among: u64,
+    bites: u64,
+}
+
+impl Whose {
+    fn add(&mut self, o: &Whose) {
+        for (a, b) in self
+            .doors
+            .iter_mut()
+            .flatten()
+            .zip(o.doors.iter().flatten())
+        {
+            *a += b;
+        }
+        let theirs = o.weighed.iter().flatten().flatten();
+        for (a, b) in self.weighed.iter_mut().flatten().flatten().zip(theirs) {
+            *a += b;
+        }
+        self.most += o.most;
+        self.among += o.among;
+        self.bites += o.bites;
+    }
+
+    fn json(&self) -> Value {
+        let named = |row: &[u64], names: &[&str]| {
+            names
+                .iter()
+                .zip(row)
+                .map(|(n, v)| ((*n).to_owned(), json!(v)))
+                .collect::<serde_json::Map<String, Value>>()
+        };
+        let mut verdicts = [0_u64; 4];
+        for row in self.weighed.iter().flatten() {
+            for (v, x) in verdicts.iter_mut().zip(row) {
+                *v += x;
+            }
+        }
+        json!({
+            "bites": self.bites,
+            "eaten_kj": verdicts.iter().sum::<u64>(),
+            "believed_by_door_kj": DOORS.iter().zip(self.doors).map(|(d, row)| {
+                ((*d).to_owned(), Value::Object(named(&row, &RIGHT)))
+            }).collect::<serde_json::Map<String, Value>>(),
+            "believed_its_own_too_kj": self.among,
+            "take_would_have_weighed_kj": named(&verdicts, &VERDICTS),
+            "take_would_have_weighed_detail_kj": KIN.iter().zip(self.weighed).map(|(k, ties)| {
+                ((*k).to_owned(), Value::Object(TIES.iter().zip(ties).map(|(t, row)| {
+                    ((*t).to_owned(), Value::Object(named(&row, &VERDICTS)))
+                }).collect()))
+            }).collect::<serde_json::Map<String, Value>>(),
+            "take_loses_at_its_strongest_tie_kj": self.most,
+        })
+    }
+}
+
+/// One meal eaten off a lying heap another laid: the bites of one eater
+/// at one heap less than an hour apart.
+#[derive(Debug, Clone)]
+struct Meal {
+    season: u64,
+    day: u64,
+    minute: u64,
+    last_tick: u64,
+    eater: BodyId,
+    /// Who truly laid the most of what it ate.
+    layer: BodyId,
+    kin: usize,
+    /// Kilojoules eaten of others' laying, and of them those whose bite
+    /// would have lost the weighing.
+    kj: u64,
+    lost_kj: u64,
+    /// The first bite, or the first that would have lost.
+    first: WouldTake,
+    /// Summed over its bites, in millionths of a day of need.
+    gain: i64,
+    against: i64,
 }
 
 /// What became of the food laid, in kilojoules.
@@ -66,6 +191,7 @@ struct Flow {
     rotted: u64,
     /// Gone otherwise (the world's own).
     other: u64,
+    whose: Whose,
 }
 
 impl Flow {
@@ -82,6 +208,7 @@ impl Flow {
         }
         self.rotted += o.rotted;
         self.other += o.other;
+        self.whose.add(&o.whose);
     }
 
     fn json(&self) -> Value {
@@ -113,6 +240,7 @@ impl Flow {
             "taken_up_by_kj": named(&self.taken, &CLASSES),
             "rotted_kj": self.rotted,
             "gone_otherwise_kj": self.other,
+            "whose": self.whose.json(),
         })
     }
 }
@@ -162,6 +290,10 @@ pub struct HeapProbe {
     seen: BTreeMap<BodyId, Vec<(u64, u64, u64)>>,
     /// The season each journée sampled was of.
     seen_seasons: BTreeMap<u64, u64>,
+    /// The meals eaten off a lying heap another laid, and each eater's
+    /// meal under way at each heap.
+    meals: Vec<Meal>,
+    meal_of: BTreeMap<(BodyId, ItemId), usize>,
 }
 
 fn kj(content: &Content, material: &str, grams: u64) -> u64 {
@@ -220,6 +352,103 @@ impl HeapProbe {
         } else {
             3
         }
+    }
+
+    /// What `eater` is to `layer` (the truth): of its home, of its
+    /// campement, of another, or the layer dead.
+    fn kin(brains: &Brains, world: &World, layer: BodyId, eater: BodyId) -> usize {
+        let alive = world
+            .body(layer)
+            .is_some_and(|b| b.condition().vitality.points() > 0);
+        let (Some(l), Some(e), true) = (brains.mind(layer), brains.mind(eater), alive) else {
+            return 3;
+        };
+        if l.home() == e.home() {
+            0
+        } else if brains.hearth_camp(l.home()) == brains.hearth_camp(e.home()) {
+            1
+        } else {
+            2
+        }
+    }
+
+    /// A bite of `e` kJ of `layer`'s laying eaten by `eater` off the
+    /// lying heap `item`, with what « take » would have weighed.
+    fn weighed(
+        &mut self,
+        (layer, tribe, kin): (BodyId, u8, usize),
+        (eater, item): (BodyId, ItemId),
+        (tick, day, minute, per_day): (u64, u64, u64, u64),
+        (e, w): (u64, &WouldTake),
+    ) {
+        let door = match w.door {
+            Door::Own => 0,
+            Door::SeenLaid => 1,
+            Door::Sleeper => 2,
+            Door::Unknown => 3,
+            Door::Nobody => 4,
+        };
+        let right = if w.owners.is_empty() {
+            2
+        } else {
+            usize::from(!w.owners.contains(&layer))
+        };
+        let verdict = if w.moments == 0 {
+            0
+        } else if w.loss == 0 {
+            1
+        } else if w.against <= w.gain {
+            2
+        } else {
+            3
+        };
+        let loses_most = w.against_most > w.gain;
+        let flows = [
+            self.flows.entry((self.season, tribe)).or_default(),
+            self.layers.entry(layer).or_default(),
+        ];
+        for flow in flows {
+            let whose = &mut flow.whose;
+            whose.doors[door][right] += e;
+            whose.weighed[kin][usize::from(w.tie == 0)][verdict] += e;
+            whose.most += if loses_most { e } else { 0 };
+            whose.among += if w.among { e } else { 0 };
+            whose.bites += 1;
+        }
+        // Its meal: bites less than an hour apart.
+        let hour = per_day / 24;
+        let open = self
+            .meal_of
+            .get(&(eater, item))
+            .copied()
+            .filter(|&i| tick.saturating_sub(self.meals[i].last_tick) <= hour);
+        let i = open.unwrap_or_else(|| {
+            self.meals.push(Meal {
+                season: self.season,
+                day,
+                minute,
+                last_tick: tick,
+                eater,
+                layer,
+                kin,
+                kj: 0,
+                lost_kj: 0,
+                first: w.clone(),
+                gain: 0,
+                against: 0,
+            });
+            self.meal_of.insert((eater, item), self.meals.len() - 1);
+            self.meals.len() - 1
+        });
+        let meal = &mut self.meals[i];
+        meal.last_tick = tick;
+        if verdict == 3 && meal.lost_kj == 0 {
+            meal.first = w.clone();
+        }
+        meal.kj += e;
+        meal.lost_kj += if verdict == 3 { e } else { 0 };
+        meal.gain = meal.gain.saturating_add(w.gain);
+        meal.against = meal.against.saturating_add(w.against);
     }
 
     fn note(
@@ -287,11 +516,14 @@ impl HeapProbe {
                     item,
                     material,
                     mass_g,
+                    at,
                     by: Some(by),
                     ..
                 } if !self.heaps.contains_key(item) && brains.laid_heap(*by, *item) => {
                     let grams = u64::from(*mass_g);
                     let heap = self.heaps.entry(*item).or_default();
+                    heap.lying = Some(*at);
+                    heap.made = world.item(*item).map_or(tick, |i| i.made().0);
                     heap.material.clone_from(material);
                     heap.shares.push((*by, grams));
                     heap.saw
@@ -310,9 +542,13 @@ impl HeapProbe {
                 // Laid again, what was taken up from a heap keeps the
                 // shares of who first laid it: no new laying.
                 Event::ItemAdded {
-                    item, by: Some(_), ..
+                    item,
+                    at,
+                    by: Some(_),
+                    ..
                 } => {
                     if let Some(heap) = self.heaps.get_mut(item) {
+                        heap.lying = Some(*at);
                         heap.saw
                             .extend(people.keys().filter(|&&p| brains.saw_laid(p, *item)));
                     }
@@ -322,6 +558,7 @@ impl HeapProbe {
                     into,
                     material,
                     laid_g,
+                    at,
                     by,
                     ..
                 } => {
@@ -333,6 +570,8 @@ impl HeapProbe {
                         continue;
                     }
                     let heap = self.heaps.entry(*into).or_default();
+                    heap.lying = Some(*at);
+                    heap.made = world.item(*into).map_or(tick, |i| i.made().0);
                     heap.material.clone_from(material);
                     heap.saw
                         .extend(people.keys().filter(|&&p| brains.saw_laid(p, *into)));
@@ -374,6 +613,22 @@ impl HeapProbe {
                         2
                     };
                     let material = heap.material.clone();
+                    // Off a lying heap: what « take » would have weighed,
+                    // the heap as it lay before the bite.
+                    let there = world.item(*item);
+                    if let Some(found) = there {
+                        heap.made = found.made().0;
+                    }
+                    let before = there.map_or(0, |i| u64::from(i.mass_g())) + u64::from(*grams);
+                    let take = heap.lying.and_then(|at| {
+                        brains.would_take(
+                            world,
+                            content,
+                            *body,
+                            (*item, at, true),
+                            (&material, before, u64::from(*grams), heap.made),
+                        )
+                    });
                     for (layer, g) in leave(heap, u64::from(*grams)) {
                         let class = Self::class(brains, world, layer, *body);
                         let e = kj(content, &material, g);
@@ -385,6 +640,15 @@ impl HeapProbe {
                         self.note((layer, tribe(layer)), line, minute, e, |f| {
                             f.eaten[class][seen] += e;
                         });
+                        if let (Some(w), true) = (&take, layer != *body) {
+                            let kin = Self::kin(brains, world, layer, *body);
+                            self.weighed(
+                                (layer, tribe(layer), kin),
+                                (*body, *item),
+                                (tick, day, minute, per_day),
+                                (e, w),
+                            );
+                        }
                     }
                 }
                 Event::ItemChanged {
@@ -482,6 +746,7 @@ impl HeapProbe {
         // Taken up whole, it is the same thing in the arms: its shares
         // stay with it.
         let shares = if held && grams.is_none() {
+            heap.lying = None;
             heap.shares.clone()
         } else {
             leave(heap, grams.unwrap_or(u64::MAX))
@@ -727,6 +992,53 @@ impl HeapProbe {
         json!({ "by_season": by_season, "persons": persons })
     }
 
+    /// The meals eaten off a lying heap another laid: by season, their
+    /// count, those of which half or more would have lost the weighing,
+    /// and the forty that would have lost the most, told.
+    fn meals_json(&self, name: &impl Fn(BodyId) -> String) -> Value {
+        let mut seasons: BTreeMap<u64, [u64; 4]> = BTreeMap::new();
+        for m in &self.meals {
+            let s = seasons.entry(m.season).or_default();
+            s[0] += 1;
+            s[1] += m.kj;
+            if m.lost_kj * 2 >= m.kj && m.lost_kj > 0 {
+                s[2] += 1;
+                s[3] += m.kj;
+            }
+        }
+        let mut lost: Vec<&Meal> = self.meals.iter().filter(|m| m.lost_kj > 0).collect();
+        lost.sort_by_key(|m| (std::cmp::Reverse(m.lost_kj), m.day, m.minute, m.eater));
+        let told = |m: &Meal| {
+            let w = &m.first;
+            json!({
+                "season": m.season, "day": m.day, "minute": m.minute,
+                "eater": m.eater.0, "eater_name": name(m.eater),
+                "layer": m.layer.0, "layer_name": name(m.layer),
+                "eater_is": KIN[m.kin],
+                "kj": m.kj, "lost_kj": m.lost_kj,
+                "gain_millionths": m.gain, "against_millionths": m.against,
+                "bite": {
+                    "door": format!("{:?}", w.door),
+                    "believed_of": w.owners.iter().map(|o| name(*o)).collect::<Vec<String>>(),
+                    "believed_its_own_too": w.among,
+                    "far_moments_held": w.moments,
+                    "heap_believed_kj": w.heap_kj,
+                    "gain_millionths": w.gain, "loss_millionths": w.loss,
+                    "tie_permille": w.tie, "against_millionths": w.against,
+                    "against_at_strongest_tie_millionths": w.against_most,
+                },
+            })
+        };
+        json!({
+            "note": "a meal: the bites of one eater at one lying heap another laid, less than an hour apart; would_lose: half or more of its kJ in bites whose take would have lost",
+            "by_season": seasons.iter().map(|(s, v)| json!({
+                "season": s, "meals": v[0], "kj": v[1],
+                "would_lose": v[2], "would_lose_kj": v[3],
+            })).collect::<Vec<Value>>(),
+            "would_have_lost_the_most": lost.iter().take(40).map(|m| told(m)).collect::<Vec<Value>>(),
+        })
+    }
+
     /// The run ended: a season under way is read as it stands.
     pub fn finish(
         &mut self,
@@ -852,7 +1164,9 @@ impl HeapProbe {
                     }).collect::<Vec<Value>>(),
                 })
             });
+        let meals = self.meals_json(&name);
         json!({
+            "meals_off_another_s_heap": meals,
             "note": "kJ laid where its layer sleeps, followed by who laid them; eaten_by: against the layer; seen: whether the eater had seen a laying into the heap; minutes: game minutes of a 24-hour journée; millionths: of a day of need",
             "total": total.json(),
             "by_tribe": tribes.iter().map(|(t, f)| {
@@ -884,6 +1198,8 @@ mod tests {
             material: "berries".to_owned(),
             shares: vec![(BodyId(1), 300), (BodyId(2), 100)],
             saw: BTreeSet::new(),
+            lying: None,
+            made: 0,
         };
         assert_eq!(leave(&mut heap, 101), [(BodyId(1), 76), (BodyId(2), 25)]);
         assert_eq!(heap.shares, [(BodyId(1), 224), (BodyId(2), 75)]);
