@@ -357,6 +357,20 @@ pub(super) fn laid_kj_where(
         .saturating_add(hollows)
 }
 
+/// The heap `mind` laid that lies within its hand's reach from `here`
+/// (the tile it stands on or one beside it, the world's own reach of an
+/// eating), not spoiled: of several, the one it believes spoils first
+/// (D58's written order, kept as it is). What its body eats with no
+/// thought ([`super::at_hand`]).
+pub(super) fn heap_at_hand(world: &World, rules: &Content, here: Pos, mind: &Mind) -> Option<ItemId> {
+    if !on(rules) {
+        return None;
+    }
+    let mut heaps = own_heaps_read(world, rules, here, mind, false);
+    heaps.retain(|h| h.ends > world.tick().0 && h.at.is_some_and(|at| near(at, here)));
+    believed_first(&heaps, mind, world.calendar().ticks_per_day()).map(|h| h.item)
+}
+
 /// Whether `here` is the heap `mind` was walking to (amended 3 December
 /// 2026): standing there it is at its camp, to lay or eat, whatever the
 /// few tiles of its own home.
@@ -768,13 +782,12 @@ pub(super) fn eat_at_hearth(
         })
     };
     if near(at, here) {
+        // Come to its heap, its body eats it with no thought (the outing
+        // as lived, 26 December 2026, [`super::at_hand`]); before, this
+        // step ate it.
         mind.doing = Doing::Nothing;
         ties.counted_meal(not_the_worlds);
-        mind.slot.chooses(super::going::Going::Meal);
-        return decision(Intention::Eat {
-            body: id,
-            item: first.item,
-        });
+        return None;
     }
     if mind.doing == Doing::ToHeap(at) && mind.stopped {
         // Stopped short of it: what barred it is kept by its map (lot 2).

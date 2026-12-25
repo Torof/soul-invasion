@@ -6166,9 +6166,15 @@ impl World {
             }
         }
         // Any other intention stops the work its body is busy at, and the
-        // gesture (D57).
-        if !matches!(intention, Intention::Gather { .. })
-            && let Some(index) = self.index_of(intention.body())
+        // gesture (D57). The mouth does not stop the hands (the outing as
+        // lived, 26 December 2026; the project lead: « on mange en
+        // cueillant et on ramène les surplus »): a body eats and drinks
+        // while its hands go on. Before, a mouthful ended the gathering.
+        // A simplification, named: a meal takes no time, and no hand.
+        if !matches!(
+            intention,
+            Intention::Gather { .. } | Intention::Eat { .. } | Intention::Drink { .. }
+        ) && let Some(index) = self.index_of(intention.body())
         {
             self.stop_work(index, WorkEnd::Interrupted, events);
             self.bodies[index].making = None;

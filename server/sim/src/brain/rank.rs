@@ -67,8 +67,6 @@ pub(super) enum Step {
     FeedYoung,
     /// Hungry at its camp: its hearth's reserve.
     EatAtHearth,
-    /// Hungry: what it carries.
-    EatCarried,
     /// At its camp: what it lays at its hearth's reserve.
     PutDown,
     /// A young child keeps to its carer.
@@ -113,7 +111,6 @@ impl Step {
             Step::Thirst => "thirst",
             Step::FeedYoung => "feed_young",
             Step::EatAtHearth => "eat_at_hearth",
-            Step::EatCarried => "eat_carried",
             Step::PutDown => "put_down",
             Step::Carer => "carer",
             Step::Hunger => "hunger",
@@ -575,7 +572,7 @@ fn rank_act(offer: &Offer, mind: &Mind) -> shadow::Act {
             Some(kind) => Act::of(kind),
         },
         Step::Thirst => Act::Drink,
-        Step::EatAtHearth | Step::EatCarried | Step::Hunger => Act::Eat,
+        Step::EatAtHearth | Step::Hunger => Act::Eat,
         Step::GatherStore => Act::Store,
         Step::Look => Act::Hands,
         Step::WayHome | Step::HomeByDay => Act::Home,
@@ -635,7 +632,6 @@ fn propose(step: Step, t: &mut Thought<'_>, mind: &mut Mind) -> Option<Offer> {
         Step::Thirst => thirst(t, mind),
         Step::FeedYoung => feed_young(t, mind),
         Step::EatAtHearth => eat_at_hearth(t, mind),
-        Step::EatCarried => eat_carried(t, mind),
         Step::PutDown => put_down(t, mind),
         Step::Carer => keep_to_carer(t, mind),
         Step::Hunger => hunger(t, mind),
@@ -859,7 +855,7 @@ fn weighed(t: &mut Thought<'_>, mind: &mut Mind) -> Option<Offer> {
                     First::Rival(step) => Some(step),
                     _ => None,
                 }),
-                Some(Step::Look | Step::EatCarried)
+                Some(Step::Look)
             );
             mind.missed = Some(if done {
                 super::cost::News::Done
@@ -954,7 +950,6 @@ fn weighed_first(t: &mut Thought<'_>, mind: &mut Mind, kept: Kept, store: bool) 
                     .map(|e| e.key().at);
                 thirst_at(t, mind, held)
             }
-            Step::EatCarried => eat_carried(t, mind),
             Step::EatAtHearth => eat_at_hearth(t, mind),
             Step::Hunger => hunger(t, mind),
             // A gathering for later its weighing chose: its walk there.
@@ -1432,20 +1427,21 @@ fn rivals(t: &mut Thought<'_>, mind: &mut Mind) -> (Vec<(i64, Rival)>, Option<i6
         // Its stomach full, felt, it is offered no meal where it stands;
         // its hunger still sends it to food (lot 1d follow-up).
         let room = !c.full(&rules.needs);
-        if room && carried_food(world, rules, id).is_some() {
-            offer(
-                &mut out,
-                mind,
-                Step::EatCarried,
-                Piece::at(SKind::EatCarried, here, carried),
-            );
-        }
-        // Offered where its act can happen, its own conditions read
-        // (the study of the reaches, 15 December 2026), at the heap it
-        // would eat (18 December 2026).
+        let reach = |pos: Pos| (pos.x - here.x).abs() <= 1 && (pos.y - here.y).abs() <= 1;
+        // A meal at hand is no rival (the outing as lived, 26 December
+        // 2026, [`super::at_hand`]): what it carries, its heap or the
+        // food at its feet, its body eats with no weighing. What is
+        // weighed is a walk: to its heap some steps away, to food it
+        // saw lying farther; come there, its body eats. Before, each
+        // meal at hand was offered here and began by winning.
+        //
+        // The walk to the heap it would eat, offered where its act can
+        // happen, its own conditions read (the study of the reaches, 15
+        // December 2026; 18 December 2026).
         if room
             && t.home_seen.0 > 0
             && let Some(at) = pooling::hearth_meal_at(world, rules, t.ties, (body, here), mind)
+            && !reach(at)
         {
             offer(
                 &mut out,
@@ -1461,7 +1457,6 @@ fn rivals(t: &mut Thought<'_>, mind: &mut Mind) -> (Vec<(i64, Rival)>, Option<i6
             mind,
             t.going_home.then_some(t.home_seen.0),
         );
-        let reach = |pos: Pos| (pos.x - here.x).abs() <= 1 && (pos.y - here.y).abs() <= 1;
         // Going home by its choice, its hunger is heard as any need:
         // the food it would gather or look for rivals its walk home
         // (21 December 2026; before, #582 left it unoffered while it
@@ -1469,7 +1464,7 @@ fn rivals(t: &mut Thought<'_>, mind: &mut Mind) -> (Vec<(i64, Rival)>, Option<i6
         let gathers = t.can_carry && !t.fed && !t.night;
         let looks = !t.night && !t.fed && ripe_known(mind);
         if let Some((_, pos)) = lying {
-            if if reach(pos) { room } else { !t.night } {
+            if !reach(pos) && !t.night {
                 offer(
                     &mut out,
                     mind,
@@ -1828,31 +1823,6 @@ fn eat_at_hearth(t: &mut Thought<'_>, mind: &mut Mind) -> Option<Offer> {
     Some(Offer::of(Some(decision)).say(Means::EatAtHearth))
 }
 
-/// Hungry, it eats from what it carries before it lays anything down, a
-/// mouthful a thought while its hunger lasts (D58, amended 29 November
-/// 2026; the project lead: "en général, on met dans son ventre avant de
-/// mettre dans la réserve").
-fn eat_carried(t: &mut Thought<'_>, mind: &mut Mind) -> Option<Offer> {
-    if t.c.full(&t.rules.needs) {
-        return None;
-    }
-    let item = carried_food(t.world, t.rules, t.id)?;
-    let side = place_side(t.rules);
-    let going = if mind.corner.is_some_and(|c| c.key == place_of(t.here, side)) {
-        // Eating what it picked in the corner it stands in: eating there
-        // until sated, picking again when its hands are empty.
-        Going::Corner(Why::Hunger)
-    } else {
-        Going::Meal
-    };
-    Some(
-        Offer::of(decided(Intention::Eat { body: t.id, item }, Why::Hunger))
-            .doing(Doing::Nothing)
-            .say(Means::EatCarried)
-            .going(going),
-    )
-}
-
 /// Back at its camp (home from the day, or at night), its hunger met first,
 /// it lays at its home, where it sleeps, what it carries beyond what it
 /// keeps (D58, amended 18 December 2026: an order, named).
@@ -1959,19 +1929,11 @@ fn hunger(t: &mut Thought<'_>, mind: &mut Mind) -> Option<Offer> {
     // it neither eats it nor walks to it; its hunger may still gather.
     let full = t.c.full(&rules.needs);
     let in_reach = |pos: Pos| (pos.x - here.x).abs() <= 1 && (pos.y - here.y).abs() <= 1;
-    if let Some((item, pos)) = nearest.filter(|&(_, pos)| !(full && in_reach(pos))) {
-        if in_reach(pos) {
-            if night {
-                t.news
-                    .push(fears::news(id, NightLived::AteInTheDark, t.now));
-            }
-            return Some(
-                Offer::of(decided(Intention::Eat { body: id, item }, Why::Hunger))
-                    .doing(Doing::Nothing)
-                    .say(Means::EatSeen)
-                    .going(Going::Meal),
-            );
-        }
+    // Food at its hand is its body's (the outing as lived, 26 December
+    // 2026, [`super::at_hand`]): eaten with no thought, or, its stomach
+    // full, waiting; it is walked to by no step. Before, this step ate it.
+    let _ = full;
+    if let Some((item, pos)) = nearest.filter(|&(_, pos)| !in_reach(pos)) {
         if mind.doing == Doing::ToEat(item, pos) && mind.stopped {
             // Stopped short of it: what barred it is kept where it
             // stands (lot 2); it thinks again.

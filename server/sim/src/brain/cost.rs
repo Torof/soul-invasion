@@ -316,7 +316,7 @@ pub(super) fn cause(woke: Woke) -> Wake {
 /// hearth, the next mouthful to a young one, the next leg of a walk by
 /// the map, walking behind one's carer again; the next step of its
 /// hands' work; the next leg of a search for food.
-pub const PIECES: [&str; 8] = super::going::Going::KINDS;
+pub const PIECES: [&str; 7] = super::going::Going::KINDS;
 
 /// The age groups thoughts are counted by.
 pub const AGES: [&str; 4] = ["infant", "child", "adult", "elder"];

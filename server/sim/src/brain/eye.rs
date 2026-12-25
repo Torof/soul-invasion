@@ -300,17 +300,15 @@ pub(super) fn at_hand(
     let carried = carried_kj(world, rules, id);
     let holds = in_hands(world, rules, (id, body));
     let felt = [c.thirst.points() > 0, c.felt_hunger(&rules.needs).felt()];
-    let pieces = [
-        Piece::at(Kind::Drink, here, 0),
-        Piece::at(Kind::EatCarried, here, carried),
-    ];
-    (0..2).any(|need| {
-        holds[need] && felt[need] && {
-            let bound = shadow::bound((world, rules), body, mind, &pieces[need], carried);
-            mind.need_glance
-                .at_hand_wakes(need, bound, !mind.in_hands[need])
-        }
-    })
+    // Food come to its hands is its body's (the outing as lived, 26
+    // December 2026, [`super::at_hand`]): eaten with no thought when its
+    // hunger is open, it changes no weighing. Before, it woke a thought
+    // that offered the meal.
+    let piece = Piece::at(Kind::Drink, here, 0);
+    holds[0] && felt[0] && {
+        let bound = shadow::bound((world, rules), body, mind, &piece, carried);
+        mind.need_glance.at_hand_wakes(0, bound, !mind.in_hands[0])
+    }
 }
 
 /// Whether, from the tile it stands on, it sees burning on its way ahead

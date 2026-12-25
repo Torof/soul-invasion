@@ -109,8 +109,6 @@ use crate::content::{Exertion, Needs, SPENT_POINT, Spent, Tiredness};
 pub enum Kind {
     /// Drink at a water.
     Drink,
-    /// Eat what it carries.
-    EatCarried,
     /// Eat at its hearth's reserve.
     EatHearth,
     /// Gather to eat, or eat food lying there.
@@ -140,9 +138,8 @@ pub enum Kind {
 impl Kind {
     /// Every kind of objective there is, in the order of the measures
     /// ([`Kind::index`], whose match refuses a kind not listed).
-    pub const ALL: [Kind; 12] = [
+    pub const ALL: [Kind; 11] = [
         Kind::Drink,
-        Kind::EatCarried,
         Kind::EatHearth,
         Kind::Eat,
         Kind::Store,
@@ -160,17 +157,16 @@ impl Kind {
     pub const fn index(self) -> usize {
         match self {
             Kind::Drink => 0,
-            Kind::EatCarried => 1,
-            Kind::EatHearth => 2,
-            Kind::Eat => 3,
-            Kind::Store => 4,
-            Kind::Gesture => 5,
-            Kind::Way => 6,
-            Kind::Project => 7,
-            Kind::Endure => 8,
-            Kind::Bed => 9,
-            Kind::Embrace => 10,
-            Kind::Lay => 11,
+            Kind::EatHearth => 1,
+            Kind::Eat => 2,
+            Kind::Store => 3,
+            Kind::Gesture => 4,
+            Kind::Way => 5,
+            Kind::Project => 6,
+            Kind::Endure => 7,
+            Kind::Bed => 8,
+            Kind::Embrace => 9,
+            Kind::Lay => 10,
         }
     }
 
@@ -179,7 +175,6 @@ impl Kind {
     pub fn name(self) -> &'static str {
         match self {
             Kind::Drink => "drink",
-            Kind::EatCarried => "eat_carried",
             Kind::EatHearth => "eat_hearth",
             Kind::Eat => "eat",
             Kind::Store => "store",
@@ -197,7 +192,7 @@ impl Kind {
     pub(super) fn need(self) -> Option<usize> {
         match self {
             Kind::Drink => Some(0),
-            Kind::EatCarried | Kind::EatHearth | Kind::Eat => Some(1),
+            Kind::EatHearth | Kind::Eat => Some(1),
             _ => None,
         }
     }
@@ -857,6 +852,16 @@ struct Laws<'a> {
     /// it); its body's own only while the measure of [`super::heap`]
     /// reads the lists again, changing no choice.
     load: std::cell::Cell<u32>,
+    /// The body whose lists these are, where it stands, and what is at
+    /// its hand there now, as it perceives it: a water, a heap it laid
+    /// ([`Laws::hand`]).
+    body: &'a Body,
+    here: Pos,
+    water_here: bool,
+    heap_here: bool,
+    /// What its stomach holds full as it believes it, in kilojoules
+    /// (`u64::MAX`: nothing bounds it).
+    stomach_kj: u64,
 }
 
 /// How a minute is spent, for its fatigue.
@@ -924,6 +929,9 @@ struct State {
     /// What it eats in the sequence so far, in kilojoules: its stomach
     /// fuller by it ([`super::soi::Soi::stomach_room_kj`]).
     ate_kj: u64,
+    /// Its meal is on: its hunger opened it and its satiety has not
+    /// closed it ([`super::at_hand`], [`Laws::mouth`]).
+    meal: bool,
     /// Thousandths of a per mille of a day of need.
     value: i64,
     /// The minutes priced since the door last read them, with their
@@ -1173,7 +1181,7 @@ impl<'a> Laws<'a> {
     fn of(
         world: &World,
         rules: &'a Content,
-        body: &Body,
+        body: &'a Body,
         mind: &'a Mind,
         offered_kj_per_hour: Option<u64>,
         (dark_of, night): (&'a DarkOf<'a>, Night),
@@ -1222,11 +1230,79 @@ impl<'a> Laws<'a> {
             cold_relief: i64::from(mind.soi.cold_relief(rules)),
             today: today_u32(world),
             shadow: std::cell::Cell::new(false),
-            cut: std::cell::Cell::new(false),
+            cut: std::cell::Cell::new(true),
             per_year: u64::from(world.calendar().days_per_age_year()),
             day: world.today(),
             stretches: std::cell::Cell::new(0),
             load: std::cell::Cell::new(0),
+            body,
+            here: body.pos(),
+            water_here: super::water_by(world.map(), body.pos()).is_some(),
+            heap_here: super::pooling::heap_at_hand(world, rules, body.pos(), mind).is_some(),
+            stomach_kj: mind.soi.stomach_room_kj(rules, body, 1_000_000, 0),
+        }
+    }
+
+    /// Whether a water is at its hand at `at` in a list: where it stands
+    /// now, the water it perceives there; elsewhere, a bank it knows.
+    fn at_water(&self, at: Pos) -> bool {
+        if at == self.here {
+            return self.water_here;
+        }
+        self.mind
+            .water
+            .values()
+            .any(|w| (w.stand.x - at.x).abs() <= 1 && (w.stand.y - at.y).abs() <= 1)
+    }
+
+    /// Whether its heaps are at its hand at `at` in a list: where it
+    /// stands now, a heap it laid within its hand's reach, as the world
+    /// has it; elsewhere, where it sleeps, where a list lays what it
+    /// carries ([`Kind::Lay`]'s reading, kept).
+    fn at_heap(&self, at: Pos) -> bool {
+        if at == self.here {
+            return self.heap_here;
+        }
+        at == self.mind.ways.home
+    }
+
+    /// Whether its hunger is open in `s`, as it believes its body goes:
+    /// its meal on, or the body's own law of a hunger opening
+    /// ([`crate::Condition::hungry`]).
+    fn open(&self, s: &State) -> bool {
+        s.meal || self.press.level(s.liver, &s.gut) >= 1000 || self.hunger.opens(&s.gut)
+    }
+
+    /// Its mouth takes of `kj` at hand what its open hunger takes, and
+    /// gives back what it ate: its meal goes on while it could take all
+    /// of it, and closes where its satiety stops it.
+    fn mouth(&self, s: &mut State, kj: u64, chance: i64) -> u64 {
+        if kj == 0 || !self.open(s) {
+            return 0;
+        }
+        let eaten = self.eat(self.body, s, kj, chance);
+        s.meal = eaten == kj;
+        eaten
+    }
+
+    /// The body's law inside a list (the outing as lived, 26 December
+    /// 2026, [`super::at_hand`]): awake in `s`, a signal of its body open
+    /// and its answer at hand, it takes it. Its thirst felt at a water,
+    /// it drinks; its hunger open, it eats of its heap where the list
+    /// stands at it, then of what it carries (D58's written order, kept).
+    /// Every list is read with it, the one that stays as the others.
+    /// Before, a list ate only by a piece of its own, and staying by a
+    /// full heap relieved nothing.
+    fn hand(&self, s: &mut State) {
+        if self.needs.worth.thirst_felt(s.thirst) > 0 && self.at_water(s.pos) {
+            s.thirst = 0;
+            s.thirst_owed = 0;
+        }
+        if s.share > 0 && self.at_heap(s.pos) {
+            s.share -= self.mouth(s, s.share, 100);
+        }
+        if s.carried > 0 {
+            s.carried -= self.mouth(s, s.carried, 100);
         }
     }
 
@@ -1276,6 +1352,42 @@ impl<'a> Laws<'a> {
                 }
             }
             next = hi;
+        }
+        // Food at its hand: the moment its hunger opens, or, open and its
+        // stomach full, the moment its stomach has room again by its own
+        // step, a hundredth of it ([`crate::Condition::full`]).
+        if s.carried > 0 || (s.share > 0 && self.at_heap(s.pos)) {
+            let open_at = |m: u64| {
+                let g = self.hunger.after(&s.gut, m, burn);
+                self.press.level(self.press.after(s.liver, &s.gut, m), &g) >= 1000
+                    || self.hunger.opens(&g)
+            };
+            let room_at = |m: u64| {
+                self.mind
+                    .soi
+                    .stomach_room_kj(self.rules, self.body, s.min + m, s.ate_kj)
+                    >= (self.stomach_kj / 100).max(1)
+            };
+            let first = |next: u64, at: &dyn Fn(u64) -> bool| {
+                if !at(next) {
+                    return next;
+                }
+                let (mut lo, mut hi) = (0, next);
+                while hi - lo > 1 {
+                    let mid = lo + (hi - lo) / 2;
+                    if at(mid) {
+                        hi = mid;
+                    } else {
+                        lo = mid;
+                    }
+                }
+                hi
+            };
+            if !self.open(s) {
+                next = first(next, &open_at);
+            } else if s.hunger > 0 && self.stomach_kj != u64::MAX {
+                next = first(next, &room_at);
+            }
         }
         next.max(1)
     }
@@ -1399,6 +1511,10 @@ impl<'a> Laws<'a> {
             self.cut.set(false);
             let mut left = m;
             while left > 0 {
+                // Awake, its body takes what is at its hand ([`Laws::hand`]).
+                if spend != Spend::Rest || self.day_minutes(s.min, s.min + 1) > 0 {
+                    self.hand(s);
+                }
                 let step = self.to_line(s, left, spend).min(left);
                 self.pass(s, step, spend, by);
                 self.stretches.set(self.stretches.get() + 1);
@@ -1743,10 +1859,6 @@ impl<'a> Laws<'a> {
                 s.thirst_owed = s.thirst_owed * (100 - chance) / 100;
                 s.thirst = s.thirst * (100 - chance) / 100;
             }
-            Kind::EatCarried => {
-                let eaten = self.eat(body, s, s.carried, chance);
-                s.carried -= eaten;
-            }
             Kind::EatHearth => {
                 let eaten = self.eat(body, s, s.share, chance);
                 s.share -= eaten;
@@ -2043,7 +2155,6 @@ pub(super) fn bound(
     let relief = match piece.key.kind {
         Kind::Drink => ThirstLaw::of(world, rules, (Some(&mind.soi), 0), mind.loss_percent(rules))
             .relief(i64::from(c.thirst.points()) * 1000),
-        Kind::EatCarried => food(carried),
         Kind::EatHearth => food(piece.kj),
         Kind::Eat => food(u64::MAX),
         Kind::Store => {
@@ -2482,6 +2593,7 @@ fn start_of(world: &World, rules: &Content, (id, body): (BodyId, &Body), mind: &
         sleep: c.fatigue.points(),
         fed: rules.needs.fed(c.gut_j),
         ate_kj: 0,
+        meal: mind.meal,
         value: 0,
         read: expect::Read::default(),
     }
@@ -2853,7 +2965,7 @@ pub(super) fn weigh(
     // Frozen: enduring wins over a rival that answers a need it feels.
     let answers = |p: &Piece| match p.key.kind {
         Kind::Drink => c.thirst.points() > 0,
-        Kind::Eat | Kind::EatCarried | Kind::EatHearth => {
+        Kind::Eat | Kind::EatHearth => {
             c.felt_hunger(&rules.needs).felt() && !c.full(&rules.needs)
         }
         _ => false,
@@ -3028,7 +3140,7 @@ impl Act {
     pub(super) fn of(kind: Kind) -> Self {
         match kind {
             Kind::Drink => Act::Drink,
-            Kind::EatCarried | Kind::EatHearth | Kind::Eat => Act::Eat,
+            Kind::EatHearth | Kind::Eat => Act::Eat,
             // Laying is of its store: what it brought, left.
             Kind::Store | Kind::Lay => Act::Store,
             Kind::Gesture | Kind::Way => Act::Hands,
@@ -4085,7 +4197,6 @@ mod tests {
         let ctx = (&world, &rules, body);
         let piece = |kind: Kind, at: Pos| match kind {
             Kind::Drink
-            | Kind::EatCarried
             | Kind::EatHearth
             | Kind::Endure
             | Kind::Bed
@@ -4155,7 +4266,6 @@ mod tests {
             timeless,
             [
                 Kind::Drink,
-                Kind::EatCarried,
                 Kind::EatHearth,
                 Kind::Gesture,
                 Kind::Way,
