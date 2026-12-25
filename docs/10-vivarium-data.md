@@ -642,6 +642,7 @@ clock, the only field no seed decides.
 | `conception.checks.*` | Every check of a fertile woman (16 to 42) at a dawn the world's conception rule runs (every dawn since O63, 4 December 2026; before, the quarter's first `conceive_nights` days), by the first condition that barred her, in the rule's order: `pregnant` (with child already); `weak` (under the content's `weak_percent` of her reserve: no chance; until 25 November 2026 `reserve_0_25`, `reserve_25_50`, `reserve_50_80`, under the old gate); `infant` (an infant in her arms); `never_wed`, `widowed`, `parted` (no spouse: never wed; her last spouse dead; parted from her last spouse, D49 amended); `spouse_far` (her spouse beyond `mate_within_tiles`); `draw_no` (every condition met, the quarter's draw said no; also one who died in that very tick); `conceived`. Read on the world just before the tick that runs the rule (what runs before it in that tick touches no body), whether she conceived read just after it from her pregnancy | checks |
 | `conception.woman_quarters.*` | The same by woman-quarter (a woman's quarter of an age-year, checked on every dawn, each with its own draw since O63, so the checks over-count): `conceived` when she conceived on one check; else the condition that barred every check of the quarter, under the same keys; `mixed` otherwise; `total`, the woman-quarters checked | woman-quarters |
 | `conception.lost[]` | Every pregnancy lost (D49: she grew weak), in order: `day` (from 1), `mother` (the body's id), `reserve_percent` (her reserve left then, in per cent of the whole, read at the loss's tick) | day, id, % |
+| `conception.spouse_far[]` | Each check barred by her spouse being far (the moves traced, 25 December 2026), `[day, woman, spouse, tiles]`: the tiles between their two bodies at that dawn, as the rule reads them (`life.mate_within_tiles`) | list of `[day from 1, id, id, tiles]` |
 | `conception.births` | Children born in the run | count |
 | `conception.birth_days` | Their days, in order | days from 1 |
 | `conception.seasons[].*` | Season by season of the run: `cycle` (from 1), `season`; at every dawn, `fertile_dawns` (the fertile women), `rising` (of them, their reserve gain over 0; `above_gate` until 25 November 2026), `free_dawns` (the fertile women neither with child nor with an infant in her arms) and `free_rising` (of them, rising) | woman-dawns |
@@ -1664,6 +1665,37 @@ same to the bit.
 | `circles[].day` | Journées elapsed by then | journées |
 | `circles[].minds[]` | Each mind, by id: `[body, own]` | list of pairs |
 | `circles[].minds[][1][]` | Each of its own, `[who, count, kin, tie, help]` (food per mouth and belonging, 12 December 2026: `count` in thousandths of an hour awake within earshot, an hour among more than four shared, a night near its waking hour; `tie` what it fills alone of the mind's needs a journée, `Mind::tie_of`; `help` the acts of help seen from it, in thousandths, its refuge): whom; the life shared in points, about hours (nights near, walks, the evening talk heard); since the « nothing read from a register » lot (12 December 2026) faded only at the dawns spent apart, never for kin; 1 for kin the mind knows by what it lived (its wedding, a birth lived or seen, being told at the talk; spouse, parent, child, brother or sister), else 0; since lot 1 of the groups held in minds (12 December 2026), what the notebook weighs it a journée (`Mind::tie_of`: the learnt tie, the care for its child and the attachment to its figure by the curve) | list of quintuples; the tie in per mille of a day of need |
+
+## The moves traced
+
+`move_read_switches` and `move_reads`, before `circles` (the study of moving camp, lot 0, 25
+December 2026: `content/ai-reserve/review/plan/cerveau/demenagement-etude-2026-12-25.md`, § A5;
+D56 amended): each weighing of a move as the brain tells it when asked
+(`sim::brain::Brains::trace_moves`, `sim::brain::moved`), its nightfall's thought and each hand at
+a fire as it stood in the last round, with which reading of « home » and of « there » it used and
+its balance under each shadow reading. A measure the brain reads none of; the run the same to the
+bit. All values in per mille of a day of need unless said.
+
+| Key | Meaning | Unit |
+|---|---|---|
+| `move_read_switches[]` | The names of the twelve balances of `move_reads[].shadow`, in order: `main` the weighing's own; `a` one measure (a place it has a note of read by that note wherever it stands, home and elsewhere alike); `b1` a mouth's food counts up to a day of its need, `b2` up to what its body can still take a journée (`takes_a_day`), the walk to the groves that feed it still counted; `c` the belief at its mean instead of its draw; joined by `+` | list of strings |
+| `move_reads[]` | One a weighing, in order, one a line | list of objects |
+| `move_reads[].day`, `.body`, `.age_milli`, `.spouse` | The day, who weighed, its age in thousandths of a year, its spouse then | day from 1; id; thousandths; id or null |
+| `move_reads[].caller`, `.home[]`, `.to[]` | Who told the place (itself for its own thought or proposal), its home, the place weighed | id; tile; tile |
+| `move_reads[].thought`, `.alone`, `.joined` | Its nightfall's thought of a move (else a hand at a fire); weighed alone at no fire; its hand up for the place at the end (a thought: worth proposing) | booleans |
+| `move_reads[].balance` | Its balance over its stay, the weighing's own | per mille |
+| `move_reads[].home_read` | Which reading of its home's food the weighing used: `notes_now` its own notes of this season, `heard` what a mouth got there lately as heard at its fire, `notes_other_season`, `nothing` (a full day) | string |
+| `move_reads[].there_read` | The same for the place: `notes_now`, `notes_other_season`, `tale`, `notes_and_tale`, `unknown_as_home` (nothing known of its food: weighed as home's) | string |
+| `move_reads[].here.raw`, `.heads`, `.young`, `.missing_permille`, `.share` | Home as read: the figure (what one gathers there a journée; what a mouth got, when heard; null unknown), the mouths counted there, those too young to gather, the share of the land around seen bare, what a mouth gets as the weighing counted it | per mille; counts; per mille |
+| `move_reads[].there.raw`, `.heads`, `.young`, `.missing_permille`, `.share` | The same for the place weighed | as above |
+| `move_reads[].rest`, `.food`, `.urgency`, `.ties` | A journée: what the place gives beside its food over home (its water); the food term (the mouth's share there less at home, raised by its urgency and its children's care); its urgency (thinness and fever); its ties | per mille |
+| `move_reads[].held`, `.drawn` | The chance its belief of the place holds, and the share its draw read | per mille |
+| `move_reads[].stay`, `.attach` | The journées it expects to stay, discounted; the place lived, there less here, a journée | thousandths of a journée; per mille |
+| `move_reads[].once`, `.cost`, `.left` | What counts once, going against staying; of it the walk and settling; of it what it leaves of its own, weighed | per mille |
+| `move_reads[].fat_percent`, `.takes_a_day` | Its fat left as it feels it; what its body can still take a journée (a day of need and the fat it lacks, within what its gut passes: `b2`'s bound) | per cent; per mille |
+| `move_reads[].unbound[]` | What a mouth would get with no bound, by the weighing's own reading: there, at home | per mille |
+| `move_reads[].unknown`, `.reread[]` | Under `a`: a side with neither note nor tale, left as weighed; whether home's reading and the place's changed | booleans |
+| `move_reads[].shadow[]` | Its balance under each of `move_read_switches`, at first order (the hands as they stood) | per mille |
 
 ## The couples as they live
 

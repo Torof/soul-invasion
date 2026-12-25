@@ -529,6 +529,7 @@ impl Brains {
                     && !present.contains(&b)
             };
             let teller = |m: BodyId| if m == id { c.caller } else { m };
+            let mut reads = Vec::new();
             let weighed = weigh_in_rounds(
                 world,
                 rules,
@@ -544,9 +545,11 @@ impl Brains {
                     there: &there,
                 }],
                 &|_| None,
+                self.trace_moves.then_some(&mut reads),
             )
             .pop()
             .unwrap_or_default();
+            news.extend(reads.into_iter().map(|r| News::MoveRead(Box::new(r))));
             let mut first: Option<BodyId> = None;
             for &w in &weighed {
                 let m = w.body;
