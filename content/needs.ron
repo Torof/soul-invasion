@@ -2827,6 +2827,36 @@
             spread_permille: (500, 1500),
         )),
     ),
+    // What follows what (D76, 25 December 2026; the model
+    // `content/ai-reserve/review/plan/cerveau/modele-moment-lointain-2026-12-25.md`,
+    // its lot 1, in shadow). Each mind counts, of the changes it already
+    // notes (a crop come on or ended, a hungry journée, a mark of its day,
+    // a close one missed, back or dead, its spouse with child, a newborn,
+    // a result far worse than usual), « after this came that, at such a
+    // delay, so many times; so many times nothing »: the form of the
+    // absent's return above, for everything. It looks back from a change
+    // of its own body or ties at every note since that change last came;
+    // a sign noted again with nothing since counts « nothing »; a sign
+    // noted recalls what follows it as a far moment, at the chance of its
+    // counts beside `moving.known_days`. READ BY NO CHOICE YET: the world
+    // is the same with or without this section.
+    //   kept: 16 — RÉGLÉ: the sequels a mind keeps, as the deeds its hands
+    //               keep (`handwork::DEEDS`); the model's reason: a bound
+    //               for lightness, no behaviour sought. With no room left
+    //               the least sure leaves; of equals, the one of the
+    //               longest delay — the tie rule RÉGLÉ too, after temporal
+    //               contiguity (what is close in time binds best: Pavlov
+    //               1927, trace conditioning; Gallistel and Gibbon 2000,
+    //               « Time, rate, and conditioning »; both cited from
+    //               memory, not reopened).
+    //   held: 3 — RÉGLÉ: the far moments a mind holds at once, as the
+    //             objectives of a list of the weighing; the surest are
+    //             held, of equals the nearest.
+    // The section absent: nothing is noted, bit for bit as before.
+    sequel: (
+        kept: 16,
+        held: 3,
+    ),
     // The objective slot (D60; the project lead, 28 November 2026: "la
     // case objectif, et tout le reste rentre dedans. Et ce sont des
     // objectifs qui ont été créés par les personnes, non pas par nous").
