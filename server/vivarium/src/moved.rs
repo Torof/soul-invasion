@@ -92,6 +92,30 @@ impl MoveReads {
                 "share": s.share,
             })
         };
+        let spot = |s: &sim::brain::moved::Spot| {
+            json!({
+                "served": s.served,
+                "cost": s.cost,
+                "minutes": s.minutes,
+                "known": s.known,
+            })
+        };
+        let needs = |list: &[sim::brain::moved::NeedRead]| -> Vec<Value> {
+            list.iter()
+                .map(|n| {
+                    json!({
+                        "kind": n.kind,
+                        "worth": n.worth,
+                        "home": spot(&n.home),
+                        "to": spot(&n.to),
+                        "prior_home": n.prior.0.map(|p| [p.0.cast_signed(), p.1]),
+                        "prior_to": n.prior.1.map(|p| [p.0.cast_signed(), p.1]),
+                        "tale": n.tale,
+                        "tracts": [n.beside.0, n.beside.1],
+                    })
+                })
+                .collect()
+        };
         let rows: Vec<Value> = self
             .rows
             .iter()
@@ -130,6 +154,15 @@ impl MoveReads {
                     "unknown": r.unknown,
                     "reread": [r.reread.0, r.reread.1],
                     "shadow": r.shadow,
+                    "place": {
+                        "balance": r.place.balance,
+                        "home": r.place.home,
+                        "to": r.place.to,
+                        "lived": r.place.lived,
+                        "spots": [r.place.spots.0, r.place.spots.1],
+                        "r5": needs(&r.place.needs[0]),
+                        "body": needs(&r.place.needs[1]),
+                    },
                 })
             })
             .collect();

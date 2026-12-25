@@ -43,9 +43,10 @@
 //! beside what the gut passes), and the order the groves are taken in to
 //! feed a mouth (the best net of its walk first, until the bound is met).
 
+use super::shadow::Kind;
 use super::{
-    Lived, Mind, Sense, Told, far, grove_side, mouth_share, own_food, own_food_now, place,
-    place_centre, place_of, place_side, season_view, worlds,
+    Lived, Mind, Sense, Told, asks, dwell, far, grove_side, mouth_share, own_food, own_food_now,
+    place, place_centre, place_of, place_side, season_view, today_u32, worlds,
 };
 use crate::content::Content;
 use crate::{Body, BodyId, Pos, World};
@@ -200,8 +201,80 @@ pub struct MoveRead {
     /// Its balance under each combination of the readings
     /// ([`Switch::ALL`]); the first is the weighing's own.
     pub shadow: [i64; 12],
+    /// The place read one way, in shadow ([`PlaceRead`]).
+    pub place: PlaceRead,
     /// The tick.
     pub at: u64,
+}
+
+/// The readings of a place one way, in their order in
+/// [`PlaceRead::balance`]: what a journée asks of food, a day of need for
+/// each mouth (`r5`: the food cap R5, PROVISIONAL, the lot 2 of the place
+/// removes it) or what its body takes a journée by its own law (`body`,
+/// `super::soi::Soi::takes_a_day`); and what a need unknown from a point
+/// is worth, nothing counted (`a`) or what the places it lived at give on
+/// average by the same reading (`b`: the land unseen believed as the land
+/// known).
+pub const PLACE_READS: [&str; 4] = ["r5+a", "r5+b", "body+a", "body+b"];
+
+/// A need as a point answers it in the reading (`super::dwell::Got`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Spot {
+    /// The share answered, per mille.
+    pub served: u64,
+    /// What it costs a journée, per mille of a day of need.
+    pub cost: i64,
+    /// The minutes it takes a journée.
+    pub minutes: u64,
+    /// Whether a spot it knows answers it for less than it is worth.
+    pub known: bool,
+}
+
+/// What the places it lived at give of a need on average: its share
+/// served, per mille, and its cost; `None` when none answers it.
+pub type Prior = Option<(u64, i64)>;
+
+/// One need of the daily weighing's set in the reading of a move.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NeedRead {
+    /// The objective's name (`super::shadow::Kind::name`).
+    pub kind: &'static str,
+    /// What it is worth answered whole, per mille of a day of need.
+    pub worth: i64,
+    /// From its home, from the place.
+    pub home: Spot,
+    /// From the place weighed.
+    pub to: Spot,
+    /// What the places it lived at give of it on average, by the mouths
+    /// of its home and by those of the place: its share served and its
+    /// cost; `None` when none of them answers it.
+    pub prior: (Prior, Prior),
+    /// Unknown from the place by its own memory, a tale's figure stood
+    /// for it: what a mouth gets by the tale, per mille.
+    pub tale: Option<i64>,
+    /// Unknown by its notebook, the tracts would make it known: from its
+    /// home, from the place (a count; `r5` only).
+    pub beside: (bool, bool),
+}
+
+/// A place read one way beside a weighing (the lot 1 of the place, step
+/// 1, 25 December 2026; `super::dwell`): in shadow, read by nothing.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct PlaceRead {
+    /// The weighing's balance under each reading ([`PLACE_READS`]).
+    pub balance: [i64; 4],
+    /// What a journée from its home brings under each, per mille of a day
+    /// of need; and from the place.
+    pub home: [i64; 4],
+    /// From the place weighed.
+    pub to: [i64; 4],
+    /// The needs read, at `r5` and at `body`.
+    pub needs: [Vec<NeedRead>; 2],
+    /// The places it lived at, which `b` averages over.
+    pub lived: u8,
+    /// The places of its notebook that answer a gathering now, and those
+    /// whose grove's floor is longer than a visit (`asks::floored`).
+    pub spots: (u16, u16),
 }
 
 /// What a weighing hands the trace: its frame, its ties, what it believed
@@ -325,6 +398,151 @@ fn share(known: &Known, mouths: (u64, u64), missing: u64, feeds: Option<i64>) ->
         (Known::Figure(f), Some(bound)) => fed(*f, mouths, missing).min(bound),
         (Known::Mouth(m), Some(bound)) => (*m).min(bound),
     })
+}
+
+/// The place `to` read one way beside the weighing `w` ([`PlaceRead`]):
+/// every need of the daily weighing's set answered from a spot its memory
+/// keeps ([`asks::asked`]), from its home and from the place alike
+/// ([`dwell::read`]); a need its own memory does not know from the place,
+/// by the tale's figure when another told one (food alone is told today);
+/// else unknown. The food's share served is raised by its urgency and its
+/// children's care as the weighing raises it (`raise`, per mille); the
+/// belief's draw and the frame are the weighing's own.
+#[allow(
+    clippy::too_many_lines,
+    reason = "one place read in order: what is asked, each side, the unknown, the balances"
+)]
+fn place_read(
+    world: &World,
+    rules: &Content,
+    (body, mind): (&Body, &Mind),
+    to: Pos,
+    w: &Weighing<'_>,
+    (raise, takes): (i64, i64),
+) -> PlaceRead {
+    let home = mind.ways.home;
+    let ties = w.ties;
+    let sides = (place_side(rules), grove_side(rules));
+    let walk = |a: Pos, b: Pos| asks::walk(world, rules, mind, (a, b));
+    let ground = dwell::Ground {
+        walk: &walk,
+        light: asks::light(world, rules),
+    };
+    let mut lived: Vec<Pos> = mind
+        .lived
+        .iter()
+        .filter(|l| !l.grove && l.lived() > 0)
+        .map(|l| l.stand.unwrap_or_else(|| place_centre(l.place, sides.0)))
+        .collect();
+    lived.sort_unstable_by_key(|p| (p.y, p.x));
+    lived.dedup_by_key(|p| place_of(*p, sides.0));
+    let beside = mind.tracts.holding();
+    let today = today_u32(world);
+    let spot = |g: &dwell::Got| Spot {
+        served: g.served,
+        cost: g.cost,
+        minutes: g.minutes,
+        known: g.known,
+    };
+    let mut out = PlaceRead {
+        lived: u8::try_from(lived.len()).unwrap_or(u8::MAX),
+        spots: asks::floored(rules, (body, mind), today),
+        ..PlaceRead::default()
+    };
+    for (c, want) in [1000, u64::try_from(takes).unwrap_or(0)]
+        .into_iter()
+        .enumerate()
+    {
+        let mouths = [(ties.heads_home, ties.young_home), (ties.heads, ties.young)];
+        // What is asked at each side, its mouths its own; and the same
+        // with the tracts' places beside the notebook's (a count).
+        let asked = mouths.map(|m| asks::asked(rules, (body, mind), (want, m), (&[], today)));
+        let wide = mouths.map(|m| asks::asked(rules, (body, mind), (want, m), (&beside, today)));
+        let bare = |list: &[(Kind, dwell::Asked)]| -> Vec<dwell::Asked> {
+            list.iter().map(|a| a.1.clone()).collect()
+        };
+        let at = [home, to];
+        let got = [0, 1].map(|i| dwell::read(at[i], &bare(&asked[i]), &ground));
+        let seen = [0, 1].map(|i| dwell::read(at[i], &bare(&wide[i]), &ground));
+        // The places it lived at, read the same way: what `b` believes of
+        // a need unknown from a point.
+        let prior = [0, 1].map(|i| {
+            let reads: Vec<Vec<dwell::Got>> = lived
+                .iter()
+                .map(|&p| dwell::read(p, &bare(&asked[i]), &ground))
+                .collect();
+            (0..asked[i].len())
+                .map(|n| {
+                    let known: Vec<&dwell::Got> =
+                        reads.iter().map(|r| &r[n]).filter(|g| g.known).collect();
+                    let count = u64::try_from(known.len()).unwrap_or(0);
+                    (count > 0).then(|| {
+                        (
+                            known.iter().map(|g| g.served).sum::<u64>() / count,
+                            known.iter().map(|g| g.cost).sum::<i64>()
+                                / i64::try_from(count).unwrap_or(1),
+                        )
+                    })
+                })
+                .collect::<Vec<_>>()
+        });
+        let mut needs = Vec::new();
+        let mut gain = [0_i64; 2];
+        let mut value = [[0_i64; 2]; 2];
+        for (n, (kind, a)) in asked[1].iter().enumerate() {
+            let food = kind.need() == Some(1);
+            // A tale's figure of the food there, when its own memory
+            // knows none from the place: what a mouth gets by it, up to
+            // what it wants.
+            let tale = (food && !got[1][n].known)
+                .then(|| w.tale.and_then(|t| t.0))
+                .flatten()
+                .map(|f| fed(f, mouths[1], 0).min(a.worth));
+            for (u, _) in ["a", "b"].iter().enumerate() {
+                let side = |i: usize| {
+                    let g = &got[i][n];
+                    match (g.known, tale.filter(|_| i == 1), prior[i][n]) {
+                        (true, ..) => (
+                            a.worth * i64::try_from(g.served).unwrap_or(0) / 1000,
+                            g.cost,
+                        ),
+                        (false, Some(t), _) => (t, 0),
+                        (false, None, Some((served, cost))) if u == 1 => {
+                            (a.worth * i64::try_from(served).unwrap_or(0) / 1000, cost)
+                        }
+                        (false, None, _) => (0, 0),
+                    }
+                };
+                let (here, there) = (side(0), side(1));
+                let d = there.0 - here.0;
+                gain[u] += if food { d * raise / 1000 } else { d } - (there.1 - here.1);
+                value[u][0] += here.0 - here.1;
+                value[u][1] += there.0 - there.1;
+            }
+            needs.push(NeedRead {
+                kind: kind.name(),
+                worth: a.worth,
+                home: spot(&got[0][n]),
+                to: spot(&got[1][n]),
+                prior: (prior[0][n], prior[1][n]),
+                tale,
+                beside: (
+                    !got[0][n].known && seen[0][n].known,
+                    !got[1][n].known && seen[1][n].known,
+                ),
+            });
+        }
+        for u in 0..2 {
+            out.balance[c * 2 + u] = w
+                .frame
+                .worth(gain[u] * i64::from(w.drawn) / 1000)
+                .saturating_add(w.frame.ties(ties.per_day));
+            out.home[c * 2 + u] = value[u][0];
+            out.to[c * 2 + u] = value[u][1];
+        }
+        out.needs[c] = needs;
+    }
+    out
 }
 
 /// The weighing `w` of `body` for the place `to` told by `caller`,
@@ -483,6 +701,14 @@ pub(super) fn read(
         unknown,
         reread,
         shadow,
+        place: place_read(
+            world,
+            rules,
+            (body, mind),
+            to,
+            w,
+            (1000 + urgency + care, takes),
+        ),
         at: world.tick().0,
     }
 }
