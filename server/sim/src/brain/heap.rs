@@ -62,9 +62,32 @@
 //! would have won (`Loaded`). Its load is its load now for the whole
 //! list (what it would lay or take on the way is the lot 3's).
 
+//!
+//! **Whose a thing is, and what « take » would have weighed** (the model
+//! « whose a thing is », its lot 1 in shadow, 25 December 2026, D78
+//! amended). A mind believes a thing laid of whoever it saw sleep there
+//! (`super::whose::Believed`); no choice reads it. For a meal eaten off
+//! a heap, the measure asks what « take » would have weighed with the
+//! model's law, by quantities and functions that exist
+//! ([`Brains::would_take`]). **Its gain**: what it believes the bite
+//! feeds, as its share of its own day of need (the pot's form,
+//! `super::shadow`). **Against it**: what it believes the owner loses,
+//! imagined from itself: what the heap as it sees it would leave to its
+//! own far moments in the owner's place (`super::far::Fars::worth`, the
+//! heap counted where its own is, if it believes the food keeps till
+//! then), before the bite less after; a loss of what is one's own, by
+//! the loss law (`super::whose::owner_loss`, its own fear of losing);
+//! at its tie with the one it believes it of (`super::others::tie`).
+//! Simplifications, named: a heap believed of several is lost by them in
+//! equal shares, each at its tie (its own share, sleeping there itself,
+//! is no loss; the strongest tie is counted beside); its moments are the
+//! far ones it holds, tonight and tomorrow are not replayed; one it holds
+//! no tie to, or does not know, weighs nothing.
+
 use super::expect::{Holder, Holds};
 use super::noted::Noted;
-use super::{Brains, Mind, clock, expect, pooling, today_u32};
+use super::whose::{self, Believed};
+use super::{Brains, Mind, clock, expect, others, pooling, season_days, today_u32};
 use crate::content::Content;
 use crate::{Body, BodyId, Event, ItemId, Pos, World};
 
@@ -373,7 +396,117 @@ impl LoadWeighed {
     }
 }
 
+/// By which door a mind believed whose a thing lying was (a measure).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Door {
+    /// Its hands remember laying it: its own.
+    Own,
+    /// It saw it laid, and remembers.
+    SeenLaid,
+    /// By whom it saw sleep there.
+    Sleeper,
+    /// Laid by a hand, where it knows no sleeper: someone's.
+    Unknown,
+    /// Laid by no hand: nobody's.
+    Nobody,
+}
+
+/// What « take » would have weighed for one bite off a heap (the
+/// module's text), in millionths of the eater's day of need. **A
+/// measure: read by no choice.**
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WouldTake {
+    /// By which door it believed whose the heap was.
+    pub door: Door,
+    /// Those it believed it of, itself apart.
+    pub owners: Vec<BodyId>,
+    /// It believed it its own too: it sleeps there itself.
+    pub among: bool,
+    /// The far moments it holds.
+    pub moments: u32,
+    /// The heap before the bite as it believes it feeds, kJ.
+    pub heap_kj: u64,
+    /// Its gain: the bite as its share of its day of need.
+    pub gain: i64,
+    /// What the bite takes from what the heap would leave to its own far
+    /// moments in the owner's place.
+    pub loss: i64,
+    /// Its tie with those it believed it of, the mean, per mille.
+    pub tie: i64,
+    /// What weighs against: the loss as a loss of one's own, shared
+    /// among those it believed it of, each at its tie.
+    pub against: i64,
+    /// The same, the whole of it at the strongest of its ties.
+    pub against_most: i64,
+}
+
 impl Brains {
+    /// What « take » would have weighed for `eater` biting `bite_g` off
+    /// the thing `thing` (its id, where it lies, laid by a hand or not),
+    /// a food of `material` holding `grams` before the bite and gathered
+    /// at the tick `made` (a measure for the vivarium; the module's
+    /// text). Everything is read of `eater`'s own mind.
+    #[must_use]
+    pub fn would_take(
+        &self,
+        world: &World,
+        rules: &Content,
+        eater: BodyId,
+        thing: (ItemId, Pos, bool),
+        (material, grams, bite_g, made): (&str, u64, u64, u64),
+    ) -> Option<WouldTake> {
+        let body = world.body(eater)?;
+        let mind = self.minds.get(&eater)?;
+        let (today, season) = (today_u32(world), season_days(world));
+        let (door, owners, among) = match whose::believed(rules, mind, (today, season), thing) {
+            Believed::Own => (Door::Own, Vec::new(), true),
+            Believed::SeenLaid(by) => (Door::SeenLaid, vec![by], false),
+            Believed::Sleepers(who, among) => (Door::Sleeper, who, among),
+            Believed::Someone => (Door::Unknown, Vec::new(), false),
+            Believed::Nobody => (Door::Nobody, Vec::new(), false),
+        };
+        let material = rules
+            .materials
+            .iter()
+            .position(|m| m.id == material)
+            .and_then(|i| u16::try_from(i).ok())?;
+        let need = super::need_kj_per_day(rules, body).max(1);
+        let before = mind.stores.kj_of(material, grams);
+        let bite = mind.stores.kj_of(material, bite_g.min(grams));
+        let gain = i64::try_from(bite * 1_000_000 / need).unwrap_or(i64::MAX);
+        // Whether it believes the heap keeps till a moment: its age as
+        // seen and the keep it believes of its food, as its own heaps'.
+        let per_day = world.calendar().ticks_per_day().max(1);
+        let days = mind.stores.keep(material).map_or(0, |k| u64::from(k.days));
+        let end = made.saturating_add(days.saturating_mul(per_day)) / per_day;
+        let keeps = u32::try_from(end.saturating_sub(u64::from(today))).unwrap_or(u32::MAX);
+        let left = |kj: u64| mind.far.worth(need, (0, 0), (kj, keeps));
+        let loss = (left(before) - left(before - bite)).max(0);
+        let ties: Vec<i64> = owners
+            .iter()
+            .map(|&who| {
+                mind.circle(rules)
+                    .find(|c| c.who == who)
+                    .map_or(0, |c| others::tie(world, rules, (body, mind), c))
+            })
+            .collect();
+        let shares = i64::try_from(owners.len() + usize::from(among)).unwrap_or(i64::MAX);
+        let share = whose::owner_loss(rules, mind, loss / shares.max(1), true);
+        let most = ties.iter().copied().max().unwrap_or(0);
+        Some(WouldTake {
+            door,
+            among,
+            moments: u32::try_from(mind.far.count()).unwrap_or(u32::MAX),
+            heap_kj: before,
+            gain,
+            loss,
+            tie: ties.iter().sum::<i64>() / i64::try_from(ties.len().max(1)).unwrap_or(1),
+            against: ties.iter().map(|t| share.saturating_mul(*t) / 1000).sum(),
+            against_most: whose::owner_loss(rules, mind, loss, true).saturating_mul(most) / 1000,
+            owners,
+        })
+    }
+
     /// What each ate or took up itself of a thing it laid (in shadow:
     /// what its own hand took is not missing from what it finds again).
     pub(super) fn took_own(&mut self, events: &[Event]) {

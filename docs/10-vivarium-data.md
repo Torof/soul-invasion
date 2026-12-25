@@ -1652,7 +1652,7 @@ At each season's end (D77, lot 2 of the perception, 25 December 2026): what each
 
 ## The heap measured (`heap`)
 
-`heap`, after `tracts` (the model « possession et valeur », lot 1, 25 December 2026; D78): one measuring tool, four readings. It reads the world's truth and gives nothing to a mind; the block changes nothing in the run. A heap several laid into is mixed: what leaves it leaves each layer's share in proportion. The seasons are numbered from 0 at the run's start; a run ending inside a season reads it as it stands.
+`heap`, after `tracts` (the model « possession et valeur », lot 1, 25 December 2026; D78): one measuring tool, five readings. It reads the world's truth and gives nothing to a mind; the block changes nothing in the run. A heap several laid into is mixed: what leaves it leaves each layer's share in proportion. The seasons are numbered from 0 at the run's start; a run ending inside a season reads it as it stands.
 
 | Key | What | Unit |
 |---|---|---|
@@ -1719,6 +1719,38 @@ At each season's end (D77, lot 2 of the perception, 25 December 2026): what each
 | `heap.layers[].by_whom_kj[].what`, `.who`, `.name`, `.kj` | Who ate (`eaten`) or took up (`taken_up`) of its heaps | text; id; text; kilojoules |
 | `heap.story.id`, `.name` | The one who laid the most | id; text |
 | `heap.story.lines` | Its heaps line by line: journée, first minute after dawn, `laid` / `eaten` / `taken_up` / `rotted_or_gone`, who (id, name), kilojoules that journée | rows |
+| `heap.total.whose.bites`, `.eaten_kj` | The whole run: whose a heap was believed and what « take » would have weighed (the model « whose a thing is », lot 1, 25 December 2026; D78 amended), of every bite eaten off a lying heap another laid (what is eaten from the arms that took it up is not weighed; in shadow, no choice reads the belief): those bites (one a layer's share of a bite), and what they held | count; kilojoules |
+| `heap.total.whose.believed_by_door_kj.*.*` | By the door of the eater's belief: `own_too` (its hands remember laying into it), `seen_laid` (it saw it laid and remembers), `by_the_sleeper` (it saw one sleep there, or sleeps there itself), `someone_s_unknown` (laid by a hand where it knows no sleeper), `nobody_s`; each by the belief against who truly laid it: `right` (the layer is among those it believed it of), `wrong`, `names_nobody` | kilojoules |
+| `heap.total.whose.believed_its_own_too_kj` | Of them, those it believed its own too (it sleeps there itself, or laid into it) | kilojoules |
+| `heap.total.whose.take_would_have_weighed_kj.*` | What « take » would have weighed: `holds_no_far_moment` (the eater holds no far moment: the heap would leave nothing to any), `heap_exceeds` (the bite takes nothing from what the heap would leave to its own far moments in the owner's place), `heap_short_take_wins` (it takes something, and its gain outweighs the owner's loss at its tie), `heap_short_take_loses` | kilojoules |
+| `heap.total.whose.take_would_have_weighed_detail_kj.*.*.*` | The same, by what the eater is to the layer (`household`: the same home; `same_camp`; `other_camp`; `layer_dead`), then by its tie with those it believed the heap of (`a_tie`; `no_tie`: none, or it names nobody) | kilojoules |
+| `heap.total.whose.take_loses_at_its_strongest_tie_kj` | Those that would have lost with the whole loss at the strongest of its ties (a heap believed of several is counted lost in equal shares, each at its tie) | kilojoules |
+| `heap.by_tribe[].whose.bites`, `.eaten_kj` | By the layer's tribe: the bites eaten off a lying heap another laid, and what they held | count; kilojoules |
+| `heap.by_tribe[].whose.believed_by_door_kj.*.*` | By the door of the eater's belief, each against who truly laid it | kilojoules |
+| `heap.by_tribe[].whose.believed_its_own_too_kj` | Of them, those it believed its own too (it sleeps there itself, or laid into it) | kilojoules |
+| `heap.by_tribe[].whose.take_would_have_weighed_kj.*` | What « take » would have weighed, by verdict | kilojoules |
+| `heap.by_tribe[].whose.take_would_have_weighed_detail_kj.*.*.*` | The same, by what the eater is to the layer, then by its tie | kilojoules |
+| `heap.by_tribe[].whose.take_loses_at_its_strongest_tie_kj` | Those that would have lost with the whole loss at the strongest of its ties | kilojoules |
+| `heap.by_season_and_tribe[].whose.bites`, `.eaten_kj` | By season and the layer's tribe: the bites eaten off a lying heap another laid, and what they held | count; kilojoules |
+| `heap.by_season_and_tribe[].whose.believed_by_door_kj.*.*` | By the door of the eater's belief, each against who truly laid it | kilojoules |
+| `heap.by_season_and_tribe[].whose.believed_its_own_too_kj` | Of them, those it believed its own too (it sleeps there itself, or laid into it) | kilojoules |
+| `heap.by_season_and_tribe[].whose.take_would_have_weighed_kj.*` | What « take » would have weighed, by verdict | kilojoules |
+| `heap.by_season_and_tribe[].whose.take_would_have_weighed_detail_kj.*.*.*` | The same, by what the eater is to the layer, then by its tie | kilojoules |
+| `heap.by_season_and_tribe[].whose.take_loses_at_its_strongest_tie_kj` | Those that would have lost with the whole loss at the strongest of its ties | kilojoules |
+| `heap.layers[].whose.bites`, `.eaten_kj` | Each of the twelve layers: the bites eaten off a lying heap another laid, and what they held | count; kilojoules |
+| `heap.layers[].whose.believed_by_door_kj.*.*` | By the door of the eater's belief, each against who truly laid it | kilojoules |
+| `heap.layers[].whose.believed_its_own_too_kj` | Of them, those it believed its own too (it sleeps there itself, or laid into it) | kilojoules |
+| `heap.layers[].whose.take_would_have_weighed_kj.*` | What « take » would have weighed, by verdict | kilojoules |
+| `heap.layers[].whose.take_would_have_weighed_detail_kj.*.*.*` | The same, by what the eater is to the layer, then by its tie | kilojoules |
+| `heap.layers[].whose.take_loses_at_its_strongest_tie_kj` | Those that would have lost with the whole loss at the strongest of its ties | kilojoules |
+| `heap.meals_off_another_s_heap.note` | What a meal is here, in a line | text |
+| `heap.meals_off_another_s_heap.by_season[].season`, `.meals`, `.kj` | By season: the meals (the bites of one eater at one lying heap another laid, less than an hour apart), and what they held | number; count; kilojoules |
+| `heap.meals_off_another_s_heap.by_season[].would_lose`, `.would_lose_kj` | Of them, those that would have lost the weighing (half or more of their kilojoules in bites whose take would have lost), and what they held | count; kilojoules |
+| `heap.meals_off_another_s_heap.would_have_lost_the_most[].season`, `.day`, `.minute` | The forty meals that would have lost the most: when (the minute after dawn) | numbers |
+| `heap.meals_off_another_s_heap.would_have_lost_the_most[].eater`, `.eater_name`, `.layer`, `.layer_name`, `.eater_is` | Who ate, who truly laid, and what the eater is to the layer (`household`, `same_camp`, `other_camp`, `layer_dead`) | id; text |
+| `heap.meals_off_another_s_heap.would_have_lost_the_most[].kj`, `.lost_kj` | What it ate of another's laying, and of it in bites whose take would have lost | kilojoules |
+| `heap.meals_off_another_s_heap.would_have_lost_the_most[].gain_millionths`, `.against_millionths` | Its gain and what weighed against, summed over its bites | millionths of the eater's day of need |
+| `heap.meals_off_another_s_heap.would_have_lost_the_most[].bite.*` | Its first bite that would have lost: `door`, `believed_of` (names), `believed_its_own_too`, `far_moments_held`, `heap_believed_kj`, `gain_millionths`, `loss_millionths` (before the loss law and the tie), `tie_permille`, `against_millionths`, `against_at_strongest_tie_millionths` | object |
 
 ## The circles
 

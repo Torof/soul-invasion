@@ -92,6 +92,11 @@ impl Fars {
         self.list.is_empty()
     }
 
+    /// How many it holds.
+    pub(super) fn count(&self) -> usize {
+        self.list.len()
+    }
+
     /// The nearest moment's thing.
     pub(super) fn nearest(&self) -> Option<Noted> {
         self.list.first().map(|f| f.thing)
