@@ -52,6 +52,7 @@ pub mod children;
 pub mod continents;
 pub mod cost;
 pub mod hands;
+pub mod heap;
 pub mod illness;
 pub mod inventory;
 pub mod wood;
@@ -2490,6 +2491,9 @@ pub struct Report {
     /// The memory of tracts, each mind's at each season's end
     /// ([`tracts::TractsProbe`], D77, 25 December 2026).
     pub tracts: tracts::TractsProbe,
+    /// The heap measured (the model « possession et valeur », lot 1, 25
+    /// December 2026; [`heap::HeapProbe`]): its block of the JSON.
+    pub heap: serde_json::Value,
     /// Trust read at each season's end, with `--count-trust`
     /// ([`trust::TrustProbe`], 9 December 2026).
     pub trust: trust::TrustProbe,
@@ -3370,6 +3374,7 @@ pub fn run_watched(
     let mut sectors_probe = sectors::SectorsProbe::default();
     // The memory of tracts (D77, lot 2): read at each season's end.
     let mut tracts_probe = tracts::TractsProbe::default();
+    let mut heap_probe = heap::HeapProbe::default();
     // Trust, lot 0 (9 December 2026): read at each season's end.
     let mut trust_probe = trust::TrustProbe::new(settings.count_trust);
     let mut circles = Vec::new();
@@ -3487,6 +3492,7 @@ pub fn run_watched(
             tracts_probe.season_ended((&world, &brains, content), tick / ticks_per_day, |b| {
                 tribe_of(&people, b)
             });
+            heap_probe.season_ended((&world, &brains), tick / ticks_per_day, &people);
         }
         // The age-year whose ticks are elapsing, from 1 (D57's measures).
         let age_year = (tick - 1) / ticks_per_age_year + 1;
@@ -3893,6 +3899,8 @@ pub fn run_watched(
         // The trials (D50): what the brains tried, judged and copied, in
         // the chronicle, on the person's page and in the counters.
         journal.write((&world, content), (tick, day), &events, &batch);
+        // --- the heap measured (25 December 2026) ---
+        heap_probe.tick((&world, &brains, content), &events, &people);
         // --- the food carried home (25 November 2026) ---
         carried.thoughts((&world, &brains, content), &decisions, &batch);
         // --- end of the food carried home ---
@@ -4683,6 +4691,7 @@ pub fn run_watched(
     let bearers = bearers_map(&world, &content.crops, &presence, &rings, &mut land);
     let land_food = land.finish(&world, content, &land_camps, &land_picks);
     tracts_probe.finish(&land_food);
+    heap_probe.finish((&world, &brains), &people);
     let relief = relief_of(world.map(), map_scale * 2);
     let needs = &content.needs;
     let rates = vec![
@@ -4735,6 +4744,7 @@ pub fn run_watched(
         well: well_probe,
         sectors: sectors_probe,
         tracts: tracts_probe,
+        heap: heap_probe.json(&people, ticks_per_day),
         trust: trust_probe,
         circles,
         objectives: objectives_probe,
