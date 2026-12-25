@@ -275,6 +275,12 @@ pub struct PlaceRead {
     /// The places of its notebook that answer a gathering now, and those
     /// whose grove's floor is longer than a visit (`asks::floored`).
     pub spots: (u16, u16),
+    /// What it really did (a measure, 25 December 2026): the journée
+    /// before's minutes gathering, minutes walking (every walk), food
+    /// eaten and food gathered (per mille of a day of its need; the
+    /// gathered `u64::MAX` when it kept no such day), then this journée's
+    /// minutes gathering and walking so far.
+    pub before: [u64; 6],
 }
 
 /// What a weighing hands the trace: its frame, its ties, what it believed
@@ -447,6 +453,22 @@ fn place_read(
     let mut out = PlaceRead {
         lived: u8::try_from(lived.len()).unwrap_or(u8::MAX),
         spots: asks::floored(rules, (body, mind), today),
+        before: {
+            let per_day = world.calendar().ticks_per_day().max(1);
+            let need = super::need_kj_per_day(rules, body).max(1);
+            let e = &mind.effort;
+            let walk = |tiles: u64| mind.walk_milliminutes(tiles) / 1000;
+            [
+                e.last.1 * 1440 / per_day,
+                walk(e.last.0),
+                e.last.2 * 1000 / need,
+                mind.yesterday
+                    .filter(|y| u64::from(y.day) + 1 == u64::from(today))
+                    .map_or(u64::MAX, |y| y.gathered),
+                e.gather_ticks * 1440 / per_day,
+                walk(e.tiles),
+            ]
+        },
         ..PlaceRead::default()
     };
     for (c, want) in [1000, u64::try_from(takes).unwrap_or(0)]
