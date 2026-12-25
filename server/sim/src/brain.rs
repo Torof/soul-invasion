@@ -13946,6 +13946,7 @@ impl Brains {
                     (&self.food, &mind.stores),
                     (&mut seen, &mut patched),
                     (chunk, at, sight),
+                    &mut [0; 4],
                 )
             });
             if patch_reach(rules) > 0 && mind.unseen.len() < before {
@@ -13970,6 +13971,7 @@ impl Brains {
                         (&self.food, &mind.stores),
                         (&mut seen, &mut patched),
                         (chunk, at, sight),
+                        &mut [0; 4],
                     );
                 }
             }
@@ -14938,10 +14940,12 @@ fn look_timed(
                     (land.food, &mind.stores),
                     (&mut seen, &mut patched),
                     (chunk, at, sight),
+                    &mut nanos.look_plants_parts,
                 ) {
                     mind.unseen.push(chunk);
                 }
             }
+            let patches_from = Instant::now();
             see_patches(rules, (land.food, &mind.stores), &patched, &mut seen);
             let unseen = &mind.unseen;
             see_bare(
@@ -14951,6 +14955,7 @@ fn look_timed(
                 &|c| !unseen.contains(&c),
                 &mut seen,
             );
+            nanos.look_plants_parts[2] += cost::since(patches_from);
             let day = u32::try_from(today(world)).unwrap_or(u32::MAX);
             let now = world.tick().0;
             // Each kind it sees plants of shows whether it bears: fruit on a
@@ -14966,6 +14971,7 @@ fn look_timed(
             }
             fire::see_wood(world, rules, (at, day), mind);
             handwork::see_needs(world, rules, (at, day), mind);
+            let remember_from = Instant::now();
             remember_places(
                 land.food,
                 rules,
@@ -14975,6 +14981,7 @@ fn look_timed(
                 land.memory,
                 land.news,
             );
+            nanos.look_plants_parts[3] += cost::since(remember_from);
             if mind.unseen.is_empty() {
                 if mind.looks.len() >= LOOKS_KEPT {
                     mind.looks.remove(0);
@@ -15110,10 +15117,15 @@ fn count_plants(
     (food, beliefs): (&Food, &store::Stores),
     (seen, patched): (&mut BTreeMap<PlaceKey, Vec<Seen>>, &mut Vec<Patched>),
     (chunk, at, sight): (ChunkPos, Pos, i32),
+    parts: &mut [u64; 4],
 ) -> bool {
     let by_patch = patch_reach(rules) > 0;
     let side = place_side(rules);
-    let Some(placed) = bearers.get_mut(world, food, chunk) else {
+    let placing_from = Instant::now();
+    let placed = bearers.get_mut(world, food, chunk);
+    let bears_from = Instant::now();
+    parts[0] += cost::since_until(placing_from, bears_from);
+    let Some(placed) = placed else {
         return false;
     };
     // The chunk's plants tallied by place and kind once for all the minds
@@ -15121,6 +15133,8 @@ fn count_plants(
     // sight is read from its tally, one at its edge plant by plant, the
     // grams left on each read once; the same sums.
     placed.tallies(world, food, world.changes_in(chunk), side);
+    let places_from = Instant::now();
+    parts[1] += cost::since_until(bears_from, places_from);
     let Held {
         tallies, bearers, ..
     } = &*placed;
@@ -15195,6 +15209,7 @@ fn count_plants(
             });
         }
     }
+    parts[2] += cost::since(places_from);
     true
 }
 
@@ -24445,6 +24460,7 @@ mod tests {
                             (&brains.food, &mind.stores),
                             (&mut b.0, &mut b.1),
                             (chunk, at, sight),
+                            &mut [0; 4],
                         );
                         assert_eq!(old, new);
                     }

@@ -100,6 +100,24 @@ impl CostProbe {
         })
     }
 
+    /// The plant look's four parts, in seconds (the looks' stopwatch
+    /// split, D75, 25 December 2026): `look_plants_parts`.
+    #[allow(
+        clippy::cast_precision_loss,
+        clippy::float_arithmetic,
+        reason = "a measure in seconds for the reader, never the simulation"
+    )]
+    fn plants_parts(&self) -> Value {
+        let [placing, bearing, places, remembering] =
+            self.brain.nanos.look_plants_parts.map(|ns| ns as f64 / 1e9);
+        json!({
+            "placing": placing,
+            "bearing": bearing,
+            "places": places,
+            "remembering": remembering,
+        })
+    }
+
     /// The report's `meta.timing.brain`.
     #[must_use]
     #[allow(
@@ -195,6 +213,7 @@ impl CostProbe {
                 "look_water": s(n.look_water),
                 "look_food": s(n.look_food),
                 "look_plants": s(n.look_plants),
+                "look_plants_parts": self.plants_parts(),
                 "decide": s(n.decide),
                 "sweep": s(n.sweep),
                 "think_rest": s(n.think.saturating_sub(n.look + n.decide + n.sweep)),

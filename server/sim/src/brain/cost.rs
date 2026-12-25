@@ -440,6 +440,15 @@ pub struct Parts {
     pub look_food: u64,
     /// Of which the trees and plants bearing food.
     pub look_plants: u64,
+    /// Of the trees and plants bearing food, four parts (the looks'
+    /// stopwatch split, 25 December 2026, D75; measures only): placing a
+    /// chunk's plants where the brains hold them; reading what each
+    /// bears now; building the places from them (the tallies read in
+    /// sight, the patches, the bare places); remembering the places and
+    /// trimming them to those kept. The rest of `look_plants` is none of
+    /// the four: why it reads again, the seasons it learns, the wood and
+    /// the matters its gestures ask for.
+    pub look_plants_parts: [u64; 4],
     /// Deciding, each thought: the decision, its place to lie, its way.
     pub decide: u64,
     /// The sweep over every mind, each tick.

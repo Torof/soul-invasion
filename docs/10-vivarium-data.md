@@ -129,6 +129,7 @@ clock, the only field no seed decides.
 | `meta.timing.brain.by_age.adult.thoughts`, `.person_days`, `.per_person_day` | The thinkers 16 to 49 (in years of age): their thoughts, their person-journées, the thoughts a person-journée | count, count, ratio |
 | `meta.timing.brain.by_age.elder.thoughts`, `.person_days`, `.per_person_day` | The thinkers 50 and older (in years of age): their thoughts, their person-journées, the thoughts a person-journée | count, count, ratio |
 | `meta.timing.brain.seconds.look`, `.look_water`, `.look_food`, `.look_plants`, `.decide`, `.sweep`, `.think_rest`, `.think`, `.map_room`, `.map_paths`, `.world_step`, `.path_search`, `.probes`, `.loop` | Seconds on the wall: the look (and its parts: the water, the food lying, the trees and plants bearing), the decision, the sweep over every mind each tick, the rest of the brain's turn, the whole turn, of it the mental maps making room and searching their shortest ways (7 December 2026; within the look, the decision and the rest), the world's step, the walks' searches within it, the vivarium's own counting (the loop less the world and the brain), the whole run of ticks | seconds each |
+| `meta.timing.brain.seconds.look_plants_parts.placing`, `.bearing`, `.places`, `.remembering` | Within `look_plants`, four parts (the looks' stopwatch split, D75, 25 December 2026; measures only): placing a chunk's plants where the brains hold them; reading what each bears now (the tallies by place and kind counted again); building the places of 16 tiles from them (the tallies read in sight, the patches, the bare places); remembering the places and trimming them to those kept. What is left of `look_plants` is none of the four: why it reads again, the seasons learnt, the wood and the matters its gestures ask for | seconds each |
 | `meta.timing.brain.us_per_thought` | The brain's turn over its thoughts | microseconds |
 | `meta.timing.brain.ms_per_person_day` | The brain's turn over the person-journées | milliseconds |
 | `meta.memory.written` | Records written to the common memory over the run (D55) | count |
@@ -1572,6 +1573,24 @@ plants read).
 | `well[].figures.judged/gather`, `judged/gather_here`, `judged/whole` | Since the start: places ranked at the gathering choice (`place_to_gather`) by what they are worth to the mind wherever it stands (what it saw bearing, its belief of the kind's hour, its arms' room); the same with where it stands and how it weighs a trip now; places weighed whole (walks, barred, worth) | count |
 | `well[].figures.judged/read`, `judged/read_place` | Since the start: places read standing at them (`read_place`) by every input it reads of each plant (its hour believed, spent, left alone, a mate at it, grams left, barred from where it stands); the same, what bars it aside | count |
 | `well[].figures.judged/*/again`, `judged/*/same` | Of those, the judgements of a place the mind had judged before; of them, those on the same inputs as its last judgement of it | count |
+
+## The grid of sectors measured
+
+At each season's end (D75, lot 1, 25 December 2026): what the world's grid of sectors says grows in a sample of sectors, against the same counted thing by thing. No mind reads the grid; the block changes nothing in the run. The sample is the sectors of the three sizes each living body stands in, each once.
+
+| Field | Meaning | Unit |
+|---|---|---|
+| `sectors.sides_tiles` | The three sizes of sector, a side | tiles |
+| `sectors.kinds` | The kinds registered: each species of tree, then each kind of the flora | count |
+| `sectors.differing` | Over the run, the sampled sectors whose counts differ from the exact count: **0, or a bug** | count |
+| `sectors.seasons[].day` | The journées elapsed at this season's end | journées |
+| `sectors.seasons[].sampled` | The sectors of the sample, by size (32, 128, 512 tiles) | counts |
+| `sectors.seasons[].chunks`, `.things` | The chunks of the sample on the map, each once, and the trees and plants growing in them, counted thing by thing | count |
+| `sectors.seasons[].most_kinds.chunk`, `.vast` | The most kinds one chunk of the sample holds, and one 512-tile sector | count |
+| `sectors.seasons[].differing`, `.differences` | This season's sectors differing from the exact count, and the first five told | count; text |
+| `sectors.seasons[].read`, `.computed`, `.recomputed` | Since the run's start, by size: the sectors asked of the grid; those counted for the first time; those counted again (a chunk whose version moved, a wider sector with a change under it) | counts |
+| `sectors.seasons[].held`, `.bytes` | The sectors the grid holds counted, by size, and the room they take (keys, stamps, counts, and the changes counted under the wider sectors) | counts; bytes |
+| `sectors.seasons[].seconds.placing`, `.grid`, `.exact` | On the wall, this season's measure: placing the sample's land where it was not yet (the trees and bearers the grid reuses); reading the sample from the grid; counting it thing by thing | seconds |
 
 ## The circles
 
