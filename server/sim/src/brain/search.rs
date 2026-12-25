@@ -904,6 +904,9 @@ impl Brains {
                         .body(k)
                         .is_some_and(|b| alive(b) && within(b.pos(), here, sight));
                     if !in_sight && seen.lives.is_none() {
+                        if seen.out == 0 && nights > 0 {
+                            mind.absences.missed();
+                        }
                         seen.out = seen.out.max(nights);
                         if !mind.absences.hopes(nights) {
                             lost.push((p, k, seen.tie, nights, seen.day));
@@ -921,6 +924,9 @@ impl Brains {
                     .filter(|b| alive(b) && within(b.pos(), here, sight))
                     .map(Body::pos);
                 if at_camp.is_none() && seen.lives.is_none() {
+                    if seen.out == 0 && nights > 0 {
+                        mind.absences.missed();
+                    }
                     seen.out = seen.out.max(nights);
                 }
                 let quiet = if let Some(at) = at_camp {

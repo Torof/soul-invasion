@@ -61,6 +61,8 @@ pub mod learning;
 // --- the search for an absent kin (27 November 2026): its own module ---
 pub mod search;
 pub mod sectors;
+mod sequel;
+pub mod tracts;
 // --- water held in a hollow (29 November 2026) ---
 pub mod water;
 // --- end of water held in a hollow ---
@@ -2461,6 +2463,9 @@ pub struct Report {
     /// of food's keep and of their journée's eating at the end, and what
     /// was learnt in the run.
     pub stores: serde_json::Value,
+    /// What follows what (D76): the sequels of the living at the end,
+    /// what the notes did, each journée's far moments. Read by no choice.
+    pub sequels: serde_json::Value,
     /// What the living believe their effort costs at the end (K13, 3
     /// December 2026): innate, then learnt by the hunger that follows.
     pub effort: serde_json::Value,
@@ -2488,6 +2493,9 @@ pub struct Report {
     /// The grid of sectors against the exact count, at each season's end
     /// ([`sectors::SectorsProbe`], D75, 25 December 2026).
     pub sectors: sectors::SectorsProbe,
+    /// The memory of tracts, each mind's at each season's end
+    /// ([`tracts::TractsProbe`], D77, 25 December 2026).
+    pub tracts: tracts::TractsProbe,
     /// Trust read at each season's end, with `--count-trust`
     /// ([`trust::TrustProbe`], 9 December 2026).
     pub trust: trust::TrustProbe,
@@ -3370,6 +3378,8 @@ pub fn run_watched(
     let mut well_probe = well::WellProbe::new(settings.count_well);
     // The grid of sectors (D75, lot 1): measured at each season's end.
     let mut sectors_probe = sectors::SectorsProbe::default();
+    // The memory of tracts (D77, lot 2): read at each season's end.
+    let mut tracts_probe = tracts::TractsProbe::default();
     // Trust, lot 0 (9 December 2026): read at each season's end.
     let mut trust_probe = trust::TrustProbe::new(settings.count_trust);
     let mut circles = Vec::new();
@@ -3484,6 +3494,9 @@ pub fn run_watched(
             );
             wood_probe.take((&world, &brains), tick / ticks_per_day);
             sectors_probe.season_ended(&world, tick / ticks_per_day);
+            tracts_probe.season_ended((&world, &brains, content), tick / ticks_per_day, |b| {
+                tribe_of(&people, b)
+            });
         }
         // The age-year whose ticks are elapsing, from 1 (D57's measures).
         let age_year = (tick - 1) / ticks_per_age_year + 1;
@@ -4679,6 +4692,7 @@ pub fn run_watched(
     let rings = land_food::ring_chunks(&world, &land_camps);
     let bearers = bearers_map(&world, &content.crops, &presence, &rings, &mut land);
     let land_food = land.finish(&world, content, &land_camps, &land_picks);
+    tracts_probe.finish(&land_food);
     let relief = relief_of(world.map(), map_scale * 2);
     let needs = &content.needs;
     let rates = vec![
@@ -4730,6 +4744,7 @@ pub fn run_watched(
         wood: wood_probe,
         well: well_probe,
         sectors: sectors_probe,
+        tracts: tracts_probe,
         trust: trust_probe,
         circles,
         objectives: objectives_probe,
@@ -4738,6 +4753,7 @@ pub fn run_watched(
         ties_deaths: ties_deaths_json(&brains, world.calendar().ticks_per_day()),
         fatigue: fatigue_probe,
         stores: stores_json(&brains.stores_measure(&world, content)),
+        sequels: sequel::sequels_json(&brains, &brains.sequels_measure(&world)),
         effort: effort_json(&brains.effort_measure(&world)),
         soi: soi_json(&brains.soi_measure(&world, content)),
         children: children_probe,
