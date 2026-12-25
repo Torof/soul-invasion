@@ -158,6 +158,25 @@ impl Tracts {
         }
     }
 
+    /// Every place where it saw a kind whose tract held food at its last
+    /// sight of it, with the kind (the move's trace, 25 December 2026: a
+    /// count in shadow of what the tracts would make known around a
+    /// place; read by no choice).
+    pub(super) fn holding(&self) -> Vec<(PlaceKey, u16)> {
+        let mut out = Vec::new();
+        for (&(tx, ty), tract) in &self.held {
+            for grown in tract.kinds.iter().filter(|g| g.held) {
+                for bit in (0..SQUARES * SQUARES).filter(|b| grown.squares & (1 << b) != 0) {
+                    out.push((
+                        (tx * SQUARES + bit % SQUARES, ty * SQUARES + bit / SQUARES),
+                        grown.kind,
+                    ));
+                }
+            }
+        }
+        out
+    }
+
     /// The bytes it holds, the tree's nodes left out.
     fn bytes(&self) -> u64 {
         let size = |n: usize| u64::try_from(n).unwrap_or(u64::MAX);
@@ -282,6 +301,9 @@ mod tests {
             "pub use tracts::{SQUARES as TRACT_SQUARES, TractHeld, TractKey, TractsHeld};",
             "tracts: tracts::Tracts,",
             "tracts: tracts::Tracts::default(),",
+            // The move's trace (25 December 2026): a count in shadow of
+            // what the tracts would make known, read by no choice.
+            "let beside = mind.tracts.holding();",
         ];
         let sources = other_sources();
         assert!(sources.len() > 10, "the brain's files are read");

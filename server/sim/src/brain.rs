@@ -103,6 +103,7 @@ use worlds::{Lives, Worlds};
 
 mod absences;
 mod acting;
+mod asks;
 mod bed;
 mod belief;
 mod book;
@@ -122,6 +123,7 @@ mod dependence;
 mod desire;
 mod dials;
 mod doubt;
+mod dwell;
 mod ears;
 mod eaten;
 mod effort;
@@ -27484,6 +27486,54 @@ mod tests {
         counted::count(false);
         place_to_gather(&world, &rules, here, &mind, side, None);
         assert_eq!(figures()["judged/gather"], 0);
+    }
+
+    /// The reading of a point (the lot 1 of the place, step 1, 25
+    /// December 2026; [`dwell`], [`asks`]): the same point reads the same
+    /// wherever its mind lives, and a place found bare for the crop gives
+    /// nothing (what `missing_near` took off as a share, the reading
+    /// holds by itself).
+    #[test]
+    fn a_point_reads_the_same_wherever_its_mind_lives_and_a_place_found_bare_gives_nothing() {
+        let (world, rules, id, _) = by_a_ripe_bramble(0);
+        let body = world.body(id).unwrap();
+        let here = body.pos();
+        let side = place_side(&rules);
+        let own = place_of(here, side);
+        let hazels = (own.0 + 2, own.1);
+        let mut mind = Mind::new(here);
+        mind.stores = store::Stores::default().knowing(&rules);
+        let food = food_now(&world, &rules);
+        let hazel = food.numbers["hazel"];
+        mind_saw_seasons(&food, &mut mind);
+        mind.places.insert(hazels, place_with(&food, hazel, 1));
+        let read = |mind: &Mind, at: Pos| {
+            let asked: Vec<dwell::Asked> = asks::asked(&rules, (body, mind), (1000, (1, 0)), &[])
+                .into_iter()
+                .map(|a| a.1)
+                .collect();
+            let walk = |a: Pos, b: Pos| asks::walk(&world, &rules, mind, (a, b));
+            let ground = dwell::Ground {
+                walk: &walk,
+                light: asks::light(&world, &rules),
+            };
+            dwell::read(at, &asked, &ground)
+        };
+        // Two needs of the weighing's set are answered at a spot kept:
+        // the drink (no water known here: unknown) and the gathering.
+        let point = place_centre(hazels, side);
+        let lives_here = read(&mind, point);
+        assert_eq!(lives_here.len(), 2);
+        assert!(!lives_here[0].known);
+        assert!(lives_here[1].known && lives_here[1].served == 1000);
+        // Its home anywhere else: the same point, the same reading.
+        let mut elsewhere = mind.clone();
+        elsewhere.ways.home = Pos::new(here.x + 5000, here.y);
+        assert_eq!(read(&elsewhere, point), lives_here);
+        // Found bare for this crop: the place gives nothing.
+        let year = mind.seasons.now(hazel).unwrap().year;
+        mind.places.get_mut(&hazels).unwrap().spend(hazel, year);
+        assert_eq!(read(&mind, point)[1], dwell::Got::default());
     }
 
     #[test]
