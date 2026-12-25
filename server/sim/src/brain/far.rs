@@ -18,15 +18,25 @@
 //!
 //! **No kind in the law.** As a note declares what it touches
 //! ([`super::noted::Touch`]), what a list leaves declares what it
-//! relieves. One thing a list leaves has a declaration today: food, laid
-//! or carried, relieves the hunger and the body melting, as a meal does
-//! in the weighing ([`relieved_by_food`]). For a moment of cold, of
+//! relieves. One thing a list leaves has a declaration today: food laid
+//! relieves the hunger and the body melting, as a meal does in the
+//! weighing ([`relieved_by_food`]). For a moment of cold, of
 //! thirst, of a close one away, a list leaves nothing yet: it is worth
 //! nothing there, with no branch of ours.
 //!
 //! **A kilojoule relieves once**: the nearest moment first, the rest the
 //! next (a lean time is held twice, by its hunger and by its body
 //! melting).
+//!
+//! **What is held is not yet laid** (26 December 2026; the study
+//! `content/ai-reserve/review/plan/cerveau/suite-lot2-2026-12-25.md`).
+//! What a list leaves is what it laid: what its arms still hold at its
+//! end is left nowhere, and is worth nothing there until a list lays it
+//! ([`super::shadow::Kind::Lay`], or the act « carry home and lay » come
+//! home). Before, what it carried counted as laid already: walking home
+//! to lay it was worth nothing, and a body stood with its arms full.
+//! What it would still gather counts what it carries as on its way
+//! ([`Fars::lacking`]).
 //!
 //! **Keeping is yes or no**: food rots at a date in the world; the head
 //! reads what it believes each food keeps ([`super::store::Stores::keep`])
@@ -58,9 +68,11 @@ pub(super) struct Far {
     /// The need then, kJ: the size the thing came with, of its own day's
     /// eating and of those its hand feeds.
     need_kj: u64,
-    /// What it holds now (carried, laid where it sleeps) that it believes
-    /// still good then, kJ.
+    /// What it laid where it sleeps that it believes still good then, kJ.
     have_kj: u64,
+    /// What it carries that it believes still good then, kJ: left there
+    /// only by a list that lays it.
+    carried_kj: u64,
     /// Its chance, per mille.
     chance: u64,
 }
@@ -85,16 +97,21 @@ impl Fars {
         self.list.first().map(|f| f.thing)
     }
 
-    /// What `old` kJ left of what it held and `new` kJ more, believed to
-    /// keep `keeps` journées, relieve at its far moments, in millionths
-    /// of a day of `need` kJ; with what each moment still lacks, summed
-    /// over those `new` would reach.
-    fn read(&self, need: u64, old: u64, (new, keeps): (u64, u32)) -> (i64, u64) {
+    /// What `old` kJ left of what it had laid, `laid` kJ of what it
+    /// carried laid by the list, and `new` kJ more, believed to keep
+    /// `keeps` journées, relieve at its far moments, in millionths of a
+    /// day of `need` kJ; with what each moment still lacks, summed over
+    /// those `new` would reach.
+    fn read(&self, need: u64, (old, laid): (u64, u64), (new, keeps): (u64, u32)) -> (i64, u64) {
         let need = need.max(1);
         let (mut used, mut value, mut lack) = (0_u64, 0_u128, 0_u64);
         for f in &self.list {
             let reach = keeps >= f.left;
-            let stock = f.have_kj.min(old) + if reach { new } else { 0 };
+            let stock = f
+                .have_kj
+                .min(old)
+                .saturating_add(f.carried_kj.min(laid))
+                .saturating_add(if reach { new } else { 0 });
             let relief = stock.saturating_sub(used).min(f.need_kj);
             used += relief;
             if reach {
@@ -113,24 +130,25 @@ impl Fars {
         (i64::try_from(value).unwrap_or(i64::MAX), lack)
     }
 
-    /// What a list that leaves `old` kJ of what it held and `new` kJ more
-    /// keeping `keeps` journées is worth at its far moments.
-    pub(super) fn worth(&self, need: u64, old: u64, new: (u64, u32)) -> i64 {
-        self.read(need, old, new).0
+    /// What a list that leaves `old` kJ of what it had laid, `laid` kJ of
+    /// what it carried, and `new` kJ more keeping `keeps` journées is
+    /// worth at its far moments.
+    pub(super) fn worth(&self, need: u64, held: (u64, u64), new: (u64, u32)) -> i64 {
+        self.read(need, held, new).0
     }
 
     /// The kilojoules more of a food keeping `keeps` journées that would
     /// still relieve something at its far moments: past them, one more is
-    /// worth nothing there.
+    /// worth nothing there. What it carries counts as on its way.
     pub(super) fn lacking(&self, keeps: u32) -> u64 {
-        self.read(1, u64::MAX, (0, keeps)).1
+        self.read(1, (u64::MAX, u64::MAX), (0, keeps)).1
     }
 }
 
 #[cfg(test)]
 impl Fars {
     /// One far moment `left` journées ahead (a test's): the need then,
-    /// what it holds that keeps till then, its chance per mille; its
+    /// what it laid that keeps till then, its chance per mille; its
     /// patience `half` journées.
     pub(in crate::brain) fn one(
         left: u32,
@@ -144,10 +162,19 @@ impl Fars {
                 left,
                 need_kj,
                 have_kj,
+                carried_kj: 0,
                 chance,
             }],
             half,
         }
+    }
+
+    /// The same, carrying `kj` that keeps till its moments (a test's).
+    pub(in crate::brain) fn carrying(mut self, kj: u64) -> Self {
+        for f in &mut self.list {
+            f.carried_kj = kj;
+        }
+        self
     }
 }
 
@@ -179,8 +206,8 @@ pub(super) fn refresh(world: &World, rules: &Content, body: &Body, mind: &mut Mi
                 thing: m.thing,
                 left,
                 need_kj: eats * u64::from(m.size) / 1000,
-                have_kj: pooling::kept_kj(world, rules, body.pos(), mind, by)
-                    + super::carried_kept(mind, per_day, by),
+                have_kj: pooling::kept_kj(world, rules, body.pos(), mind, by),
+                carried_kj: super::carried_kept(mind, per_day, by),
                 chance: u64::from(m.chance),
             }
         })
@@ -200,6 +227,7 @@ mod tests {
             left,
             need_kj,
             have_kj,
+            carried_kj: 0,
             chance,
         }
     }
@@ -216,16 +244,16 @@ mod tests {
             half: 16,
         };
         // A food that keeps 3 journées is not there in 16.
-        assert_eq!(one.worth(need, 0, (15_000, 3)), 0);
+        assert_eq!(one.worth(need, (0, 0), (15_000, 3)), 0);
         assert_eq!(one.lacking(3), 0);
         // One that keeps: 15,000 kJ are two days of need, at one chance
         // in two, at half for a patience of 16 journées at 16 journées.
-        assert_eq!(one.worth(need, 0, (15_000, 64)), 500_000);
+        assert_eq!(one.worth(need, (0, 0), (15_000, 64)), 500_000);
         assert_eq!(one.lacking(64), 30_000);
         // Past the size, nothing more.
         assert_eq!(
-            one.worth(need, 0, (30_000, 64)),
-            one.worth(need, 0, (90_000, 64))
+            one.worth(need, (0, 0), (30_000, 64)),
+            one.worth(need, (0, 0), (90_000, 64))
         );
         // What it already holds that keeps counts first.
         let held = Fars {
@@ -234,15 +262,30 @@ mod tests {
         };
         assert_eq!(held.lacking(64), 10_000);
         // Eaten into, what it held relieves less.
-        assert!(held.worth(need, 5_000, (0, 0)) < held.worth(need, 20_000, (0, 0)));
+        assert!(held.worth(need, (5_000, 0), (0, 0)) < held.worth(need, (20_000, 0), (0, 0)));
+        // What it carries is left there only by a list that lays it, and
+        // counts as on its way for what it would still gather.
+        let arms = Fars {
+            list: vec![Far {
+                carried_kj: 8_000,
+                ..far(16, 30_000, 0, 500)
+            }],
+            half: 16,
+        };
+        assert_eq!(arms.worth(need, (0, 0), (0, 0)), 0);
+        assert_eq!(
+            arms.worth(need, (0, 8_000), (0, 0)),
+            one.worth(need, (0, 0), (8_000, 64))
+        );
+        assert_eq!(arms.lacking(64), 22_000);
         // Two moments of one lean time: a kilojoule relieves once.
         let two = Fars {
             list: vec![far(16, 30_000, 0, 500), far(16, 30_000, 0, 500)],
             half: 16,
         };
         assert_eq!(
-            two.worth(need, 0, (30_000, 64)),
-            one.worth(need, 0, (30_000, 64))
+            two.worth(need, (0, 0), (30_000, 64)),
+            one.worth(need, (0, 0), (30_000, 64))
         );
         assert_eq!(two.lacking(64), 60_000);
         // No patience read: no fading.
@@ -250,6 +293,6 @@ mod tests {
             list: vec![far(16, 30_000, 0, 500)],
             half: 0,
         };
-        assert_eq!(patient.worth(need, 0, (15_000, 64)), 1_000_000);
+        assert_eq!(patient.worth(need, (0, 0), (15_000, 64)), 1_000_000);
     }
 }

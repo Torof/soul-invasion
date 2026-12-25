@@ -132,12 +132,15 @@ pub enum Kind {
     /// that turned to it (the appreciation's lot 4a, 24 December 2026,
     /// `brain::desire`): the walk to that person, then its wait there.
     Embrace,
+    /// Lay where it sleeps what it carries (26 December 2026): the walk
+    /// there, then what its arms held is laid, its arms free.
+    Lay,
 }
 
 impl Kind {
     /// Every kind of objective there is, in the order of the measures
     /// ([`Kind::index`], whose match refuses a kind not listed).
-    pub const ALL: [Kind; 11] = [
+    pub const ALL: [Kind; 12] = [
         Kind::Drink,
         Kind::EatCarried,
         Kind::EatHearth,
@@ -149,6 +152,7 @@ impl Kind {
         Kind::Endure,
         Kind::Bed,
         Kind::Embrace,
+        Kind::Lay,
     ];
 
     /// Its place in [`Kind::ALL`].
@@ -166,6 +170,7 @@ impl Kind {
             Kind::Endure => 8,
             Kind::Bed => 9,
             Kind::Embrace => 10,
+            Kind::Lay => 11,
         }
     }
 
@@ -184,6 +189,7 @@ impl Kind {
             Kind::Endure => "endure",
             Kind::Bed => "bed",
             Kind::Embrace => "embrace",
+            Kind::Lay => "lay",
         }
     }
 
@@ -336,6 +342,9 @@ pub(super) struct Piece {
     /// (0: unknown, or not a gathering); read by its far moments alone
     /// ([`super::far`]).
     keeps: u32,
+    /// A gathering: the kilojoules a kilogram of what it gathers holds
+    /// (0: not known, its arms not read).
+    kg_kj: u32,
 }
 
 impl Piece {
@@ -351,6 +360,7 @@ impl Piece {
             gain: 0,
             who: None,
             keeps: 0,
+            kg_kj: 0,
         }
     }
 
@@ -420,6 +430,22 @@ impl Piece {
 pub(super) struct Rival {
     pub(super) step: Step,
     pub(super) piece: Piece,
+    /// What its piece makes possible next, with the proposer that answers
+    /// it: weighed after it in the same list, and held as the list's
+    /// next objective (26 December 2026: its arms free, laying is worth
+    /// the armful they can take).
+    pub(super) then: Option<(Step, Piece)>,
+}
+
+impl Rival {
+    /// The rival of `step` doing `piece`, nothing after it.
+    pub(super) fn of(step: Step, piece: Piece) -> Self {
+        Rival {
+            step,
+            piece,
+            then: None,
+        }
+    }
 }
 
 /// What it held when it thought, as a piece the weighing weighs.
@@ -667,6 +693,7 @@ impl Entry {
         let store = self.piece.key.kind == Kind::Store;
         let want = want_kj(rules, body, mind, store, self.piece.keeps);
         gather_at(mind, self.piece.kj, (self.piece.key.at, store, want))
+            .in_arms(self.piece.kg_kj, mind)
             .doubted(self.piece.doubt)
             .keeping(self.piece.keeps)
     }
@@ -857,6 +884,11 @@ struct State {
     /// the list leaves for its far moments ([`super::far`]).
     stored: u64,
     stored_keeps: u32,
+    /// What it carried that the list laid, kJ ([`Kind::Lay`]); and
+    /// whether the list lays what it carries when it comes to where it
+    /// sleeps (the act « carry home and lay », [`Kind::Store`]).
+    laid: u64,
+    lays: bool,
     /// What its far moments added to its value ([`Laws::far`]).
     far: i64,
     /// What it lacks at the thought and has not relieved yet: thirst in
@@ -922,15 +954,7 @@ pub(super) fn gather(
     (at, store, want_kj): (Pos, bool, u64),
 ) -> Piece {
     gather_at(mind, kj_per_hour(rules, kind, gives), (at, store, want_kj))
-        .with_room(
-            crop_of(rules, kind, gives)
-                .and_then(|i| rules.material(&rules.crops[i].gives)?.food)
-                .map_or(u64::MAX, |f| {
-                    u64::from(mind.room_g) * u64::from(f.energy_kj_per_kg) / 1000
-                }),
-            want_kj,
-            mind,
-        )
+        .in_arms(kg_kj_of(rules, kind, gives), mind)
         .keeping(keeps_of(rules, mind, kind, gives))
 }
 
@@ -964,19 +988,34 @@ pub(super) fn gather_at(mind: &Mind, kj: u64, (at, store, want_kj): (Pos, bool, 
         gain: 0,
         who: None,
         keeps: 0,
+        kg_kj: 0,
     }
 }
 
+/// The kilojoules a kilogram of what the plant `kind` gives holds (0: no
+/// food of the content).
+pub(super) fn kg_kj_of(rules: &Content, kind: &str, gives: Option<&str>) -> u32 {
+    crop_of(rules, kind, gives)
+        .and_then(|i| rules.material(&rules.crops[i].gives)?.food)
+        .map_or(0, |f| f.energy_kj_per_kg)
+}
+
 impl Piece {
-    /// Its minutes bounded by what its arms take (`room_kj`).
-    fn with_room(mut self, room_kj: u64, want_kj: u64, mind: &Mind) -> Self {
-        self.minutes = want_kj
-            .min(room_kj)
-            .saturating_mul(60)
-            .checked_div(self.kj)
-            .unwrap_or(0)
-            .min(mind.light_umin / 1_000_000);
-        self.stop = self.minutes;
+    /// What the head weighed is what the body does (26 December 2026): a
+    /// gathering of a food of `kg_kj` kilojoules a kilogram ends where
+    /// its arms are full, as its body has them now ([`Mind::room_g`]):
+    /// its minutes bounded by what they take. Before, only a plant in
+    /// sight was read so; a place remembered was weighed to all it
+    /// wanted, three times what its arms took.
+    pub(super) fn in_arms(mut self, kg_kj: u32, mind: &Mind) -> Self {
+        self.kg_kj = kg_kj;
+        if kg_kj > 0 {
+            let room_kj = u64::from(mind.room_g) * u64::from(kg_kj) / 1000;
+            self.minutes = self
+                .minutes
+                .min(room_kj.saturating_mul(60).checked_div(self.kj).unwrap_or(0));
+            self.stop = self.minutes;
+        }
         self
     }
 }
@@ -1031,6 +1070,7 @@ pub(super) fn held(
                 gain: 0,
                 who: None,
                 keeps: 0,
+                kg_kj: 0,
             }),
         };
     }
@@ -1685,36 +1725,7 @@ impl<'a> Laws<'a> {
                 self.pass(s, minutes, Spend::Gather, place);
                 self.eat(body, s, rate * minutes / 60, chance);
             }
-            Kind::Store => {
-                let (minutes, rate, place) = self.gathering(s, (minutes, p.kj), p.key.at);
-                self.pass(s, minutes, Spend::Gather, place);
-                if self.shadow.get() {
-                    // The one weighing in shadow: carried to its bed, worth
-                    // the hunger it fills there ([`Laws::pot`]).
-                    let kj = rate * minutes / 60;
-                    s.carried += kj * u64::try_from(chance.clamp(0, 100)).unwrap_or(0) / 100;
-                    return;
-                }
-                // What tonight still asks of it is worth its share of a
-                // day of need, the nearest moment; the rest is left for
-                // its far moments, worth what they give it at the list's
-                // end ([`Laws::far`]). Before (25 December 2026): past
-                // what tonight asks, worth nothing (the « tonight » cap).
-                let all = rate * minutes / 60;
-                let kj = all.min(s.store_left);
-                s.store_left -= kj;
-                let permille = i64::try_from(kj * 1_000_000 / self.need).unwrap_or(i64::MAX);
-                s.value += permille * chance / 100;
-                let rest = (all - kj) * u64::try_from(chance.clamp(0, 100)).unwrap_or(0) / 100;
-                if rest > 0 {
-                    s.stored_keeps = if s.stored == 0 {
-                        p.keeps
-                    } else {
-                        s.stored_keeps.min(p.keeps)
-                    };
-                    s.stored += rest;
-                }
-            }
+            Kind::Store => self.store(s, p, minutes, chance),
             Kind::Gesture => {
                 let m = if part == Part::Again {
                     p.minutes + p.done
@@ -1767,7 +1778,54 @@ impl<'a> Laws<'a> {
                     s.value += p.gain * chance / 100;
                 }
             }
+            Kind::Lay => {
+                // Come to where it sleeps (the walk above), what it
+                // carries is laid: left there for its far moments
+                // ([`Laws::far`]), and at hand for its meal there. The
+                // laying's own minutes are not read (a simplification,
+                // named).
+                s.laid = s.laid.saturating_add(s.carried);
+                s.share = s.share.saturating_add(s.carried);
+                s.carried = 0;
+            }
             Kind::Project | Kind::Endure | Kind::Bed => {}
+        }
+    }
+
+    /// A gathering for its store done for `minutes` at its chance: what
+    /// tonight still asks, and the rest left for its far moments.
+    fn store(&self, s: &mut State, p: &Piece, minutes: u64, chance: i64) {
+        let (minutes, rate, place) = self.gathering(s, (minutes, p.kj), p.key.at);
+        self.pass(s, minutes, Spend::Gather, place);
+        if self.shadow.get() {
+            // The one weighing in shadow: carried to its bed, worth
+            // the hunger it fills there ([`Laws::pot`]).
+            let kj = rate * minutes / 60;
+            s.carried += kj * u64::try_from(chance.clamp(0, 100)).unwrap_or(0) / 100;
+            return;
+        }
+        // What tonight still asks of it is worth its share of a
+        // day of need, the nearest moment; the rest is left for
+        // its far moments, worth what they give it at the list's
+        // end ([`Laws::far`]). Before (25 December 2026): past
+        // what tonight asks, worth nothing (the « tonight » cap).
+        // The act is « carry home and lay »: what it holds is
+        // laid when the list comes to where it sleeps
+        // ([`Laws::far`]).
+        s.lays = true;
+        let all = rate * minutes / 60;
+        let kj = all.min(s.store_left);
+        s.store_left -= kj;
+        let permille = i64::try_from(kj * 1_000_000 / self.need).unwrap_or(i64::MAX);
+        s.value += permille * chance / 100;
+        let rest = (all - kj) * u64::try_from(chance.clamp(0, 100)).unwrap_or(0) / 100;
+        if rest > 0 {
+            s.stored_keeps = if s.stored == 0 {
+                p.keeps
+            } else {
+                s.stored_keeps.min(p.keeps)
+            };
+            s.stored += rest;
         }
     }
 
@@ -1882,16 +1940,27 @@ impl<'a> Laws<'a> {
     /// there is worth the need relieved then, at the moment's chance,
     /// faded by its patience; against what it would leave doing nothing
     /// (`base`), so a list that leaves nothing more adds nothing.
-    fn far(&self, s: &mut State, base: i64) {
+    ///
+    /// What is held is not yet laid (26 December 2026): the list leaves
+    /// what it had laid, what it laid of what it carried ([`Kind::Lay`]),
+    /// and, when it sleeps where it lays (`home`), what the act « carry
+    /// home and lay » brought there in its arms ([`Kind::Store`]).
+    /// Before, all it carried counted as laid, whatever the list did.
+    fn far(&self, s: &mut State, base: i64, home: bool) {
         if self.mind.far.is_empty() {
             return;
         }
-        let left = s.carried.saturating_add(s.share);
-        let v = self
-            .mind
-            .far
-            .worth(self.need, left, (s.stored, s.stored_keeps))
-            - base;
+        // What the list laid went to its heaps there (`share`): what it
+        // had laid is the rest.
+        let old = s.share.saturating_sub(s.laid);
+        let comes = home && s.lays;
+        let laid = s.laid.saturating_add(if comes { s.carried } else { 0 });
+        let new = if comes {
+            (s.stored, s.stored_keeps)
+        } else {
+            (0, 0)
+        };
+        let v = self.mind.far.worth(self.need, (old, laid), new) - base;
         s.value += v;
         s.far += v;
     }
@@ -1948,11 +2017,18 @@ pub(super) fn bound(
             // give the rest ([`super::far`]).
             let all = piece.kj.saturating_mul(piece.minutes) / 60;
             let near = all.min(mind.home_seen.1);
-            let far = mind.far.worth(need, u64::MAX, (all - near, piece.keeps))
-                - mind.far.worth(need, u64::MAX, (0, 0));
+            let far = mind
+                .far
+                .worth(need, (u64::MAX, u64::MAX), (all - near, piece.keeps))
+                - mind.far.worth(need, (u64::MAX, 0), (0, 0));
             i64::try_from(near * 1_000_000 / need)
                 .unwrap_or(0)
                 .saturating_add(far)
+        }
+        // What its far moments give what it carries, once laid.
+        Kind::Lay => {
+            mind.far.worth(need, (u64::MAX, u64::MAX), (0, 0))
+                - mind.far.worth(need, (u64::MAX, 0), (0, 0))
         }
         Kind::Way | Kind::Project | Kind::Embrace => piece.gain,
         Kind::Gesture | Kind::Endure | Kind::Bed => 0,
@@ -2222,7 +2298,11 @@ struct Sequence {
 }
 
 /// The sequences of `hold` with `rival` (the rival's index `r`).
-fn sequences_with(hold: Option<Piece>, (r, rival): (usize, Piece), here: Pos) -> Vec<Sequence> {
+fn sequences_with(
+    hold: Option<Piece>,
+    (r, rival, then): (usize, Piece, Option<Piece>),
+    here: Pos,
+) -> Vec<Sequence> {
     let seq = |moment, steps, lets_h_go| Sequence {
         moment,
         steps,
@@ -2230,16 +2310,19 @@ fn sequences_with(hold: Option<Piece>, (r, rival): (usize, Piece), here: Pos) ->
         rival: Some(r),
     };
     let none = (None, Part::Whole);
+    // What the rival makes possible next follows it, where the list has
+    // room for it.
+    let then = (then, Part::Whole);
     let Some(hold) = hold else {
         return vec![seq(
             Moment::Take,
-            [(Some(rival), Part::Whole), none, none],
+            [(Some(rival), Part::Whole), then, none],
             false,
         )];
     };
     let mut seqs = vec![seq(
         Moment::Continue,
-        [(Some(hold), Part::Whole), (Some(rival), Part::Whole), none],
+        [(Some(hold), Part::Whole), (Some(rival), Part::Whole), then],
         false,
     )];
     if hold.stop < hold.minutes {
@@ -2267,12 +2350,12 @@ fn sequences_with(hold: Option<Piece>, (r, rival): (usize, Piece), here: Pos) ->
         } else {
             Moment::SetAside
         },
-        [(Some(rival), Part::Whole), (Some(hold), back), none],
+        [(Some(rival), Part::Whole), (Some(hold), back), then],
         false,
     ));
     seqs.push(seq(
         Moment::Replace,
-        [(Some(rival), Part::Whole), none, none],
+        [(Some(rival), Part::Whole), then, none],
         true,
     ));
     seqs
@@ -2297,6 +2380,8 @@ fn start_of(world: &World, rules: &Content, (id, body): (BodyId, &Body), mind: &
         store_left: mind.home_seen.1,
         stored: 0,
         stored_keeps: 0,
+        laid: 0,
+        lays: false,
         far: 0,
         thirst_owed: i64::from(c.thirst.points()) * 1000,
         hunger_owed: u64::from(c.hunger.points()) * u64::from(rules.needs.kj_per_hunger_point),
@@ -2332,10 +2417,7 @@ fn to_wake(
 ) -> (State, bool, i64) {
     let (world, rules, body) = ctx;
     // What its far moments give what it holds already, whatever it does.
-    let base = laws
-        .mind
-        .far
-        .worth(laws.need, start.carried.saturating_add(start.share), (0, 0));
+    let base = laws.mind.far.worth(laws.need, (start.share, 0), (0, 0));
     let pieces = |night: Night| {
         laws.night.set(night);
         let mut s = start;
@@ -2360,7 +2442,7 @@ fn to_wake(
         let mut s = pieces(night);
         laws.to_bed(ctx, &mut s);
         laws.wake(&mut s);
-        laws.far(&mut s, base);
+        laws.far(&mut s, base, true);
         s.value -= (beds.price)(night.bed, false);
         s
     });
@@ -2382,7 +2464,7 @@ fn to_wake(
             warmth: (beds.warmth)(bed),
         });
         laws.wake(&mut s);
-        laws.far(&mut s, base);
+        laws.far(&mut s, base, false);
         s.value -= (beds.price)(bed, true);
         if beds.home.is_some() {
             laws.walk(world, rules, body, &mut s, beds.camp);
@@ -2568,7 +2650,11 @@ pub(super) fn weigh(
                 break;
             }
         }
-        seqs.extend(sequences_with(hold, (i, rival.piece), here));
+        seqs.extend(sequences_with(
+            hold,
+            (i, rival.piece, rival.then.map(|t| t.1)),
+            here,
+        ));
     }
     let ends = project(&seqs);
     // Going on, what a change must beat: H then its first rival, else H
@@ -2707,7 +2793,14 @@ pub(super) fn weigh(
         if hold.is_some_and(|h| h.key == p.key) {
             None
         } else {
-            q.rival.map(|r| rivals[r].1.step)
+            q.rival.map(|r| match rivals[r].1 {
+                Rival {
+                    piece,
+                    then: Some((step, then)),
+                    ..
+                } if then.key == p.key && piece.key != p.key => step,
+                rival => rival.step,
+            })
         }
     };
     let mut at_end = start;
@@ -2825,7 +2918,8 @@ impl Act {
         match kind {
             Kind::Drink => Act::Drink,
             Kind::EatCarried | Kind::EatHearth | Kind::Eat => Act::Eat,
-            Kind::Store => Act::Store,
+            // Laying is of its store: what it brought, left.
+            Kind::Store | Kind::Lay => Act::Store,
             Kind::Gesture | Kind::Way => Act::Hands,
             Kind::Project | Kind::Embrace => Act::Other,
             Kind::Endure => Act::Stay,
@@ -3310,6 +3404,7 @@ mod tests {
             Rival {
                 step: Step::Thirst,
                 piece: Piece::at(Kind::Drink, at, 0),
+                then: None,
             },
         )
     }
@@ -3409,6 +3504,7 @@ mod tests {
             gain: 0,
             who: None,
             keeps: 0,
+            kg_kj: 0,
         }
     }
 
@@ -3473,6 +3569,7 @@ mod tests {
         let rival = Rival {
             step: Step::GatherStore,
             piece,
+            then: None,
         };
         let body = world.body(id).expect("its body");
         let mind = brains.minds.get(&id).expect("its mind");
@@ -3513,6 +3610,104 @@ mod tests {
             for_later(Some(Fars::one(20, (30_000, 0), 200, 1)), 64, (0, 20)),
             goes
         );
+    }
+
+    /// The lot's laws together in one small world (26 December 2026): a
+    /// body at its home in the morning, 8 MJ of nuts in its arms, a
+    /// hunger of four days of need twenty journées ahead. What it holds
+    /// is not yet laid: staying leaves nothing there, laying leaves what
+    /// it carried, and that is the whole of what laying is worth. A
+    /// gathering weighed is what its arms take: room for 500 g of a food
+    /// of 10 MJ a kilogram is 5 MJ, twenty minutes at 15 MJ an hour,
+    /// whatever it lacks; come home, the act « carry home and lay » has
+    /// laid what its arms held; lying out, it laid nothing.
+    #[test]
+    fn what_is_held_is_not_yet_laid_and_a_gathering_is_what_its_arms_take() {
+        use super::super::far::Fars;
+        let (mut world, rules, mut brains, id) = one(0);
+        morning(&mut world, &rules, &mut brains, id);
+        {
+            let mind = brains.minds.get_mut(&id).expect("its mind");
+            mind.home_seen = (0, 0);
+            mind.far = Fars::one(20, (30_000, 0), 500, 16).carrying(8_000);
+            mind.room_g = 500;
+        }
+        let mind = brains.minds.get(&id).expect("its mind");
+        let body = world.body(id).expect("its body");
+        let home = mind.ways.home;
+        let night = Night {
+            bed: home,
+            warmth: 0,
+        };
+        let dark = |_: Pos, _: Night| (0, 0);
+        let laws = Laws::of(&world, &rules, body, mind, None, (&dark, night));
+        let ctx = (&world, &rules, body);
+        let mut start = start_of(&world, &rules, (id, body), mind);
+        start.carried = 8_000;
+        let beds = |home: Option<Night>| Beds {
+            home,
+            out: false,
+            camp: night.bed,
+            at_camp: &|_| false,
+            warmth: &|_| 0,
+            price: &|_, _| 0,
+        };
+        let none = (None, Part::Whole);
+        let far_of = |first: Option<Piece>, home: Option<Night>| {
+            to_wake(
+                &laws,
+                ctx,
+                (start, &[(first, Part::Whole), none, none]),
+                &beds(home),
+            )
+            .0
+            .far
+        };
+        let worth = |laid: u64, new: u64| mind.far.worth(laws.need, (0, laid), (new, 64));
+        assert_eq!(far_of(None, Some(night)), 0, "held, not laid");
+        let lay = Piece::at(Kind::Lay, home, 0);
+        assert!(worth(8_000, 0) > 0);
+        assert_eq!(far_of(Some(lay), Some(night)), worth(8_000, 0));
+        assert_eq!(
+            bound((&world, &rules), body, mind, &lay, 8_000),
+            worth(8_000, 0)
+        );
+        let nuts = gather_at(mind, 15_000, (home, true, 30_000))
+            .in_arms(10_000, mind)
+            .keeping(64);
+        assert_eq!(nuts.minutes, 20);
+        assert_eq!(far_of(Some(nuts), Some(night)), worth(8_000, 5_000));
+        assert_eq!(far_of(Some(nuts), None), 0, "lying out, nothing is laid");
+        // Its arms free, laying is worth the armful they can then take:
+        // the list « lay, then gather » is weighed whole, and the
+        // gathering is held as its next objective, its own proposer's.
+        let away = Piece {
+            key: Key {
+                kind: Kind::Store,
+                at: Pos::new(home.x + 20, home.y),
+            },
+            ..nuts
+        };
+        let rival = Rival {
+            step: Step::PutDown,
+            piece: lay,
+            then: Some((Step::GatherStore, away)),
+        };
+        let w = weighed(&world, &rules, &brains, id, (None, &[(1, rival)]));
+        assert_eq!(w.first, First::Rival(Step::PutDown));
+        assert_eq!(w.first_entry.step, Some(Step::PutDown));
+        let next = w.rest[0].expect("the gathering follows");
+        assert_eq!((next.step, next.key()), (Some(Step::GatherStore), away.key));
+        // With nothing after it and nothing in its arms, laying is worth
+        // nothing: it stays.
+        let w = weighed(
+            &world,
+            &rules,
+            &brains,
+            id,
+            (None, &[(1, Rival::of(Step::PutDown, lay))]),
+        );
+        assert_eq!(w.first, First::Nothing);
     }
 
     #[test]
@@ -3568,12 +3763,14 @@ mod tests {
                 gain: 0,
                 who: None,
                 keeps: 0,
+                kg_kj: 0,
             };
             let rival = (
                 1,
                 Rival {
                     step: Step::Hunger,
                     piece,
+                    then: None,
                 },
             );
             let w = weighed_fearing(&world, &rules, &brains, id, (None, &[rival]), (500, 0));
@@ -3693,8 +3890,8 @@ mod tests {
     /// its walk passed by far, the holder of its way is corrected; its
     /// work passed by far, the holder that priced it. The kinds the
     /// weighing prices at no minute to their state when they lie at hand
-    /// are named here (a meal, a drink, staying, its bed: no minute; its
-    /// hands' deeds: the step under way, not the work to its state): they
+    /// are named here (a meal, a drink, staying, its bed, laying what it
+    /// carries: no minute; its hands' deeds: the step under way, not the work to its state): they
     /// hold nothing to compare in time, and this fails if that list
     /// changes.
     #[test]
@@ -3712,9 +3909,12 @@ mod tests {
         let start = start_of(&world, &rules, (id, body), mind);
         let ctx = (&world, &rules, body);
         let piece = |kind: Kind, at: Pos| match kind {
-            Kind::Drink | Kind::EatCarried | Kind::EatHearth | Kind::Endure | Kind::Bed => {
-                Piece::at(kind, at, 0)
-            }
+            Kind::Drink
+            | Kind::EatCarried
+            | Kind::EatHearth
+            | Kind::Endure
+            | Kind::Bed
+            | Kind::Lay => Piece::at(kind, at, 0),
             Kind::Eat | Kind::Store => Piece {
                 minutes: 30,
                 stop: 30,
@@ -3786,7 +3986,8 @@ mod tests {
                 Kind::Way,
                 Kind::Project,
                 Kind::Endure,
-                Kind::Bed
+                Kind::Bed,
+                Kind::Lay
             ],
             "the kinds priced at no minute to their state at hand"
         );

@@ -1525,8 +1525,8 @@ impl ObjectiveSlot {
 /// in `content/needs.ron`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Sequels {
-    /// The sequels a mind keeps of things with a size, and as many of
-    /// things with none.
+    /// The things with a size a mind keeps sequels of, and the signs it
+    /// keeps of one thing; as many of things with none.
     pub kept: u32,
     /// The far moments a mind holds at once of things with a size, and as
     /// many of things with none.

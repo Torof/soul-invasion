@@ -958,6 +958,13 @@ fn weighed_first(t: &mut Thought<'_>, mind: &mut Mind, kept: Kept, store: bool) 
             Step::Hunger => hunger(t, mind),
             // A gathering for later its weighing chose: its walk there.
             Step::GatherStore => gather_store(t, mind, true),
+            // Laying what it carries, its weighing's choice: its walk to
+            // where it sleeps, then a heap laid.
+            Step::PutDown => {
+                let (world, rules, id, body, night) = (t.world, t.rules, t.id, t.body, t.night);
+                pooling::put_down(world, rules, t.ties, (id, body, night), mind, t.news)
+                    .map(|d| Offer::of(Some(d)).say(Means::PutDown))
+            }
             Step::Hands => kept_way(t, mind),
             // A look of its list: at the place it was weighed at.
             Step::Look => {
@@ -1391,7 +1398,7 @@ fn rivals(t: &mut Thought<'_>, mind: &mut Mind) -> (Vec<(i64, Rival)>, Option<i6
         let mut near = piece;
         near.key.at = here;
         if b > 0 || shadow::bound((world, rules), body, mind, &near, carried) > 0 {
-            out.push((b, Rival { step, piece }));
+            out.push((b, Rival::of(step, piece)));
         }
     };
     // Its drink's bound is read at any thirst (lot S1, 15 December 2026):
@@ -1537,45 +1544,81 @@ fn rivals(t: &mut Thought<'_>, mind: &mut Mind) -> (Vec<(i64, Rival)>, Option<i6
     // [`super::far`]); it can lose. Before, no gathering for later was
     // ever offered to the weighing: the rank's own step alone set one
     // off, up to what tonight asks (`gather_store`).
-    if t.can_carry
-        && !t.fed
+    let later = !t.fed
         && !t.night
         && !t.going_home
         && !t.held_home
         && super::carry::holds(rules, mind)
-        && !mind.far.is_empty()
+        && !mind.far.is_empty();
+    // What its arms take from where they are now, a plant in sight or a
+    // place remembered alike (26 December 2026).
+    let for_later = |t: &mut Thought<'_>, mind: &mut Mind| match t.what_to_gather(mind).0 {
+        Some(Goal::Plant(target)) => t.food.kinds.get(usize::from(target.aim.kind)).map(|kind| {
+            let at = target.aim.at.tile();
+            let keeps = shadow::keeps_of(rules, mind, kind, Some(target.gives));
+            let want = shadow::want_kj(rules, body, mind, true, keeps);
+            shadow::gather(rules, mind, (kind, Some(target.gives)), (at, true, want))
+                .doubted(shadow::place_doubt(world, rules, mind, at))
+        }),
+        Some(Goal::Place(key, stand)) => mind
+            .places
+            .get(&key)
+            .and_then(|p| p.bearing(&mind.seasons))
+            .map(|seen| {
+                let kind = t.food.kinds.get(usize::from(seen.kind));
+                let keeps = kind.map_or(0, |kind| shadow::keeps_of(rules, mind, kind, None));
+                let want = shadow::want_kj(rules, body, mind, true, keeps);
+                shadow::gather_at(mind, seen.best_kj, (stand, true, want))
+                    .in_arms(
+                        kind.map_or(0, |kind| shadow::kg_kj_of(rules, kind, None)),
+                        mind,
+                    )
+                    .doubted(shadow::place_doubt(world, rules, mind, stand))
+                    .keeping(keeps)
+            }),
+        None => None,
+    };
+    if later
+        && t.can_carry
+        && let Some(piece) = for_later(t, mind)
     {
-        let piece = match t.what_to_gather(mind).0 {
-            Some(Goal::Plant(target)) => {
-                t.food.kinds.get(usize::from(target.aim.kind)).map(|kind| {
-                    let at = target.aim.at.tile();
-                    let keeps = shadow::keeps_of(rules, mind, kind, Some(target.gives));
-                    let want = shadow::want_kj(rules, body, mind, true, keeps);
-                    shadow::gather(rules, mind, (kind, Some(target.gives)), (at, true, want))
-                        .doubted(shadow::place_doubt(world, rules, mind, at))
-                })
-            }
-            Some(Goal::Place(key, stand)) => mind
-                .places
-                .get(&key)
-                .and_then(|p| p.bearing(&mind.seasons))
-                .map(|seen| {
-                    let keeps = t
-                        .food
-                        .kinds
-                        .get(usize::from(seen.kind))
-                        .map_or(0, |kind| shadow::keeps_of(rules, mind, kind, None));
-                    let want = shadow::want_kj(rules, body, mind, true, keeps);
-                    shadow::gather_at(mind, seen.best_kj, (stand, true, want))
-                        .doubted(shadow::place_doubt(world, rules, mind, stand))
-                        .keeping(keeps)
-                }),
-            None => None,
+        let before = out.len();
+        offer(&mut out, mind, Step::GatherStore, piece);
+        mind.far_weighed[1] += u32::from(out.len() > before);
+    }
+    // Laying where it sleeps what it carries, weighed as any act (26
+    // December 2026): the walk there paid by the weighing, worth what
+    // its far moments give what is laid ([`shadow::bound`],
+    // [`super::far`]) and what its arms, free, make possible next: the
+    // gathering for later they would then take, weighed after it in the
+    // same list. It can lose. Before, only the rank's own step laid,
+    // back at its camp, and kept in its arms what tonight asks
+    // ([`pooling::put_down`]).
+    if carried > 0 && !t.fed && super::carry::holds(rules, mind) && !mind.far.is_empty() {
+        let lay = Piece::at(SKind::Lay, mind.ways.home, 0);
+        // Its arms as they would be, the food in them laid.
+        let movement = &rules.movement;
+        let free = body
+            .arms_g(movement)
+            .min(body.capacity_g(movement).saturating_sub(body.load_g()) + body.arms_food_g());
+        let now = std::mem::replace(&mut mind.room_g, free);
+        let then = if later && free > 0 {
+            for_later(t, mind)
+        } else {
+            None
         };
-        if let Some(piece) = piece {
-            let before = out.len();
-            offer(&mut out, mind, Step::GatherStore, piece);
-            mind.far_weighed[1] += u32::from(out.len() > before);
+        mind.room_g = now;
+        let bound = |piece: &Piece| shadow::bound((world, rules), body, mind, piece, carried);
+        let b = bound(&lay) + then.map_or(0, |p| bound(&p).max(0));
+        if b > 0 {
+            out.push((
+                b,
+                Rival {
+                    step: Step::PutDown,
+                    piece: lay,
+                    then: then.map(|p| (Step::GatherStore, p)),
+                },
+            ));
         }
     }
     // The next act of a way of doing it keeps, priced by its count (lot 1

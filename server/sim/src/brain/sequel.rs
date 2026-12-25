@@ -34,6 +34,19 @@
 //! stopped at the same mark's last coming, so a small hunger took the
 //! sign of the great one; and of equals the longest delay left.)
 //!
+//! **What a head keeps is the thing lived; its signs come with it** (26
+//! December 2026; the study
+//! `content/ai-reserve/review/plan/cerveau/suite-lot2-2026-12-25.md`).
+//! The room is counted in things: a thing kept is kept with its signs,
+//! the least worth of the things leaves with all of them, and within a
+//! thing the surest signs are kept. Before, the room was one basket of
+//! sequels: one thing lived makes one sequel a sign, and a winter's cold
+//! took thirteen to sixteen of the sixteen places of fifteen heads of
+//! seventeen, who had all lived a hunger and kept no sequel of it (seed
+//! 733). The bound `sequel.kept` is read twice, the things kept and the
+//! signs of one thing (« réglé », a bound of lightness: no quota by kind,
+//! by gauge or by scale).
+//!
 //! **One scale** (lot 1c, 25 December 2026; the study
 //! `content/ai-reserve/review/plan/cerveau/prix-du-froid-et-de-la-fonte-2026-12-25.md`).
 //! What takes energy from the body weighs that energy (a body melting:
@@ -78,7 +91,8 @@
 //! at once blur its delay (the absences' own counts stay exact).
 //!
 //! Lightness: a note walks the kinds it noted (a few dozen) and its
-//! sequels (twice `sequel.kept` at most); a thing going on keeps the
+//! sequels (`sequel.kept` signs of each of the things it keeps, a
+//! handful of things in the runs); a thing going on keeps the
 //! journées of what it had noted (a few dozen pairs, a handful of things
 //! at once); the things past are kept only while none since weighed as
 //! much; nothing by tick.
@@ -498,9 +512,13 @@ impl Sequels {
     }
 
     /// `thing` came after `sign` at the delay of bucket `b`, weighing
-    /// `size`. With no room left among its like (the things with a size,
-    /// or those with none), the least worth leaves: the newcomer itself
-    /// unless it is worth more.
+    /// `size`. A sign more of a thing it keeps: with no room left among
+    /// that thing's signs, the least sure leaves (of equals the least
+    /// worth), the newcomer itself unless it is surer. A thing new to
+    /// it: with no room left among the things of its like (those with a
+    /// size, or those with none), the least worth of them leaves with
+    /// all its signs, the newcomer itself unless it is worth more; a
+    /// thing is worth what its worthiest sign is.
     fn count(
         &mut self,
         (sign, thing): (Noted, Noted),
@@ -528,20 +546,47 @@ impl Sequels {
         };
         new.after[b] = 1;
         let like = thing.touch.sized();
-        let alike = |s: &Sequel| s.thing.touch.sized() == like;
-        if self.kept.iter().filter(|s| alike(s)).count() < caps.kept {
+        let sure = |s: &Sequel| (s.chance(caps.prior), s.rank(caps.prior));
+        let signs = self.kept.iter().filter(|s| s.thing == thing).count();
+        if signs > 0 {
+            if signs < caps.kept {
+                self.kept.push(new);
+                return;
+            }
+            counted.left += 1;
+            counted.left_unsized += u32::from(!like);
+            let worst = (0..self.kept.len())
+                .filter(|&i| self.kept[i].thing == thing)
+                .min_by_key(|&i| (sure(&self.kept[i]), Reverse(i)));
+            if let Some(i) = worst
+                && sure(&self.kept[i]) < sure(&new)
+            {
+                self.kept[i] = new;
+            }
+            return;
+        }
+        // The things of its like it keeps, each worth its worthiest sign.
+        let mut things: Vec<(Noted, u64)> = Vec::new();
+        for s in self.kept.iter().filter(|s| s.thing.touch.sized() == like) {
+            let rank = s.rank(caps.prior);
+            match things.iter_mut().find(|t| t.0 == s.thing) {
+                Some(t) => t.1 = t.1.max(rank),
+                None => things.push((s.thing, rank)),
+            }
+        }
+        if things.len() < caps.kept {
             self.kept.push(new);
             return;
         }
         counted.left += 1;
         counted.left_unsized += u32::from(!like);
-        let worst = (0..self.kept.len())
-            .filter(|&i| alike(&self.kept[i]))
-            .min_by_key(|&i| (self.kept[i].rank(caps.prior), Reverse(i)));
+        let worst = (0..things.len()).min_by_key(|&i| (things[i].1, Reverse(i)));
         if let Some(i) = worst
-            && self.kept[i].rank(caps.prior) < new.rank(caps.prior)
+            && things[i].1 < new.rank(caps.prior)
         {
-            self.kept[i] = new;
+            let gone = things[i].0;
+            self.kept.retain(|s| s.thing != gone);
+            self.kept.push(new);
         }
     }
 
@@ -1072,6 +1117,57 @@ mod tests {
         s.lose(thirst.touch, 300);
         s.note(thirst.other_end(), 81, caps, &mut c);
         assert_eq!((s.kept.len(), s.kept[0].thing), (1, lean));
+    }
+
+    /// What a head keeps is the thing lived, its signs with it (26
+    /// December 2026): a thing takes one room whatever the number of its
+    /// signs, so a heavy thing of many signs leaves a lighter one its
+    /// place; with no room among the things the least worth leaves with
+    /// all its signs; within a thing the surest signs are kept.
+    #[test]
+    fn a_head_keeps_the_thing_lived_with_its_signs() {
+        let caps = Caps { kept: 2, ..CAPS };
+        let (mut s, mut c) = (Sequels::default(), Counted::default());
+        let crop = |i| Noted::of(Source::Crop, i, true);
+        let [thin, thirst, cold] = [0, 1, 2].map(|i| Noted::of(Source::Day, i, true));
+        let lean = Noted::of(Source::Lean, 0, true);
+        let things = |s: &Sequels| -> Vec<(Noted, Noted)> {
+            s.kept.iter().map(|q| (q.sign, q.thing)).collect()
+        };
+        // Three signs, then a heavy cold and a light hunger: each thing
+        // keeps two of them, the cold's many signs taking one room.
+        for (i, size) in [(cold, 2600), (lean, 400)] {
+            for sign in 1..=3 {
+                s.count((crop(sign), i), 3, size, caps, &mut c);
+            }
+        }
+        assert_eq!(
+            things(&s),
+            [
+                (crop(1), cold),
+                (crop(2), cold),
+                (crop(1), lean),
+                (crop(2), lean)
+            ]
+        );
+        // A third thing lighter than both finds no room among the things.
+        s.count((crop(1), thirst), 0, 300, caps, &mut c);
+        assert_eq!(s.kept.len(), 4);
+        assert!(s.kept.iter().all(|q| q.thing != thirst));
+        // A heavier one: the least worth leaves with all its signs.
+        s.count((crop(3), thin), 4, 5000, caps, &mut c);
+        assert_eq!(
+            things(&s),
+            [(crop(1), cold), (crop(2), cold), (crop(3), thin)]
+        );
+        // Within a thing, a surer sign takes the least sure one's place.
+        s.kept[1].nothing = 1;
+        s.count((crop(3), cold), 3, 2600, caps, &mut c);
+        assert_eq!(
+            things(&s),
+            [(crop(1), cold), (crop(3), cold), (crop(3), thin)]
+        );
+        assert_eq!(c.left, 5);
     }
 
     /// A journée's loss joins what was noted begun at its close or at the

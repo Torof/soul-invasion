@@ -260,7 +260,7 @@ pub struct Chain {
 pub struct Expected {
     /// The news of a result far worse than usual, by kind of objective
     /// ([`super::ShadowKind::ALL`]'s order).
-    pub news: [u64; 11],
+    pub news: [u64; super::ShadowKind::ALL.len()],
     /// The corrections, by the holder of the belief
     /// ([`super::BeliefHolder::ALL`]'s order).
     pub corrected: [u64; 7],
