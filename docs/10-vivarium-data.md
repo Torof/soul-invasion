@@ -1592,6 +1592,30 @@ At each season's end (D75, lot 1, 25 December 2026): what the world's grid of se
 | `sectors.seasons[].held`, `.bytes` | The sectors the grid holds counted, by size, and the room they take (keys, stamps, counts, and the changes counted under the wider sectors) | counts; bytes |
 | `sectors.seasons[].seconds.placing`, `.grid`, `.exact` | On the wall, this season's measure: placing the sample's land where it was not yet (the trees and bearers the grid reuses); reading the sample from the grid; counting it thing by thing | seconds |
 
+## The memory of tracts measured
+
+At each season's end (D76, lot 2 of the perception, 25 December 2026): what each living mind keeps of its land by tracts, squares of eight places filled by what its eye reads. No choice reads a tract; the block changes nothing in the run. A figure given as `.median`, `.least`, `.most` is over the living minds.
+
+| Key | What | Unit |
+|---|---|---|
+| `tracts.side_tiles` | The side of a tract | tiles |
+| `tracts.seasons[].day` | The journées elapsed at this season's end | journées |
+| `tracts.seasons[].minds` | The living minds read | count |
+| `tracts.seasons[].tribe_tracts` | The tracts the living of each tribe hold together (A, B) | counts |
+| `tracts.seasons[].tracts.median`, `.least`, `.most` | The tracts a mind holds | count |
+| `tracts.seasons[].walked.median`, `.least`, `.most` | Those it stood in while looking | count |
+| `tracts.seasons[].glimpsed.median`, `.least`, `.most` | Those it saw only from outside | count |
+| `tracts.seasons[].seen_mj.median`, `.least`, `.most` | What its tracts stood for when seen: the food on the plants of each at the noon of the journée it was last seen, untouched, from the land's food by cells (`land_food.grid`) by the tract's share of its cell's surface. The world's truth, never given to the mind; an approximation | megajoules |
+| `tracts.seasons[].stale_permille.median`, `.least`, `.most` | Of its tracts, those whose cell bears nothing at this season's last noon | per mille |
+| `tracts.seasons[].tribe_share_permille.median`, `.least`, `.most` | Of the tracts its tribe's living hold together, those it holds | per mille |
+| `tracts.seasons[].sure_permille.median`, `.least`, `.most` | How sure its tracts still are, their mean: the law of time (`trust.apart_days`) on the journées since each was seen, worked out at the read | per mille |
+| `tracts.seasons[].bytes.median`, `.least`, `.most` | The room its tracts take | bytes |
+| `tracts.seasons[].people[].body`, `.tribe` | Each mind: its body and its tribe | id; 0 or 1 |
+| `tracts.seasons[].people[].walked`, `.glimpsed` | Its tracts walked, and only glimpsed | counts |
+| `tracts.seasons[].people[].plants` | The trees and plants its eye read in them, each place counted once | count |
+| `tracts.seasons[].people[].seen_mj`, `.stale` | What they stood for when seen, and those whose cell bears nothing at this season's last noon | megajoules; count |
+| `tracts.seasons[].people[].tribe_share_permille`, `.sure_permille`, `.bytes` | As above, this mind's | per mille; per mille; bytes |
+
 ## The circles
 
 `circles`, near the end of the file, before `couples_lived` and `trust` (lot 0 of the groups held in minds, 12
