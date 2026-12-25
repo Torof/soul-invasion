@@ -171,6 +171,7 @@ pub mod sequel;
 mod shadow;
 mod soi;
 mod store;
+mod tracts;
 pub mod trusted;
 #[cfg(test)]
 mod wake_tests;
@@ -218,6 +219,7 @@ pub use shadow::{
 };
 pub use soi::{NAMES as SOI_NAMES, SoiMeasure};
 pub use store::{How as KeepHow, Keep, Stores, StoresLearnt, StoresMeasure};
+pub use tracts::{SQUARES as TRACT_SQUARES, TractHeld, TractKey, TractsHeld};
 
 /// Without the content's law of sleep, the fatigue at or above which a
 /// sleeping body stays down even parched: it collapsed of fatigue (that
@@ -4046,6 +4048,9 @@ pub struct Mind {
     /// looked from, the waters it saw only from afar, a look offered or
     /// under way.
     far_looks: look::Looks,
+    /// The tracts of its land (D77): what its eye read, kept by squares of
+    /// eight places; read by no choice yet.
+    tracts: tracts::Tracts,
     /// Its desire between two thoughts ([`desire`]).
     embrace: desire::Held,
     /// The deaths of its own it saw, where and how heavy (lot D1, law 3).
@@ -4603,6 +4608,7 @@ impl Mind {
             reach: (0, 0),
             stay: place::Stay::new(home),
             far_looks: look::Looks::default(),
+            tracts: tracts::Tracts::default(),
             embrace: desire::Held::default(),
             deaths_seen: Vec::new(),
             own: Vec::new(),
@@ -15400,6 +15406,10 @@ fn remember_places(
     let side = place_side(rules);
     for (key, kinds) in seen {
         let standing = at_place(at, key, side);
+        let read = kinds
+            .iter()
+            .map(|s| (s.kind, s.plants, Some(s.holding > 0)));
+        mind.tracts.saw((key, place_of(at, side)), now, read);
         let place = mind.places.entry(key).or_default();
         for seen in kinds {
             // The fruit still coming (K6, 2 December 2026): the place, seen
@@ -19285,6 +19295,7 @@ type PickRank = (
 /// comes); else found bare for the year, by kind.
 #[allow(
     clippy::too_many_arguments,
+    clippy::too_many_lines,
     reason = "one reading of one place, standing there"
 )]
 fn pick_in_place<'a>(
@@ -19389,6 +19400,8 @@ fn pick_in_place<'a>(
     for &(kind, _, holding, best_kj) in &bearing {
         place.saw(kind, 0, holding, best_kj);
     }
+    let read = bearing.iter().map(|b| (b.0, 0, Some(b.2 > 0)));
+    mind.tracts.saw((key, place_of(here, side)), now, read);
     place.looked_day = Some(u32::try_from(today(world)).unwrap_or(u32::MAX));
     if let Some((rank, target)) = best {
         mind.corner = Some(Corner::weighed(&picks, (key, target.aim.kind), rank.0));
