@@ -258,6 +258,14 @@ impl HeapProbe {
         let mut moved: BTreeSet<BodyId> = BTreeSet::new();
         let (mut dawn, mut dusk) = (false, false);
         let mut eaten_out: Vec<ItemId> = Vec::new();
+        // What rots is told gone, then told spoiled: read at its spoiling.
+        let spoiled: BTreeSet<ItemId> = events
+            .iter()
+            .filter_map(|e| match e {
+                Event::Spoiled { item, .. } => Some(*item),
+                _ => None,
+            })
+            .collect();
         for event in events {
             let minute = (tick.saturating_sub(self.dawn_tick)) * 1440 / per_day;
             match event {
@@ -387,6 +395,7 @@ impl HeapProbe {
                         &tribe,
                     );
                 }
+                Event::ItemRemoved { item, by: None, .. } if spoiled.contains(item) => {}
                 Event::ItemRemoved { item, by, .. } => {
                     if world.item(*item).is_none() && by.is_some_and(|b| ate.contains(&(b, *item)))
                     {
@@ -491,9 +500,11 @@ impl HeapProbe {
         for (layer, g) in shares {
             let e = kj(content, &material, g);
             let class = by.map(|b| Self::class(brains, world, layer, b));
+            // Taken up by someone; else gone by the world's own, told
+            // with what rots.
             let line = Line {
                 day,
-                what: 2,
+                what: if by.is_some() { 2 } else { 3 },
                 who: by.unwrap_or(layer),
             };
             self.note((layer, tribe(layer)), line, minute, e, |f| match class {
@@ -729,7 +740,7 @@ impl HeapProbe {
                     "id": id.0,
                     "name": name(*id),
                     "lines": lines.iter().map(|(l, &(minute, kj))| {
-                        let what = ["laid", "eaten", "taken_up", "rotted"][usize::from(l.what.min(3))];
+                        let what = ["laid", "eaten", "taken_up", "rotted_or_gone"][usize::from(l.what.min(3))];
                         json!([l.day, minute, what, l.who.0, name(l.who), kj])
                     }).collect::<Vec<Value>>(),
                 })

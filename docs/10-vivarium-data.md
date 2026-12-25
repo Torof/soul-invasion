@@ -1705,7 +1705,7 @@ At each season's end (D77, lot 2 of the perception, 25 December 2026): what each
 | `heap.layers[].taken_up_by_kj.*` | The same, by who took against who laid (the classes of `eaten_by_kj`) | kilojoules |
 | `heap.layers[].by_whom_kj[].what`, `.who`, `.name`, `.kj` | Who ate (`eaten`) or took up (`taken_up`) of its heaps | text; id; text; kilojoules |
 | `heap.story.id`, `.name` | The one who laid the most | id; text |
-| `heap.story.lines` | Its heaps line by line: journée, first minute after dawn, `laid` / `eaten` / `taken_up` / `rotted`, who (id, name), kilojoules that journée | rows |
+| `heap.story.lines` | Its heaps line by line: journée, first minute after dawn, `laid` / `eaten` / `taken_up` / `rotted_or_gone`, who (id, name), kilojoules that journée | rows |
 
 ## The circles
 
