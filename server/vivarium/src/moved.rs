@@ -160,6 +160,7 @@ impl MoveReads {
                         "to": r.place.to,
                         "lived": r.place.lived,
                         "spots": [r.place.spots.0, r.place.spots.1],
+                        "before": r.place.before.map(|v| i64::try_from(v).unwrap_or(-1)),
                         "r5": needs(&r.place.needs[0]),
                         "body": needs(&r.place.needs[1]),
                     },

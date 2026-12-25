@@ -61,6 +61,9 @@ pub struct Effort {
     /// Today's tiles walked and ticks gathered.
     pub(super) tiles: u64,
     pub(super) gather_ticks: u64,
+    /// The journée before's tiles walked, ticks gathered and kJ eaten (a
+    /// measure for the move's trace, 25 December 2026: nothing reads it).
+    pub(super) last: (u64, u64, u64),
     /// The tick it set to gather, while it gathers.
     pub(super) gather_from: Option<u64>,
     /// Its thinness at the last dawn, kJ (None: not thin, or unknown).
@@ -116,6 +119,7 @@ impl Effort {
     /// cost: `laws` are the law's costs at its size of its rest, the tiles
     /// it walked and the hours it gathered, in kJ. Whether it learnt.
     pub(super) fn day_closed(&mut self, eaten: u64, thin_kj: Option<u64>, laws: [u64; 3]) -> bool {
+        self.last = (self.tiles, self.gather_ticks, eaten);
         self.tiles = 0;
         self.gather_ticks = 0;
         let before = std::mem::replace(&mut self.thin_kj, thin_kj.filter(|&t| t > 0));
