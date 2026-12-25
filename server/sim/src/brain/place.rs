@@ -200,6 +200,12 @@ pub(super) struct Frame {
 }
 
 impl Frame {
+    /// The journées it expects to stay, discounted, in thousandths (the
+    /// move's trace, [`super::moved`]).
+    pub(super) fn stay(&self) -> i64 {
+        self.stay
+    }
+
     /// What going to the place is worth against staying, `delta` the
     /// gain a journée there over home it believes: the place alone, in
     /// per mille of a day of need over its stay.

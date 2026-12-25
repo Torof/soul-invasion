@@ -149,6 +149,7 @@ mod learning;
 mod look;
 #[cfg(test)]
 mod look_tests;
+pub mod moved;
 #[cfg(test)]
 mod no_way_home_tests;
 pub mod noted;
@@ -2819,6 +2820,10 @@ pub enum News {
         /// The tick.
         at: u64,
     },
+    /// One weighing of a move, traced with its shadow readings
+    /// ([`moved`], 25 December 2026): a measure the vivarium asks for
+    /// ([`Brains::trace_moves`]), read by no weighing.
+    MoveRead(Box<moved::MoveRead>),
     /// `caller` called at the fire of `camp` "I go to live at `to`, who
     /// comes?" (D56, amended 24 November 2026), telling `gain`; each who
     /// spoke after it weighed it at its own balance.
@@ -7754,6 +7759,9 @@ pub struct Brains {
     /// `Some(true)`: with the weighing by sequences run in shadow beside
     /// the rank, deciding nothing ([`shadow`]).
     count_thoughts: Option<bool>,
+    /// Each weighing of a move told with its shadow readings
+    /// ([`News::MoveRead`], [`moved`]): a measure.
+    trace_moves: bool,
     /// The one weighing run in shadow beside the rank (lot 3.0).
     weigh_open: bool,
     /// Each hearth's reserve of food (D58).
@@ -8846,6 +8854,13 @@ impl Brains {
         self.measure_stops = true;
     }
 
+    /// Asks each weighing of a move to be told with its shadow readings
+    /// ([`News::MoveRead`], [`moved`]; 25 December 2026): its nightfall's
+    /// thought, each hand at a fire. A measure: nothing reads it.
+    pub fn trace_moves(&mut self) {
+        self.trace_moves = true;
+    }
+
     /// Asks each thought to be told ([`News::Thought`]): what woke it, the
     /// gesture it cut, and with `shadow`, what the weighing by sequences
     /// would have chosen beside the rank, deciding nothing (lot P0 of the
@@ -8903,6 +8918,7 @@ impl Brains {
             groups: BTreeMap::new(),
             measure_stops: false,
             count_thoughts: None,
+            trace_moves: false,
             weigh_open: false,
             ties: pooling::Ties::default(),
             carried: BTreeMap::new(),
@@ -10723,6 +10739,11 @@ impl Brains {
                 mind.fade_bare(mind.ways.home, mind.seasons.comings);
                 // Grown: one that lives by its own voice (D69, step 3).
                 let grown = !voiced_by_other(world, rules, (body, mind), 0, 16_000);
+                if grown && self.trace_moves {
+                    let thought = move_thought_read(world, rules, (&self.memory, seed), (id, mind));
+                    self.news
+                        .extend(thought.map(|r| News::MoveRead(Box::new(r))));
+                }
                 let news = change_or_move(
                     world,
                     rules,
@@ -13451,6 +13472,7 @@ impl Brains {
                 there: &nobody,
             })
             .collect();
+        let mut reads = Vec::new();
         let all = weigh_in_rounds(
             world,
             rules,
@@ -13458,7 +13480,10 @@ impl Brains {
             &self.minds,
             &props,
             mother_of,
+            self.trace_moves.then_some(&mut reads),
         );
+        self.news
+            .extend(reads.into_iter().map(|r| News::MoveRead(Box::new(r))));
         for (j, (&(id, c), weighed)) in proposals.iter().zip(all).enumerate() {
             let home_fare = self.minds.get(&id).and_then(|m| home_fare(rules, m));
             self.go_to_check(
@@ -13619,15 +13644,19 @@ impl Brains {
                     present.contains(&b).then_some(Lives::At(home))
                 }
             };
-            weigh_move(
+            weigh_move_read(
                 world,
                 rules,
                 (&self.memory, seed, day),
                 (id, mind),
                 (id, c.told, c.to, None),
                 (present, &lives),
+                self.trace_moves,
             )
         });
+        let (weighed, read) = weighed.map_or((None, None), |(w, r)| (Some(w), r));
+        self.news
+            .extend(read.map(|r| News::MoveRead(Box::new(moved::MoveRead { alone: true, ..r }))));
         let now = world.tick().0;
         // Weighed alone (food per mouth and belonging, 12 December 2026):
         // the lone departures traced, by path and cause.
@@ -22777,6 +22806,7 @@ fn weigh_in_rounds(
     minds: &crate::table::InOrder<BodyId, Mind>,
     props: &[Proposal<'_>],
     mother_of: &dyn Fn(BodyId) -> Option<BodyId>,
+    reads: Option<&mut Vec<moved::MoveRead>>,
 ) -> Vec<Vec<Weighed>> {
     let follows = |b: BodyId| mother_of(b).or_else(|| world.body(b).and_then(Body::carried_by));
     // Every listener, in the order it first comes, and the places it heard.
@@ -22983,6 +23013,42 @@ fn weigh_in_rounds(
         }
     }
     lower(&mut up, &said, &refused);
+    // The last round's weighings traced (a measure, [`moved`]): each
+    // redone as it stood, read by nothing.
+    if let Some(reads) = reads {
+        for (j, p) in props.iter().enumerate() {
+            for &id in p.listeners {
+                let Some(mind) = minds.get(&id) else {
+                    continue;
+                };
+                let fire = AtFire {
+                    to: p.to,
+                    present: p.present,
+                    up: &up,
+                    places: &places,
+                    said: &said,
+                    refused: &refused,
+                    there: p.there,
+                    follows: &follows,
+                };
+                let home = mind.ways.home;
+                let read = weigh_move_read(
+                    world,
+                    rules,
+                    (memory, seed, today),
+                    (id, mind),
+                    ((p.teller)(id), p.told, p.to, p.spot),
+                    (p.present, &|b| fire.lives(id, home, None, b)),
+                    true,
+                )
+                .and_then(|(_, r)| r);
+                reads.extend(read.map(|r| moved::MoveRead {
+                    joined: up.get(&id) == Some(&j),
+                    ..r
+                }));
+            }
+        }
+    }
     props
         .iter()
         .enumerate()
@@ -23172,6 +23238,25 @@ fn projected(
     (to, frame, (told, drawn)): (Pos, &place::Frame, (Told, u32)),
     seen: &[BodyId],
 ) -> (i64, i64) {
+    let ties = projected_ties(world, rules, (body, mind), to, seen);
+    let (delta, ..) = place_delta(world, rules, (body, mind), (to, told), &ties);
+    (
+        frame
+            .worth(delta * i64::from(drawn) / 1000)
+            .saturating_add(frame.ties(ties.per_day)),
+        ties.mine,
+    )
+}
+
+/// Its ties in the world [`projected`] weighs: going to `to` with those
+/// it believes come with it.
+fn projected_ties(
+    world: &World,
+    rules: &Content,
+    (body, mind): (&Body, &Mind),
+    to: Pos,
+    seen: &[BodyId],
+) -> worlds::Ties {
     let home = mind.ways.home;
     let chain = i32::try_from(rules.needs.camps.chain_tiles).unwrap_or(i32::MAX);
     // Those it saw keep their hand down for the place at its fire stay
@@ -23195,7 +23280,7 @@ fn projected(
             Lives::At(at)
         })
     };
-    let ties = worlds::ties(
+    worlds::ties(
         world,
         rules,
         (body, mind),
@@ -23206,13 +23291,6 @@ fn projected(
             lives: &lives,
             alive: &|_| true,
         },
-    );
-    let (delta, ..) = place_delta(world, rules, (body, mind), (to, told), &ties);
-    (
-        frame
-            .worth(delta * i64::from(drawn) / 1000)
-            .saturating_add(frame.ties(ties.per_day)),
-        ties.mine,
     )
 }
 
@@ -23334,11 +23412,30 @@ fn own_told(rules: &Content, mind: &Mind, to: Pos) -> Option<Told> {
 fn weigh_move(
     world: &World,
     rules: &Content,
+    ctx: (&Store, u64, u32),
+    who: (BodyId, &Mind),
+    call: (BodyId, Told, Pos, Option<PlaceKey>),
+    fire: (&[BodyId], &dyn Fn(BodyId) -> Option<Lives>),
+) -> Option<Weighed> {
+    weigh_move_read(world, rules, ctx, who, call, fire, false).map(|w| w.0)
+}
+
+/// [`weigh_move`], and with `trace` the weighing traced with its shadow
+/// readings ([`moved::read`], 25 December 2026): made after the weighing,
+/// from what it read, and read by nothing.
+#[allow(
+    clippy::too_many_lines,
+    reason = "one weighing read in order: the place, its food per mouth, the ties, the balance"
+)]
+fn weigh_move_read(
+    world: &World,
+    rules: &Content,
     (memory, seed, today): (&Store, u64, u32),
     (id, mind): (BodyId, &Mind),
     (caller, told, to, spot): (BodyId, Told, Pos, Option<PlaceKey>),
     (present, lives): (&[BodyId], &dyn Fn(BodyId) -> Option<Lives>),
-) -> Option<Weighed> {
+    trace: bool,
+) -> Option<(Weighed, Option<moved::MoveRead>)> {
     let body = world.body(id)?;
     if !hears(world, rules, body) {
         return None;
@@ -23354,6 +23451,7 @@ fn weigh_move(
     // own notes and the tale, each counting by what it is worth; the one
     // who proposed weighs its own notes, as it drew them to call.
     let own = own_told(rules, mind, to).filter(|_| caller != id);
+    let tale = (caller != id).then_some((told.holds, own.is_some()));
     let (told, sure, drawn) = if caller == id {
         let (_, sure, drawn) = believed(world, rules, seed, (id, mind), to, (Some(told), None));
         (told, sure, drawn)
@@ -23469,7 +23567,85 @@ fn weigh_move(
             weighed.worth = 0;
         }
     }
-    Some(weighed)
+    let read = trace.then(|| {
+        moved::read(
+            world,
+            rules,
+            (body, mind),
+            (caller, to),
+            &moved::Weighing {
+                frame: &frame,
+                ties: &ties,
+                told,
+                tale,
+                sure,
+                drawn,
+                balance,
+                joined: weighed.joined,
+            },
+        )
+    });
+    Some((weighed, read))
+}
+
+/// `id`'s nightfall thought of a move traced ([`moved`], 25 December
+/// 2026): the best of its worlds as [`call_move`] finds it (its best
+/// place, each place where its own live), with its shadow readings.
+/// Called before the thought, from the same mind; it writes nothing.
+fn move_thought_read(
+    world: &World,
+    rules: &Content,
+    (memory, seed): (&Store, u64),
+    (id, mind): (BodyId, &Mind),
+) -> Option<moved::MoveRead> {
+    if !rules.needs.moving.on() {
+        return None;
+    }
+    let body = world.body(id)?;
+    let best = lived_best(world, rules, (memory, seed), (id, mind), None).and_then(|b| {
+        let (value, _) = projected(
+            world,
+            rules,
+            (body, mind),
+            (b.at, &b.frame, (b.told, b.drawn)),
+            &[],
+        );
+        (value > 0).then_some((b, 0, value))
+    });
+    let kin_place = own_best(world, rules, (memory, seed), (id, mind));
+    let (c, _, value) = match (best, kin_place) {
+        (Some(b), Some(k)) => {
+            if k.2 > b.2 {
+                k
+            } else {
+                b
+            }
+        }
+        (Some(b), None) => b,
+        (None, Some(k)) => k,
+        (None, None) => return None,
+    };
+    let ties = projected_ties(world, rules, (body, mind), c.at, &[]);
+    let read = moved::read(
+        world,
+        rules,
+        (body, mind),
+        (id, c.at),
+        &moved::Weighing {
+            frame: &c.frame,
+            ties: &ties,
+            told: c.told,
+            tale: None,
+            sure: c.held,
+            drawn: c.drawn,
+            balance: value,
+            joined: true,
+        },
+    );
+    Some(moved::MoveRead {
+        thought: true,
+        ..read
+    })
 }
 
 /// What `mind`'s own notes say it would gain a day living at `to` rather
@@ -34489,6 +34665,59 @@ mod tests {
         }
     }
 
+    /// The guard of the move's trace (25 December 2026, [`moved`]): the
+    /// shadow readings exist only in the news the trace makes, so a fire
+    /// weighed with the trace and without it must leave the same minds
+    /// and tell the same news beside it; were a weighing to read them, the
+    /// two would part. And each trace's first balance is the weighing's
+    /// own: the trace reads what the weighing read.
+    #[test]
+    fn the_moves_trace_is_read_by_no_weighing() {
+        let evening = |trace: bool| {
+            let (world, rules, mut brains, _, camp) = deciding(4);
+            if trace {
+                brains.trace_moves();
+            }
+            let (bold, timid) = (BodyId(1), BodyId(2));
+            brains.minds.get_mut(&bold).unwrap().will = 90;
+            brains.minds.get_mut(&timid).unwrap().will = 5;
+            let poor = Pos::new(camp.x + 40, camp.y);
+            let rich = Pos::new(camp.x, camp.y + 40);
+            calling_at(&world, &mut brains, bold, poor, 150);
+            calling_at(&world, &mut brains, timid, rich, 900);
+            let present: Vec<BodyId> = (1..=4).map(BodyId).collect();
+            let news = decide_evening(&world, &rules, &mut brains, camp, &present);
+            let (reads, rest): (Vec<News>, Vec<News>) = news
+                .into_iter()
+                .partition(|n| matches!(n, News::MoveRead(_)));
+            (reads, rest, format!("{:?}", brains.minds))
+        };
+        let (none, plain, minds) = evening(false);
+        let (reads, traced, minds_traced) = evening(true);
+        assert!(none.is_empty(), "no trace unasked");
+        assert_eq!(plain, traced, "the same news beside the trace");
+        assert_eq!(minds, minds_traced, "the same minds");
+        let weighed: Vec<Weighed> = plain
+            .iter()
+            .flat_map(|n| match n {
+                News::MoveCalled { weighed, own, .. } => {
+                    weighed.iter().chain(own.iter()).copied().collect()
+                }
+                _ => Vec::new(),
+            })
+            .collect();
+        assert_eq!(reads.len(), weighed.len(), "each hand weighed is traced");
+        assert_eq!(reads.len(), 8, "two places, four hands each");
+        for n in &reads {
+            let News::MoveRead(r) = n else { unreachable!() };
+            assert_eq!(r.shadow[0], r.balance, "{r:?}");
+            let w = weighed
+                .iter()
+                .find(|w| w.body == r.body && w.balance == r.balance && w.joined == r.joined);
+            assert!(w.is_some(), "its weighing: {r:?}");
+        }
+    }
+
     #[test]
     #[allow(
         clippy::too_many_lines,
@@ -35469,6 +35698,7 @@ mod tests {
                     there: &there,
                 }],
                 &|_| None,
+                None,
             )
             .pop()
             .unwrap()
