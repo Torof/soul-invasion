@@ -135,6 +135,13 @@ OPTIONS:
                            vivarium's long runs' world.
     --world vivarium-huge  The same zone at the scale of a valley, 16,384 m
                            a side, to see whether the tribes spread.
+    --world recette:c-prime[:SEED]
+                           The runs' map C′ (D71): the content's
+                           maps/c-prime.ron and a seed (default 1), 6,144 m
+                           a side, the camp at its first start (generator
+                           version 5). The same land as the vivarium's
+                           --world recette:c-prime:SEED. Nobody lives on
+                           it but the clients' bodies.
     --dev                  Development tools: every client gets an overview
                            of the whole map and may teleport its body. Never
                            for play.
@@ -291,7 +298,15 @@ pub enum TestWorld {
     /// a side ([`sim::plan::ZONE_2_HUGE`], 24 November 2026), to see
     /// whether the tribes spread.
     VivariumHuge,
+    /// `recette:c-prime[:SEED]`: the runs' map C′ of that seed (D71,
+    /// generator version 5), made from the content's `maps/c-prime.ron`
+    /// as the vivarium makes it ([`sim::Map::on_recipe`]).
+    CPrime(u64),
 }
+
+/// The name of the one recipe the server opens: its file in the
+/// content's `maps/`.
+pub const C_PRIME: &str = "c-prime";
 
 impl TestWorld {
     /// The seed of the atlas's continent the world is cut from, if it is
@@ -441,6 +456,10 @@ impl Options {
                         _ => {
                             if let Some(seed) = raw.strip_prefix("plan:") {
                                 seed.trim().parse().ok().map(TestWorld::Plan)
+                            } else if raw == "recette:c-prime" {
+                                Some(TestWorld::CPrime(1))
+                            } else if let Some(seed) = raw.strip_prefix("recette:c-prime:") {
+                                seed.parse().ok().map(TestWorld::CPrime)
                             } else {
                                 raw.strip_prefix("flat:")
                                     .and_then(|n| n.parse().ok())
@@ -591,6 +610,21 @@ mod tests {
             Options::parse(["--world", "vivarium-wide"]).unwrap().world,
             Some(TestWorld::VivariumWide)
         );
+        // The runs' map C′: its seed 1 unless another is asked.
+        assert_eq!(
+            Options::parse(["--world", "recette:c-prime"])
+                .unwrap()
+                .world,
+            Some(TestWorld::CPrime(1))
+        );
+        assert_eq!(
+            Options::parse(["--world", "recette:c-prime:3"])
+                .unwrap()
+                .world,
+            Some(TestWorld::CPrime(3))
+        );
+        assert!(Options::parse(["--world", "recette:c-prime:x"]).is_err());
+        assert!(Options::parse(["--world", "recette:other"]).is_err());
         assert_eq!(
             Options::parse(["--world", "vivarium-huge"]).unwrap().world,
             Some(TestWorld::VivariumHuge)
