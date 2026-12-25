@@ -1009,6 +1009,14 @@ impl Brains {
 /// does not hold the act « carry home and lay » (the store found, 21
 /// December 2026; [`super::carry`]).
 ///
+/// A need, no longer a ceiling (the far moment's lot, 25 December 2026,
+/// D76 amended): it is the nearest moment a gathering for later serves,
+/// worth its whole share of a day of need; past it a gathering is worth
+/// what its far moments give it ([`super::far`]), and ends where one
+/// kilojoule more would relieve nothing (`shadow::want_kj`). Before, the
+/// weighing counted nothing past it and a gathering ended on it (the
+/// « tonight » cap).
+///
 /// Before (O11, D58): its usual day's eating times the journées of the
 /// lean season it knew, at most what the food it carried most of keeps,
 /// a multiplication of ours. Its beliefs of what keeps and of the lean

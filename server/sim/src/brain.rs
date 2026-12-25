@@ -133,6 +133,7 @@ mod eye;
 mod eye_tests;
 #[cfg(test)]
 mod falling_light_tests;
+mod far;
 mod fears;
 pub mod fire;
 mod going;
@@ -4095,6 +4096,16 @@ pub struct Mind {
     /// What home held for it at its last thought: its hearth's share it
     /// knows, and what its store still wants.
     home_seen: (u64, u64),
+    /// The far moments it holds, as its weighing reads them at its last
+    /// thought ([`far::refresh`]).
+    far: far::Fars,
+    /// The things expected whose far moment decided a weighing, not yet
+    /// counted (a measure, taken at the journée's close).
+    far_decided: Vec<noted::Noted>,
+    /// Since its journée's last close (a measure): its weighings made
+    /// holding a far moment, those a gathering for later was offered to,
+    /// and those that chose it.
+    far_weighed: [u32; 3],
     /// The weighing by sequences at its last thought (lot P1 of the
     /// thought): what it chose, for the counters; the glance that wakes it
     /// when a need rising pays what its answer lacked; where it is in the
@@ -4622,6 +4633,9 @@ impl Mind {
             soi: soi::Soi::default(),
             room_g: 0,
             home_seen: (0, 0),
+            far: far::Fars::default(),
+            far_decided: Vec::new(),
+            far_weighed: [0; 3],
             weighed: None,
             pesee: false,
             need_glance: shadow::Glance::default(),
@@ -20877,6 +20891,23 @@ fn carried_believed(world: &World, rules: &Content, id: BodyId, mind: &mut Mind)
         // Spoiled, as [`World::is_spoiled`] reads it of the item in hand.
         .filter(|c| c.spoils.is_none_or(|at| now < at))
         .filter_map(|c| Some(mind.stores.kj_of(c.food?, u64::from(c.grams))))
+        .sum()
+}
+
+/// What `mind` carries, as it last read its arms, that it believes still
+/// good at the tick `by`: each food gathered when it was, keeping what it
+/// believes it keeps ([`store::Stores::keep`]; the far moment,
+/// [`far`]).
+fn carried_kept(mind: &Mind, per_day: u64, by: u64) -> u64 {
+    mind.arms
+        .items
+        .iter()
+        .filter_map(|c| {
+            let food = c.food?;
+            let days = u64::from(mind.stores.keep(food)?.days);
+            (c.made.0.saturating_add(days.saturating_mul(per_day)) >= by)
+                .then(|| mind.stores.kj_of(food, u64::from(c.grams)))
+        })
         .sum()
 }
 

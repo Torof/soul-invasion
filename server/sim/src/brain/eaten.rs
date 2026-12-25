@@ -183,13 +183,15 @@ pub(super) fn look(world: &World, rules: &Content, (body, here): (&Body, Pos), m
     }
 }
 
-/// What tonight still asks for those `mind` feeds, kJ: for each, what it
-/// believes it eats in a journée less what it saw it eat since dawn, by
-/// its tie (as the weighing's pot weighs each of its own). An infant
-/// takes the breast; one it believes dead, or never saw, asks nothing.
-pub(super) fn asked(world: &World, rules: &Content, body: &Body, mind: &Mind) -> u64 {
+/// What those `mind` feeds ask, kJ: a journée's whole, and what tonight
+/// still asks of it. For each, what it believes it eats in a journée,
+/// and that less what it saw it eat since dawn, by its tie (as the
+/// weighing's pot weighs each of its own). An infant takes the breast;
+/// one it believes dead, or never saw, asks nothing. One reading for
+/// tonight's ask ([`asked`]) and for a far moment's ([`super::far`]).
+pub(super) fn asks(world: &World, rules: &Content, body: &Body, mind: &Mind) -> (u64, u64) {
     let today = today_u32(world);
-    let mut sum = 0;
+    let (mut whole, mut sum) = (0, 0);
     for e in &mind.eaters {
         if mind.dependence.given_to(e.who) == 0 {
             continue;
@@ -200,13 +202,18 @@ pub(super) fn asked(world: &World, rules: &Content, body: &Body, mind: &Mind) ->
         if infant(world, rules, mind, e.who) {
             continue;
         }
-        let left = e
-            .believed(begin(body, mind, size), (today, super::season_days(world)))
-            .saturating_sub(e.ate);
+        let day = e.believed(begin(body, mind, size), (today, super::season_days(world)));
+        let left = day.saturating_sub(e.ate);
         let tie = u64::try_from(super::others::tie(world, rules, (body, mind), c)).unwrap_or(0);
+        whole += day * tie / 1000;
         sum += left * tie / 1000;
     }
-    sum
+    (whole, sum)
+}
+
+/// What tonight still asks for those `mind` feeds, kJ ([`asks`]).
+pub(super) fn asked(world: &World, rules: &Content, body: &Body, mind: &Mind) -> u64 {
+    asks(world, rules, body, mind).1
 }
 
 /// A journée closed for `mind`: for each it feeds, what it saw it eat

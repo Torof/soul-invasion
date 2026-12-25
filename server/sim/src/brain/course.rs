@@ -84,7 +84,7 @@ impl Felt {
             Kind::Embrace => !self.desire,
             // What it gathers for its store, its hands' deeds: no state
             // read here; their proposers answer, or do not.
-            Kind::Store | Kind::Gesture | Kind::Way | Kind::Endure => false,
+            Kind::Store | Kind::Lay | Kind::Gesture | Kind::Way | Kind::Endure => false,
         }
     }
 }

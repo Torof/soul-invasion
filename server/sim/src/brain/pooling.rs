@@ -293,6 +293,21 @@ pub(super) fn laid_kj(world: &World, rules: &Content, here: Pos, mind: &Mind) ->
         .sum()
 }
 
+/// [`laid_kj`] of the heaps it believes still good at the tick `by`: each
+/// by its age as seen and the keep it believes of its food
+/// ([`Heap::believed_end`]; the far moment, [`super::far`]).
+pub(super) fn kept_kj(world: &World, rules: &Content, here: Pos, mind: &Mind, by: u64) -> u64 {
+    if !on(rules) {
+        return 0;
+    }
+    let per_day = world.calendar().ticks_per_day();
+    own_heaps(world, rules, here, mind)
+        .iter()
+        .filter(|h| h.believed_end(mind, per_day) >= by)
+        .filter_map(|h| Some(mind.stores.kj_of(h.material?, h.grams)))
+        .sum()
+}
+
 /// [`laid_kj`] of the heaps its eyes reach from `here` alone, as they lie
 /// now: its store as it is seen where it stands (21 December 2026, the
 /// project lead: « On calcule pas dans sa tête ce qu'il y a à la réserve
@@ -770,13 +785,23 @@ pub(super) fn eat_at_hearth(
     decision(Intention::move_to(id, at))
 }
 
-/// Back at its camp, `id` lays at its home, where it sleeps (D70), a heap
-/// of what it carries beyond what it keeps: walks there, then lays the
-/// heap it believes spoils first among those it can spare (a heap goes
-/// when most of it is beyond what it keeps). One heap a thought; it
-/// thinks again at once for the next. **An order, named** (D58, amended
-/// 18 December 2026: the written step « lay at the reserve », moved to
-/// its bed, until the chantier « prévoir à l'avance »).
+/// `id` lays at its home, where it sleeps (D70), what it carries: walks
+/// there, then lays the heap it believes spoils first. One heap a
+/// thought; it thinks again at once for the next. Called by the rank's
+/// step back at its camp, **an order, named** (D58, amended 18 December
+/// 2026: the written step « lay at the reserve », moved to its bed,
+/// until the chantier « prévoir à l'avance »), and by its weighing when
+/// laying won it ([`super::shadow::Kind::Lay`], 25 December 2026).
+///
+/// **The written piece removed** (25 December 2026; the study
+/// `content/ai-reserve/review/plan/cerveau/suite-lot2-2026-12-25.md`):
+/// « its store reached, it keeps what tonight asks in its arms, and a
+/// heap goes down only when most of it is beyond that ». It was the
+/// « tonight » cap of the store in a fifth place: a body back with an
+/// armful stood with its arms full until the night, and full arms
+/// gather nothing (seed 733, second autumn: 4.4 hours of light an adult
+/// a journée with no room). What it holds is laid; what tonight asks is
+/// eaten from its heap, an act its weighing lists.
 pub(super) fn put_down(
     world: &World,
     rules: &Content,
@@ -792,23 +817,10 @@ pub(super) fn put_down(
         .inventory()
         .filter_map(|item| heap(world, rules, item))
         .collect();
-    let total: u64 = carried.iter().map(|h| h.kj).sum();
-    // Its store counts what it laid (amended 25 November 2026, then 18
-    // December 2026): short of it, it keeps nothing on itself, its arms
-    // free to fetch the rest; reached, its store at most.
-    let keep = if store_short(world, rules, ties, (id, body), mind) {
-        0
-    } else {
-        total.min(mind.stores.wanted())
-    };
-    if total <= keep {
-        return None;
-    }
     // What it believes spoils first goes down first.
     let per_day = world.calendar().ticks_per_day();
     carried.sort_by_key(|h| (h.believed_end(mind, per_day), h.item));
-    // A heap goes down when most of it is beyond what it keeps.
-    let spare = *carried.iter().find(|h| total - h.kj / 2 >= keep)?;
+    let spare = *carried.first()?;
     let here = body.pos();
     let tile = mind.ways.home;
     let why = if night {

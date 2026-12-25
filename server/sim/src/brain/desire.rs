@@ -211,6 +211,7 @@ pub(super) fn offer(
             Rival {
                 step: Step::Embrace,
                 piece,
+                then: None,
             },
         )
     })
