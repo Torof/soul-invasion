@@ -808,6 +808,9 @@ impl Report {
         // --- what follows what (D76, 25 December 2026) ---
         out.push_str(",\n  \"sequels\": ");
         layout(&self.sequels, 1, &mut out);
+        // --- the memory of tracts measured (D77, 25 December 2026) ---
+        out.push_str(",\n  \"tracts\": ");
+        layout(&self.tracts.json(), 1, &mut out);
         // --- the well counted (9 December 2026): last, with --count-well ---
         if self.well.on {
             out.push_str(",\n  \"well\": ");

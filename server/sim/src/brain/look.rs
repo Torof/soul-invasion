@@ -519,10 +519,10 @@ pub(super) fn look(
         if kinds.is_empty() {
             continue;
         }
-        let place = mind
-            .places
-            .entry(place_of(centre(chunk), side))
-            .or_default();
+        let key = place_of(centre(chunk), side);
+        let read = kinds.iter().map(|&(kind, plants)| (kind, plants, None));
+        mind.tracts.saw((key, place_of(here, side)), now, read);
+        let place = mind.places.entry(key).or_default();
         for (kind, plants) in kinds {
             // Seen from afar: its kind and its crowns, its state unknown
             // (none seen holding, never looked at near).
