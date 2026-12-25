@@ -22,13 +22,27 @@
 //! mouth. What makes it general: each objective answered keeping, as the
 //! drinks do, how many times a journée it came.
 //!
+//! **Priced as the daily weighing prices it, floors included** (25
+//! December 2026, the card's step 2: « an objective that cost far more
+//! than usual without its state costs at least as much next time », for
+//! every objective, [`super::expect`]). What a gathering spent in a grove
+//! without what it wanted is the least a visit there is expected to take,
+//! for the same load ([`grove_floor`], `shadow::Laws::gathering`'s own
+//! reading); what a way spent, the least a walk to its end takes
+//! ([`walk`]). The floor is the spot's, whatever point reads it: one
+//! value everywhere.
+//!
 //! **What a need answered is worth**: the food, what was wanted; a
 //! journée's water, a day of need, the note of a place's own count
 //! ([`super::fare_detail`]: « a day's worth at most », D53), kept as it
 //! is.
 
+use super::expect::{Holder, Holds};
 use super::shadow::Kind;
-use super::{Body, Content, HOUR_UMIN, Mind, PlaceKey, dwell, far, need_kj_per_day, place_centre};
+use super::{
+    Body, Content, HOUR_UMIN, Mind, PlaceKey, dwell, far, grove_side, need_kj_per_day,
+    place_centre, place_of, today_u32,
+};
 use crate::{Pos, World};
 
 /// Where a kind of objective is answered, when its memory keeps the spot.
@@ -62,23 +76,70 @@ impl Kind {
     }
 }
 
+/// The least a visit to the grove of `at` is expected to take on `today`,
+/// in minutes: what a gathering spent there without what it wanted
+/// ([`super::expect`], the address `shadow::Laws::grove` keeps it at).
+fn grove_floor(rules: &Content, mind: &Mind, at: Pos, today: u32) -> u64 {
+    let grove = ((0, 0), place_of(at, grove_side(rules)));
+    mind.expect.of(Holder::Place).least(grove, today)
+}
+
+/// Of the places of `mind`'s notebook that answer a gathering now, how
+/// many, and how many whose grove's floor is longer than a visit (a
+/// measure for the trace).
+pub(super) fn floored(rules: &Content, (body, mind): (&Body, &Mind), today: u32) -> (u16, u16) {
+    let size = (need_kj_per_day(rules, body), body.arms_g(&rules.movement));
+    let (mut spots, mut floored) = (0, 0);
+    for (key, place) in &mind.places {
+        if place.closed_now(&mind.seasons) {
+            continue;
+        }
+        let Some(seen) = place.bearing(&mind.seasons) else {
+            continue;
+        };
+        let spot = (*key, seen.kind, seen.best_kj);
+        let Some(free) = place_answer(rules, mind, (size, u32::MAX), spot) else {
+            continue;
+        };
+        spots += 1;
+        if grove_floor(rules, mind, free.at, today) > free.minutes {
+            floored += 1;
+        }
+    }
+    (spots, floored)
+}
+
 /// The place `key` as a spot that answers a gathering of `kind`, an hour
 /// of its fullest giving `best_kj`: what its arms take in a visit
 /// ([`super::load`], the daily choice's own), for a body needing
-/// `need_kj` a journée whose empty arms hold `room_g`.
+/// `need_kj` a journée whose empty arms hold `room_g`, a visit taking at
+/// least its grove's floor on `today` for the same load ([`grove_floor`];
+/// `u32::MAX`: no floor read). The effort in millionths of a day of need
+/// (before, per mille: a visit under a thousandth cost nothing however
+/// many it took).
 fn place_answer(
     rules: &Content,
     mind: &Mind,
-    (need_kj, room_g): (u64, u32),
+    ((need_kj, room_g), today): ((u64, u32), u32),
     (key, kind, best_kj): (PlaceKey, u16, u64),
 ) -> Option<dwell::Answer> {
     let bears = mind.seasons.now(kind).map(|b| mind.stores.believed(b));
     let (kj, umin) = super::load(bears, best_kj, room_g);
+    let at = place_centre(key, super::place_side(rules));
+    let floor = if today == u32::MAX {
+        0
+    } else {
+        grove_floor(rules, mind, at, today)
+    };
+    let umin = umin.max(floor.saturating_mul(1_000_000));
     (kj > 0).then(|| dwell::Answer {
-        at: place_centre(key, super::place_side(rules)),
+        at,
         gives: kj * 1000 / need_kj.max(1),
         minutes: umin / 1_000_000,
-        effort: i64::try_from(mind.effort_j.1 * umin / HOUR_UMIN / need_kj.max(1)).unwrap_or(0),
+        effort: i64::try_from(
+            mind.effort_j.1.saturating_mul(umin) / HOUR_UMIN * 1000 / need_kj.max(1),
+        )
+        .unwrap_or(0),
     })
 }
 
@@ -91,9 +152,12 @@ pub(super) fn asked(
     rules: &Content,
     (body, mind): (&Body, &Mind),
     (want, (heads, young)): (u64, (u64, u64)),
-    more: &[(PlaceKey, u16)],
+    (more, today): (&[(PlaceKey, u16)], u32),
 ) -> Vec<(Kind, dwell::Asked)> {
-    let size = (need_kj_per_day(rules, body), body.arms_g(&rules.movement));
+    let size = (
+        (need_kj_per_day(rules, body), body.arms_g(&rules.movement)),
+        today,
+    );
     Kind::ALL
         .into_iter()
         .filter_map(|kind| {
@@ -154,7 +218,11 @@ pub(super) fn asked(
 pub(super) fn walk(world: &World, rules: &Content, mind: &Mind, (a, b): (Pos, Pos)) -> (u64, i64) {
     let straight = u64::try_from(far(a, b).isqrt()).unwrap_or(u64::MAX);
     let tiles = straight.saturating_mul(mind.carte.detour_permille()) / 1000;
-    let minutes = mind.walk_milliminutes(tiles) / 1000;
+    let minutes = (mind.walk_milliminutes(tiles) / 1000).max(
+        mind.expect
+            .of(Holder::Way)
+            .least(((0, 0), (b.x, b.y)), today_u32(world)),
+    );
     let energy = tiles.saturating_mul(mind.walk(rules).kilotile) / 1000;
     let tired = super::worth::walk_cost(
         (rules, &mind.soi),

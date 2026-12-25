@@ -27508,10 +27508,11 @@ mod tests {
         mind_saw_seasons(&food, &mut mind);
         mind.places.insert(hazels, place_with(&food, hazel, 1));
         let read = |mind: &Mind, at: Pos| {
-            let asked: Vec<dwell::Asked> = asks::asked(&rules, (body, mind), (1000, (1, 0)), &[])
-                .into_iter()
-                .map(|a| a.1)
-                .collect();
+            let asked: Vec<dwell::Asked> =
+                asks::asked(&rules, (body, mind), (1000, (1, 0)), (&[], 0))
+                    .into_iter()
+                    .map(|a| a.1)
+                    .collect();
             let walk = |a: Pos, b: Pos| asks::walk(&world, &rules, mind, (a, b));
             let ground = dwell::Ground {
                 walk: &walk,
@@ -27530,6 +27531,22 @@ mod tests {
         let mut elsewhere = mind.clone();
         elsewhere.ways.home = Pos::new(here.x + 5000, here.y);
         assert_eq!(read(&elsewhere, point), lives_here);
+        // A gathering spent five hours in its grove without what it
+        // wanted (step 2: the floor the daily weighing reads): a visit
+        // there takes at least as much, read from its home or not.
+        {
+            use expect::{Holder, Holds};
+            let grove = ((0, 0), place_of(point, grove_side(&rules)));
+            let mut let_down = mind.clone();
+            let held = let_down.expect.of_mut(Holder::Place);
+            held.lived(grove, 10, 10);
+            assert!(held.at_least(grove, 300, 0));
+            let lower = read(&let_down, point);
+            assert!(lower[1].minutes > lives_here[1].minutes);
+            let mut away = let_down.clone();
+            away.ways.home = Pos::new(here.x + 5000, here.y);
+            assert_eq!(read(&away, point), lower);
+        }
         // Found bare for this crop: the place gives nothing.
         let year = mind.seasons.now(hazel).unwrap().year;
         mind.places.get_mut(&hazels).unwrap().spend(hazel, year);

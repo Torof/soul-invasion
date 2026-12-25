@@ -159,6 +159,7 @@ impl MoveReads {
                         "home": r.place.home,
                         "to": r.place.to,
                         "lived": r.place.lived,
+                        "spots": [r.place.spots.0, r.place.spots.1],
                         "r5": needs(&r.place.needs[0]),
                         "body": needs(&r.place.needs[1]),
                     },

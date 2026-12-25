@@ -46,7 +46,7 @@
 use super::shadow::Kind;
 use super::{
     Lived, Mind, Sense, Told, asks, dwell, far, grove_side, mouth_share, own_food, own_food_now,
-    place, place_centre, place_of, place_side, season_view, worlds,
+    place, place_centre, place_of, place_side, season_view, today_u32, worlds,
 };
 use crate::content::Content;
 use crate::{Body, BodyId, Pos, World};
@@ -272,6 +272,9 @@ pub struct PlaceRead {
     pub needs: [Vec<NeedRead>; 2],
     /// The places it lived at, which `b` averages over.
     pub lived: u8,
+    /// The places of its notebook that answer a gathering now, and those
+    /// whose grove's floor is longer than a visit (`asks::floored`).
+    pub spots: (u16, u16),
 }
 
 /// What a weighing hands the trace: its frame, its ties, what it believed
@@ -434,6 +437,7 @@ fn place_read(
     lived.sort_unstable_by_key(|p| (p.y, p.x));
     lived.dedup_by_key(|p| place_of(*p, sides.0));
     let beside = mind.tracts.holding();
+    let today = today_u32(world);
     let spot = |g: &dwell::Got| Spot {
         served: g.served,
         cost: g.cost,
@@ -442,6 +446,7 @@ fn place_read(
     };
     let mut out = PlaceRead {
         lived: u8::try_from(lived.len()).unwrap_or(u8::MAX),
+        spots: asks::floored(rules, (body, mind), today),
         ..PlaceRead::default()
     };
     for (c, want) in [1000, u64::try_from(takes).unwrap_or(0)]
@@ -451,8 +456,8 @@ fn place_read(
         let mouths = [(ties.heads_home, ties.young_home), (ties.heads, ties.young)];
         // What is asked at each side, its mouths its own; and the same
         // with the tracts' places beside the notebook's (a count).
-        let asked = mouths.map(|m| asks::asked(rules, (body, mind), (want, m), &[]));
-        let wide = mouths.map(|m| asks::asked(rules, (body, mind), (want, m), &beside));
+        let asked = mouths.map(|m| asks::asked(rules, (body, mind), (want, m), (&[], today)));
+        let wide = mouths.map(|m| asks::asked(rules, (body, mind), (want, m), (&beside, today)));
         let bare = |list: &[(Kind, dwell::Asked)]| -> Vec<dwell::Asked> {
             list.iter().map(|a| a.1.clone()).collect()
         };

@@ -43,7 +43,7 @@ pub(super) struct Answer {
     pub(super) gives: u64,
     /// The minutes a visit spends at the spot.
     pub(super) minutes: u64,
-    /// What those minutes cost, in per mille of a day of need.
+    /// What those minutes cost, in millionths of a day of need.
     pub(super) effort: i64,
 }
 
@@ -93,7 +93,7 @@ pub(super) fn read(point: Pos, asked: &[Asked], ground: &Ground<'_>) -> Vec<Got>
                     let (minutes, cost) = (ground.walk)(point, s.at);
                     let v = i64::try_from(visits).unwrap_or(i64::MAX);
                     (
-                        (cost.saturating_mul(2) + s.effort).saturating_mul(v) / 1000,
+                        (cost.saturating_mul(2_000) + s.effort).saturating_mul(v) / 1_000_000,
                         (minutes.saturating_mul(2) + s.minutes).saturating_mul(visits) / 1000,
                         (s.at.y, s.at.x),
                     )
@@ -135,7 +135,7 @@ mod tests {
             at: Pos::new(x, 0),
             gives,
             minutes: 10,
-            effort: 5,
+            effort: 5_000,
         }
     }
 
@@ -202,7 +202,7 @@ mod tests {
                 at: Pos::new(0, 0),
                 gives: 1000,
                 minutes: 600,
-                effort: 100,
+                effort: 100_000,
             }],
         };
         let got = read(Pos::new(0, 0), &[long.clone(), long], &ground);
