@@ -257,6 +257,7 @@ impl HeapProbe {
             .collect();
         let mut moved: BTreeSet<BodyId> = BTreeSet::new();
         let (mut dawn, mut dusk) = (false, false);
+        let mut eaten_out: Vec<ItemId> = Vec::new();
         for event in events {
             let minute = (tick.saturating_sub(self.dawn_tick)) * 1440 / per_day;
             match event {
@@ -387,9 +388,15 @@ impl HeapProbe {
                     );
                 }
                 Event::ItemRemoved { item, by, .. } => {
-                    if by.is_some_and(|b| ate.contains(&(b, *item))) {
-                        self.heaps.remove(item);
+                    if world.item(*item).is_none() && by.is_some_and(|b| ate.contains(&(b, *item)))
+                    {
+                        // Eaten to the last of it: the world tells its
+                        // last bite after this, so it leaves the ledger
+                        // once the tick's events are read.
+                        eaten_out.push(*item);
                     } else {
+                        // Taken up (a bite of it eaten the same tick or
+                        // not), or gone by the world's own.
                         self.gone(
                             (world, brains, content),
                             (*item, None),
@@ -416,6 +423,9 @@ impl HeapProbe {
                 }
                 _ => {}
             }
+        }
+        for item in eaten_out {
+            self.heaps.remove(&item);
         }
         self.loads(world, &moved, (dawn, dusk));
     }
