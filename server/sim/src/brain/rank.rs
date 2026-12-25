@@ -1551,7 +1551,7 @@ fn rivals(t: &mut Thought<'_>, mind: &mut Mind) -> (Vec<(i64, Rival)>, Option<i6
         && super::carry::holds(rules, mind)
         && !mind.far.is_empty();
     // What its arms take from where they are now, a plant in sight or a
-    // place remembered alike (26 December 2026).
+    // place remembered alike (25 December 2026).
     let for_later = |t: &mut Thought<'_>, mind: &mut Mind| match t.what_to_gather(mind).0 {
         Some(Goal::Plant(target)) => t.food.kinds.get(usize::from(target.aim.kind)).map(|kind| {
             let at = target.aim.at.tile();
@@ -1586,7 +1586,7 @@ fn rivals(t: &mut Thought<'_>, mind: &mut Mind) -> (Vec<(i64, Rival)>, Option<i6
         offer(&mut out, mind, Step::GatherStore, piece);
         mind.far_weighed[1] += u32::from(out.len() > before);
     }
-    // Laying where it sleeps what it carries, weighed as any act (26
+    // Laying where it sleeps what it carries, weighed as any act (25
     // December 2026): the walk there paid by the weighing, worth what
     // its far moments give what is laid ([`shadow::bound`],
     // [`super::far`]) and what its arms, free, make possible next: the

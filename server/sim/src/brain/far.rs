@@ -28,7 +28,7 @@
 //! next (a lean time is held twice, by its hunger and by its body
 //! melting).
 //!
-//! **What is held is not yet laid** (26 December 2026; the study
+//! **What is held is not yet laid** (25 December 2026; the study
 //! `content/ai-reserve/review/plan/cerveau/suite-lot2-2026-12-25.md`).
 //! What a list leaves is what it laid: what its arms still hold at its
 //! end is left nowhere, and is worth nothing there until a list lays it

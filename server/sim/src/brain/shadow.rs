@@ -132,7 +132,7 @@ pub enum Kind {
     /// that turned to it (the appreciation's lot 4a, 24 December 2026,
     /// `brain::desire`): the walk to that person, then its wait there.
     Embrace,
-    /// Lay where it sleeps what it carries (26 December 2026): the walk
+    /// Lay where it sleeps what it carries (25 December 2026): the walk
     /// there, then what its arms held is laid, its arms free.
     Lay,
 }
@@ -432,7 +432,7 @@ pub(super) struct Rival {
     pub(super) piece: Piece,
     /// What its piece makes possible next, with the proposer that answers
     /// it: weighed after it in the same list, and held as the list's
-    /// next objective (26 December 2026: its arms free, laying is worth
+    /// next objective (25 December 2026: its arms free, laying is worth
     /// the armful they can take).
     pub(super) then: Option<(Step, Piece)>,
 }
@@ -1001,7 +1001,7 @@ pub(super) fn kg_kj_of(rules: &Content, kind: &str, gives: Option<&str>) -> u32 
 }
 
 impl Piece {
-    /// What the head weighed is what the body does (26 December 2026): a
+    /// What the head weighed is what the body does (25 December 2026): a
     /// gathering of a food of `kg_kj` kilojoules a kilogram ends where
     /// its arms are full, as its body has them now ([`Mind::room_g`]):
     /// its minutes bounded by what they take. Before, only a plant in
@@ -1941,7 +1941,7 @@ impl<'a> Laws<'a> {
     /// faded by its patience; against what it would leave doing nothing
     /// (`base`), so a list that leaves nothing more adds nothing.
     ///
-    /// What is held is not yet laid (26 December 2026): the list leaves
+    /// What is held is not yet laid (25 December 2026): the list leaves
     /// what it had laid, what it laid of what it carried ([`Kind::Lay`]),
     /// and, when it sleeps where it lays (`home`), what the act « carry
     /// home and lay » brought there in its arms ([`Kind::Store`]).
@@ -3612,7 +3612,7 @@ mod tests {
         );
     }
 
-    /// The lot's laws together in one small world (26 December 2026): a
+    /// The lot's laws together in one small world (25 December 2026): a
     /// body at its home in the morning, 8 MJ of nuts in its arms, a
     /// hunger of four days of need twenty journées ahead. What it holds
     /// is not yet laid: staying leaves nothing there, laying leaves what

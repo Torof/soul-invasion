@@ -813,9 +813,9 @@ pub(super) fn eat_at_hearth(
 /// step back at its camp, **an order, named** (D58, amended 18 December
 /// 2026: the written step « lay at the reserve », moved to its bed,
 /// until the chantier « prévoir à l'avance »), and by its weighing when
-/// laying won it ([`super::shadow::Kind::Lay`], 26 December 2026).
+/// laying won it ([`super::shadow::Kind::Lay`], 25 December 2026).
 ///
-/// **The written piece removed** (26 December 2026; the study
+/// **The written piece removed** (25 December 2026; the study
 /// `content/ai-reserve/review/plan/cerveau/suite-lot2-2026-12-25.md`):
 /// « its store reached, it keeps what tonight asks in its arms, and a
 /// heap goes down only when most of it is beyond that ». It was the
