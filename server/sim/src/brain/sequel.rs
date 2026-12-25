@@ -34,8 +34,18 @@
 //! stopped at the same mark's last coming, so a small hunger took the
 //! sign of the great one; and of equals the longest delay left.)
 //!
+//! **One scale** (lot 1c, 25 December 2026; the study
+//! `content/ai-reserve/review/plan/cerveau/prix-du-froid-et-de-la-fonte-2026-12-25.md`).
+//! What takes energy from the body weighs that energy (a body melting:
+//! what the body itself counts taken from it, a day of its need being
+//! 1,000); a discomfort weighs the time its relief takes (the cold of a
+//! night, at the weighing's own price, `weigh::cold_priced`: before, the
+//! note priced a point of cold as a point of hunger, six times the
+//! weighing's, and a winter took every room). A body melting had no
+//! size: it has one, and its mark lives among the sized.
+//!
 //! **What has no size today** ([`super::noted::Touch::sized`]: a death, a
-//! child coming and born, its fat) keeps lot 1's counting, at the note
+//! child coming and born) keeps lot 1's counting, at the note
 //! and bounded by the same note's last coming, **apart**: its sequels and
 //! its moments have their own room (the same bounds), ranked by their
 //! chance alone, never weighed against a size. The end of a thing that
@@ -56,9 +66,8 @@
 //! is the same with or without this module.
 //!
 //! **Not yet** (named): a sequel is not told at the fire (law 2: the lot
-//! that makes the weighing read the far moment); a death, a birth and
-//! the fat lost have no size (the project lead's to say what one would
-//! be); a relief has none either (the unit is of losses); a moment that came far
+//! that makes the weighing read the far moment); a death and a birth
+//! have no size (the project lead's to say what one would be); a relief has none either (the unit is of losses); a moment that came far
 //! worse or far sooner than held corrects nothing (law 7's second half,
 //! same lot); no founder remembers any (the kit: that lot too). A tie's
 //! sequel is counted by kind of note, not by person: two close ones away
@@ -592,8 +601,8 @@ pub struct Hour {
     /// The kilojoules it believes an hour of the best food that keeps
     /// long enough, bearing now, gives (0: none it knows).
     pub kj: u64,
-    /// What that hour is worth at its far moment of hunger (0: it holds
-    /// none).
+    /// What that hour is worth at its far moment of hunger or of its
+    /// body melting (0: it holds none).
     pub worth: u64,
     /// What the hour costs: its hands' effort at the fatigue it feels,
     /// and what gathering burns above rest.
@@ -699,7 +708,10 @@ fn hour(world: &World, rules: &Content, body: &Body, mind: &Mind, day: u32) -> H
         ..Hour::default()
     };
     for m in &mind.sequels.held {
-        if m.thing.touch != Touch::Gauge(Need::Hunger) || !m.thing.begins {
+        // What food relieves: its hunger, and its body melting (lot 1c:
+        // its size is energy, the hour's own unit).
+        let fed = matches!(m.thing.touch, Touch::Gauge(Need::Hunger | Need::Fat));
+        if !fed || !m.thing.begins {
             continue;
         }
         let left = m.left(day);

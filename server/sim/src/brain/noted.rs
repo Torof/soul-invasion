@@ -46,20 +46,21 @@ impl Touch {
     /// Whether the brain already says, at each journée's close, what was
     /// lost of this in the weighing's unit (per mille of a day of need):
     /// the hunger and the thirst left at nightfall, the cold the night
-    /// left, its own lacking at night (`Brains::close_day`,
+    /// left at the weighing's own price, what its body melted (the energy
+    /// the body itself counts taken from it, a day of its need being
+    /// 1,000; lot 1c), its own lacking at night (`Brains::close_day`,
     /// `Brains::note_nights`). A thing lived that touches it has a size:
     /// the sum of those, from its beginning to its end
     /// ([`super::sequel`]).
     ///
-    /// **None today, and none invented** (25 December 2026): its fat (no
-    /// loss of it is written in that unit), a tie made or lost (a death, a
-    /// birth: no beginning and end on a loss). Those keep the sequel's
-    /// first counting, apart.
+    /// **None today, and none invented** (25 December 2026): a tie made or
+    /// lost (a death, a birth: no beginning and end on a loss). Those keep
+    /// the sequel's first counting, apart.
     #[must_use]
     pub fn sized(self) -> bool {
         match self {
-            Touch::Gauge(Need::Hunger | Need::Thirst | Need::Cold) | Touch::Apart => true,
-            Touch::Gauge(Need::Fat) | Touch::Tie | Touch::Outside => false,
+            Touch::Gauge(_) | Touch::Apart => true,
+            Touch::Tie | Touch::Outside => false,
         }
     }
 }

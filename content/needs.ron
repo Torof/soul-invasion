@@ -123,6 +123,8 @@
 //                          the same effort (the body's water lost follows its
 //                          heat made). thirst_effort_percent is unread.
 // cold_per_day_at_night:   300 — eight hours of night without warmth.
+//                          Réglé: no source (a placeholder of 5 November
+//                          2026); only its share by season is sourced.
 // cold_season_percent:     the night's cold by season, in percent of
 //                          cold_per_day_at_night (the lead, 24 November
 //                          2026: mild summer nights, cold winter ones; the
@@ -138,11 +140,15 @@
 //                          (300 a day, ten and a half hours of night); a
 //                          spring night reaches about 67, an autumn one 57,
 //                          a summer one 24 (the calendar's shorter nights).
-// cold_relief_per_day:     600 — four hours of daylight undo it.
+// cold_relief_per_day:     600 — four hours of daylight undo it. Réglé:
+//                          no source (a placeholder of 5 November 2026).
+//                          It is the price of the cold (D66: a point is
+//                          worth the time its relief takes).
 // fatigue_per_day_awake:   120 — twenty hours awake fill the gauge.
 // rest_per_day_asleep:     300 — eight hours of sleep empty it.
 // freezing_per_day:        400 — six hours at full cold kill: a summer
-//                          night outside hurts but does not kill.
+//                          night outside hurts but does not kill. Réglé:
+//                          no source (a placeholder of 5 November 2026).
 // vitality_regain_per_day: 50 — two days fed, warm and rested to heal.
 // kj_per_hunger_point:     100 — the gauge is a day's 10,000 kJ: a meal of
 //                          hazelnuts (300 g, 7,800 kJ) relieves 78 points,
