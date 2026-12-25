@@ -21,8 +21,8 @@
 //!
 //! - **(a) one measure** (the study's law 2): a place it has a note of is
 //!   read by that note wherever it stands, the groves it knows within
-//!   reach with the walk taken off ([`groves`], as
-//!   [`super::fare_detail`] sums them), for its home and for elsewhere
+//!   reach with the walk taken off (`groves`, as
+//!   `super::fare_detail` sums them), for its home and for elsewhere
 //!   alike; only with no note of its home, what it heard at its fire. A
 //!   place with neither note nor tale stays as the weighing read it,
 //!   counted apart ([`MoveRead::unknown`]): what the truly unknown is
@@ -30,14 +30,14 @@
 //! - **(b) food worth what it feeds** (the study's law 1), two variants:
 //!   **b1**, a mouth's food counts up to a day of its need; **b2**, up to
 //!   what its body can still take a journée as its head knows it
-//!   ([`super::soi::Soi::takes_a_day`]: a day of need and the fat it
+//!   (`super::soi::Soi::takes_a_day`: a day of need and the fat it
 //!   lacks, within what its gut passes a journée). In both the walk to
 //!   the groves that feed it stays counted past the bound
-//!   ([`fed_within`]). The hands' hours and what could be set aside for a
+//!   (`fed_within`). The hands' hours and what could be set aside for a
 //!   far moment are not counted: no quantity of the mind gives them for a
 //!   place (named in the lot's card).
 //! - **(c) the belief at its mean**: its chance instead of its draw
-//!   ([`super::belief::drawn`]).
+//!   (`super::belief::drawn`).
 //!
 //! Compositions of this measure, named: the bound of b2 (the fat lacking
 //! beside what the gut passes), and the order the groves are taken in to
@@ -50,7 +50,7 @@ use super::{
 use crate::content::Content;
 use crate::{Body, BodyId, Pos, World};
 
-/// Which reading of its home's food a weighing used ([`super::stay_share`]).
+/// Which reading of its home's food a weighing used (`stay_share`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HomeRead {
     /// Its own notes of its home this season.
@@ -108,28 +108,33 @@ pub struct Switch {
 
 impl Switch {
     /// Every combination, in the order of [`MoveRead::shadow`].
-    pub const ALL: [Switch; 12] = {
-        let mut all = [Switch {
-            one: false,
-            feeds: 0,
-            mean: false,
-        }; 12];
-        let mut i = 0;
-        while i < 12 {
-            all[i] = Switch {
-                one: i >= 6,
-                feeds: ((i % 6) / 2) as u8,
-                mean: i % 2 == 1,
-            };
-            i += 1;
-        }
-        all
-    };
+    pub const ALL: [Switch; 12] = [
+        Switch::of(false, 0, false),
+        Switch::of(false, 0, true),
+        Switch::of(false, 1, false),
+        Switch::of(false, 1, true),
+        Switch::of(false, 2, false),
+        Switch::of(false, 2, true),
+        Switch::of(true, 0, false),
+        Switch::of(true, 0, true),
+        Switch::of(true, 1, false),
+        Switch::of(true, 1, true),
+        Switch::of(true, 2, false),
+        Switch::of(true, 2, true),
+    ];
+
+    const fn of(one: bool, feeds: u8, mean: bool) -> Switch {
+        Switch { one, feeds, mean }
+    }
 }
 
 /// One weighing of a move, traced, with its shadow readings (the module's
 /// text).
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "what the weighing was, each a fact of its own: a trace"
+)]
 pub struct MoveRead {
     /// Who weighed.
     pub body: BodyId,
@@ -324,6 +329,10 @@ fn share(known: &Known, mouths: (u64, u64), missing: u64, feeds: Option<i64>) ->
 
 /// The weighing `w` of `body` for the place `to` told by `caller`,
 /// traced, with its shadow readings (the module's text).
+#[allow(
+    clippy::too_many_lines,
+    reason = "one weighing read again in order: home, the place, each shadow reading, the trace"
+)]
 pub(super) fn read(
     world: &World,
     rules: &Content,
@@ -357,7 +366,7 @@ pub(super) fn read(
         (None, _) => ThereRead::Unknown,
         (Some(_), None) if own_now => ThereRead::OwnNow,
         (Some(_), None) => ThereRead::Own,
-        (Some(_), Some((tale, own))) if own && !(tale.is_some() && !own_now) => ThereRead::Mixed,
+        (Some(_), Some((tale, own))) if own && (own_now || tale.is_none()) => ThereRead::Mixed,
         (Some(_), Some(_)) => ThereRead::Tale,
     };
     let there = w
