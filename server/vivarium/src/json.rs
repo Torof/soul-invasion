@@ -811,6 +811,9 @@ impl Report {
         // --- the memory of tracts measured (D77, 25 December 2026) ---
         out.push_str(",\n  \"tracts\": ");
         layout(&self.tracts.json(), 1, &mut out);
+        // --- the heap measured (25 December 2026) ---
+        out.push_str(",\n  \"heap\": ");
+        layout(&self.heap, 1, &mut out);
         // --- the well counted (9 December 2026): last, with --count-well ---
         if self.well.on {
             out.push_str(",\n  \"well\": ");

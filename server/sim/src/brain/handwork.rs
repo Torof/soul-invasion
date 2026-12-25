@@ -444,6 +444,14 @@ pub struct Laid {
     /// brings back): the material of the most of it and its grams in all;
     /// none when it saw it empty, or for any other thing.
     pub held: Option<(u16, u32)>,
+    /// Beyond its hands' sight at their last look: left, till they find
+    /// it again (« what I left, I find again », [`super::heap`], in
+    /// shadow, 25 December 2026). Read by its finding only.
+    pub(super) away: bool,
+    /// The grams of it it ate or took up itself since its hands last
+    /// looked at it: what it took of it is not missing (in shadow, as
+    /// `away`).
+    pub(super) own_g: u32,
 }
 
 /// A gesture of the trial under way that gave a thing (D57, amended 28
@@ -932,7 +940,18 @@ impl Handwork {
             seen: now,
             food: None,
             held: None,
+            away: false,
+            own_g: 0,
         });
+    }
+
+    /// It ate or took up `grams` of `item` itself: of a thing it laid,
+    /// what it took of it since its hands last looked (in shadow,
+    /// [`super::heap`]).
+    pub(super) fn took_own(&mut self, item: ItemId, grams: u32) {
+        if let Some(laid) = self.laid.iter_mut().find(|l| l.item == item) {
+            laid.own_g = laid.own_g.saturating_add(grams);
+        }
     }
 
     /// It lays the food heap `item` where it sleeps, at `at` (D58,
@@ -2787,6 +2806,7 @@ fn look_at_laid(
     news: &mut Vec<News>,
 ) {
     let hands = &mut mind.handwork;
+    let (expect, tally) = (&mut mind.expect, &mut mind.left_found);
     let taking = std::mem::take(&mut hands.taking);
     let handful = hands.handful.take();
     if hands.laid.is_empty() {
@@ -2800,6 +2820,7 @@ fn look_at_laid(
             .item(item)
             .is_some_and(|i| i.place == crate::Place::Carried { body: id });
         if !in_arms && !in_sight(laid.at, here, near) {
+            laid.away = true;
             if !laid.left && !laid.stays {
                 laid.left = true;
                 news.push(News::LaidLeft { body: id, item, at });
@@ -2807,6 +2828,24 @@ fn look_at_laid(
             return true;
         }
         laid.seen = at;
+        // « What I left, I find again » (in shadow, [`super::heap`]): a
+        // thing gone beyond its hands' sight and back in it is found
+        // again, what it remembered of it against what lies there with
+        // what its own hand took of it. A thing its hands are taking up
+        // is no finding.
+        let back = std::mem::take(&mut laid.away) && !taking.contains(&item);
+        let own = u64::from(std::mem::take(&mut laid.own_g));
+        let lies = world
+            .item(item)
+            .filter(|i| in_arms || i.place == crate::Place::Ground { pos: laid.at })
+            .map(|i| u64::from(i.mass_g()));
+        if back {
+            let (expected, found) = match laid.food {
+                Some((_, g)) => (u64::from(g), lies.unwrap_or(0) + own),
+                None => (1, u64::from(lies.is_some())),
+            };
+            super::heap::found((expect, &mut *tally), laid.at, (expected, found));
+        }
         match world.item(item).map(|i| (i.place, i.mass_g())) {
             Some((crate::Place::Ground { pos }, grams)) if pos == laid.at => {
                 // A heap of food it laid: its grams as it sees them now.

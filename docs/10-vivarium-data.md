@@ -1650,6 +1650,64 @@ At each season's end (D77, lot 2 of the perception, 25 December 2026): what each
 | `tracts.seasons[].people[].seen_mj`, `.stale` | What they stood for when seen, and those whose cell bears nothing at this season's last noon | megajoules; count |
 | `tracts.seasons[].people[].tribe_share_permille`, `.sure_permille`, `.bytes` | As above, this mind's | per mille; per mille; bytes |
 
+## The heap measured (`heap`)
+
+`heap`, after `tracts` (the model « possession et valeur », lot 1, 25 December 2026; D78): one measuring tool, four readings. It reads the world's truth and gives nothing to a mind; the block changes nothing in the run. A heap several laid into is mixed: what leaves it leaves each layer's share in proportion. The seasons are numbered from 0 at the run's start; a run ending inside a season reads it as it stands.
+
+| Key | What | Unit |
+|---|---|---|
+| `heap.note` | The units, in a line | text |
+| `heap.total.layings`, `.laid_kj` | The whole run: the layings of food where its layer sleeps, and what they held; what is taken up from a heap and laid again is no new laying | count; kilojoules |
+| `heap.total.eaten_kj`, `.rotted_kj`, `.gone_otherwise_kj` | Of it, eaten (off the heap, or from the arms that took it up), rotted, and gone by the world's own | kilojoules |
+| `heap.total.eaten_by_kj.*` | The eaten, by who ate against who laid: `layer` (the one who laid it), `fed_by_layer` (one the layer's hand gave to lately, `sim::brain::dependence`), `same_camp` (one of the layer's campement), `other`, `layer_dead` | kilojoules |
+| `heap.total.eaten_by_others_seen_kj.*` | The eaten by any but the layer, by what the eater had seen: `remembers_seeing` (it remembers seeing another lay into this heap, the provisional rule's memory), `saw_once` (it did, and no longer remembers), `never_saw` | kilojoules |
+| `heap.total.eaten_detail_kj.*.*` | The same, each class of eater by what it had seen | kilojoules |
+| `heap.total.taken_up_kj` | Taken up from a heap into arms (followed there: eaten, it is counted eaten) | kilojoules |
+| `heap.total.taken_up_by_kj.*` | The same, by who took against who laid (the classes of `eaten_by_kj`) | kilojoules |
+| `heap.by_tribe[].tribe` | The tribe of the layer | 0 or 1 |
+| `heap.by_tribe[].layings`, `.laid_kj` | By the layer's tribe: the layings of food where its layer sleeps, and what they held; what is taken up from a heap and laid again is no new laying | count; kilojoules |
+| `heap.by_tribe[].eaten_kj`, `.rotted_kj`, `.gone_otherwise_kj` | Of it, eaten (off the heap, or from the arms that took it up), rotted, and gone by the world's own | kilojoules |
+| `heap.by_tribe[].eaten_by_kj.*` | The eaten, by who ate against who laid: `layer` (the one who laid it), `fed_by_layer` (one the layer's hand gave to lately, `sim::brain::dependence`), `same_camp` (one of the layer's campement), `other`, `layer_dead` | kilojoules |
+| `heap.by_tribe[].eaten_by_others_seen_kj.*` | The eaten by any but the layer, by what the eater had seen: `remembers_seeing` (it remembers seeing another lay into this heap, the provisional rule's memory), `saw_once` (it did, and no longer remembers), `never_saw` | kilojoules |
+| `heap.by_tribe[].eaten_detail_kj.*.*` | The same, each class of eater by what it had seen | kilojoules |
+| `heap.by_tribe[].taken_up_kj` | Taken up from a heap into arms (followed there: eaten, it is counted eaten) | kilojoules |
+| `heap.by_tribe[].taken_up_by_kj.*` | The same, by who took against who laid (the classes of `eaten_by_kj`) | kilojoules |
+| `heap.by_season_and_tribe[].season`, `.tribe` | The season of the event and the tribe of the layer | number; 0 or 1 |
+| `heap.by_season_and_tribe[].layings`, `.laid_kj` | By season and tribe: the layings of food where its layer sleeps, and what they held; what is taken up from a heap and laid again is no new laying | count; kilojoules |
+| `heap.by_season_and_tribe[].eaten_kj`, `.rotted_kj`, `.gone_otherwise_kj` | Of it, eaten (off the heap, or from the arms that took it up), rotted, and gone by the world's own | kilojoules |
+| `heap.by_season_and_tribe[].eaten_by_kj.*` | The eaten, by who ate against who laid: `layer` (the one who laid it), `fed_by_layer` (one the layer's hand gave to lately, `sim::brain::dependence`), `same_camp` (one of the layer's campement), `other`, `layer_dead` | kilojoules |
+| `heap.by_season_and_tribe[].eaten_by_others_seen_kj.*` | The eaten by any but the layer, by what the eater had seen: `remembers_seeing` (it remembers seeing another lay into this heap, the provisional rule's memory), `saw_once` (it did, and no longer remembers), `never_saw` | kilojoules |
+| `heap.by_season_and_tribe[].eaten_detail_kj.*.*` | The same, each class of eater by what it had seen | kilojoules |
+| `heap.by_season_and_tribe[].taken_up_kj` | Taken up from a heap into arms (followed there: eaten, it is counted eaten) | kilojoules |
+| `heap.by_season_and_tribe[].taken_up_by_kj.*` | The same, by who took against who laid (the classes of `eaten_by_kj`) | kilojoules |
+| `heap.left_found_again[].season`, `.day`, `.grown`, `.with_a_finding` | « What I left, I find again », in shadow (`sim::brain::heap`), at each season's end: the grown living read, and those with a finding kept | number; journées; counts |
+| `heap.left_found_again[].found_share_permille.tenth`, `.median`, `.ninth` | Over those: the share found again, the mean of what each keeps (its last eight findings at most) | per mille |
+| `heap.left_found_again[].found_share_permille.under_250`, `.250_to_500`, `.500_to_750`, `.750_to_900`, `.900_to_1000`, `.whole` | The same share, the grown by band | counts |
+| `heap.left_found_again[].findings_since_birth_of_the_living.whole`, `.less`, `.gone` | The findings of the living since their birth: found as remembered, found less, gone | counts |
+| `heap.left_found_again[].persons[].id`, `.name`, `.tribe` | Each grown mind | id; text; 0 or 1 |
+| `heap.left_found_again[].persons[].gaps_permille` | Its lived gaps, the share missing at each of its last findings, the newest last | per mille |
+| `heap.left_found_again[].persons[].found_share_permille`, `.worst_gap_permille` | Its mean share found again, and its worst gap; none with no finding | per mille |
+| `heap.left_found_again[].persons[].found_whole`, `.found_less`, `.found_gone` | Its findings since its birth | counts |
+| `heap.carried[].season`, `.most_g` | What the grown carry, by season; the most one carried at a dawn or a dusk | number; grams |
+| `heap.carried[].at_dawn.grown`, `.loose_food_in_arms_g`, `.food_in_a_hollow_g`, `.whole_things_g`, `.over_10_kg` | Summed over the season's dawns: the grown counted, their grams by class, and those carrying over ten kilograms (a baby on the back is no load of the world's yet) | counts; grams |
+| `heap.carried[].at_dusk.grown`, `.loose_food_in_arms_g`, `.food_in_a_hollow_g`, `.whole_things_g`, `.over_10_kg` | The same at the dusks | counts; grams |
+| `heap.carried[].still_minutes_by_kg.*` | The grown's minutes awake and not walking, by the kilograms carried: `0`, `0-5`, `5-10`, `10-15`, `15-20`, `20+` | game minutes |
+| `heap.carried[].walking_minutes_by_kg.*` | Their minutes walking, by the same bands | game minutes |
+| `heap.load_weighed[].season`, `.weighings`, `.carrying` | What the weighing would have counted with the true load: the weighings that chose a list, and those made by a body carrying something | number; counts |
+| `heap.load_weighed[].winner_as_counted_millionths`, `.winner_under_its_load_millionths` | Over those carrying: their winning lists as counted (every walk at load zero), and read again with the walks under the body's load | millionths of a day of need |
+| `heap.load_weighed[].another_list_wins_under_its_load` | Those whose winner another list beats under the load (counted; no choice changed) | count |
+| `heap.layers[].id`, `.name`, `.tribe` | The twelve who laid the most | id; text; 0 or 1 |
+| `heap.layers[].layings`, `.laid_kj` | This layer's heaps over the run: the layings of food where its layer sleeps, and what they held; what is taken up from a heap and laid again is no new laying | count; kilojoules |
+| `heap.layers[].eaten_kj`, `.rotted_kj`, `.gone_otherwise_kj` | Of it, eaten (off the heap, or from the arms that took it up), rotted, and gone by the world's own | kilojoules |
+| `heap.layers[].eaten_by_kj.*` | The eaten, by who ate against who laid: `layer` (the one who laid it), `fed_by_layer` (one the layer's hand gave to lately, `sim::brain::dependence`), `same_camp` (one of the layer's campement), `other`, `layer_dead` | kilojoules |
+| `heap.layers[].eaten_by_others_seen_kj.*` | The eaten by any but the layer, by what the eater had seen: `remembers_seeing` (it remembers seeing another lay into this heap, the provisional rule's memory), `saw_once` (it did, and no longer remembers), `never_saw` | kilojoules |
+| `heap.layers[].eaten_detail_kj.*.*` | The same, each class of eater by what it had seen | kilojoules |
+| `heap.layers[].taken_up_kj` | Taken up from a heap into arms (followed there: eaten, it is counted eaten) | kilojoules |
+| `heap.layers[].taken_up_by_kj.*` | The same, by who took against who laid (the classes of `eaten_by_kj`) | kilojoules |
+| `heap.layers[].by_whom_kj[].what`, `.who`, `.name`, `.kj` | Who ate (`eaten`) or took up (`taken_up`) of its heaps | text; id; text; kilojoules |
+| `heap.story.id`, `.name` | The one who laid the most | id; text |
+| `heap.story.lines` | Its heaps line by line: journée, first minute after dawn, `laid` / `eaten` / `taken_up` / `rotted_or_gone`, who (id, name), kilojoules that journée | rows |
+
 ## The circles
 
 `circles`, near the end of the file, before `couples_lived` and `trust` (lot 0 of the groups held in minds, 12

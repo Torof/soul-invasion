@@ -811,6 +811,7 @@ fn weighed(t: &mut Thought<'_>, mind: &mut Mind) -> Option<Offer> {
         };
         mind.weighed = Some(weighed.shade);
         mind.far_decided.extend(weighed.far_decided);
+        mind.load_weighed.note(weighed.loaded);
         mind.far_weighed[0] += u32::from(!mind.far.is_empty());
         mind.far_weighed[2] += u32::from(weighed.first == First::Rival(Step::GatherStore));
         mind.need_glance = weighed.glance;
