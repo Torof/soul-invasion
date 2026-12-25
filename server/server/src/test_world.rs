@@ -4,6 +4,8 @@
 //! relief test that gathers the flank and the last two on one map
 //! (`test:relief`), and the skeleton test, the mountain plan's first
 //! trials made from declared ridges by `sim::relief` (`test:squelette`).
+//! And the worlds of the runs: the vivarium's zone, and the map C′ made
+//! from its recipe in the content (`recette:c-prime`, [`make_in`]).
 //! Ephemeral and never for play. All carry heights (the flat one all
 //! zero), the one thing that sets them apart on the wire (protocol v25,
 //! D43).
@@ -13,7 +15,7 @@ use sim::map::{Map, Terrain};
 use sim::relief::{self, trials};
 use sim::{Content, World};
 
-use crate::cli::TestWorld;
+use crate::cli::{C_PRIME, TestWorld};
 
 /// The steps test (eleventh version, 13 November 2026): one ridge whose
 /// crest bends at the map's middle [`MARCHES_BEND`], (14.5, 14.5) in tiles.
@@ -887,10 +889,52 @@ pub fn skeleton_heights() -> Vec<i16> {
     heights
 }
 
+/// The content's recipe of the map C′ (`maps/c-prime.ron` in `dir`), as
+/// the vivarium reads it.
+///
+/// # Errors
+///
+/// The file is not read, or is not a recipe.
+pub fn c_prime_recipe(dir: &std::path::Path) -> Result<sim::plan::Recipe, String> {
+    let path = dir.join("maps").join(format!("{C_PRIME}.ron"));
+    let text = std::fs::read_to_string(&path)
+        .map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+    sim::plan::Recipe::parse(&text).map_err(|why| format!("{}: {why}", path.display()))
+}
+
+/// [`make`] with the content's directory `dir`, where a recipe's world
+/// reads its recipe (the map C′: `maps/c-prime.ron`).
+///
+/// # Errors
+///
+/// The recipe is not read, is not a recipe, or its waters break a law
+/// ([`Map::on_recipe`]).
+pub fn make_in(
+    world: TestWorld,
+    calendar: Calendar,
+    content: &Content,
+    dir: &std::path::Path,
+) -> Result<World, String> {
+    let TestWorld::CPrime(seed) = world else {
+        return Ok(make(world, calendar, content));
+    };
+    let map = Map::on_recipe(&c_prime_recipe(dir)?, seed)?;
+    Ok(World::on_valley(calendar, content, map))
+}
+
 /// A test world at tick zero, with nobody in it yet.
+///
+/// # Panics
+///
+/// The map C′ asked without its content's directory, and its recipe not
+/// in the default ones: [`make_in`] is the way to it.
 #[must_use]
 pub fn make(world: TestWorld, calendar: Calendar, content: &Content) -> World {
     let map = match world {
+        TestWorld::CPrime(_) => {
+            let dir = crate::content::find_dir(None).expect("a content directory");
+            return make_in(world, calendar, content, &dir).expect("the recipe of the map C′");
+        }
         TestWorld::Flat(n) => {
             Map::filled(n, n, Terrain::Grass).with_heights(vec![0; (n * n) as usize])
         }
@@ -1295,5 +1339,62 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// The repository's content and its directory.
+    fn repository() -> (std::path::PathBuf, Content) {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content");
+        let content = crate::content::load(&dir).expect("repository content");
+        (dir, content)
+    }
+
+    #[test]
+    fn the_map_c_prime_is_opened_with_the_vivariums_land() {
+        let (dir, content) = repository();
+        let calendar = Calendar::default();
+        let world = make_in(TestWorld::CPrime(1), calendar, &content, &dir).expect("the map C′");
+        // The vivarium's way to the same map: the content's recipe and
+        // the seed, through `Map::on_recipe`.
+        let recipe = c_prime_recipe(&dir).expect("the recipe");
+        let theirs = Map::on_recipe(&recipe, 1).expect("its waters hold");
+        let ours = world.map();
+        assert_eq!((ours.width(), ours.height()), (6144, 6144));
+        assert_eq!(ours.generator(), theirs.generator());
+        assert_eq!(ours.spec(), theirs.spec());
+        // The camp at the recipe's first start.
+        let (x, y) = recipe.camps(1).expect("its camps")[0];
+        let camp = sim::Pos::new(i32::try_from(x).unwrap(), i32::try_from(y).unwrap());
+        assert_eq!(ours.camp(), camp);
+        assert_eq!(theirs.camp(), camp);
+        // The same land: tiles, heights and currents of chunks spread
+        // over the whole map, the lake's and the causse's among them.
+        let wide = i32::try_from(ours.chunks_wide()).unwrap();
+        let mut kinds = std::collections::BTreeSet::new();
+        for cy in (5..wide).step_by(19) {
+            for cx in (5..wide).step_by(19) {
+                let chunk = sim::map::ChunkPos { x: cx, y: cy };
+                let tiles = ours.chunk(chunk).expect("on the map");
+                assert_eq!(Some(&tiles), theirs.chunk(chunk).as_ref(), "{chunk:?}");
+                assert_eq!(
+                    ours.chunk_heights(chunk),
+                    theirs.chunk_heights(chunk),
+                    "{chunk:?}"
+                );
+                assert_eq!(
+                    ours.chunk_currents(chunk),
+                    theirs.chunk_currents(chunk),
+                    "{chunk:?}"
+                );
+                kinds.extend(tiles.iter().map(|t| format!("{t:?}")));
+            }
+        }
+        assert!(
+            kinds.contains("Water") && kinds.contains("Forest"),
+            "{kinds:?}"
+        );
+        // Nobody lives on it until a client's body is born.
+        assert_eq!(world.bodies().len(), 0);
+        // A recipe that is not there is an error, never a panic.
+        assert!(make_in(TestWorld::CPrime(1), calendar, &content, &dir.join("maps")).is_err());
     }
 }

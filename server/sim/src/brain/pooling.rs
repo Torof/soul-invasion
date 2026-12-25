@@ -24,7 +24,7 @@
 //!   interim rule (b), provisional).
 //! - **The young.** A grown one that sees a young one hungry near it, one
 //!   that depends on others by its count (D69), feeds it as its care says
-//!   (`pooling.giver_care`): from what it carries, walking to it, or a
+//!   (a short giver): from what it carries, walking to it, or a
 //!   handful of a heap it laid. Who fed it is counted by the young
 //!   (D69: the giver's gift).
 //!
@@ -33,7 +33,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::{Brains, Content, Decision, Doing, HOME_TILES, Intention, Mind, News};
-use crate::content::HungerTier;
 use crate::map::Pos;
 use crate::{Body, BodyId, ItemId, World};
 
@@ -113,16 +112,6 @@ fn may_give(world: &World, rules: &Content, ties: &Ties, body: &Body) -> bool {
 /// the age-based mark always left it out).
 fn fed_by_others(world: &World, rules: &Content, ties: &Ties, body: &Body) -> bool {
     !world.is_infant(body, rules) && fed_young(world, rules, ties, body)
-}
-
-/// Whether `body`, with its own `mind`, is a dependent past infancy by
-/// its own count (D69, step 3), as it knows itself this hour; without the
-/// count, younger than `fed_until_years`.
-pub(super) fn fed_by_own_count(world: &World, rules: &Content, body: &Body, mind: &Mind) -> bool {
-    if rules.needs.dependence.decides() {
-        return !world.is_infant(body, rules) && mind.dependence.depends(&rules.needs.dependence);
-    }
-    rules.needs.pooling.fed(world.age_milli(body))
 }
 
 /// The camp of a home: its campement's fire, the home of its oldest
@@ -531,11 +520,8 @@ pub(super) fn may_feed(
 /// laid there (amended 18 December 2026: before, of its hearth's
 /// reserve). A perception of the giver, never a wake of the young: the
 /// young eats what it is given without a thought of its own. `None`: no
-/// young seen hungry, `pooling.young_seen` off, or its own hunger gives
-/// way (the hunger bar, [`gives_way`]): then it eats first. With
-/// `pooling.giver_care`, the hunger bar no longer decides for the giver:
-/// short, it feeds only a young one its care draws it to
-/// ([`cares_enough`]).
+/// young seen hungry, or `pooling.young_seen` off. Short, the giver feeds
+/// only a young one its care draws it to ([`cares_enough`]).
 pub(super) fn feed_young(
     world: &World,
     rules: &Content,
@@ -551,15 +537,7 @@ pub(super) fn feed_young(
     {
         return None;
     }
-    // The hunger bar holds for the giver too (D58, amended 25 November
-    // 2026): hungry, and its hunger giving way, it eats; it gives nothing.
-    if !pooling.giver_care
-        && super::feels_hungry(world, rules, body, Some(mind))
-        && gives_way(world, rules, body, mind).is_some()
-    {
-        return None;
-    }
-    let short = pooling.giver_care && short_giver(world, rules, body, mind);
+    let short = short_giver(world, rules, body, mind);
     // Starving, it eats first and gives nothing, even to its own (the
     // project lead, 26 November 2026: his hunger bar kept, its floor at
     // `giver_starving_fat_percent` for the giver).
@@ -932,46 +910,6 @@ pub(super) fn store_short(
             < mind.stores.wanted()
 }
 
-/// The hunger bar (D58, amended 25 November 2026; the project lead:
-/// "quelqu'un qui n'a pas de volonté va manger cette nourriture,
-/// quelqu'un qui a beaucoup de volonté va la ramener. Par contre, avoir
-/// très très faim, mourir de faim et avoir de la nourriture, ça personne
-/// ne le fera jamais"): whether a hungry `body`'s hunger gives way, and
-/// how hungry it is then: read for a giver whose care is not weighed
-/// (without `pooling.giver_care`). By the share of its fat reserve left: hungry,
-/// it keeps it (`None`); very hungry, its hunger weighs against its will
-/// (O19, 4 December 2026, D61's frame; before, a die on its will drawn
-/// once a game day): how deep it has sunk into the very hungry band, in
-/// per cent (nothing at `very_hungry_fat_percent`, a hundred at
-/// `starving_fat_percent`), against what its will holds
-/// (`keep_percent_by_will`); it eats once its hunger is deeper. Starving,
-/// it eats it. A child the hearth feeds is not concerned.
-pub(super) fn gives_way(
-    world: &World,
-    rules: &Content,
-    body: &Body,
-    mind: &Mind,
-) -> Option<HungerTier> {
-    let pooling = &rules.needs.pooling;
-    // A dependent bears no hunger bar (D69, step 3).
-    if !on(rules) || fed_by_own_count(world, rules, body, mind) {
-        return None;
-    }
-    let left = mind.soi.fat_left_percent(rules, body);
-    match pooling.tier(left) {
-        HungerTier::Hungry => None,
-        HungerTier::Starving => Some(HungerTier::Starving),
-        HungerTier::VeryHungry => {
-            let depth = band_depth(
-                left,
-                pooling.very_hungry_fat_percent,
-                pooling.starving_fat_percent,
-            );
-            (depth >= pooling.keep_percent(mind.will)).then_some(HungerTier::VeryHungry)
-        }
-    }
-}
-
 impl Brains {
     /// The camp of a body whose home is `home`: its campement's fire (D64,
     /// a measure for the vivarium).
@@ -1137,7 +1075,6 @@ mod tests {
         rules.needs.fire = Fire::placeholders();
         rules.needs.pooling = Pooling::placeholders();
         rules.needs.pooling.young_seen = true;
-        rules.needs.pooling.giver_care = true;
         rules.needs.thirst_per_day = 0;
         rules
     }

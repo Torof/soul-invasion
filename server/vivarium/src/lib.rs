@@ -296,11 +296,6 @@ pub struct Settings {
     /// `problems` section replaced by none: nothing is remembered as a
     /// problem, and behaviour is the run's without the change.
     pub problems: bool,
-    /// Food laid at or taken from a hearth's reserve wakes everyone of
-    /// that hearth at the camp, awake or asleep (D58, amended 26 November
-    /// 2026): true is the control run of the rule before (`--wake-all`),
-    /// the content's `thought.hearth_wakes` set to true.
-    pub wake_all: bool,
     /// The control run of the audit of wakes (26 November 2026): every
     /// switch of its steps at the rule before (`old_wakes`),
     /// `--old-wakes`.
@@ -472,7 +467,6 @@ impl Default for Settings {
             care: true,
             trips: true,
             problems: true,
-            wake_all: false,
             old_wakes: false,
             old_illness: false,
             learning: true,
@@ -2763,7 +2757,6 @@ pub fn run_watched(
         || !settings.care
         || !settings.trips
         || !settings.problems
-        || settings.wake_all
         || settings.old_wakes
         || settings.old_illness
         || !settings.learning
@@ -2798,9 +2791,6 @@ pub fn run_watched(
         }
         if !settings.problems {
             own.needs.problems = sim::content::Problems::default();
-        }
-        if settings.wake_all {
-            own.needs.thought.hearth_wakes = true;
         }
         if settings.old_wakes {
             old_wakes(&mut own.needs);
@@ -6471,9 +6461,7 @@ fn old_wakes(needs: &mut sim::content::Needs) {
     needs.thought.wake_on_interrupt = true;
     needs.thought.wake_asleep = true;
     needs.decisions.behind_glance = false;
-    needs.pooling.hearth_look = false;
     needs.pooling.young_seen = false;
-    needs.pooling.giver_care = false;
     needs.temperance.kin_seen = false;
 }
 
@@ -8198,7 +8186,6 @@ mod tests {
             care: true,
             trips: true,
             problems: true,
-            wake_all: false,
             old_wakes: false,
             old_illness: false,
             learning: true,

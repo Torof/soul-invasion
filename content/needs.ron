@@ -345,7 +345,7 @@
         nursing_percent: 125,
         weaned_years: 2,
         young_pace_by_age: [(2, 65), (4, 75), (7, 85), (11, 95), (15, 100)],
-        attachment_by_age: [(5, 100), (8, 60), (11, 30), (14, 10), (16, 0)],
+        attachment_by_age: [(5, 100), (8, 60), (11, 30), (14, 10), (16, 0)], // réglé (no source)
         slow_over_years: 55,
         slow_pace_percent: 70,
         carrying_pace_percent: 75,
@@ -388,8 +388,8 @@
     // 12 dawns in a row parted); free again, it may take another; the
     // children stay with their mother.
     life: (
-        fertile_years: (16, 42),
-        mate_within_tiles: 64,
+        fertile_years: (16, 42), // réglé (no source)
+        mate_within_tiles: 64, // réglé (no source)
         // Fertility follows the energy balance, not the fat level (the
         // project lead, 23 December 2026; D49 amended): the ovary answers
         // the energy the body has to spare now. Among Nepali women only
@@ -419,7 +419,7 @@
         // 95 % of her reserve or more.)
         conceive_gain_days: 8,
         conceive_percent_by_gain: [(-42, 20), (-22, 24), (-8, 40)],
-        together_nights: 6,
+        together_nights: 6, // réglé (no source)
         wed_at_hearth: true,
         // RÉGLÉ (decision 3, 12 December 2026): second_wife was set on a
         //   run (« the reference run had 16 fertile women for 8 men », K2),
@@ -430,7 +430,7 @@
         //   her, not her kin (the project lead, 25 November 2026: most
         //   forager peoples allow it, few men do it; the reference run had
         //   16 fertile women for 8 men of their years on one seed).
-        second_wife: true,
+        second_wife: true, // réglé to get an outcome
         pregnancy_quarters: 3,
         pregnant_percent: 110,
         lose_when_weak: true,
@@ -447,7 +447,7 @@
             (40, 20), (54, 20), (55, 50), (69, 50), (70, 150),
         ],
         old_age_from_years: 60,
-        mate_years: (16, 50),
+        mate_years: (16, 50), // réglé (no source)
     ),
     // Illness as episodes (D49, amended 26 November 2026; the study
     // etude-maladie-2026-11-26.md, validated by the project lead the same
@@ -521,8 +521,8 @@
     // an outcome; the base rates cited above are the field's, this
     // calibration is not. Unchanged in this lot.
     illness: (
-        gut_by_age: [(0, 500), (4, 500), (5, 200)],
-        chest_by_age: [(0, 500), (4, 500), (5, 200)],
+        gut_by_age: [(0, 500), (4, 500), (5, 200)], // réglé to get an outcome
+        chest_by_age: [(0, 500), (4, 500), (5, 200)], // réglé to get an outcome
         death_real_ppm_by_age: [
             (0, 5000), (1, 1750), (2, 1375), (4, 1375), (5, 375), (39, 375),
             (40, 750), (54, 750), (55, 1875),
@@ -643,23 +643,23 @@
     //                    is valued at what the body itself gathers in a
     //                    day, this when it has nothing to go by).
     trials: (
-        trial_after_days: 3,
-        trial_days: 5,
-        try_percent_by_will: [(0, 0), (100, 30)],
-        calm_try_permille_by_will: [(0, 0), (40, 0), (100, 20)],
-        lived_keep_permille: 950,
-        grove_tiles: 64,
-        idle_day_permille: 1000,
-        imitate_tiles: 12,
-        imitate_percent: 20,
-        will_innate: [(0, 5), (80, 20), (93, 40), (100, 90)],
-        will_step_kept: 5,
-        will_step_lost: 5,
-        lesson_weight: 50,
-        lesson_seasons: 4,
-        lesson_floor: 10,
-        lesson_heed_by_will: [(0, 100), (100, 30)],
-        horizon_seasons: [("sleep_out", 1)],
+        trial_after_days: 3, // réglé (no source)
+        trial_days: 5, // réglé (no source)
+        try_percent_by_will: [(0, 0), (100, 30)], // réglé (no source)
+        calm_try_permille_by_will: [(0, 0), (40, 0), (100, 20)], // réglé (no source)
+        lived_keep_permille: 950, // réglé (no source)
+        grove_tiles: 64, // réglé (no source)
+        idle_day_permille: 1000, // réglé (no source)
+        imitate_tiles: 12, // réglé (no source)
+        imitate_percent: 20, // réglé (no source)
+        will_innate: [(0, 5), (80, 20), (93, 40), (100, 90)], // réglé (no source)
+        will_step_kept: 5, // réglé (no source)
+        will_step_lost: 5, // réglé (no source)
+        lesson_weight: 50, // réglé (no source)
+        lesson_seasons: 4, // réglé (no source)
+        lesson_floor: 10, // réglé (no source)
+        lesson_heed_by_will: [(0, 100), (100, 30)], // réglé (no source)
+        horizon_seasons: [("sleep_out", 1)], // réglé (no source)
         // A deed heard is tried more readily than an invention (D57, the
         // project lead, 25 November 2026: "hearing makes one think of it
         // more often"; D30 placeholders). A body holding a heard deed of
@@ -668,7 +668,7 @@
         // factor by the different tellers it heard it from, x5 for one,
         // x10 for two or three, x20 for four or more, from the floor below
         // when its will gives less.
-        heard_factor_by_tellers: [(1, 5), (2, 10), (4, 20)],
+        heard_factor_by_tellers: [(1, 5), (2, 10), (4, 20)], // réglé (no source)
         // try_floor_permille: 1 — the least daily chance that anybody
         //                    starts a trial of any way, calm or in
         //                    distress, whatever its will, a will of 0
@@ -679,7 +679,7 @@
         //                    multiplicateurs, au lieu d'avoir 5 fois 0, on
         //                    a 5 fois 0,1. Donc je pense qu'il faut le
         //                    garder en permanence pour tout").
-        try_floor_permille: 1,
+        try_floor_permille: 1, // réglé (no source)
     ),
     // The rules of thought that keep a mind light (D53, decided by the
     // project lead on 22 November 2026): perceptions and gestures, never
@@ -712,17 +712,6 @@
     //                    the walk are the patch's; a tree or bush holding
     //                    them alone is weighed alone, as before. 0: each
     //                    plant alone.
-    // hearth_wakes:      false — food laid at or taken from a hearth's
-    //                    reserve makes nobody think again, awake or
-    //                    asleep (the project lead, 26 November 2026: "in
-    //                    real life it doesn't happen like that, and it
-    //                    serves nothing; people go and look at the hearth
-    //                    when they are hungry"). A hungry body thinks by
-    //                    its own wakes (a gauge past a threshold, a gesture
-    //                    ended, arrived, dawn and dusk). true: everyone of
-    //                    that hearth at the camp, as before (the
-    //                    vivarium's --wake-all); 48 % of all thoughts came
-    //                    from it, 90 % of them changing nothing.
     // wake_on_interrupt: false — a gather stopped by the body's own new
     //                    intention (to eat, to drink, to go home), or by
     //                    its falling asleep, does not make it think again:
@@ -741,11 +730,10 @@
     //                    person-journée, 97 to 100 % changing nothing.
     //                    true, or absent: the rule before.
     thought: (
-        plant_sight_tiles: 30,
-        place_tiles: 16,
-        places_remembered: 48,
-        patch_tiles: 4,
-        hearth_wakes: false,
+        plant_sight_tiles: 30, // réglé (no source)
+        place_tiles: 16, // réglé (no source)
+        places_remembered: 48, // réglé (no source)
+        patch_tiles: 4, // réglé (no source)
         wake_on_interrupt: false,
         wake_asleep: false,
     ),
@@ -796,13 +784,13 @@
     //                   the rumours worth most first, so that a night stays
     //                   bounded and a denial never displaces good news.
     fire: (
-        told_per_night: 6,
-        heard_max: 24,
-        heard_by_age: [(2, 6), (8, 12), (14, 20), (16, 24)],
-        place_buckets: (1, 4),
+        told_per_night: 6, // réglé (no source)
+        heard_max: 24, // réglé (no source)
+        heard_by_age: [(2, 6), (8, 12), (14, 20), (16, 24)], // réglé (no source)
+        place_buckets: (1, 4), // réglé (no source)
         hearth_seasons: 4,
-        told_days_max: 20,
-        denied_per_night: 6,
+        told_days_max: 20, // réglé (no source)
+        denied_per_night: 6, // réglé (no source)
     ),
     // The evening's third part (D56, decided by the project lead on 23
     // November 2026): after the accounts and the lessons, each present
@@ -894,17 +882,17 @@
     //                          brain in walking time): those set aside may
     //                          make their own group near it.
     decisions: (
-        choices: 3,
-        carer_look_minutes: (360, 60),
-        habit_seasons: 4,
-        habit_weight: 50,
-        habit_floor: 10,
-        behind_tiles: 24,
-        behind_wait_minutes: 30,
-        facts_kept: 32,
-        review_outings: 3,
-        review_bad: 2,
-        near_camp_minutes: 3,
+        choices: 3, // réglé (no source)
+        carer_look_minutes: (360, 60), // réglé (no source)
+        habit_seasons: 4, // réglé (no source)
+        habit_weight: 50, // réglé (no source)
+        habit_floor: 10, // réglé (no source)
+        behind_tiles: 24, // réglé (no source)
+        behind_wait_minutes: 30, // réglé (no source)
+        facts_kept: 32, // réglé (no source)
+        review_outings: 3, // réglé (no source)
+        review_bad: 2, // réglé (no source)
+        near_camp_minutes: 3, // réglé (no source)
         behind_glance: true,
     ),
     // The will tempered, and a confidence by activity (D50 amended, D56;
@@ -964,13 +952,13 @@
     //                  absent: all its children, wherever they are, the
     //                  rule before (--old-wakes).
     temperance: (
-        bears_by_innate: [(0, 2), (100, 6)],
-        failure_milli: 1000,
-        kept_percent: 25,
-        listened_milli: 500,
-        activities: [("explore", 75), ("gather", 50), ("stay", 90)],
+        bears_by_innate: [(0, 2), (100, 6)], // réglé (no source)
+        failure_milli: 1000, // réglé (no source)
+        kept_percent: 25, // réglé (no source)
+        listened_milli: 500, // réglé (no source)
+        activities: [("explore", 75), ("gather", 50), ("stay", 90)], // réglé to get an outcome
         bold_will: 40,
-        streak_percent: [(0, 100), (4, 200)],
+        streak_percent: [(0, 100), (4, 200)], // réglé (no source)
         kin_seen: true,
     ),
     // The temperament's dials (decision v3 § 7, lot 2, 19 December 2026):
@@ -1122,8 +1110,8 @@
         window_units: 16,
         apart_days: 64,
         figure_units: 2,
-        join_percent: 100,
-        questions_per_night: 4,
+        join_percent: 100, // réglé (no source)
+        questions_per_night: 4, // réglé (no source)
         stranger_percent: 56,
         check_price: 400,
     ),
@@ -1155,13 +1143,13 @@
     // The parent's side by the same force and curve, at the child's age,
     // times its own care for its children (family, below).
     dependence: (
-        days: 8,
-        near_tiles: 2,
-        people: 4,
-        attachment_percent: (50, 150),
-        alarm_percent: 100,
-        keeps_to_permille: 500,
-        attachment_permille: 3000,
+        days: 8, // réglé (no source)
+        near_tiles: 2, // réglé (no source)
+        people: 4, // réglé (no source)
+        attachment_percent: (50, 150), // réglé (no source)
+        alarm_percent: 100, // réglé (no source)
+        keeps_to_permille: 500, // réglé (no source)
+        attachment_permille: 3000, // réglé (no source)
     ),
     // Company, a sense of the night's notebook (D53, D55 amended; the
     // project lead, 24 November 2026): a need of the body felt only at
@@ -1182,9 +1170,9 @@
     //                         lacking falls in proportion, and more add
     //                         nothing;
     company: (
-        alone_permille: 1000,
-        enough_loner: 2,
-        enough_sociable: 6,
+        alone_permille: 1000, // réglé (no source)
+        enough_loner: 2, // réglé (no source)
+        enough_sociable: 6, // réglé (no source)
     ),
     // Moving home, a consequence and never a goal (D50, D53, D56, amended
     // 24 November 2026; the project lead: "le déménagement est une
@@ -1359,26 +1347,26 @@
     //                    money not paid, a human measure for want of a
     //                    better one, not the foragers' truth).
     moving: (
-        surprise_permille: 250,
+        surprise_permille: 250, // réglé (no source)
         push_permille: 100,
-        recent_keep_permille: 700,
-        usual_keep_permille: 950,
+        recent_keep_permille: 700, // réglé (no source)
+        usual_keep_permille: 950, // réglé (no source)
         water_trips: true,
         loss_percent: 200,
-        place_attach_permille: 50,
+        place_attach_permille: 50, // réglé (no source)
         known_days: 4,
         recall_price: 20000,
-        stay_keep_permille: 667,
+        stay_keep_permille: 667, // réglé (no source)
         circle_size: 40,
         circle_keep_permille: 958,
-        circle_near_points: 1,
-        circle_near_tiles: 4,
-        circle_walk_points: 5,
-        circle_fire_points: 1,
+        circle_near_points: 1, // réglé (no source)
+        circle_near_tiles: 4, // réglé (no source)
+        circle_walk_points: 5, // réglé (no source)
+        circle_fire_points: 1, // réglé (no source)
         friend_points: 50,
         talk_size: 4,
-        help_near_tiles: 1,
-        help_half: 16,
+        help_near_tiles: 1, // réglé (no source)
+        help_half: 16, // réglé (no source)
         intimate_permille: 500,
         relational_permille: 330,
         collective_permille: 170,
@@ -1394,8 +1382,8 @@
     // reserve, no share and no dawn eater any more. Food lies where its
     // layer sleeps (its home, D70: a named order until « prévoir à
     // l'avance »); a hungry body eats its own heaps by the same weighing;
-    // a giver feeds the young from what it carries or laid. care_days,
-    // hearth_look and young_first_until_years are read by no brain now
+    // a giver feeds the young from what it carries or laid. care_days
+    // and young_first_until_years are read by no brain now
     // (they stay until the schema is next opened); heap_days still bands
     // the world's heaps (N1). The text below is the history.
     // Food pooled at the hearth (D58; validated by the project lead on 25
@@ -1443,27 +1431,6 @@
     // the young would have starved » (H2). Unchanged in this lot.
     // care_days:         2 — the young's need weighed against the reserve:
     //                        their next two days.
-    // The hunger bar (the project lead, 25 November 2026: "Avoir faim et
-    // porter de la nourriture pour l'amener aux enfants, c'est ok. Avoir
-    // très faim et porter de la nourriture pour les enfants la garder, ça
-    // va être plus rare, et ça peut être en fonction de la volonté.
-    // Quelqu'un qui n'a pas de volonté va manger cette nourriture,
-    // quelqu'un qui a beaucoup de volonté va la ramener. Par contre, avoir
-    // très très faim, mourir de faim et avoir de la nourriture, ça personne
-    // ne le fera jamais, on mange la nourriture."). Read by the share of
-    // its fat reserve a hungry body has left, not by its hunger gauge
-    // (full for days before it dies). Absent: the hungry carry home and
-    // leave the young first, however thin.
-    // very_hungry_fat_percent: 50 — under half its fat left, a hungry body
-    //                        is very hungry: it eats what it carries for
-    //                        its hearth, and from the reserve despite the
-    //                        young, unless its will keeps it;
-    // starving_fat_percent: 25 — under a quarter, it is starving: it eats
-    //                        it, always;
-    // keep_percent_by_will: [(0, 10), (100, 90)] — the chance a very hungry
-    //                        body keeps the hearth's food, by its will (0 to
-    //                        100): the weak-willed eat, the strong-willed
-    //                        carry it home. Drawn once a game day.
     // heap_days:          1 — the reserve's heaps (amended 26 November
     //                        2026, « une fois 125 noisettes »): food laid
     //                        joins the heap of the same food that goes
@@ -1473,18 +1440,6 @@
     //                        the very journée it would have gone alone;
     //                        3: fewer heaps, but food spoils up to two
     //                        journées early (berries keep three).
-    // hearth_look: true — a body knows its hearth's reserve by what it
-    //                        saw of it (the project lead, 26 November 2026:
-    //                        "no telepathy: a person knows what is at the
-    //                        camp when she sees it"): what the reserve held
-    //                        and how many lay in its circle the last time
-    //                        it saw it, awake at its camp (6 tiles of its
-    //                        home, or its home's place), at the dawn
-    //                        circle, or laying a heap there itself. Out at
-    //                        its gathering it believes what it saw: full,
-    //                        emptied since, it comes home to an empty one.
-    //                        false, or absent: its share read from
-    //                        anywhere, the rule before (--old-wakes).
     // young_seen: true — the young are seen, not their stomach (the
     //                        project lead, 26 November 2026, from the case
     //                        of a hungry child waiting at the camp, food
@@ -1503,20 +1458,6 @@
     //                        false, or absent: nobody feeds another, the
     //                        young's stomach read from anywhere, the rule
     //                        before (--old-wakes).
-    // giver_care: true — a short giver gives as its care says (the project
-    //                        lead, 26 November 2026: "an old man who goes
-    //                        without for his grandchildren is a story; an
-    //                        old man who ruins himself for any child of the
-    //                        camp is a defect"): hungry, or thin, a body
-    //                        feeds a young one of its hearth on the
-    //                        journées its care draws it to (drawn once a
-    //                        journée for the two of them): its care
-    //                        (care_percent) for any young, its care for
-    //                        its own (own_care_percent, at most certain)
-    //                        for its child or grandchild. The hunger bar
-    //                        no longer decides for the giver. false, or
-    //                        absent: the hunger bar decides, as for its
-    //                        own meal, the rule before.
     // giver_short_fat_percent:    50 — under half its fat reserve left, a
     //                        giver is short, as it is when hungry;
     // giver_kin_only_fat_percent: 25 — under a quarter, it feeds its own
@@ -1531,19 +1472,14 @@
     //                        giver). Absent: no floor.
     pooling: (
         by_count: true,
-        care_percent: (0, 100),
-        own_care_percent: 200,
+        care_percent: (0, 100), // réglé (no source)
+        own_care_percent: 200, // réglé (no source)
         care_days: 2,
-        very_hungry_fat_percent: 50,
-        starving_fat_percent: 25,
-        keep_percent_by_will: [(0, 10), (100, 90)],
         heap_days: 1,
-        hearth_look: true,
         young_seen: true,
-        giver_care: true,
-        giver_short_fat_percent: 50,
-        giver_kin_only_fat_percent: 25,
-        giver_starving_fat_percent: 15,
+        giver_short_fat_percent: 50, // réglé (no source)
+        giver_kin_only_fat_percent: 25, // réglé (no source)
+        giver_starving_fat_percent: 15, // réglé (no source)
     ),
     // The campements (D64; the study etude-campement-2026-12-02, validated
     // by the project lead on 2 December 2026). Placeholders (D30), each
@@ -1640,7 +1576,7 @@
     // A put-in is tried in any thing carried that is a hollow or a sheet,
     // of any other thing carried.
     hands: (
-        gesture_minutes: 10,
+        gesture_minutes: 10, // réglé (no source)
         // founders_feed_fire: true — the founders know that a branch laid
         //                on embers gives flames again (block 2, lot L3; the
         //                project lead, 12 December 2026: « Oui, vas-y, je te
@@ -1664,17 +1600,17 @@
         //                Human Nature). The younger learn it by the laws
         //                that exist, seeing, hearing, living it.
         founders_hollow_years: Some(8),
-        near_tiles: 4,
+        near_tiles: 4, // réglé (no source)
         tries: true,
         fold_suppleness: 5,
         loose_g_per_litre: 500,
-        failures_kept: 1024,
+        failures_kept: 1024, // réglé (no source)
         failures_fade_seasons: 4,
-        seen_kept: 1024,
-        amiss_kept: 32,
-        laid_days: 4,
-        edge_seen: 3,
-        supple_seen: 5,
+        seen_kept: 1024, // réglé (no source)
+        amiss_kept: 32, // réglé (no source)
+        laid_days: 4, // réglé (no source)
+        edge_seen: 3, // réglé (no source)
+        supple_seen: 5, // réglé (no source)
         // Water held in a hollow (D57, amended 29 November 2026; the
         // project lead: carry, keep, serve). Physics only: nothing says
         // what a hollow of water is for, and nobody is told to fill one.
@@ -2030,11 +1966,11 @@
                 gives_up_seasons: 1,
             ),
         ],
-        fades_seasons: 2,
-        mind_slots: 3,
-        walk_tiles: 16,
+        fades_seasons: 2, // réglé (no source)
+        mind_slots: 3, // réglé (no source)
+        walk_tiles: 16, // réglé (no source)
         judge_on_outcome: true,
-        cold_woke_points: 50,
+        cold_woke_points: 50, // réglé (no source)
     ),
     // The point of no return and the trips (D53, D56, amended 25 November
     // 2026; the project lead: "réfléchir à faire demi-tour, quand c'est
@@ -2345,15 +2281,15 @@
     worth: (
         shift_percent_by_permille: [(-1000, -60), (0, 0), (1000, 60)],
         walk_permille_per_hour: 0,
-        tired_permille_per_hour: 60,
-        drowsy_from: 80,
+        tired_permille_per_hour: 60, // réglé (no source)
+        drowsy_from: 80, // réglé (no source)
         food_percent: 0,
-        family_percent: 100,
-        company_percent: 100,
-        need_percent: 100,
+        family_percent: 100, // réglé (no source)
+        company_percent: 100, // réglé (no source)
+        need_percent: 100, // réglé (no source)
         thirst_felt_from: 10,
         thirst_intolerable: 48,
-        risk_percent_by_will: [(0, 150), (100, 50)],
+        risk_percent_by_will: [(0, 150), (100, 50)], // réglé (no source)
     ),
     // The mental map, lot 1: the routes (D53, amended 4 December 2026; the
     // study lot-5/fiche-carte-mentale-2026-12-04.md, validated by the
@@ -2376,8 +2312,8 @@
     // routes: 128   — the routes a map holds at most; past it the one
     //                 walked longest ago goes first.
     carte: (
-        landmarks: 128,
-        routes: 128,
+        landmarks: 128, // réglé (no source)
+        routes: 128, // réglé (no source)
     ),
     // Learning causes, its first step: believe without acting (D59; the
     // study lot-5/etude-apprentissage-2026-11-27.md, its five
@@ -2517,35 +2453,35 @@
             ("near_cough", "company"),
             ("drank_kept", "water"),
         ],
-        episodes_kept: 8,
-        new_camp_nights: 4,
-        old_camp_seasons: 1,
-        crowd_some: 6,
-        crowd_many: 16,
-        sick_seen_nights: 2,
-        cough_heard_tiles: 3,
-        cough_heard_nights: 4,
-        kept_water_days: 4,
-        notice_from: 3,
-        notice_percent_by_will: [(0, 1), (20, 3), (50, 8), (100, 20)],
-        child_times: 2,
-        depth_by_will: [(0, 3), (20, 3), (50, 8)],
-        all_but_one_from: 6,
-        suspects_max: 2,
-        counter_examples: 3,
-        whole_seasons: 4,
-        half_seasons: 4,
-        told_per_night: 2,
-        retold_from_strength: Some(30),
-        copy_credit: 50,
+        episodes_kept: 8, // réglé (no source)
+        new_camp_nights: 4, // réglé (no source)
+        old_camp_seasons: 1, // réglé (no source)
+        crowd_some: 6, // réglé (no source)
+        crowd_many: 16, // réglé (no source)
+        sick_seen_nights: 2, // réglé (no source)
+        cough_heard_tiles: 3, // réglé (no source)
+        cough_heard_nights: 4, // réglé (no source)
+        kept_water_days: 4, // réglé (no source)
+        notice_from: 3, // réglé (no source)
+        notice_percent_by_will: [(0, 1), (20, 3), (50, 8), (100, 20)], // réglé (no source)
+        child_times: 2, // réglé (no source)
+        depth_by_will: [(0, 3), (20, 3), (50, 8)], // réglé (no source)
+        all_but_one_from: 6, // réglé (no source)
+        suspects_max: 2, // réglé (no source)
+        counter_examples: 3, // réglé (no source)
+        whole_seasons: 4, // réglé (no source)
+        half_seasons: 4, // réglé (no source)
+        told_per_night: 2, // réglé (no source)
+        retold_from_strength: Some(30), // réglé (no source)
+        copy_credit: 50, // réglé (no source)
         acting: (
-            strength_kin_death: 100,
-            strength_own: 60,
-            strength_seen: 30,
-            fear_tenths: 50,
-            reward_tenths: 25,
-            keep_percent: 50,
-            judge_nights: 8,
+            strength_kin_death: 100, // réglé (no source)
+            strength_own: 60, // réglé (no source)
+            strength_seen: 30, // réglé (no source)
+            fear_tenths: 50, // réglé (no source)
+            reward_tenths: 25, // réglé (no source)
+            keep_percent: 50, // réglé (no source)
+            judge_nights: 8, // réglé (no source)
             levers: [
                 ("place", "leave"),
                 ("season", "prepare"),
@@ -2602,11 +2538,11 @@
                 ("loaded", "gesture"),
                 ("season", "season"),
             ],
-            low_sun_degrees: 10,
-            far_minutes: 30,
-            woods_permille: 500,
-            loaded_percent: 50,
-            unlived_copy_credit: 70,
+            low_sun_degrees: 10, // réglé (no source)
+            far_minutes: 30, // réglé (no source)
+            woods_permille: 500, // réglé (no source)
+            loaded_percent: 50, // réglé (no source)
+            unlived_copy_credit: 70, // réglé (no source)
         ),
         // A burn lived (2 December 2026, the fire lived; the study
         // lot-5/etude-feu-vecu-2026-12-02.md), on the model of getting
@@ -2659,7 +2595,7 @@
                 ("moon", "weather"),
                 ("season", "season"),
             ],
-            unlived_copy_credit: 70,
+            unlived_copy_credit: 70, // réglé (no source)
         ),
         // The starting memory: the beliefs the founding people hold when the
         // world is born (the project lead, 1 December 2026: "Tous les
@@ -2764,7 +2700,7 @@
         // truth by a factor drawn for it between the two, in thousandths
         // (0.7 to 1.3 times). Absent: exactly the truth. Never a deliberate
         // error: a tribe of a hundred thousand years knows its seasons.
-        starting_spread_permille: Some((700, 1300)),
+        starting_spread_permille: Some((700, 1300)), // réglé (no source)
     ),
     // The search for an absent kin (D56, amended 27 November 2026): at the
     // dawn's fire a spouse, a parent or a child out longer than it is known
@@ -2820,13 +2756,13 @@
     //               empty and hopes until it lives or hears a death.
     // The section absent: nobody notices, nobody goes.
     search: (
-        from_years: 16,
-        usual_max_nights: 16,
-        usual_seasons: 4,
-        lives_seasons: 4,
-        told_per_fire: 2,
-        findings_kept: 4,
-        starting: Some((
+        from_years: 16, // réglé (no source)
+        usual_max_nights: 16, // réglé (no source)
+        usual_seasons: 4, // réglé (no source)
+        lives_seasons: 4, // réglé (no source)
+        told_per_fire: 2, // réglé (no source)
+        findings_kept: 4, // réglé (no source)
+        starting: Some(( // réglé to get an outcome
             from_years: 16,
             returns: [24, 12, 8, 6, 1, 0, 0, 0],
             dead: 2,
@@ -2912,7 +2848,7 @@
     // The section absent: no slot, nothing told.
     objective: (
         thirst: true,
-        water_places: 6,
+        water_places: 6, // réglé (no source)
     ),
     // The count of what follows (D66, 2 December 2026; the study
     // content/ai-reserve/review/vivarium/lot-5/etude-causes-2026-12-02.md,
@@ -2957,15 +2893,15 @@
     // The section absent: nothing is counted, bit for bit as before.
     causes: (
         each_side: 3,
-        told_per_night: 2,
+        told_per_night: 2, // réglé (no source)
         windows: [
             ("full", Seasons(1)),
             ("thirst", Seasons(1)),
             ("cold", Journees(1)),
             ("hunger", Seasons(1)),
         ],
-        whole_seasons: 4,
-        half_seasons: 4,
+        whole_seasons: 4, // réglé (no source)
+        half_seasons: 4, // réglé (no source)
     ),
     // Doubt and verification (D67, 3 December 2026; the study
     // content/ai-reserve/review/vivarium/lot-5/etude-causes-2026-12-02.md,
@@ -3029,8 +2965,8 @@
     place: (
         wake_permille_by_tiles: [(1, 150), (2, 50)],
         sick_window_nights: 4,
-        bond_innate: [(0, 5), (25, 20), (81, 60), (100, 100)],
-        bond_felt_tiles: 1,
+        bond_innate: [(0, 5), (25, 20), (81, 60), (100, 100)], // réglé (no source)
+        bond_felt_tiles: 1, // réglé (no source)
     ),
     // Deaths by beasts (5 December 2026; the project lead: « les animaux
     // peuvent tuer : dehors la nuit, seul, loin du camp, c'est dangereux »):
@@ -3067,11 +3003,11 @@
     //              company (trials.imitate_tiles).
     beasts: (
         ppm_per_hour: 480,
-        company_permille: 100,
-        near_permille: 300,
-        camp_tiles: 20,
-        far_minutes: 30,
-        company_tiles: 12,
+        company_permille: 100, // réglé (no source)
+        near_permille: 300, // réglé (no source)
+        camp_tiles: 20, // réglé (no source)
+        far_minutes: 30, // réglé (no source)
+        company_tiles: 12, // réglé (no source)
     ),
     // Pain, a gauge of the body (lots D1 and D2, 13 December 2026; the
     // project lead: « une nouvelle barre, c'est la douleur… une barre

@@ -1744,24 +1744,6 @@ pub struct Pooling {
     /// against. 0: no care.
     #[serde(default)]
     pub care_days: u32,
-    /// The hunger bar (the project lead, 25 November 2026: "avoir très
-    /// faim et porter de la nourriture pour les enfants, la garder, ça va
-    /// être plus rare, et ça peut être en fonction de la volonté"): under
-    /// this per cent of its fat reserve left, a hungry body is very
-    /// hungry, and eats the food it carries for its hearth, or from the
-    /// reserve despite the young, unless its will keeps it
-    /// (`keep_percent_by_will`). 0: nobody is very hungry.
-    #[serde(default)]
-    pub very_hungry_fat_percent: u32,
-    /// Under this per cent of its fat reserve left, a hungry body is
-    /// starving and always eats it ("mourir de faim et avoir de la
-    /// nourriture, ça personne ne le fera jamais"). 0: nobody starves so.
-    #[serde(default)]
-    pub starving_fat_percent: u32,
-    /// The chance, in per cent by will, that a very hungry body keeps the
-    /// hearth's food: (will, per cent), the wills rising.
-    #[serde(default)]
-    pub keep_percent_by_will: Vec<(u32, u32)>,
     /// The width of a heap of the hearth's reserve, in journées (amended
     /// 26 November 2026, the reserve as heaps): food laid there joins the
     /// heap of the same food whose band of `heap_days` journées it goes
@@ -1771,15 +1753,6 @@ pub struct Pooling {
     /// heaps, food spoiling up to `heap_days - 1` journées early.
     #[serde(default = "one_day")]
     pub heap_days: u32,
-    /// Whether a body knows its hearth's reserve by what it saw of it
-    /// (the project lead, 26 November 2026: "no telepathy: a person
-    /// knows what is at the camp when she sees it"; the audit of wakes,
-    /// step 4): what the reserve held and how many lay in its circle the
-    /// last time it saw it, awake at its camp, at the dawn circle, or
-    /// laying a heap there itself. False, or absent: its share read from
-    /// anywhere, as it is now, the rule before.
-    #[serde(default)]
-    pub hearth_look: bool,
     /// Whether the young are seen, not their stomach (the project lead,
     /// 26 November 2026; the audit of wakes, step 5): an awake grown body,
     /// or a child past `fed_until_years`, who sees a young one of its
@@ -1791,28 +1764,24 @@ pub struct Pooling {
     /// anywhere, the rule before.
     #[serde(default)]
     pub young_seen: bool,
-    /// Whether a short giver gives only as its care says (the project
-    /// lead, 26 November 2026: "an old man who goes without for his
-    /// grandchildren is a story; an old man who ruins himself for any
-    /// child of the camp is a defect"): a body hungry, or under
-    /// `giver_short_fat_percent` of its fat reserve, feeds a young one
-    /// of its hearth on the journées its care draws it to, its care for
-    /// a child or grandchild of its own (`own_care_percent`), its care
-    /// for any other; under `giver_kin_only_fat_percent`, its own only.
-    /// False, or absent: the hunger bar decides for the giver as for its
-    /// own meal, the rule before.
-    #[serde(default)]
-    pub giver_care: bool,
+    /// A short giver gives only as its care says (the project lead, 26
+    /// November 2026: "an old man who goes without for his grandchildren
+    /// is a story; an old man who ruins himself for any child of the camp
+    /// is a defect"): a body hungry, or under `giver_short_fat_percent` of
+    /// its fat reserve, feeds a young one of its hearth on the journées
+    /// its care draws it to, its care for a child or grandchild of its own
+    /// (`own_care_percent`), its care for any other; under
+    /// `giver_kin_only_fat_percent`, its own only.
     /// Under this per cent of its fat reserve left, a giver is short
-    /// (`giver_care`), as it is when hungry.
+    /// (a short giver), as it is when hungry.
     #[serde(default)]
     pub giver_short_fat_percent: u32,
     /// Under this per cent of its fat reserve left, a short giver feeds
-    /// its own young only (`giver_care`).
+    /// its own young only (a short giver).
     #[serde(default)]
     pub giver_kin_only_fat_percent: u32,
     /// Under this per cent of its fat reserve left, a starving giver eats
-    /// first and feeds no young one, even its own (`giver_care`; the
+    /// first and feeds no young one, even its own (a short giver; the
     /// project lead's hunger bar, 26 November 2026). Absent: no floor.
     #[serde(default)]
     pub giver_starving_fat_percent: u32,
@@ -1821,18 +1790,6 @@ pub struct Pooling {
 /// The default width of a heap of the hearth's reserve: one journée.
 fn one_day() -> u32 {
     1
-}
-
-/// How hungry a body is by its fat reserve left (D58, amended 25 November
-/// 2026, the hunger bar).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum HungerTier {
-    /// It carries home and leaves the young first, as before.
-    Hungry,
-    /// It eats the hearth's food or keeps it, by its will.
-    VeryHungry,
-    /// It eats it, always.
-    Starving,
 }
 
 impl Pooling {
@@ -1846,40 +1803,13 @@ impl Pooling {
             care_percent: (0, 100),
             own_care_percent: 200,
             care_days: 2,
-            very_hungry_fat_percent: 50,
-            starving_fat_percent: 25,
-            keep_percent_by_will: vec![(0, 10), (100, 90)],
             heap_days: 1,
             // The switches of the audit of wakes at the rule before.
-            hearth_look: false,
             young_seen: false,
-            giver_care: false,
             giver_short_fat_percent: 50,
             giver_kin_only_fat_percent: 25,
             giver_starving_fat_percent: 15,
         }
-    }
-
-    /// How hungry a body is with `left_percent` of its fat reserve left.
-    #[must_use]
-    pub fn tier(&self, left_percent: u64) -> HungerTier {
-        if left_percent < u64::from(self.starving_fat_percent) {
-            HungerTier::Starving
-        } else if left_percent < u64::from(self.very_hungry_fat_percent) {
-            HungerTier::VeryHungry
-        } else {
-            HungerTier::Hungry
-        }
-    }
-
-    /// The chance, in per cent, that a very hungry body of `will` keeps
-    /// the hearth's food.
-    #[must_use]
-    pub fn keep_percent(&self, will: u8) -> u64 {
-        if self.keep_percent_by_will.is_empty() {
-            return 100;
-        }
-        along(&self.keep_percent_by_will, u64::from(will) * 1000, 1)
     }
 
     /// Whether anything is pooled.
@@ -1944,19 +1874,6 @@ impl Pooling {
         {
             return Err(ContentError::Needs(
                 "pooling: young_first_until_years at least fed_until_years, at most 100",
-            ));
-        }
-        let bar = &self.keep_percent_by_will;
-        if self.starving_fat_percent > self.very_hungry_fat_percent
-            || self.very_hungry_fat_percent > 100
-            || !bar.windows(2).all(|p| p[0].0 < p[1].0)
-            || !bar.iter().all(|p| p.0 <= 100 && p.1 <= 100)
-            || (self.very_hungry_fat_percent > self.starving_fat_percent && bar.is_empty())
-        {
-            return Err(ContentError::Needs(
-                "pooling: starving_fat_percent at most very_hungry_fat_percent, at most 100; \
-                 keep_percent_by_will given when there is a very hungry tier, its wills \
-                 rising, every value at most 100",
             ));
         }
         Ok(())
@@ -5448,14 +5365,6 @@ pub struct Thought {
     /// work, not itself alone. 0, or absent: each plant weighed alone.
     #[serde(default)]
     pub patch_tiles: u32,
-    /// Whether food laid at or taken from a hearth's reserve (D58) makes
-    /// the bodies of that hearth at the camp think again, awake or asleep.
-    /// False, or absent: nobody (D58, amended 26 November 2026 by the
-    /// project lead: one goes and looks at the hearth when hungry; the
-    /// food laid there wakes no one). True: everyone at the camp, as
-    /// before (the vivarium's `--wake-all`).
-    #[serde(default)]
-    pub hearth_wakes: bool,
     /// Whether a gather the body's own new intention stopped, or its
     /// falling asleep (`WorkEnd::Interrupted`), makes it think again
     /// (the audit of wakes, 26 November 2026, step 1: the echo of an
@@ -5610,7 +5519,6 @@ impl Default for Thought {
             place_tiles: 16,
             places_remembered: 48,
             patch_tiles: 4,
-            hearth_wakes: false,
             wake_on_interrupt: true,
             wake_asleep: true,
         }
