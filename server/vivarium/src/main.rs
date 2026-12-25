@@ -84,19 +84,12 @@ vivarium [options]   runs a world of the simulation headless and accelerated,
                            26 November 2026): nothing is remembered as a
                            problem, no trial begins from one (the
                            content's problems section replaced by none)
-  --wake-all               the control run of the hearth's wake (D58,
-                           amended 26 November 2026): food laid at or taken
-                           from a hearth's reserve wakes everyone of that
-                           hearth at the camp, asleep or not, as before
-                           (thought.hearth_wakes true)
   --old-wakes              the control run of the audit of wakes (26
                            November 2026): every switch of its steps at the
                            rule before (thought.wake_on_interrupt and
                            thought.wake_asleep true,
                            decisions.behind_glance false,
-                           pooling.hearth_look,
                            pooling.young_seen and
-                           pooling.giver_care,
                            temperance.kin_seen false)
   --old-illness            the control run of illness as episodes (D49,
                            amended 26 November 2026): the old rule, a
@@ -307,7 +300,6 @@ fn parse(args: &[String]) -> Result<Option<Options>, String> {
             "--no-care" => settings.care = false,
             "--no-trips" => settings.trips = false,
             "--no-problems" => settings.problems = false,
-            "--wake-all" => settings.wake_all = true,
             "--old-wakes" => settings.old_wakes = true,
             "--old-illness" => settings.old_illness = true,
             "--no-learning" => settings.learning = false,

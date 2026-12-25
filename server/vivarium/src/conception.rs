@@ -503,7 +503,6 @@ mod tests {
             care: true,
             trips: true,
             problems: true,
-            wake_all: false,
             old_wakes: false,
             old_illness: false,
             learning: true,

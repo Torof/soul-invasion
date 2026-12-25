@@ -189,11 +189,6 @@ pub(crate) mod purpose {
     /// See `TRIAL_WILL`: whether a body with nothing wrong tries all the
     /// same today (D50, amended 24 November 2026).
     pub(crate) const TRIAL_CALM: u64 = 0x0d50_ca1f;
-    /// See `TRIAL_WILL`.
-    pub(crate) const TRIAL_COPY: u64 = 0x0d50_c0b1;
-    /// See `TRIAL_WILL`. Since D55 only the control without the fire draws
-    /// the way copied (the fire copies the way heard).
-    pub(crate) const TRIAL_COPY_WAY: u64 = 0x0d50_c0b2;
 
     /// A body's reserve toward the word at birth (decision lot 3b, 20
     /// December 2026): from the seed and its id, never inherited. (Before,
@@ -285,7 +280,7 @@ pub(crate) mod purpose {
 
     /// Every purpose, to check that they differ.
     #[cfg(test)]
-    pub(crate) const ALL: [u64; 97] = [
+    pub(crate) const ALL: [u64; 95] = [
         PATIENCE,
         LOSS_FEAR,
         BEAST_NIGHT,
@@ -360,8 +355,6 @@ pub(crate) mod purpose {
         TRIAL_TRY,
         TRIAL_WAY,
         TRIAL_CALM,
-        TRIAL_COPY,
-        TRIAL_COPY_WAY,
         WORD_RESERVE,
         FIRE_CAUGHT,
         UNKNOWN_TOLERANCE,
