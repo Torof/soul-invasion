@@ -61,6 +61,7 @@ pub mod learning;
 // --- the search for an absent kin (27 November 2026): its own module ---
 pub mod search;
 pub mod sectors;
+mod sequel;
 // --- water held in a hollow (29 November 2026) ---
 pub mod water;
 // --- end of water held in a hollow ---
@@ -2461,6 +2462,9 @@ pub struct Report {
     /// of food's keep and of their journée's eating at the end, and what
     /// was learnt in the run.
     pub stores: serde_json::Value,
+    /// What follows what (D76): the sequels of the living at the end,
+    /// what the notes did, each journée's far moments. Read by no choice.
+    pub sequels: serde_json::Value,
     /// What the living believe their effort costs at the end (K13, 3
     /// December 2026): innate, then learnt by the hunger that follows.
     pub effort: serde_json::Value,
@@ -4738,6 +4742,7 @@ pub fn run_watched(
         ties_deaths: ties_deaths_json(&brains, world.calendar().ticks_per_day()),
         fatigue: fatigue_probe,
         stores: stores_json(&brains.stores_measure(&world, content)),
+        sequels: sequel::sequels_json(&brains, &brains.sequels_measure(&world)),
         effort: effort_json(&brains.effort_measure(&world)),
         soi: soi_json(&brains.soi_measure(&world, content)),
         children: children_probe,

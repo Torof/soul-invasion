@@ -43,6 +43,7 @@
 
 use std::collections::BTreeSet;
 
+use super::noted::{Noted, Source};
 use super::{Brains, Mind, News, SearchStep, Tie, today_u32};
 use crate::content::Content;
 use crate::r#gen::scatter::{self, purpose};
@@ -94,6 +95,9 @@ pub(super) struct Absences {
     assumed: Vec<Assumed>,
     /// The longest absence ended since it last told one.
     tale: Option<Tale>,
+    /// What it lived of absences since the last turn, for what follows
+    /// what (D76, [`super::sequel`]): a close one missed, back, dead.
+    pub(super) noted: Vec<Noted>,
 }
 
 impl Absences {
@@ -108,6 +112,11 @@ impl Absences {
         back >= u32::from(self.dead)
     }
 
+    /// A close one is missed, its absence beginning (D76).
+    pub(super) fn missed(&mut self) {
+        self.noted.push(Noted::of(Source::Close, 0, true));
+    }
+
     /// Whether it believes `who` dead by its own reading.
     pub(super) fn assumes(&self, who: BodyId) -> bool {
         self.assumed.iter().any(|a| a.who == who)
@@ -115,6 +124,7 @@ impl Absences {
 
     /// It lived `who` come back after `nights` nights out.
     pub(super) fn back_after(&mut self, who: BodyId, nights: u32) {
+        self.noted.push(Noted::of(Source::Close, 0, false));
         self.heard(false, nights);
         self.keep_tale(Tale {
             who,
@@ -126,6 +136,7 @@ impl Absences {
     /// It learnt `who` died while away, `nights` nights after it last saw
     /// it.
     fn dead_after(&mut self, who: BodyId, nights: u32) {
+        self.noted.push(Noted::of(Source::Dead, 0, true));
         self.heard(true, nights);
         self.keep_tale(Tale {
             who,

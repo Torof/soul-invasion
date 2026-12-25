@@ -423,8 +423,9 @@ impl Stores {
         self.eaten
     }
 
-    pub(super) fn day_closed(&mut self, thin: Option<u64>) {
+    pub(super) fn day_closed(&mut self, thin: Option<u64>) -> Option<bool> {
         let eaten = std::mem::take(&mut self.eaten);
+        let was = self.hungry > 0;
         // A hungry journée: it ate less than half its usual eating. The
         // longest stretch of them lived is the lean season it knows.
         if let Some((need, _)) = self.need {
@@ -456,6 +457,8 @@ impl Stores {
             let n = u64::try_from(self.days.len()).unwrap_or(1).max(1);
             self.need = Some((self.days.iter().sum::<u64>() / n, How::Lived));
         }
+        // Its hungry journées beginning (`true`) or ending, if either.
+        (was != (self.hungry > 0)).then_some(self.hungry > 0)
     }
 
     /// A body believing `material` keeps `days` journées, lived (tests).
@@ -733,7 +736,15 @@ impl Brains {
                                 self.effort_learnt += 1;
                             }
                         }
-                        mind.stores.day_closed(thin);
+                        // Its hungry journées beginning or ending are
+                        // noted (D76).
+                        if let Some(begins) = mind.stores.day_closed(thin) {
+                            mind.sequels.pending.push(super::noted::Noted::of(
+                                super::noted::Source::Lean,
+                                0,
+                                begins,
+                            ));
+                        }
                     }
                 }
                 _ => {}
@@ -1361,18 +1372,18 @@ mod tests {
         );
         // A founder keeps its kit's eating until it lived four journées.
         for _ in 0..3 {
-            s.day_closed(None);
+            let _ = s.day_closed(None);
             s.eaten = 6000;
         }
         assert_eq!((s.need_kj(), s.need_how()), (8000, Some(How::Kit)));
-        s.day_closed(None);
+        let _ = s.day_closed(None);
         assert_eq!(s.need_how(), Some(How::Lived));
         assert_eq!(s.need_kj(), (1000 + 3 * 6000) / 4);
         // Eating 2,000 and growing 6,000 thinner, it spent 8,000.
         let mut s = Stores::default();
-        s.day_closed(Some(10_000));
+        let _ = s.day_closed(Some(10_000));
         s.eaten = 2000;
-        s.day_closed(Some(16_000));
+        let _ = s.day_closed(Some(16_000));
         assert_eq!(s.days, vec![0, 8000]);
     }
 
@@ -1384,7 +1395,7 @@ mod tests {
         s.need = Some((8000, How::Lived));
         for eaten in [1000, 3000, 2000, 9000, 500] {
             s.eaten = eaten;
-            s.day_closed(None);
+            let _ = s.day_closed(None);
         }
         // Three hungry journées running, then a meal: three known.
         assert_eq!(s.lean_days(), Some(3));

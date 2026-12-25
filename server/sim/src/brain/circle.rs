@@ -43,6 +43,7 @@
 //! another's mind, nor in the world: who lives where, alive or not, is
 //! what the mind saw or was told.
 
+use super::noted::{Noted, Source};
 use super::{Brains, Mind, care_permille, figure_permille};
 use crate::content::Content;
 use crate::{Body, BodyId, Pos, World};
@@ -385,6 +386,7 @@ impl Mind {
                 && !self.expecting.iter().any(|e| e.0 == s.who)
             {
                 self.expecting.push((s.who, p.since_day));
+                self.sequels.pending.push(Noted::of(Source::Child, 0, true));
             }
             // A newborn seen in the arms of who carries it.
             let Some(carrier) = other.carried_by() else {
@@ -400,6 +402,9 @@ impl Mind {
                 .position(|&(m, since)| m == carrier && born >= since)
             {
                 self.expecting.remove(at);
+                self.sequels
+                    .pending
+                    .push(Noted::of(Source::Child, 0, false));
                 self.learn_kin(s.who, Kinship::Child, born);
             }
         }
