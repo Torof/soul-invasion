@@ -10630,6 +10630,24 @@ impl Brains {
                         (before.hungry, hungry),
                     ],
                 );
+                // What this journée lost, by what the loss touches, in
+                // the unit its nights are noted in (lot 1b): the hunger
+                // and the thirst left at nightfall, its own lacking the
+                // night before. The cold is said at dawn.
+                if let Some(night) = &mind.night {
+                    let (food, water) = (
+                        night.losses[Sense::Food as usize],
+                        night.losses[Sense::Water as usize],
+                    );
+                    let today = today_u32(world);
+                    for (touch, lost) in [
+                        (noted::Touch::Gauge(noted::Need::Hunger), food),
+                        (noted::Touch::Gauge(noted::Need::Thirst), water),
+                        (noted::Touch::Apart, ties),
+                    ] {
+                        mind.sequels.lost(today, touch, lost);
+                    }
+                }
                 sequel::close(world, rules, body, mind, &mut self.sequel_run);
             }
             let (day_of, kin_of) = (
@@ -11437,6 +11455,15 @@ impl Brains {
                 continue;
             };
             night.losses[Sense::Warmth as usize] = u64::from(body.condition().cold.points()) * 10;
+            // The cold the night left, said to what follows what (D76,
+            // lot 1b).
+            if rules.needs.sequel.is_some() {
+                mind.sequels.lost(
+                    closed.saturating_add(1),
+                    noted::Touch::Gauge(noted::Need::Cold),
+                    night.losses[Sense::Warmth as usize],
+                );
+            }
             let near = |at: Pos| {
                 let tiles = u64::try_from(far(at, mind.ways.home)).unwrap_or(0).isqrt();
                 mind.walk_milliminutes(tiles) <= GROVE_NEAR_MINUTES * 1000

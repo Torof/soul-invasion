@@ -95,6 +95,11 @@ pub(crate) fn sequels_json(brains: &Brains, m: &SequelsMeasure) -> Value {
             "years": h.years,
             "noted": h.noted,
             "recalled": h.recalled,
+            "past": h.past.iter().map(|&(touch, since, size)| json!([
+                format!("{touch:?}"),
+                since,
+                size,
+            ])).collect::<Vec<_>>(),
             "held": h.held.iter().map(|x| json!({
                 "sign": label(brains, x.sign),
                 "thing": label(brains, x.thing),
@@ -102,12 +107,15 @@ pub(crate) fn sequels_json(brains: &Brains, m: &SequelsMeasure) -> Value {
                 "usual": x.usual,
                 "latest": x.latest,
                 "chance_permille": x.chance,
+                "size_permille": x.size,
             })).collect::<Vec<_>>(),
             "kept": h.kept.iter().map(|s| json!([
                 label(brains, s.sign),
                 label(brains, s.thing),
                 s.after,
                 s.nothing,
+                s.lost,
+                s.thing.touch.sized(),
             ])).collect::<Vec<_>>(),
         }));
     }
@@ -134,22 +142,30 @@ pub(crate) fn sequels_json(brains: &Brains, m: &SequelsMeasure) -> Value {
         .days
         .iter()
         .map(|d| {
-            let with: Vec<&Hour> = d.hours.iter().filter(|h| h.worth > 0).collect();
+            let hours: Vec<&Hour> = d.hours.iter().map(|h| &h.1).collect();
+            let with: Vec<&Hour> = hours.iter().copied().filter(|h| h.worth > 0).collect();
+            let each: Vec<Value> = d
+                .hours
+                .iter()
+                .filter(|(_, h)| h.worth > 0)
+                .map(|(b, h)| json!([b.0, h.worth, h.cost, h.chance, h.left, h.size]))
+                .collect();
             json!({
                 "day": d.day,
                 "minds": d.minds,
                 "moments": d.moments,
                 "holding": d.holding,
-                "adults": d.hours.len(),
-                "adults_knowing_food_that_keeps": d.hours.iter().filter(|h| h.kj > 0).count(),
-                "hour_kj_median": median(d.hours.iter().filter(|h| h.kj > 0).map(|h| h.kj).collect()),
-                "cost_permille_median": median(d.hours.iter().map(|h| h.cost).collect()),
+                "adults": hours.len(),
+                "adults_knowing_food_that_keeps": hours.iter().filter(|h| h.kj > 0).count(),
+                "hour_kj_median": median(hours.iter().filter(|h| h.kj > 0).map(|h| h.kj).collect()),
+                "cost_permille_median": median(hours.iter().map(|h| h.cost).collect()),
                 "adults_with_worth": with.len(),
                 "worth_permille_median": median(with.iter().map(|h| h.worth).collect()),
                 "worth_over_cost": with.iter().filter(|h| h.worth > h.cost).count(),
                 "chance_permille_median": median(with.iter().map(|h| u64::from(h.chance)).collect()),
                 "left_days_median": median(with.iter().map(|h| u64::from(h.left)).collect()),
-                "lasts_days_median": median(with.iter().map(|h| u64::from(h.lasts)).collect()),
+                "size_permille_median": median(with.iter().map(|h| u64::from(h.size)).collect()),
+                "hours": each,
             })
         })
         .collect();
@@ -161,6 +177,15 @@ pub(crate) fn sequels_json(brains: &Brains, m: &SequelsMeasure) -> Value {
         "nothing": c.nothing,
         "nothing_by_gap": c.nothing_by_gap,
         "left": c.left,
+        "left_unsized": c.left_unsized,
+        "sizes": c.sizes.iter().map(|&((source, n), by, sum)| json!({
+            "source": source,
+            "what": what(brains, source, n),
+            "by_bits": by,
+            "sum_permille": sum,
+        })).collect::<Vec<_>>(),
+        "back": c.back,
+        "back_whole": c.back_whole,
         "recalls": keyed(&c.recalls),
         "recalls_total": recalls,
         "person_days": person_days,
