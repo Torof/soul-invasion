@@ -743,6 +743,9 @@ pub(super) struct Weighed {
     /// Its far moments decided: without them another list won; the
     /// nearest's thing (a measure).
     pub(super) far_decided: Option<super::noted::Noted>,
+    /// Its winning list as counted and as its body's load would price
+    /// it, when it carries something (a measure, [`super::heap`]).
+    pub(super) loaded: Option<super::heap::Loaded>,
     /// The need its winner serves, if any.
     served: Option<usize>,
 }
@@ -848,6 +851,12 @@ struct Laws<'a> {
     day: i64,
     /// The stretches it read, cut at key moments (a measure).
     stretches: std::cell::Cell<u32>,
+    /// The load its walks are priced under, per mille of a full load: 0
+    /// in every weighing (a falsity, named: the model
+    /// `modele-possession-et-valeur-2026-12-25.md`, its lot 3 removes
+    /// it); its body's own only while the measure of [`super::heap`]
+    /// reads the lists again, changing no choice.
+    load: std::cell::Cell<u32>,
 }
 
 /// How a minute is spent, for its fatigue.
@@ -1217,6 +1226,7 @@ impl<'a> Laws<'a> {
             per_year: u64::from(world.calendar().days_per_age_year()),
             day: world.today(),
             stretches: std::cell::Cell::new(0),
+            load: std::cell::Cell::new(0),
         }
     }
 
@@ -1225,7 +1235,7 @@ impl<'a> Laws<'a> {
     fn exertion(&self, spend: Spend, fed: bool) -> Exertion {
         match spend {
             Spend::Walk => Exertion::Walk {
-                load_permille: 0,
+                load_permille: self.load.get(),
                 m_per_hour: self.m_per_hour,
             },
             Spend::Gather | Spend::Act => Exertion::Gather,
@@ -2695,6 +2705,25 @@ pub(super) fn weigh(
         let without: Vec<i64> = ends.iter().map(|(s, ..)| s.value - s.far).collect();
         pick(&without).0 != win
     };
+    // What it would have counted with the load its body has (the heap
+    // measured, 25 December 2026, [`super::heap`]): the same lists read
+    // again by the same laws, its walks under its load as its body would
+    // walk them. A measure: what the reading touched is put back, and no
+    // choice reads it.
+    let load = super::heap::load_permille(rules, body);
+    let loaded = (load > 0).then(|| {
+        let (paths, dark) = (mind.carte.cost.paths.get(), laws.dark.borrow().clone());
+        laws.load.set(load);
+        let true_values = values(&project(&seqs));
+        laws.load.set(0);
+        mind.carte.cost.paths.set(paths);
+        *laws.dark.borrow_mut() = dark;
+        super::heap::Loaded {
+            counted: with[win],
+            under_load: true_values[win],
+            flips: pick(&true_values).0 != win,
+        }
+    });
     let q = &seqs[win];
     // What follows reads its winner's pieces in its winner's night.
     let sleeps_home = ends[win].1;
@@ -2860,6 +2889,7 @@ pub(super) fn weigh(
         recalled: recall.is_some(),
         recall_dead: false,
         far_decided: far_decided.then(|| mind.far.nearest()).flatten(),
+        loaded,
         served,
     })
 }

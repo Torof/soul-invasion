@@ -142,6 +142,7 @@ mod going;
 #[cfg(test)]
 mod going_tests;
 mod handwork;
+pub mod heap;
 #[cfg(test)]
 mod hunger_store_tests;
 mod inventory;
@@ -4113,6 +4114,16 @@ pub struct Mind {
     /// holding a far moment, those a gathering for later was offered to,
     /// and those that chose it.
     far_weighed: [u32; 3],
+    /// What it found again of what it left, since its birth (« what I
+    /// left, I find again », [`heap`], in shadow: read by no choice).
+    left_found: heap::Found,
+    /// What it keeps in shadow of what it left and of what it counted
+    /// for its far moments (25 December 2026, [`heap::Shadow`]: read by
+    /// no choice).
+    heap_shadow: heap::Shadow,
+    /// What its weighings would have counted with the load its body had,
+    /// not yet counted (a measure, [`heap`]).
+    load_weighed: heap::LoadWeighed,
     /// The weighing by sequences at its last thought (lot P1 of the
     /// thought): what it chose, for the counters; the glance that wakes it
     /// when a need rising pays what its answer lacked; where it is in the
@@ -4643,6 +4654,9 @@ impl Mind {
             far: far::Fars::default(),
             far_decided: Vec::new(),
             far_weighed: [0; 3],
+            left_found: heap::Found::default(),
+            heap_shadow: heap::Shadow::default(),
+            load_weighed: heap::LoadWeighed::default(),
             weighed: None,
             pesee: false,
             need_glance: shadow::Glance::default(),
@@ -7663,6 +7677,9 @@ pub struct Brains {
     effort_learnt: u64,
     /// What the run counted of the sequels (D76; a measure).
     sequel_run: sequel::Run,
+    /// What the weighings would have counted with the true load, of the
+    /// journées closed ([`heap`]; a measure).
+    load_weighed: heap::LoadWeighed,
     /// Kinds first seen bearing, no sign of anything (D76; a measure).
     sequel_first_sights: u32,
     /// The drinking places around each camp, found once (O66, 3 December
@@ -8890,6 +8907,7 @@ impl Brains {
             soi_told: 0,
             effort_learnt: 0,
             sequel_run: sequel::Run::default(),
+            load_weighed: heap::LoadWeighed::default(),
             sequel_first_sights: 0,
             camp_waters: BTreeMap::new(),
             heard_going: Vec::new(),
@@ -9562,6 +9580,7 @@ impl Brains {
         self.hearth_events(events, world, rules);
         self.see_eaten(events, world, rules);
         self.see_laid(events, world, rules);
+        self.took_own(events);
         self.count_gathers(events, world, rules);
         self.count_effort(events, world.tick().0, rules);
         self.stores_events(events, world, rules);
@@ -10693,6 +10712,8 @@ impl Brains {
                     }
                 }
                 sequel::close(world, rules, body, mind, &mut self.sequel_run);
+                self.load_weighed
+                    .add(std::mem::take(&mut mind.load_weighed));
             }
             let (day_of, kin_of) = (
                 (day, gathered_kj, now),

@@ -79,15 +79,16 @@ pub(super) fn walk_ticks(world: &World, rules: &Content, body: &Body, tiles: u64
     tiles.saturating_mul(100) / cm_per_s * u64::from(world.calendar().ticks_per_second())
 }
 
-/// Its margin for a walk of `walk` (ticks, or tiles) home by a way it
-/// lived, or by a `guess`: that walk's share its last returns of the kind
-/// overran, its will picking within them (0, the cautious: the worst;
-/// 100, the bold: the middle); none lived, none.
-pub(super) fn margin_ticks(mind: &Mind, walk: u64, guess: bool) -> u64 {
-    let kept = if guess { &mind.guessed } else { &mind.overruns };
+/// What it usually lives of the gaps `kept` (each a share, in
+/// thousandths, its last [`RETURNS_KEPT`]), its `will` picking within
+/// them (0, the cautious: the worst; 100, the bold: the middle); none
+/// lived, none. The one reader of a usual: a walk's margin
+/// ([`margin_ticks`]) and, in shadow, what it expects to find again of
+/// what it left ([`super::heap`], 25 December 2026).
+pub(super) fn usual(kept: &[u64], will: u8) -> Option<u64> {
     let n = kept.len().min(RETURNS_KEPT);
     if n == 0 {
-        return 0;
+        return None;
     }
     let mut lived = [0_u64; RETURNS_KEPT];
     lived[..n].copy_from_slice(&kept[kept.len() - n..]);
@@ -95,8 +96,17 @@ pub(super) fn margin_ticks(mind: &Mind, walk: u64, guess: bool) -> u64 {
     lived.sort_unstable();
     let worst = n - 1;
     let middle = worst / 2;
-    let bold = usize::from(mind.will.min(100));
-    walk.saturating_mul(lived[worst - (worst - middle) * bold / 100]) / 1000
+    let bold = usize::from(will.min(100));
+    Some(lived[worst - (worst - middle) * bold / 100])
+}
+
+/// Its margin for a walk of `walk` (ticks, or tiles) home by a way it
+/// lived, or by a `guess`: that walk's share its last returns of the kind
+/// overran, its will picking within them (0, the cautious: the worst;
+/// 100, the bold: the middle; [`usual`]); none lived, none.
+pub(super) fn margin_ticks(mind: &Mind, walk: u64, guess: bool) -> u64 {
+    let kept = if guess { &mind.guessed } else { &mind.overruns };
+    usual(kept, mind.will).map_or(0, |share| walk.saturating_mul(share) / 1000)
 }
 
 /// Its walk home under way, away from its camp ([`homeward`]): its legs
