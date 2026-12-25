@@ -241,6 +241,10 @@ pub struct ConceptionProbe {
     pub births: Vec<u64>,
     /// The dawns by (cycle, season).
     pub seasons: BTreeMap<(u64, Season), SeasonDawns>,
+    /// Each check barred by her spouse being far (25 December 2026, the
+    /// moves traced): the day, the woman, her spouse, and the tiles
+    /// between their bodies at that dawn, as the rule reads them.
+    pub far: Vec<(u64, BodyId, BodyId, i32)>,
     /// The content's `conceive_gain_days`: the dawns her gain is read over.
     pub gain_days: u32,
     /// The women who met every condition at the dawn being stepped, with
@@ -314,6 +318,12 @@ impl ConceptionProbe {
             // table at all.
             let chance = sim::life::conceive_chance(woman, &content.needs);
             if let Some(block) = first_block(pregnant, chance == 0, infant, spouse) {
+                if let (Block::SpouseFar, Some(s)) =
+                    (block, woman.spouse().and_then(|s| world.body(s)))
+                {
+                    self.far
+                        .push((next.day, woman.id(), s.id(), tiles_apart(s, woman)));
+                }
                 self.checks[block.index()] += 1;
                 quarter.checks.push(block);
             } else {
@@ -416,6 +426,9 @@ impl ConceptionProbe {
                 "mother": l.mother.0,
                 "reserve_percent": l.reserve_percent,
             })).collect::<Vec<_>>(),
+            "spouse_far": self.far.iter().map(|&(day, woman, spouse, tiles)| {
+                json!([day, woman.0, spouse.0, tiles])
+            }).collect::<Vec<_>>(),
             "births": self.births.len(),
             "birth_days": self.births,
             "seasons": self.seasons.iter().map(|(&(cycle, season), s)| json!({

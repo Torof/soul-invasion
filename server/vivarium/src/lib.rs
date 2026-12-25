@@ -38,6 +38,8 @@ mod books;
 pub mod burning;
 pub mod chain;
 // --- end of the scarcity chain ---
+// --- the moves traced (25 December 2026): its own module ---
+pub mod moved;
 // --- the conceptions (25 November 2026): its own module ---
 pub mod conception;
 // --- end of the conceptions ---
@@ -2406,6 +2408,9 @@ pub struct Report {
     /// The moves called at the fire, in order (D56, amended 24 November
     /// 2026).
     pub move_calls: Vec<MoveCall>,
+    /// Each weighing of a move traced, with its shadow readings (25
+    /// December 2026, [`moved`]).
+    pub move_reads: moved::MoveReads,
     /// Moving as a consequence (amended 24 November 2026): the moves
     /// felt, the surprises, the days gone to see, and what the moves did
     /// to the movers' hungry nights.
@@ -2881,6 +2886,8 @@ pub fn run_watched(
     let mut chronicle = Vec::new();
     let mut brains = Brains::new(settings.seed);
     brains.measure_stops();
+    // Each weighing of a move traced (25 December 2026): a measure.
+    brains.trace_moves();
     // Each thought told, for the counters of the thought's moments (lot P0
     // of the thought), with the objectives' probe.
     if content.needs.objective.is_some() {
@@ -3261,6 +3268,7 @@ pub fn run_watched(
     let mut positions: Vec<(u64, Vec<(BodyId, Pos)>)> = Vec::new();
     let mut home_moves: Vec<HomeMove> = Vec::new();
     let mut move_calls: Vec<MoveCall> = Vec::new();
+    let mut move_reads = moved::MoveReads::default();
     let mut moving = MovingProbe::default();
     let mut hands = hands::HandsProbe::default();
     let mut problems_probe = problems::ProblemsProbe::new(content);
@@ -4070,6 +4078,15 @@ pub fn run_watched(
                         alone: *alone,
                     });
                 }
+                News::MoveRead(read) => {
+                    let body = world.body(read.body);
+                    move_reads.rows.push(moved::Row {
+                        day,
+                        age_milli: body.map_or(0, |b| world.age_milli(b)),
+                        spouse: body.and_then(sim::Body::spouse),
+                        read: (**read).clone(),
+                    });
+                }
                 News::Recalled { count, .. } => {
                     *moving.recalled.entry(*count).or_default() += 1;
                 }
@@ -4273,6 +4290,7 @@ pub fn run_watched(
                 | News::RouteForgotten { .. }
                 | News::WayFoundAgain { .. }
                 | News::MoveCalled { .. }
+                | News::MoveRead(_)
                 | News::Recalled { .. }
                 | News::MoveFelt { .. }
                 | News::Surprised { .. }
@@ -4732,6 +4750,7 @@ pub fn run_watched(
         positions,
         home_moves,
         move_calls,
+        move_reads,
         moving,
         hands,
         problems: problems_probe,

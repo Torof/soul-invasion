@@ -820,6 +820,20 @@ impl Soi {
         felt * self.reserve(rules, body) / 100_000
     }
 
+    /// What its body can still take a journée, in per mille of a day of
+    /// its need (the move's trace in shadow, [`super::moved`], 25 December
+    /// 2026; a composition of that measure, named): a day of its need and
+    /// the fat it lacks ([`Soi::lean`]: its hunger asks for all its body
+    /// lacks, [`crate::Condition::room_j`]), within what it believes its
+    /// gut passes in a journée.
+    pub(super) fn takes_a_day(&self, rules: &Content, body: &Body) -> i64 {
+        let need_j = i64::try_from(super::need_kj_per_day(rules, body) * 1000)
+            .unwrap_or(i64::MAX)
+            .max(1);
+        let passes = self.half(rules, PASSES, body).max(0).saturating_mul(24_000) / need_j;
+        (1000 + self.lean(rules, body).max(0)).min(passes)
+    }
+
     /// The share of its fat it has left, in per cent, as it feels it.
     #[allow(
         clippy::unused_self,

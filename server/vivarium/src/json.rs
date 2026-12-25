@@ -819,6 +819,11 @@ impl Report {
             out.push_str(",\n  \"well\": ");
             layout(&self.well.json(), 1, &mut out);
         }
+        // --- the moves traced (25 December 2026) ---
+        out.push_str(",\n  \"move_read_switches\": ");
+        layout(&json!(crate::moved::MoveReads::switches()), 1, &mut out);
+        out.push_str(",\n  \"move_reads\": ");
+        layout_lines(&self.move_reads.json(), 1, &mut out);
         // --- the circles (12 December 2026): last ---
         out.push_str(",\n  \"circles\": ");
         layout_lines(&self.circles_json(), 1, &mut out);
