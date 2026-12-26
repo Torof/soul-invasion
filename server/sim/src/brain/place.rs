@@ -187,6 +187,10 @@ pub(super) struct Frame {
     /// What it leaves of its own going, once, weighed by its fear of
     /// losing (decision lot 2).
     pub(super) left: i64,
+    /// Of `once`, the deaths of its own it saw, near home less near the
+    /// place (the lack of what is expected, in shadow: the move's second
+    /// re-reading leaves them out).
+    pub(super) deaths: i64,
     /// The departure's cost, once, unweighed: the walk and settling.
     pub(super) cost: i64,
     /// The walk by the way its map knows, in tiles.
@@ -356,14 +360,19 @@ pub(super) fn frame(
         left_at(world, rules, (id, seed), mind, to),
         true,
     );
-    let stay_once = -(fears.here + mind.deaths_near(rules, home, reach));
-    let go_once = -(cost + fears.there + mind.deaths_near(rules, to, reach));
+    let dead = (
+        mind.deaths_near(rules, home, reach),
+        mind.deaths_near(rules, to, reach),
+    );
+    let stay_once = -(fears.here + dead.0);
+    let go_once = -(cost + fears.there + dead.1);
     Frame {
         stay,
         push: i64::try_from(mind.push).unwrap_or(i64::MAX),
         attach: mind.attached_at(rules, to, reach, (today, season))
             - mind.attached_at(rules, home, reach, (today, season)),
         once: go_once - stay_once - left,
+        deaths: dead.0 - dead.1,
         left,
         cost,
         tiles,

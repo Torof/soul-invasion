@@ -1341,6 +1341,15 @@ impl KinSeen {
         (self.out > 0).then(|| day.saturating_sub(self.day).max(1))
     }
 
+    /// Whether the mind counts on it at an occasion of `day` (the lack of
+    /// what is expected, in shadow, [`super::presence`]): not while it is
+    /// away no longer than it is known to have stayed and come back
+    /// (`usual`); at once when its absence is settled (searched, or it
+    /// said it goes to live elsewhere) or it is known to live elsewhere.
+    pub(super) fn counted_on(&self, day: u32) -> bool {
+        self.settled || self.lives.is_some() || day.saturating_sub(self.fire_day) > self.usual
+    }
+
     /// Where the mind believes it lives (lot 1 of the moves): where it
     /// is known to live, if not at the mind's own hearth, else the fire
     /// they last sat at together.
