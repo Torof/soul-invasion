@@ -27,6 +27,17 @@
       "dry_strength": 0.3
     }
   },
+  "marsh": {
+    "note": "The marsh (D71): grass whose ground is waterlogged, drawn on the grass's canvas. Six tiles of moss and shallow water sharing one border, so any lies beside any other; one a square of 16 m of the map, chosen by a fixed hash of the square (ChunkView.marsh_tile_at). No texture of its own canvas: the tiles are one set.",
+    "tiles": [
+      "res://art/ground/ground_marsh_01_summer.webp",
+      "res://art/ground/ground_marsh_02_summer.webp",
+      "res://art/ground/ground_marsh_03_summer.webp",
+      "res://art/ground/ground_marsh_04_summer.webp",
+      "res://art/ground/ground_marsh_05_summer.webp",
+      "res://art/ground/ground_marsh_06_summer.webp"
+    ]
+  },
   "water": {
     "note": "The river: one seamless water (Scenario) laid in two layers flowing along the current the server sends, the streaks of the current over it where it runs fast (streaks); the bank, the fords and the beaches are drawn by the water meshes' shaders from the vertices (WaterMeshes, D36); the brooks by their own ribbon (BrookLines) over their beds.",
     "texture": "res://art/ground/ground_water_07_summer.webp",

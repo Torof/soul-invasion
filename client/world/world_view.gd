@@ -430,6 +430,10 @@ func _on_chunk(x: int, y: int, chunk: Dictionary) -> void:
 	_tiles[key] = codes
 	_tile_hashes[key] = hash(codes)
 	TerrainGrid.write(key * _chunk_size, _chunk_size, codes)
+	if codes.has(TerrainGrid.MARSH):
+		# The marsh's tiles are read with the first chunk that holds marsh
+		# (D71); a world with none never reads them.
+		ChunkView.want_marsh()
 	var heights: PackedInt32Array = chunk.get("heights", PackedInt32Array())
 	if not heights.is_empty():
 		# Only a test world (`--world test:*`) sends heights (D43). The

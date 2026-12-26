@@ -358,12 +358,14 @@ static func drawn_code(win: PackedByteArray, x: int, y: int, size: int) -> int:
 
 
 ## The land most of the tiles around tile (x, y) of the window are,
-## FOREST or GRASS; with `drawn`, a brook among them counts as the land
-## drawn under it. UNKNOWN when none is land.
+## FOREST or open ground, and of the open ground MARSH when more of it is
+## marsh than dry grass, else GRASS; with `drawn`, a brook among them
+## counts as the land drawn under it. UNKNOWN when none is land.
 static func land_around(win: PackedByteArray, x: int, y: int, drawn: bool, size: int) -> int:
 	var side := size + 2 * READ
 	var forest := 0
 	var grass := 0
+	var marsh := 0
 	for dy in range(-1, 2):
 		for dx in range(-1, 2):
 			var near := win[(y + dy) * side + x + dx]
@@ -373,9 +375,13 @@ static func land_around(win: PackedByteArray, x: int, y: int, drawn: bool, size:
 				forest += 1
 			elif near == TerrainGrid.GRASS:
 				grass += 1
-	if forest + grass == 0 and drawn:
+			elif near == TerrainGrid.MARSH:
+				marsh += 1
+	if forest + grass + marsh == 0 and drawn:
 		return TerrainGrid.UNKNOWN
-	return TerrainGrid.FOREST if forest > grass else TerrainGrid.GRASS
+	if forest > grass + marsh:
+		return TerrainGrid.FOREST
+	return TerrainGrid.MARSH if marsh > grass else TerrainGrid.GRASS
 
 
 ## For the tiles of terrain `code` in the chunk (`codes`, its own tiles),

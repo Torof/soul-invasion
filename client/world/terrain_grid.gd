@@ -23,7 +23,10 @@ const WATER := 3
 const FORD := 4
 const BROOK := 5
 const ROCK := 6
-const _FIRST_NAMES := ["", "grass", "forest", "water", "ford", "brook", "rock"]
+## Grass whose ground is waterlogged: the marsh (D71, protocol v33). Drawn
+## on the grass's canvas with the marsh's tiles.
+const MARSH := 7
+const _FIRST_NAMES := ["", "grass", "forest", "water", "ford", "brook", "rock", "marsh"]
 
 static var _names: PackedStringArray = PackedStringArray(_FIRST_NAMES)
 static var _codes: Dictionary = {}
