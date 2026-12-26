@@ -490,7 +490,7 @@ pub fn plants_in(
 }
 
 /// The plants [`plants_in`] would place if the flora followed the law of
-/// the foyers (D80, [`spread`]), `foyers` being those of `kinds`: a kind
+/// the foyers (D80, [`Foyers`]), `foyers` being those of `kinds`: a kind
 /// with growing foyers starts its patches where a foyer holds the tile,
 /// as thick there as a patch is today; a kind whose foyer is the bush,
 /// where a founder or a daughter lives; the others as [`plants_in`]. In
@@ -1140,5 +1140,91 @@ mod tests {
         // The same every time.
         let (_, _, again, _) = sample();
         assert_eq!(chunks, again);
+    }
+
+    /// The law of the foyers in shadow (D80), its laws together on the
+    /// valley: which kinds follow it, and plants drawn from the seed
+    /// alone, on ground where their kind grows.
+    #[test]
+    fn the_law_places_foyers_from_the_seed_alone() {
+        let species: Vec<Species> = ron::from_str(SPECIES).expect("species.ron parses");
+        let map = Map::valley(768, 768, 1);
+        let trees: Vec<(FinePos, String)> = crate::trees::everywhere(
+            &map,
+            &species,
+            &crate::open_ground::OpenGround::default(),
+            1,
+        )
+        .into_iter()
+        .map(|t| (t.at, species[t.species].id.clone()))
+        .collect();
+        let kinds = kinds();
+        let foyers = Foyers::new(&kinds);
+        // A band or a host holds it, or it fills its niche: as before.
+        // The bush is the foyer of a kind that does not spread on the spot.
+        let way = |id: &str| foyers.way(kinds.iter().position(|k| k.id == id).expect("a kind"));
+        for (id, expected) in [
+            ("wild_cereal", "foyers"),
+            ("bramble", "foyers"),
+            ("bilberry", "foyers"),
+            ("hawthorn", "bush"),
+            ("elder", "bush"),
+            ("cattail", "today"),
+            ("watercress", "today"),
+            ("porcini", "today"),
+            ("tinder_fungus", "today"),
+            ("reed", "today"),
+            ("dandelion", "today"),
+            ("fern", "today"),
+        ] {
+            assert_eq!(way(id), expected, "{id}");
+        }
+        let by_law = |chunk: ChunkPos, foyers: &Foyers| {
+            let near: Vec<TreeAt<'_>> = trees
+                .iter()
+                .filter(|(at, _)| {
+                    let c = at.tile().chunk();
+                    (c.x - chunk.x).abs() <= 1 && (c.y - chunk.y).abs() <= 1
+                })
+                .map(|(at, s)| TreeAt {
+                    at: *at,
+                    species: s,
+                })
+                .collect();
+            (
+                plants_by_law(&map, &kinds, &near, 1, chunk, foyers),
+                plants_in(&map, &kinds, &near, 1, chunk),
+            )
+        };
+        let camp = map.camp().chunk();
+        let chunks: Vec<ChunkPos> = (-2..=2)
+            .flat_map(|dy| (-2..=2).map(move |dx| ChunkPos::new(camp.x + dx, camp.y + dy)))
+            .collect();
+        let (mut law, mut today) = (0, 0);
+        let mut differ = false;
+        for (i, &chunk) in chunks.iter().enumerate() {
+            let (placed, before) = by_law(chunk, &foyers);
+            law += placed.len();
+            today += before.len();
+            differ |= placed != before;
+            for p in &placed {
+                assert_eq!(p.at.tile().chunk(), chunk, "a plant lies in its own chunk");
+                assert!(
+                    matches!(
+                        map.get(p.at.tile()),
+                        Some(Terrain::Grass | Terrain::Forest | Terrain::Brook | Terrain::Ford)
+                    ),
+                    "{} off its ground",
+                    kinds[usize::from(p.kind)].id
+                );
+            }
+            // A chunk placed alone, by foyers that drew nothing yet: the
+            // same plants (nothing stored, any order).
+            if i % 8 == 0 {
+                assert_eq!(by_law(chunk, &Foyers::new(&kinds)).0, placed, "{chunk:?}");
+            }
+        }
+        assert!(law > 0 && today > 0);
+        assert!(differ, "the law lays the plants out otherwise");
     }
 }

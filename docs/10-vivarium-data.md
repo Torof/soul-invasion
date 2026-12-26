@@ -1925,6 +1925,27 @@ target after looking again); `skirt` (it walks along an obstacle, seeing no way 
 (it lies down to sleep). A turn or an arrival on the tile of the point before is not written;
 a point of the same tick and tile as the one before replaces it.
 
+## Beside the data: the flora's foyers in shadow
+
+`NAME.foyers.json`, written beside `NAME.json` (26 December 2026, D80): the law of the foyers
+worked out beside the placement that makes the world, read by nothing. Measured once, after the
+run; the run is the same with it as without it.
+
+It holds `walk_tiles` (a journée's walk from home, in tiles: nine gatherings in ten end nearer,
+666) and `camps`, one entry per start camp: `at` (its tile); `kinds`, one entry per kind of flora
+bearing food, with its `id`, its `way` (how the law places it: `foyers`, `bush` when the bush is
+the foyer, or `today` when it is placed as the world places it), `today_m` and `law_m` (the
+nearest plant of the kind from the camp, in metres, as the world places it and by the law; `null`
+beyond a journée's walk) and `foyer_m` (the nearest foyer's heart on the whole map, in metres;
+`null` for a kind without foyers or with none on the map); and `missing_today` and `missing_law`
+(the ids of the kinds with no plant within a journée's walk, each way).
+
+`--foyers DIR` runs nothing and writes to `DIR` the same measure over the whole map
+(`foyers.json`: per kind its `way`, whether it bears `food`, its plants on the map `today` and by
+the `law`; `chunk_micros`, the time a chunk takes each way, and the first chunk of a new land;
+`camps`, as above) and, for the sheets, the terrain, the plants each way and the foyers of a few
+views (`foyers::study` says their formats).
+
 ## Beside the data: a scene of the theatre (`--scene-at`)
 
 With `--scene-at D:H:M --scene-watch A,B` (D74, 24 December 2026) the vivarium writes no report:
