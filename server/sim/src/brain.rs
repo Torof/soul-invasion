@@ -5024,7 +5024,8 @@ impl Mind {
     /// on a clear line, on a ford, or at a turn of a way it forgot
     /// ([`carte::Kind::Turn`]), it arrived at a landmark
     /// ([`Mind::arrive`]): what that made of its thread, and the
-    /// landmark's square. Across water or rock from its home, it is not
+    /// landmark's square and where the landmark lies. Across water or
+    /// rock from its home, it is not
     /// home (6 December 2026: before, a step from its home on the far
     /// bank, its thread became a route home across the water, and in the
     /// dark it walked that route into the water, seed 503, person 39,
@@ -5035,7 +5036,7 @@ impl Mind {
         rules: &Content,
         to: Pos,
         day: u32,
-    ) -> Option<(Learnt, PlaceKey)> {
+    ) -> Option<(Learnt, PlaceKey, Pos)> {
         let step = carte::TRAIL_STEP_TILES * carte::TRAIL_STEP_TILES;
         let side = place_side(rules);
         let home = self.ways.home;
@@ -5049,7 +5050,11 @@ impl Mind {
                 self.carte.walked(map, to, day);
                 return None;
             }
-            return Some((self.arrive(map, rules, (carte::Kind::Home, home, day)), key));
+            return Some((
+                self.arrive(map, rules, (carte::Kind::Home, home, day)),
+                key,
+                home,
+            ));
         }
         if map.get(to) == Some(Terrain::Ford) {
             let key = place_of(to, side);
@@ -5058,7 +5063,11 @@ impl Mind {
                 .start()
                 .is_none_or(|m| m.kind != carte::Kind::Ford || m.key != key)
             {
-                return Some((self.arrive(map, rules, (carte::Kind::Ford, to, day)), key));
+                return Some((
+                    self.arrive(map, rules, (carte::Kind::Ford, to, day)),
+                    key,
+                    to,
+                ));
             }
         }
         // A turn is arrived at passing it on a way from afar, not
@@ -5074,7 +5083,11 @@ impl Mind {
                 .start()
                 .is_none_or(|m| far(m.at, turn) > far_from)
         {
-            return Some((self.arrive(map, rules, (carte::Kind::Turn, turn, day)), key));
+            return Some((
+                self.arrive(map, rules, (carte::Kind::Turn, turn, day)),
+                key,
+                turn,
+            ));
         }
         self.carte.walked(map, to, day);
         None
@@ -10397,13 +10410,16 @@ impl Brains {
     /// `body` stepped to `to`: its walk counted, its thread and its map
     /// ([`Mind::walked_to`]), and the infants it carries go its way, and
     /// keep it for the day they are weaned (D53, amended 25 November
-    /// 2026).
+    /// 2026): a landmark it arrived at, they arrived at with it
+    /// ([`Brains::carried_arrive`]).
     fn moved(&mut self, world: &World, rules: &Content, body: BodyId, to: Pos) {
         let side = place_side(rules);
         let (now, day) = (world.tick().0, today_u32(world));
+        let mut arrived = None;
         if let Some(mind) = self.minds.get_mut(&body) {
             mind.walked_today += 1;
-            if let Some((learnt, place)) = mind.walked_to(world.map(), rules, to, day) {
+            if let Some((learnt, place, at)) = mind.walked_to(world.map(), rules, to, day) {
+                arrived = Some((learnt.kind, at));
                 self.news.push(arrived_news(body, place, learnt, now));
             }
             self.news.extend(map_news(body, &mut mind.carte, now));
@@ -10413,14 +10429,47 @@ impl Brains {
                 mind.from_home + 1
             };
         }
+        if let Some(mark) = arrived {
+            self.carried_arrive(world, rules, body, mark);
+            return;
+        }
         for infant in self.carried.get(&body).into_iter().flatten() {
             let still = world
                 .body(*infant)
                 .is_some_and(|b| b.carried_by() == Some(body));
             if let (true, Some(mind)) = (still, self.minds.get_mut(infant))
-                && let Some((learnt, place)) = mind.walked_to(world.map(), rules, to, day)
+                && let Some((learnt, place, _)) = mind.walked_to(world.map(), rules, to, day)
             {
                 self.news.push(arrived_news(*infant, place, learnt, now));
+            }
+        }
+    }
+
+    /// A carried body lives its carrier's way (D53, amended 26 December
+    /// 2026): `carrier` arrived at the landmark `kind` at `at`, and each
+    /// infant it carries arrived there with it, its thread a route of
+    /// its own map and started again from there ([`Mind::arrive`]).
+    /// Before, only its home and the fords cut a carried body's thread:
+    /// each of its routes was its carrier's whole day of walking between
+    /// two homes a place apart, and weaned it read every way a hundred
+    /// times too long (seed 947: a water 685 tiles away read as 78,877).
+    fn carried_arrive(
+        &mut self,
+        world: &World,
+        rules: &Content,
+        carrier: BodyId,
+        (kind, at): (carte::Kind, Pos),
+    ) {
+        let side = place_side(rules);
+        let (now, day) = (world.tick().0, today_u32(world));
+        for infant in self.carried.get(&carrier).into_iter().flatten() {
+            let still = world
+                .body(*infant)
+                .is_some_and(|b| b.carried_by() == Some(carrier));
+            if let (true, Some(mind)) = (still, self.minds.get_mut(infant)) {
+                let learnt = mind.arrive(world.map(), rules, (kind, at, day));
+                self.news
+                    .push(arrived_news(*infant, place_of(at, side), learnt, now));
             }
         }
     }
@@ -10516,6 +10565,7 @@ impl Brains {
                                 (carte::Kind::Water, b.pos(), today_u32(world)),
                             );
                             self.news.push(arrived_news(*body, spot, learnt, now));
+                            self.carried_arrive(world, rules, *body, (carte::Kind::Water, b.pos()));
                         }
                     }
                 }
@@ -10558,6 +10608,12 @@ impl Brains {
                                 learnt,
                                 now,
                             ));
+                            self.carried_arrive(
+                                world,
+                                rules,
+                                *body,
+                                (carte::Kind::Gathered, b.pos()),
+                            );
                         }
                     }
                 }
@@ -28420,7 +28476,7 @@ mod tests {
                 let step = before.map_or(0, |b| far(b, p).isqrt().unsigned_abs() * 1000);
                 before = Some(p);
                 mind.carte.walking(step);
-                mind.walked_to(map, rules, p, 0).map(|(l, _)| l)
+                mind.walked_to(map, rules, p, 0).map(|(l, _, _)| l)
             })
             .collect()
     }
@@ -30443,7 +30499,7 @@ mod tests {
         assert_eq!(mind.carte.thread(), [Pos::new(40, 5)]);
         let arrived = (6..=40)
             .filter_map(|y| mind.walked_to(&map, &rules, Pos::new(40, y), 0))
-            .map(|(l, _)| (l.kind, l.new_landmark, l.route))
+            .map(|(l, _, _)| (l.kind, l.new_landmark, l.route))
             .collect::<Vec<_>>();
         assert_eq!(arrived, [(carte::Kind::Home, true, Some(false))]);
         assert_eq!(mind.carte.size().landmarks, 2);
@@ -30453,7 +30509,7 @@ mod tests {
         let mut walker = Mind::new(Pos::new(5, 5));
         let arrived = (5..=40)
             .filter_map(|x| walker.walked_to(&fords, &rules, Pos::new(x, 5), 0))
-            .map(|(l, _)| (l.kind, l.route))
+            .map(|(l, _, _)| (l.kind, l.route))
             .collect::<Vec<_>>();
         assert_eq!(
             arrived,
@@ -33195,6 +33251,70 @@ mod tests {
         walk(&mut brains, &world, 61..=80);
         assert_eq!(brains.minds[&infant].carte.thread(), &way[..]);
         assert_ne!(brains.minds[&mother].carte.thread(), &way[..]);
+    }
+
+    #[test]
+    fn a_carried_bodys_routes_end_where_its_carriers_do() {
+        // 26 December 2026: carried, a body's thread was cut only at its
+        // home and the fords, so each of its routes was its carrier's
+        // whole day between two homes a place apart, and weaned it read
+        // every way a hundred times too long (seed 947). A carried body
+        // lives its carrier's way: where she arrives, it arrived.
+        use crate::content::Sex;
+        let rules = rules();
+        let mut world = field(200, 150, Pos::new(5, 5));
+        let mother = BodyId(1);
+        let infant = world.spawn_body(Pos::new(5, 5));
+        let per_year = u64::from(world.calendar().days_per_age_year());
+        world.set_birth(mother, 30 * per_year, Sex::Female);
+        world.set_birth(infant, 0, Sex::Female);
+        assert!(world.carry(mother, infant));
+        let mut brains = piloted(&world);
+        nightfall(&world, &rules, &mut brains);
+        let food = rules
+            .materials
+            .iter()
+            .find(|m| m.food.is_some())
+            .expect("a food")
+            .id
+            .clone();
+        let mut events: Vec<Event> = (5..=60)
+            .map(|x| Event::BodyMoved {
+                body: mother,
+                to: Pos::new(x, 5),
+                at: Pos::new(x, 5).centre(),
+                remaining: 0,
+            })
+            .collect();
+        events.push(Event::WorkStopped {
+            body: mother,
+            gives: food,
+            grams: 500,
+            why: crate::WorkEnd::Bare,
+        });
+        for body in &mut world.bodies {
+            if body.id() == mother {
+                body.at = Pos::new(60, 5).centre();
+            }
+        }
+        brains.count_gathers(&events, &world, &rules);
+        let ends = |id: BodyId| -> Vec<(Pos, Pos, u32)> {
+            let carte = &brains.minds[&id].carte;
+            let at = |mark: u32| carte.landmarks().find(|m| m.id == mark).unwrap().at;
+            carte
+                .routes()
+                .iter()
+                .map(|r| (at(r.ends.0), at(r.ends.1), r.tiles))
+                .collect()
+        };
+        assert_eq!(
+            ends(mother).len(),
+            1,
+            "her way from her home to where she gathered"
+        );
+        assert_eq!(ends(infant), ends(mother), "its routes end where hers do");
+        assert!(brains.minds[&infant].carte.thread().is_empty());
+        assert_eq!(brains.minds[&infant].carte.detour_permille(), 1000);
     }
 
     #[test]
