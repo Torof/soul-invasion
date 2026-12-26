@@ -94,6 +94,7 @@ mod thirst_spells;
 pub mod pesee;
 pub mod pooling;
 pub mod trust;
+pub mod us;
 pub mod walks;
 pub mod well;
 // --- end of the hearth's pooling ---
@@ -2502,6 +2503,9 @@ pub struct Report {
     /// The heap measured (the model « possession et valeur », lot 1, 25
     /// December 2026; [`heap::HeapProbe`]): its block of the JSON.
     pub heap: serde_json::Value,
+    /// « Us » by shared use, measured (26 December 2026;
+    /// [`us::UsProbe`]): its block of the JSON.
+    pub us_by_use: serde_json::Value,
     /// Trust read at each season's end, with `--count-trust`
     /// ([`trust::TrustProbe`], 9 December 2026).
     pub trust: trust::TrustProbe,
@@ -3387,6 +3391,7 @@ pub fn run_watched(
     // The memory of tracts (D77, lot 2): read at each season's end.
     let mut tracts_probe = tracts::TractsProbe::default();
     let mut heap_probe = heap::HeapProbe::default();
+    let mut us_probe = us::UsProbe::default();
     // Trust, lot 0 (9 December 2026): read at each season's end.
     let mut trust_probe = trust::TrustProbe::new(settings.count_trust);
     let mut circles = Vec::new();
@@ -3913,6 +3918,8 @@ pub fn run_watched(
         journal.write((&world, content), (tick, day), &events, &batch);
         // --- the heap measured (25 December 2026) ---
         heap_probe.tick((&world, &brains, content), &events, &people);
+        // --- « us » by shared use (26 December 2026) ---
+        us_probe.tick((&world, &brains, content), &events);
         // --- the food carried home (25 November 2026) ---
         carried.thoughts((&world, &brains, content), &decisions, &batch);
         // --- end of the food carried home ---
@@ -4770,6 +4777,7 @@ pub fn run_watched(
         sectors: sectors_probe,
         tracts: tracts_probe,
         heap: heap_probe.json(&people, ticks_per_day),
+        us_by_use: us_probe.json(content),
         trust: trust_probe,
         circles,
         objectives: objectives_probe,

@@ -820,6 +820,9 @@ impl Report {
         // --- the heap measured (25 December 2026) ---
         out.push_str(",\n  \"heap\": ");
         layout(&self.heap, 1, &mut out);
+        // --- « us » by shared use (26 December 2026) ---
+        out.push_str(",\n  \"us_by_use\": ");
+        layout(&self.us_by_use, 1, &mut out);
         // --- the well counted (9 December 2026): last, with --count-well ---
         if self.well.on {
             out.push_str(",\n  \"well\": ");

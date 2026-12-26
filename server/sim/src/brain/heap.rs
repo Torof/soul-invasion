@@ -618,6 +618,101 @@ impl Brains {
     }
 }
 
+/// What a mind holds of another by shared use (« us by use », a measure
+/// of 26 December 2026; the project lead: « on a le concept
+/// d'appartenance… à moi, à lui, à nous, ça pourrait pas régler le
+/// problème du foyer? »). **Read by the vivarium alone, by no choice**:
+/// every field is what the mind itself perceived or keeps, none the
+/// world's truth.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UsRead {
+    /// Its home.
+    pub home: Pos,
+    /// It heard the other at last evening's talk (`super::ears`).
+    pub heard: bool,
+    /// The fire of its campement it believes alive nearest its home
+    /// (`super::fire::camp_bed`); none believed, none.
+    pub fire: Option<Pos>,
+    /// Where it believes the other sleeps (`Mind::bed_of`), from the
+    /// nights it saw it lying near.
+    pub bed: Option<Pos>,
+    /// The nights it counted the other lying near it, all places, and the
+    /// journée of the last.
+    pub nights: (u32, u32),
+    /// The other is among those it believes sleep at its home: the door
+    /// « by the sleeper » of `super::whose::believed` read at its home.
+    pub holder: bool,
+    /// The hours awake within earshot of the other it holds, in
+    /// thousandths: as faded, and as kin keep them (never below the most).
+    pub hours: (i64, i64),
+    /// The help it saw from the other, in thousandths, faded.
+    pub help: i64,
+    /// The things lying it remembers seeing the other lay: what the
+    /// provisional rule bars it from (`super::whose`).
+    pub barred: Vec<ItemId>,
+}
+
+impl Brains {
+    /// [`UsRead`] of `id` about `other` (a measure).
+    #[must_use]
+    pub fn us_read(
+        &self,
+        world: &World,
+        rules: &Content,
+        id: BodyId,
+        other: BodyId,
+    ) -> Option<UsRead> {
+        let mind = self.minds.get(&id)?;
+        let (today, season) = (today_u32(world), season_days(world).max(1));
+        let near = i32::try_from(rules.needs.moving.circle_near_tiles).unwrap_or(i32::MAX);
+        let home = mind.ways.home;
+        let (fire, warmth) = super::fire::camp_bed(mind);
+        let bed = mind.bed_of(other, today, season);
+        let nights = mind
+            .beds
+            .iter()
+            .filter(|b| b.who == other)
+            .fold((0u32, 0u32), |(n, last), b| {
+                (n.saturating_add(b.nights), last.max(b.last))
+            });
+        let close = mind.close(other);
+        Some(UsRead {
+            home,
+            heard: self.ears.hears(id, other),
+            fire: (warmth > 0 || fire != home).then_some(fire),
+            bed,
+            nights,
+            holder: !mind.absences.assumes(other)
+                && bed.is_some_and(|b| super::within(b, home, near)),
+            hours: close.map_or((0, 0), |c| (i64::from(c.weight), c.hours())),
+            help: close.map_or(0, |c| i64::from(c.help)),
+            barred: mind.whose.seen_laid_by(other),
+        })
+    }
+
+    /// By which door `id` believes whose the thing `item` lying at `at`
+    /// is, laid by a hand, those it believes it of and whether it
+    /// believes it its own too (`super::whose::believed`; a measure).
+    #[must_use]
+    pub fn door_read(
+        &self,
+        world: &World,
+        rules: &Content,
+        id: BodyId,
+        (item, at): (ItemId, Pos),
+    ) -> Option<(Door, Vec<BodyId>, bool)> {
+        let mind = self.minds.get(&id)?;
+        let days = (today_u32(world), season_days(world));
+        Some(match whose::believed(rules, mind, days, (item, at, true)) {
+            Believed::Own => (Door::Own, Vec::new(), true),
+            Believed::SeenLaid(by) => (Door::SeenLaid, vec![by], false),
+            Believed::Sleepers(who, among) => (Door::Sleeper, who, among),
+            Believed::Someone => (Door::Unknown, Vec::new(), false),
+            Believed::Nobody => (Door::Nobody, Vec::new(), false),
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

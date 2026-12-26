@@ -44,6 +44,16 @@ impl Whose {
         self.seen.get(&item).map(|&(by, _)| by)
     }
 
+    /// The things it remembers seeing `by` lay (a measure, « us by use »,
+    /// 26 December 2026): what the provisional rule bars it from.
+    pub(super) fn seen_laid_by(&self, by: BodyId) -> Vec<ItemId> {
+        self.seen
+            .iter()
+            .filter(|&(_, &(who, _))| who == by)
+            .map(|(&item, _)| item)
+            .collect()
+    }
+
     /// How many things it remembers another laid (a measure).
     pub(super) fn len(&self) -> usize {
         self.seen.len()
