@@ -267,6 +267,12 @@ static var marsh_drawn := false
 ## metre, half the meadow's; the screen shows 160 px a metre at the
 ## nearest zoom).
 const MARSH_TILE_M := 16
+## The marsh lies level: its tiles are laid sheared, each column of the
+## map this much lower than the one to its west (ground.gdshader,
+## marsh_shear), so the drawing's lines no longer run down to the right
+## and read as a slope. Réglé: set by the project lead's eye in the game
+## (26 December 2026).
+const MARSH_SHEAR := 0.5
 
 
 ## The marsh's tiles, in the order of ground.json.
@@ -277,7 +283,10 @@ static func marsh_paths() -> PackedStringArray:
 ## Which of `tiles` marsh tiles lies on the square of the map `tile` is
 ## in: the shader's choice (ground.gdshader, the marsh), bit for bit.
 static func marsh_tile_at(tile: Vector2i, tiles: int) -> int:
-	var cell := Vector2i(floori(float(tile.x) / MARSH_TILE_M), floori(float(tile.y) / MARSH_TILE_M))
+	var cell := Vector2i(
+		floori(float(tile.x) / MARSH_TILE_M),
+		floori((float(tile.y) + MARSH_SHEAR * float(tile.x)) / MARSH_TILE_M),
+	)
 	return slope_turf_variant(cell, tiles)
 
 
@@ -299,6 +308,7 @@ static func _lay_marsh(material: ShaderMaterial) -> void:
 	material.set_shader_parameter("marsh_set", slope_turf_set(paths))
 	material.set_shader_parameter("marsh_tiles", paths.size())
 	material.set_shader_parameter("marsh_tile_m", float(MARSH_TILE_M))
+	material.set_shader_parameter("marsh_shear", MARSH_SHEAR)
 
 
 ## Whether the land's grounds draw the slopes (D44): 1 where a chunk has
