@@ -235,6 +235,7 @@ fn only_its_own_ends_go_on_with_no_thought() {
         at: FinePos::new(0, 0),
     };
     let ate = Event::BodyAte {
+        made: crate::Tick(0),
         body,
         item: crate::ItemId(1),
         material: "berries".to_owned(),

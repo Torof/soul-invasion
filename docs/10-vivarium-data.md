@@ -1052,12 +1052,18 @@ clock, the only field no seed decides.
 | `stores.keeps.kit` | The keeps of food the living believe at the end (how many journées a food keeps) that came from the founders' start kit | count |
 | `stores.keeps.told` | Those told at a fire | count |
 | `stores.keeps.lived` | Those lived: a food rotted in their arms, or eaten still good | count |
+| `stores.keeps.seen` | Those seen: a food their eyes met rotten where it lay | count |
+| `stores.keep_permille_median.kit` | A keep held from the start kit against the world's, the median (none: null) | per mille |
+| `stores.keep_permille_median.told` | The same, of those told | per mille |
+| `stores.keep_permille_median.lived` | The same, of those lived | per mille |
+| `stores.keep_permille_median.seen` | The same, of those seen | per mille |
 | `stores.keep_error_permille_mean` | How far a keep believed is from the world's, the mean of the absolute differences | per mille |
 | `stores.need.kit` | Their journée's eating from the start kit (a founder's first four journées) | count |
 | `stores.need.lived` | Their journée's eating lived: the mean of their last four journées' meals | count |
 | `stores.need_error_permille_mean` | How far that journée's eating is from the body's need, the mean of the absolute differences | per mille |
 | `stores.wanted_kj_median` | The median of the reserve the living want (a journée's eating times the journées of the lean season they know, at most those the food they carry most of keeps; 3 December 2026); `null` with none | kJ |
 | `stores.rotted` | Over the run: a keep believed shorter, a food having rotted in the arms sooner | count |
+| `stores.seen_rotten` | Over the run: a keep believed shorter, a food seen rotten where it lay | count |
 | `stores.ate_good` | Over the run: a keep believed longer, a food eaten still good later | count |
 | `stores.named.days` | Over the run, weighing step 6 (the `eaten` module): the journées of one a mind's hand feeds (an infant apart) closed with that one seen, a page pooled | count |
 | `stores.named.believed_kj` | Summed over those: what the mind believed that one eats in a journée | kJ |

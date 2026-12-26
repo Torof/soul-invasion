@@ -8554,6 +8554,9 @@ struct Lying {
     /// The tick from which it is spoiled, if it spoils
     /// ([`World::spoils_at`]).
     spoils: Option<u64>,
+    /// Its food, the content's index, and the tick it was made: its age
+    /// as seen, an evident state (D50).
+    aged: Option<(u16, u64)>,
 }
 
 impl LaidFood {
@@ -8568,6 +8571,7 @@ impl LaidFood {
                     pos: item.pos()?,
                     kj: u64::from(item.mass_g()) * u64::from(food.energy_kj_per_kg) / 1000,
                     spoils: world.spoils_at(item, rules),
+                    aged: food_index(rules, item.material()).map(|m| (m, item.made().0)),
                 })
             })
             .collect();
@@ -11512,6 +11516,24 @@ impl Brains {
             .flat_map(|(p, ids)| ids.iter().map(move |&id| (id, *p)))
             .collect();
         self.ears = ears::Ears::new(at, 0);
+    }
+
+    /// A look of `id` around itself now, as a thought gives it (tests).
+    #[cfg(test)]
+    pub(super) fn looks(&mut self, world: &World, rules: &Content, id: BodyId) {
+        let mut land = Land {
+            groups: &mut self.groups,
+            bearers: &mut self.bearers,
+            shores: &mut self.shores,
+            laid_food: &mut self.laid_food,
+            food: &mut self.food,
+            memory: &mut self.memory,
+            news: &mut self.news,
+            ties: &mut self.ties,
+        };
+        let at = world.body(id).expect("its body").pos();
+        let mind = self.minds.get_mut(&id).expect("its mind");
+        look(world, rules, id, at, mind, &mut land);
     }
 
     /// The tests' evening: `ids` lay together, within earshot of each
@@ -14908,9 +14930,17 @@ fn look_timed(
     let not_lying = |item: ItemId| {
         whose.another_s(item) || heaps.iter().any(|l| l.item == item && l.food.is_some())
     };
-    let food_of = |item: &crate::Item| -> Option<u64> {
+    // A food its eyes meet rotten, of the age it shows (D50: a food's
+    // age is an evident state): it teaches what that food keeps, wherever
+    // it lies and whoever laid it ([`store::Stores::saw_rotten`]).
+    let mut rotten: Vec<(u16, u64)> = Vec::new();
+    let food_of = |item: &crate::Item, rotten: &mut Vec<(u16, u64)>| -> Option<u64> {
         let food = rules.material(item.material())?.food.as_ref()?;
-        if not_lying(item.id()) || world.spoils_at(item, rules).is_some_and(|at| now >= at) {
+        if world.spoils_at(item, rules).is_some_and(|at| now >= at) {
+            rotten.extend(food_index(rules, item.material()).map(|m| (m, item.made().0)));
+            return None;
+        }
+        if not_lying(item.id()) {
             return None;
         }
         Some(u64::from(item.mass_g()) * u64::from(food.energy_kj_per_kg) / 1000)
@@ -14925,7 +14955,7 @@ fn look_timed(
             for cx in low.x..=high.x {
                 for item in world.items_in(ChunkPos::new(cx, cy)) {
                     if let Some(pos) = item.pos().filter(|p| in_sight(*p))
-                        && let Some(kj) = food_of(&item)
+                        && let Some(kj) = food_of(&item, &mut rotten)
                     {
                         seen.push((item.id(), (pos, kj)));
                     }
@@ -14960,15 +14990,22 @@ fn look_timed(
                         .insert(chunk, LaidFood::read(world, rules, chunk));
                 }
                 for lying in &land.laid_food.get(&chunk).expect("just read").food {
-                    if in_sight(lying.pos)
-                        && !not_lying(lying.item)
-                        && lying.spoils.is_none_or(|at| now < at)
-                    {
+                    if !in_sight(lying.pos) {
+                        continue;
+                    }
+                    if lying.spoils.is_some_and(|at| now >= at) {
+                        rotten.extend(lying.aged);
+                    } else if !not_lying(lying.item) {
                         seen.push((lying.item, (lying.pos, lying.kj)));
                     }
                 }
             }
         }
+    }
+    let per_day = world.calendar().ticks_per_day().max(1);
+    for (material, made) in rotten {
+        let days = u32::try_from(now.saturating_sub(made) / per_day).unwrap_or(u32::MAX);
+        mind.stores.saw_rotten(material, days);
     }
     // What it remembered in sight and no longer sees is forgotten; what
     // it sees is where it sees it (lot 3b: before, all it remembered in

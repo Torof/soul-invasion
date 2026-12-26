@@ -3720,6 +3720,7 @@ pub fn run_watched(
                     material,
                     grams,
                     energy_kj,
+                    ..
                 } => {
                     let tribe = tribe_of(&people, *body);
                     let balance = food.entry((tribe, year)).or_default();
@@ -8037,13 +8038,25 @@ fn effort_json(m: &sim::brain::EffortMeasure) -> serde_json::Value {
     })
 }
 
+/// The middle of `sorted`, none of nothing.
+fn median_of(sorted: &[u32]) -> Option<u32> {
+    sorted.get(sorted.len() / 2).copied()
+}
+
 /// The reserve learnt (O11, 3 December 2026), as `stores` in the JSON.
 fn stores_json(m: &sim::brain::StoresMeasure) -> serde_json::Value {
     use serde_json::json;
     let median = m.wanted.get(m.wanted.len() / 2).copied();
     json!({
         "minds": m.minds,
-        "keeps": {"kit": m.keeps[0], "told": m.keeps[1], "lived": m.keeps[2]},
+        "keeps": {"kit": m.keeps[0], "told": m.keeps[1], "lived": m.keeps[2], "seen": m.keeps[3]},
+        "keep_permille_median": {
+            "kit": median_of(&m.keep_permille[0]),
+            "told": median_of(&m.keep_permille[1]),
+            "lived": median_of(&m.keep_permille[2]),
+            "seen": median_of(&m.keep_permille[3]),
+        },
+        "seen_rotten": m.learnt.seen_rotten,
         "keep_error_permille_mean": m.keep_error_permille,
         "need": {"kit": m.need[0], "lived": m.need[1]},
         "need_error_permille_mean": m.need_error_permille,

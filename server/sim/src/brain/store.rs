@@ -9,12 +9,29 @@
 //!   journée ([`Stores::need_kj`]). The world keeps the true values.
 //! - **Learnt by living**: a food it carried that rotted in its arms at N
 //!   journées: believing more, it believes N less one; a food it ate still
-//!   good at M journées: believing less, it believes M. Who eats all before
-//!   it turns learns nothing (as the Hadza: Woodburn 1982). Its usual day's
-//!   eating: the mean of its last journées' spending, what it ate and what
-//!   its body lost besides (felt as thinner).
-//! - **Told**: a keep it lived and changed since its last fire is told
-//!   there; a listener who has not lived that food's keep takes it.
+//!   good at M journées: believing less, or nothing, it believes M (26
+//!   December 2026: before, only one who believed something already, and
+//!   only from a bite that left a rest, the thing eaten whole being gone
+//!   when its age was read; the world now tells its age with the meal).
+//!   Its usual day's eating: the mean of its last journées' spending, what
+//!   it ate and what its body lost besides (felt as thinner).
+//! - **Learnt by seeing** (26 December 2026, the model
+//!   `content/ai-reserve/review/plan/cerveau/modele-prevoir-et-garder-2026-12-25.md`,
+//!   step 2: a fact seen is a fact learnt): a food its look meets rotten
+//!   where it lies, whoever laid it, at the age it shows (an evident
+//!   state, D50), teaches the same as one rotted in its arms
+//!   ([`How::Seen`]). Only by its eyes: who does not look there learns
+//!   nothing.
+//! - **Told** (amended 26 December 2026): at a fire each says the keeps
+//!   it holds, whatever their origin (before: only a keep lived and
+//!   changed since its last fire, once; a founder's, or one told, was
+//!   never said again). A listener takes one by the law of testimony
+//!   ([`takes_tale`]): what one lived or saw oneself is never replaced by
+//!   what one is told; between two told things, the one whose teller
+//!   witnessed it replaces the one that is hearsay; a head holding
+//!   nothing takes what it is told. Held as told, with whether its teller
+//!   witnessed it. A founder's keep is its own memory: said as witnessed,
+//!   never replaced by a tale.
 //! - **The start kit**: a founder remembers each food's keep and its day's
 //!   eating, each off the truth by a factor drawn for it
 //!   (`learning.starting_spread_permille`, as the lengths of #419).
@@ -66,6 +83,31 @@ pub enum How {
     Told,
     /// Lived: rotted in its arms, or eaten still good.
     Lived,
+    /// Seen: a thing its eyes met rotten where it lay.
+    Seen,
+}
+
+impl How {
+    /// Whether a thing held this way is its own: lived, seen, or
+    /// remembered from before the world began, never a tale.
+    fn witnessed(self) -> bool {
+        self != How::Told
+    }
+}
+
+/// The law of testimony, for anything held as one figure: whether a head
+/// holding a thing `own` way (told: whether its teller lived or saw it;
+/// none: holding nothing) takes a tale of it, whose teller lived or saw
+/// it or not (`witnessed`). What one lived or saw oneself is never
+/// replaced by what one is told; between two told things, the one whose
+/// teller witnessed it replaces the one that is hearsay; a head holding
+/// nothing takes what it is told.
+fn takes_tale(own: Option<(How, bool)>, witnessed: bool) -> bool {
+    match own {
+        None => true,
+        Some((How::Told, by_witness)) => witnessed && !by_witness,
+        Some(_) => false,
+    }
 }
 
 /// What a body believes one food keeps (K5).
@@ -77,8 +119,9 @@ pub struct Keep {
     pub days: u32,
     /// How it came by it.
     pub how: How,
-    /// Changed by its living since its last fire: told there.
-    fresh: bool,
+    /// Told: whether its teller lived or saw it (hearsay otherwise). Its
+    /// own, always.
+    pub witnessed: bool,
 }
 
 /// What a body believes an hour of gathering one crop gives (N3, K1
@@ -132,6 +175,9 @@ pub struct Stores {
     wanted: u64,
     /// The food it last ate: what it reckons by carrying nothing.
     last_eaten: Option<u16>,
+    /// The keeps a food seen rotten taught it since the last journée's
+    /// close: counted there ([`StoresLearnt::seen_rotten`]).
+    seen_rotten: u64,
     /// How thin it felt at the last journée's close, kJ of fat lacking.
     thin: Option<u64>,
     /// The lean season it knows: the longest stretch of hungry journées
@@ -372,44 +418,50 @@ impl Stores {
         takes
     }
 
-    fn set(&mut self, material: u16, days: u32, how: How) {
+    fn set(&mut self, material: u16, days: u32, (how, witnessed): (How, bool)) {
+        let keep = Keep {
+            material,
+            days,
+            how,
+            witnessed,
+        };
         match self.keeps.iter_mut().find(|k| k.material == material) {
-            Some(k) => {
-                if k.days != days || k.how != how {
-                    k.fresh = how == How::Lived;
-                }
-                (k.days, k.how) = (days, how);
-            }
-            None => self.keeps.push(Keep {
-                material,
-                days,
-                how,
-                fresh: how == How::Lived,
-            }),
+            Some(k) => *k = keep,
+            None => self.keeps.push(keep),
         }
     }
 
-    /// A food it carried rotted at `days` journées old (K5): believing
-    /// more, or none, it believes a journée less.
-    pub(super) fn rotted(&mut self, material: u16, days: u32) -> bool {
+    /// A food was rotten at `days` journées old (K5), in its arms
+    /// ([`How::Lived`]) or where its eyes met it ([`How::Seen`]; a food's
+    /// age is an evident state, D50): believing more, or none, it believes
+    /// a journée less. A fact seen is a fact learnt.
+    pub(super) fn rotted(&mut self, material: u16, days: u32, how: How) -> bool {
         let believed = self.keep(material).map(|k| k.days);
         let now = days.saturating_sub(1).max(1);
         let learnt = believed.is_none_or(|b| b > now);
         if learnt {
-            self.set(material, now, How::Lived);
+            self.set(material, now, (how, true));
         }
         learnt
     }
 
+    /// Its eyes met a food rotten where it lay, `days` journées old
+    /// ([`Stores::rotted`], seen), counted when it taught it.
+    pub(super) fn saw_rotten(&mut self, material: u16, days: u32) {
+        if self.rotted(material, days, How::Seen) {
+            self.seen_rotten += 1;
+        }
+    }
+
     /// A food it ate was still good at `days` journées old: believing
-    /// less, it believes that.
+    /// less, or none, it believes that.
     pub(super) fn ate_good(&mut self, material: u16, days: u32, kj: u64) -> bool {
         self.eaten += kj;
         self.last_eaten = Some(material);
         let believed = self.keep(material).map(|k| k.days);
-        let learnt = days > 0 && believed.is_some_and(|b| b < days);
+        let learnt = days > 0 && believed.is_none_or(|b| b < days);
         if learnt {
-            self.set(material, days, How::Lived);
+            self.set(material, days, (How::Lived, true));
         }
         learnt
     }
@@ -464,7 +516,7 @@ impl Stores {
     /// A body believing `material` keeps `days` journées, lived (tests).
     #[cfg(test)]
     pub(super) fn believing(&mut self, material: u16, days: u32) {
-        self.set(material, days, How::Lived);
+        self.set(material, days, (How::Lived, true));
     }
 
     /// A store wanting `kj` (tests): a day's eating of `kj`, no keep
@@ -519,13 +571,14 @@ impl Stores {
         takes
     }
 
-    /// What it heard told at a fire: a keep it has not lived it takes.
-    fn heard(&mut self, keep: Keep) -> bool {
-        let takes = self
-            .keep(keep.material)
-            .is_none_or(|k| k.how != How::Lived && k.days != keep.days);
+    /// What it heard told at a fire of a food's keep, by one who lived or
+    /// saw it or not (`witnessed`): taken by the law of testimony
+    /// ([`takes_tale`]), held as told.
+    fn heard(&mut self, material: u16, days: u32, witnessed: bool) -> bool {
+        let own = self.keep(material).map(|k| (k.how, k.witnessed));
+        let takes = takes_tale(own, witnessed);
         if takes {
-            self.set(keep.material, keep.days, How::Told);
+            self.set(material, days, (How::Told, witnessed));
         }
         takes
     }
@@ -546,7 +599,7 @@ impl Stores {
                 material,
                 days: u32::try_from(days.max(1)).unwrap_or(u32::MAX),
                 how: How::Kit,
-                fresh: false,
+                witnessed: true,
             });
             // What a kilogram of it feeds (N3, K3).
             let truth = u64::from(food.energy_kj_per_kg);
@@ -670,16 +723,17 @@ impl Brains {
                     let Some(food) = rules.material(material).and_then(|m| m.food) else {
                         continue;
                     };
-                    if mind.stores.rotted(m, food.days_kept(per_cycle)) {
+                    if mind.stores.rotted(m, food.days_kept(per_cycle), How::Lived) {
                         self.stores_learnt.rotted += 1;
                     }
                 }
                 Event::BodyAte {
                     body,
-                    item,
+                    made,
                     material,
                     energy_kj,
                     grams,
+                    ..
                 } => {
                     let (Some(m), Some(mind)) = (index(material), self.minds.get_mut(body)) else {
                         continue;
@@ -688,9 +742,9 @@ impl Brains {
                     if mind.stores.ate(m, u64::from(*grams), u64::from(*energy_kj)) {
                         self.stores_learnt.energies_lived += 1;
                     }
-                    let days = world
-                        .item(*item)
-                        .map_or(0, |i| now.saturating_sub(i.made().0) / per_day);
+                    // Its age as it ate it, told by the world with the
+                    // meal: eaten whole, the thing is gone when this reads.
+                    let days = now.saturating_sub(made.0) / per_day;
                     if mind.stores.ate_good(
                         m,
                         u32::try_from(days).unwrap_or(u32::MAX),
@@ -712,6 +766,8 @@ impl Brains {
                         .map(|(id, m)| (*id, m.stores.eaten_today()))
                         .collect();
                     for (id, mind) in &mut self.minds {
+                        self.stores_learnt.seen_rotten +=
+                            std::mem::take(&mut mind.stores.seen_rotten);
                         let body = world.body(*id);
                         super::eaten::day_closed(
                             (world, rules),
@@ -752,21 +808,17 @@ impl Brains {
         }
     }
 
-    /// The keeps lived and changed since their last fire, told at this
-    /// one (O11): each present who has not lived that food's keep takes
-    /// it.
+    /// The keeps held, told at this fire whatever their origin (O11,
+    /// amended 26 December 2026: what one knows is said): each present
+    /// who hears takes one by the law of testimony ([`takes_tale`]); a
+    /// tale that changes nothing writes nothing.
     pub(super) fn stores_told(&mut self, present: &[BodyId]) {
         let mut told: Vec<(BodyId, Keep)> = Vec::new();
         let mut leans: Vec<(BodyId, u32)> = Vec::new();
         self.numbers_told(present);
         for id in present {
             if let Some(mind) = self.minds.get_mut(id) {
-                for k in &mut mind.stores.keeps {
-                    if k.fresh {
-                        k.fresh = false;
-                        told.push((*id, *k));
-                    }
-                }
+                told.extend(mind.stores.keeps.iter().map(|k| (*id, *k)));
                 // The lean season it lived longer since its last fire,
                 // told there (amended 3 December 2026).
                 if let Some(l) = &mut mind.stores.lean
@@ -789,7 +841,9 @@ impl Brains {
         for (teller, keep) in told {
             for id in present.iter().filter(|&&p| self.ears.hears(p, teller)) {
                 if let Some(mind) = self.minds.get_mut(id)
-                    && mind.stores.heard(keep)
+                    && mind
+                        .stores
+                        .heard(keep.material, keep.days, keep.how.witnessed())
                 {
                     self.stores_learnt.told += 1;
                 }
@@ -843,6 +897,8 @@ impl Brains {
 pub struct StoresLearnt {
     /// A keep believed shorter: the food rotted in its arms sooner.
     pub rotted: u64,
+    /// A keep believed shorter: a food its eyes met rotten where it lay.
+    pub seen_rotten: u64,
     /// A keep believed longer: a food eaten still good later.
     pub ate_good: u64,
     /// A keep taken from a tale at a fire.
@@ -885,8 +941,11 @@ pub struct StoresLearnt {
 pub struct StoresMeasure {
     /// Living minds read.
     pub minds: u32,
-    /// The keeps they believe, by how: the start kit, told, lived.
-    pub keeps: [u32; 3],
+    /// The keeps they believe, by how: the start kit, told, lived, seen.
+    pub keeps: [u32; 4],
+    /// Each keep believed against the truth, per mille of it, by how
+    /// (the same order), sorted.
+    pub keep_permille: [Vec<u32>; 4],
     /// How far a keep believed is from the truth, per mille, the mean.
     pub keep_error_permille: u64,
     /// Their journée's eating, by how: the start kit, lived.
@@ -961,6 +1020,8 @@ impl Brains {
                     .and_then(|x| x.food)
                 {
                     let truth = u64::from(food.days_kept(per_cycle)).max(1);
+                    m.keep_permille[k.how as usize]
+                        .push(u32::try_from(u64::from(k.days) * 1000 / truth).unwrap_or(u32::MAX));
                     keep_err += u64::from(k.days).abs_diff(truth) * 1000 / truth;
                     keeps += 1;
                 }
@@ -993,6 +1054,9 @@ impl Brains {
         m.need_error_permille = need_err / needs.max(1);
         m.lean_days_mean = lean_days / u64::from((m.lean[0] + m.lean[1]).max(1));
         m.wanted.sort_unstable();
+        for held in &mut m.keep_permille {
+            held.sort_unstable();
+        }
         m
     }
 }
@@ -1288,22 +1352,21 @@ mod tests {
             .get_mut(&carrier)
             .unwrap()
             .stores
-            .set(material, truth * 3, How::Kit);
-        brains
-            .minds
-            .get_mut(&listener)
-            .unwrap()
-            .stores
-            .set(material, truth * 3, How::Kit);
+            .set(material, truth * 3, (How::Kit, true));
+        // The listener holds a hearsay of it (rewritten to the law of
+        // testimony, 26 December 2026: before, one holding its kit took
+        // any tale, and only a keep lived and changed was told, once).
+        brains.minds.get_mut(&listener).unwrap().stores.set(
+            material,
+            truth * 3,
+            (How::Told, false),
+        );
         brains
             .minds
             .get_mut(&liver)
             .unwrap()
             .stores
-            .set(material, truth * 2, How::Lived);
-        // Lived and told before: nothing new to tell tonight.
-        brains.sit_among_ids(&[liver]);
-        brains.stores_told(&[liver]);
+            .set(material, truth * 2, (How::Lived, true));
         let item = world.spawn_item("berries", 300, CAMP);
         world.queue(Intention::PickUp {
             body: carrier,
@@ -1342,22 +1405,138 @@ mod tests {
             .unwrap();
         assert_eq!((k.days, k.how), ((truth - 1).max(1), How::Lived));
         assert_eq!(brains.stores_learnt().rotted, 1);
-        // Told at the fire: the listener takes it, who lived its own does
-        // not; told once.
-        brains.sit_among_ids(&ids);
-        brains.stores_told(&ids);
+        // Told at the fire: who held a hearsay takes what the teller lived
+        // (the first witness it hears; between two witnesses it keeps the
+        // one it holds), who lived its own does not; heard again, the
+        // same tale writes nothing.
+        let order = [carrier, listener, liver];
+        brains.sit_among_ids(&order);
+        brains.stores_told(&order);
         let heard = *brains
             .mind(listener)
             .unwrap()
             .stores()
             .keep(material)
             .unwrap();
-        assert_eq!((heard.days, heard.how), (k.days, How::Told));
+        assert_eq!(
+            (heard.days, heard.how, heard.witnessed),
+            (k.days, How::Told, true)
+        );
         let own = *brains.mind(liver).unwrap().stores().keep(material).unwrap();
         assert_eq!((own.days, own.how), (truth * 2, How::Lived));
-        brains.sit_among_ids(&ids);
-        brains.stores_told(&ids);
+        brains.sit_among_ids(&order);
+        brains.stores_told(&order);
         assert_eq!(brains.stores_learnt().told, 1);
+    }
+
+    #[test]
+    fn the_law_of_testimony() {
+        use super::takes_tale;
+        // Holding nothing, it takes what it is told, witnessed or not.
+        assert!(takes_tale(None, true) && takes_tale(None, false));
+        // What it lived, saw or remembers is never replaced by a tale.
+        for own in [How::Lived, How::Seen, How::Kit] {
+            assert!(!takes_tale(Some((own, true)), true));
+        }
+        // Between two told: the witnessed replaces the hearsay, never
+        // the other way, and two of the same standing change nothing.
+        assert!(takes_tale(Some((How::Told, false)), true));
+        assert!(!takes_tale(Some((How::Told, true)), false));
+        assert!(!takes_tale(Some((How::Told, true)), true));
+        assert!(!takes_tale(Some((How::Told, false)), false));
+    }
+
+    /// The lot's small world (26 December 2026, the keep duration lives):
+    /// one who believes nothing of berries sees a heap rot where it lies
+    /// and learns their keep; one who believes nothing eats a heap whole,
+    /// a journée old, and learns they keep at least that; at the fire
+    /// what each holds is said, whatever its origin, and a tale passes on
+    /// as hearsay.
+    #[test]
+    fn a_keep_is_learnt_by_seeing_rot_and_by_eating_and_said_whatever_its_origin() {
+        let (mut world, rules, mut brains, ids) = camp(4);
+        let (material, truth) = berries(&rules);
+        let (watcher, eater, child, far) = (ids[0], ids[1], ids[2], ids[3]);
+        for id in [watcher, eater, child, far] {
+            brains.minds.get_mut(&id).unwrap().stores = Stores::default();
+        }
+        let per_day = world.calendar().ticks_per_day();
+        let fed = |world: &mut World| {
+            for b in &mut world.bodies {
+                b.condition.thirst = crate::Gauge::at(0);
+                b.condition.hunger = crate::Gauge::at(0);
+                b.condition.press_at(0);
+            }
+        };
+        let mut events = Vec::new();
+        // Mid-journée, a heap is laid by the camp; it lies there until
+        // the world holds it rotten, not yet taken away.
+        world.advance(per_day / 2, &rules, &mut events);
+        let heap = world.spawn_item("berries", 300, Pos::new(7, 5));
+        let mut meal = None;
+        for day in 0..truth {
+            if day + 1 == truth {
+                // A journée before, a small heap is laid too.
+                meal = Some(world.spawn_item("berries", 20, CAMP));
+            }
+            fed(&mut world);
+            world.advance(per_day, &rules, &mut events);
+        }
+        let meal = meal.expect("berries keep a journée at least");
+        assert!(world.is_spoiled(heap, &rules) && world.item(heap).is_some());
+        // The watcher looks; the far one does not.
+        brains.looks(&world, &rules, watcher);
+        let seen = *brains
+            .mind(watcher)
+            .unwrap()
+            .stores()
+            .keep(material)
+            .unwrap();
+        assert_eq!(
+            (seen.days, seen.how),
+            ((truth - 1).max(1), How::Seen),
+            "rotten at its age: it keeps a journée less"
+        );
+        assert!(brains.mind(far).unwrap().stores().keep(material).is_none());
+        // The eater eats the heap a journée old, whole: gone from the
+        // world, and still it learns they keep at least that.
+        let b = world.bodies.iter_mut().find(|b| b.id() == eater).unwrap();
+        b.condition.deficit_j = 60 * u64::from(rules.needs.kj_per_hunger_point) * 1000;
+        b.condition.hunger = crate::Gauge::at(60);
+        b.condition.press_at(60);
+        world.queue(Intention::Eat {
+            body: eater,
+            item: meal,
+        });
+        events.clear();
+        world.step(&rules, &mut events);
+        assert!(world.item(meal).is_none(), "eaten whole: {events:?}");
+        brains.stores_events(&events, &world, &rules);
+        let ate = *brains.mind(eater).unwrap().stores().keep(material).unwrap();
+        assert_eq!((ate.days, ate.how), (1, How::Lived));
+        // At the fire each says what it holds: the child, holding
+        // nothing, takes the first it hears, as told by a witness; who
+        // saw or lived keeps its own.
+        let fire = [watcher, eater, child];
+        brains.sit_among_ids(&fire);
+        brains.stores_told(&fire);
+        let told = *brains.mind(child).unwrap().stores().keep(material).unwrap();
+        assert_eq!(
+            (told.days, told.how, told.witnessed),
+            (seen.days, How::Told, true)
+        );
+        let kept = *brains.mind(eater).unwrap().stores().keep(material).unwrap();
+        assert_eq!((kept.days, kept.how), (1, How::Lived));
+        // At another fire the child says it again, itself told: the far
+        // one holds it as hearsay.
+        let other = [child, far];
+        brains.sit_among_ids(&other);
+        brains.stores_told(&other);
+        let hearsay = *brains.mind(far).unwrap().stores().keep(material).unwrap();
+        assert_eq!(
+            (hearsay.days, hearsay.how, hearsay.witnessed),
+            (seen.days, How::Told, false)
+        );
     }
 
     #[test]
@@ -1366,8 +1545,13 @@ mod tests {
             need: Some((8000, How::Kit)),
             ..Stores::default()
         };
-        s.set(3, 2, How::Kit);
+        s.set(3, 2, (How::Kit, true));
         assert!(!s.ate_good(3, 1, 500), "younger than believed: nothing");
+        assert!(
+            !s.ate_good(5, 0, 0),
+            "eaten the journée it was made: nothing"
+        );
+        assert!(s.ate_good(5, 2, 0), "believing nothing, it believes that");
         assert!(s.ate_good(3, 4, 500), "older and still good");
         assert_eq!(
             s.keep(3).copied(),
@@ -1375,7 +1559,7 @@ mod tests {
                 material: 3,
                 days: 4,
                 how: How::Lived,
-                fresh: true
+                witnessed: true,
             })
         );
         // A founder keeps its kit's eating until it lived four journées.

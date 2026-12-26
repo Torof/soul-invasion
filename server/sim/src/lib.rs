@@ -2678,6 +2678,9 @@ pub enum Event {
         body: BodyId,
         /// What.
         item: ItemId,
+        /// When the thing eaten was made: its age as eaten, told here
+        /// since a thing eaten whole is gone.
+        made: Tick,
         /// Content id of its material.
         material: String,
         /// Grams eaten.
@@ -7262,10 +7265,10 @@ impl World {
         events: &mut Vec<Event>,
     ) {
         let id = self.bodies[index].id;
-        let Some((material, mass_g)) = self
+        let Some((material, mass_g, made)) = self
             .items
             .get(&item)
-            .map(|i| (i.material.clone(), i.mass_g))
+            .map(|i| (i.material.clone(), i.mass_g, i.made))
         else {
             return Self::refuse(events, id, ItemAct::Eat, item, Refusal::Unknown);
         };
@@ -7357,6 +7360,7 @@ impl World {
         events.push(Event::BodyAte {
             body: self.bodies[eater].id,
             item,
+            made,
             material,
             grams,
             energy_kj: food.energy_kj(grams),
@@ -11758,6 +11762,7 @@ mod tests {
             body: BodyId(1),
             item: stone,
         });
+        let made = w.item(berries).unwrap().made();
         w.queue(Intention::Eat {
             body: BodyId(1),
             item: berries,
@@ -11780,6 +11785,7 @@ mod tests {
             Event::ItemRemoved { item, at, .. } if *item == berries && *at == Pos::new(2, 2)
         )));
         assert!(events.contains(&Event::BodyAte {
+            made,
             body: BodyId(1),
             item: berries,
             material: "berries".to_owned(),
@@ -11850,12 +11856,14 @@ mod tests {
         assert_eq!(w.food_laid_in(ChunkPos::new(0, 0)).count(), 1);
         // Eaten whole where it lies: gone, told with the eater.
         let mut events = Vec::new();
+        let made = w.item(berries).unwrap().made();
         w.queue(Intention::Eat {
             body: BodyId(1),
             item: berries,
         });
         w.step(&rules(), &mut events);
         assert!(events.contains(&Event::BodyAte {
+            made,
             body: BodyId(1),
             item: berries,
             material: "berries".to_owned(),
@@ -13416,6 +13424,7 @@ mod tests {
         // Eat the carried berries: gone, hunger relieved, nothing on the ground.
         let hunger_before = condition(&w).hunger.points();
         events.clear();
+        let made = w.item(berries).unwrap().made();
         w.queue(Intention::Eat {
             body: BodyId(1),
             item: berries,
@@ -13424,6 +13433,7 @@ mod tests {
         assert!(w.item(berries).is_none());
         assert_eq!(condition(&w).hunger.points(), hunger_before - 10);
         assert!(events.contains(&Event::BodyAte {
+            made,
             body: BodyId(1),
             item: berries,
             material: "berries".to_owned(),
