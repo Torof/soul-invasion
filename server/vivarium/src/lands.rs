@@ -160,6 +160,9 @@ const NOT_LAND_SOURCES: &[&str] = &[
     "inventory.rs",
     "items.rs",
     "life.rs",
+    // Read by no placing yet: it joins the ground's sources with the lot
+    // that makes the flora read it (D71, 26 December 2026).
+    "marsh.rs",
     "lru.rs",
     "memory.rs",
     "names.rs",
