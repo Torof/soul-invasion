@@ -1815,6 +1815,21 @@ bit. All values in per mille of a day of need unless said.
 | `move_reads[].place.lived` | The places it lived at, which `b` averages over | count |
 | `move_reads[].place.r5[]`, `.body[]` | The needs read, one for each objective of the daily weighing answered at a spot its memory keeps (today `drink` and `eat`): `kind`; `worth` answered whole; `home` and `to`, each `served` (per mille), `cost` (per mille of a day of need a journée), `minutes` a journée, `known` (a spot it knows answers it for less than it is worth); `prior_home`, `prior_to` (what its lived places give of it on average, served and cost, by the mouths of each side; null: none answers it); `tale` (unknown from the place by its memory, what a mouth gets by the tale's figure; else null); `tracts[]` (unknown by its notebook from its home, from the place, and the tracts would make it known: a count) | as said |
 
+## The return measured (`gather_ends`)
+
+`gather_end_columns` and `gather_ends`, after `move_reads` (the return measured, 26 December 2026:
+`content/ai-reserve/review/plan/cerveau/retour-au-lieu-de-la-veille-2026-12-26.md`): one row for
+each gathering at a place as it ends, read by `tools/retour/retour.py`. A gathering at a place
+runs from a body's first pick of food there to its last before it steps out of the place (the
+square of `thought.place_tiles` its first plant stands in and half a side around, where the brain
+holds a body to stand at a place), lies down to sleep, or dies; one still going at the run's end
+ends there. A measure the brain reads none of; the run the same to the bit.
+
+| Key | Meaning | Unit |
+|---|---|---|
+| `gather_end_columns` | The names of a row's values, in order | names |
+| `gather_ends[]` | One row a gathering, one a line, in the order they ended: `body` (id); `day` and `tick` (the journée of its last pick's end, from 1, and the tick from that journée's dawn, as in the walks file); `ticks` (from its first pick's start to its last pick's end); `x`, `y` (the tile where the plants it picked stand, weighted by what each gave); `kind` (the material it gathered most of; null: nothing); `kj` (the food gathered, by the content's energy); `hand_min` (game minutes its hands picked); `picks` (the picks that gave something); `held_plants`, `held_holding`, `held_best_kj` (what its own mind holds, as it quits, of the squares it picked in: the trees and plants bearing food it saw there, how many held food at its last look, what an hour of the fullest gave then; the belief, not the world's truth, and the brain keeps no sum in kilojoules; null: its mind holds no place there); `held_closed` (`searched` or `mates` when its mind holds the place out of its choices, else null); `world_kj`, `world_holding` (the world's fact, not the mind's: the food on the plants of those squares then, and the plants holding some); `corner_end` (why its last corner's run there ended, one of `gathering_measure.corners.ends`' names; null: none ended); `work_end` (how its last pick ended: `bare`, `full`, `interrupted`); `next` (what took it away: `walk:WHY:MEANS` the order to walk given after its last pick, as the walks file names it, `sleep:WHY`, `died`, `end`; null: it stepped out with no new order) | rows |
+
 ## The couples as they live
 
 `couples_lived`, after `circles` and before `trust` (the appreciation's lot 1, 24 December 2026:

@@ -76,6 +76,7 @@ pub mod fatigue;
 pub mod fire;
 pub mod lack;
 // --- gathering by patch, step 0 (7 December 2026) ---
+pub mod gather_ends;
 pub mod gathering;
 // --- the campements (D64, 2 December 2026) ---
 pub mod camps;
@@ -2453,6 +2454,9 @@ pub struct Report {
     /// points, written beside the JSON, and the map seen, the walks with
     /// no way found, the metres the grown walked.
     pub walks: walks::WalksProbe,
+    /// Each gathering at a place as it ended (the return measured, 26
+    /// December 2026, [`gather_ends`]).
+    pub gather_ends: gather_ends::GatherEnds,
     /// The one weighing in shadow (lot 3.0, `--pesee`): written beside the
     /// JSON, not in it.
     pub pesee: Option<serde_json::Value>,
@@ -2891,6 +2895,7 @@ pub fn run_watched(
     brains.measure_stops();
     // Each weighing of a move traced (25 December 2026): a measure.
     brains.trace_moves();
+    brains.trace_corners();
     // Each thought told, for the counters of the thought's moments (lot P0
     // of the thought), with the objectives' probe.
     if content.needs.objective.is_some() {
@@ -3287,6 +3292,7 @@ pub fn run_watched(
     let mut walks_probe = walks::WalksProbe::new(&world, content);
     world.note_plans();
     let mut gathering_probe = gathering::GatheringProbe::new(&world);
+    let mut gather_ends = gather_ends::GatherEnds::new(&world, content);
     walks_probe.start(&world, content);
     let mut children_probe = children::ChildrenProbe::default();
     let mut fire_probe = fire::FirePresence::default();
@@ -3454,6 +3460,7 @@ pub fn run_watched(
         place_probe.tick(&world, &events);
         walks_probe.events(&world, content, &events);
         gathering_probe.tick((&world, &brains, content), &events);
+        gather_ends.events((&world, &brains, content), &events);
         children_probe.tick((&world, &brains, content), &events);
         fire_probe.tick(&world, &events);
         // --- end of the hearth's pooling ---
@@ -3917,6 +3924,8 @@ pub fn run_watched(
         carried.thoughts((&world, &brains, content), &decisions, &batch);
         // --- end of the food carried home ---
         walks_probe.decisions(&world, &brains, &decisions);
+        let corner_ends = brains.take_corner_ends();
+        gather_ends.decisions((&world, &brains, content), &corner_ends, &decisions);
         for (body, decision) in &decisions {
             people.entry(*body).or_default().note(
                 Entry {
@@ -4793,6 +4802,10 @@ pub fn run_watched(
             walks_probe
         },
         gathering_measure: gathering_probe.json(brains.cost()),
+        gather_ends: {
+            gather_ends.finish((&world, &brains, content));
+            gather_ends
+        },
         campements: camps_probe,
         burning: burning::json(
             content.burning.as_ref().map(|_| world.fire_log()),
