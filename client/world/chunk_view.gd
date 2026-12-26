@@ -76,7 +76,7 @@ static func ground_params(terrain: String) -> Dictionary:
 ## Each entry: the terrains spilled over and the width of the spill in
 ## tiles. The water's spill is its bank: the shader paints sand there.
 const FRINGE_OVER := {
-	"forest": {"over": ["grass"], "width": 2},
+	"forest": {"over": ["grass", "marsh"], "width": 2},
 }
 ## Width, in tiles, over which water feels its own edge (shore(): the
 ## decorations that grow in the water by a bank).
@@ -99,6 +99,7 @@ const COLORS := {
 	"ford": Color(0.55, 0.60, 0.50),
 	"brook": Color(0.35, 0.52, 0.62),
 	"rock": Color(0.48, 0.45, 0.42),
+	"marsh": Color(0.30, 0.42, 0.27),
 }
 const ITEM_RADIUS := 4.5
 
@@ -236,6 +237,9 @@ static func ground_material(terrain: String = "grass") -> ShaderMaterial:
 		material.set_shader_parameter("index_bit", int(GroundIndex.BITS.get(terrain, 0)))
 		material.set_shader_parameter("index_tiles", float(GroundIndex.TILES))
 		material.set_shader_parameter("slope_index", HeightIndex.texture())
+		material.set_shader_parameter("marsh_set", turf_stand_in())
+		if terrain == FLAT_TERRAIN and marsh_drawn:
+			_lay_marsh(material)
 		if terrain != "water":
 			material.set_shader_parameter("slopes_drawn", slopes_drawn)
 			material.set_shader_parameter("slope_rim", slope_rim)
@@ -247,6 +251,54 @@ static func ground_material(terrain: String = "grass") -> ShaderMaterial:
 		pin_flow_time(material)
 		_ground_materials[terrain] = material
 	return _ground_materials[terrain]
+
+
+## The marsh's ground (D71, 26 December 2026): where a tile is marsh
+## (TerrainGrid.MARSH: grass whose ground is waterlogged, protocol v33) the
+## grass's canvas lays, instead of the meadow, one of the marsh's tiles
+## (ground.json's "marsh": moss and shallow water, any of them lying
+## beside any other), each covering MARSH_TILE_M metres either way and
+## chosen for its square of the map by a hash (marsh_tile_at, the
+## shader's own), so the same tile lies at the same place at every frame
+## and in every session. The tiles are one Texture2DArray as the slope's
+## turf, read when the first chunk holding marsh comes (want_marsh).
+static var marsh_drawn := false
+## Metres of ground one marsh tile covers either way (2048 px: 128 px a
+## metre, half the meadow's; the screen shows 160 px a metre at the
+## nearest zoom).
+const MARSH_TILE_M := 16
+
+
+## The marsh's tiles, in the order of ground.json.
+static func marsh_paths() -> PackedStringArray:
+	return PackedStringArray(ground_spec().get("marsh", {}).get("tiles", []))
+
+
+## Which of `tiles` marsh tiles lies on the square of the map `tile` is
+## in: the shader's choice (ground.gdshader, the marsh), bit for bit.
+static func marsh_tile_at(tile: Vector2i, tiles: int) -> int:
+	var cell := Vector2i(floori(float(tile.x) / MARSH_TILE_M), floori(float(tile.y) / MARSH_TILE_M))
+	return slope_turf_variant(cell, tiles)
+
+
+## Draws the marsh from now on: called with the first chunk that holds
+## marsh.
+static func want_marsh() -> void:
+	if marsh_drawn:
+		return
+	marsh_drawn = true
+	if _ground_materials.has(FLAT_TERRAIN):
+		_lay_marsh(_ground_materials[FLAT_TERRAIN])
+		GroundPages.changed_look()
+
+
+static func _lay_marsh(material: ShaderMaterial) -> void:
+	var paths := marsh_paths()
+	if paths.is_empty():
+		return
+	material.set_shader_parameter("marsh_set", slope_turf_set(paths))
+	material.set_shader_parameter("marsh_tiles", paths.size())
+	material.set_shader_parameter("marsh_tile_m", float(MARSH_TILE_M))
 
 
 ## Whether the land's grounds draw the slopes (D44): 1 where a chunk has
@@ -1811,6 +1863,9 @@ func _gather(for_worker: bool) -> Dictionary:
 		colours[code] = COLORS.get(name, Color.MAGENTA)
 		if name != "" and ground_texture(name) != null:
 			bit_of[code] = int(GroundIndex.BITS.get(name, 0))
+	# The marsh is the grass's canvas, marked waterlogged.
+	if bit_of[TerrainGrid.GRASS] != 0:
+		bit_of[TerrainGrid.MARSH] = bit_of[TerrainGrid.GRASS] | GroundIndex.WATERLOGGED
 	var fringe_rules: Array = []
 	for terrain: String in FRINGE_OVER:
 		if ground_texture(terrain) == null:

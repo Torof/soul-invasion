@@ -10,7 +10,7 @@ extends RefCounted
 ## (`binary_kind`): a chunk frame decodes into packed arrays
 ## (`decode_chunk`), the far view into its letters (`decode_far_view`).
 
-const PROTOCOL_VERSION := 32
+const PROTOCOL_VERSION := 33
 ## Chunk frames kept after they left the view (FrameCache), as the
 ## server's mirror of them.
 const CHUNK_CACHE_CHUNKS := 1500
@@ -146,7 +146,9 @@ static func binary_kind(bytes: PackedByteArray) -> int:
 ## order. Returns an empty dictionary if the bytes are not a whole frame;
 ## else:
 ## - `x`, `y`, `version`: the chunk and its version;
-## - `tiles`: PackedByteArray, `side × side` TerrainGrid codes;
+## - `tiles`: PackedByteArray, `side × side` TerrainGrid codes, as the
+##   frame's palette holds them (7, `marsh`, since protocol v33: grass
+##   whose ground is waterlogged);
 ## - `currents`: PackedInt32Array, one a tile (heading × 256 + speed, 0
 ##   where no water runs), empty when the chunk has no water;
 ## - `heights`: PackedInt32Array, one a tile in decimetres above the sea,

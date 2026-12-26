@@ -755,8 +755,9 @@ impl Map {
 
     /// Whether `pos` is waterlogged ground: grass in a marsh's biome (a
     /// recipe's marsh, D71). A flag on the grass, no terrain of its own:
-    /// nothing on the wire changes, and no rule reads it yet (walking in
-    /// the marsh comes with the marsh, the card's step 3).
+    /// the server tells it to the client so that the marsh is drawn (D71,
+    /// 26 December 2026), and no rule reads it yet (walking in the marsh
+    /// comes with the marsh, the card's step 3).
     #[must_use]
     pub fn waterlogged(&self, pos: Pos) -> bool {
         self.get(pos) == Some(Terrain::Grass) && self.biome(pos) == Some(crate::plan::Biome::Marsh)

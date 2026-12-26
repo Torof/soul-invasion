@@ -122,7 +122,11 @@ use serde::{Deserialize, Serialize};
 ///   gauge of a condition is the water lost, its top (100) the loss that
 ///   kills, felt from the tenth of it; `vitality` no longer falls at full
 ///   thirst. The layout is v31's.
-pub const PROTOCOL_VERSION: u32 = 32;
+/// - v33: the marsh (D71, 26 December 2026): a chunk frame's palette may
+///   hold one more terrain, `marsh` (code 7): grass whose ground is
+///   waterlogged, so that the client draws the marsh's ground there. A
+///   chunk with no marsh is byte for byte as before; the layout is v32's.
+pub const PROTOCOL_VERSION: u32 = 33;
 
 /// Chunks whose frames a client keeps after they left its view, the
 /// least recently hidden forgotten first (D4): about 3 MB of frames. The
@@ -150,6 +154,10 @@ pub enum Terrain {
     Brook,
     /// The cliff; not walkable.
     Rock,
+    /// Grass whose ground is waterlogged: the view's word for the marsh
+    /// (D71). The world keeps it as grass with a flag; it is walked as
+    /// grass.
+    Marsh,
 }
 
 /// A fine position: millimetres from the grid's origin. Tile (x, y)
@@ -1129,6 +1137,7 @@ pub fn terrain_code(terrain: Terrain) -> u8 {
         Terrain::Ford => 4,
         Terrain::Brook => 5,
         Terrain::Rock => 6,
+        Terrain::Marsh => 7,
     }
 }
 
@@ -1142,6 +1151,7 @@ pub fn terrain_of_code(code: u8) -> Option<Terrain> {
         4 => Terrain::Ford,
         5 => Terrain::Brook,
         6 => Terrain::Rock,
+        7 => Terrain::Marsh,
         _ => return None,
     })
 }
@@ -1632,7 +1642,7 @@ mod tests {
     use super::*;
 
     /// One of each client message, with its fields filled: the round
-    /// trip's list and the client's golden (`client_messages_v32.jsonl`).
+    /// trip's list and the client's golden (`client_messages_v33.jsonl`).
     fn every_client_message() -> Vec<ClientMessage> {
         vec![
             ClientMessage::Hello {
@@ -1836,7 +1846,7 @@ mod tests {
     }
 
     /// The JSON the server writes for one of each message, kept for the
-    /// client's tests (`client/tests/fixtures/*_messages_v32.jsonl`, a
+    /// client's tests (`client/tests/fixtures/*_messages_v33.jsonl`, a
     /// message a line): the client decodes every server message and reads
     /// its fields back, and builds every client message the same. A key
     /// renamed on one side only breaks this test or the client's. Written
@@ -1855,8 +1865,8 @@ mod tests {
             .map(|m| encode(m).unwrap())
             .collect();
         for (name, lines) in [
-            ("server_messages_v32.jsonl", server),
-            ("client_messages_v32.jsonl", client),
+            ("server_messages_v33.jsonl", server),
+            ("client_messages_v33.jsonl", client),
         ] {
             let path = fixtures.join(name);
             let text = lines.join("\n") + "\n";
@@ -1869,7 +1879,7 @@ mod tests {
     }
 
     /// One of each server message, with its fields filled: the round
-    /// trip's list and the client's golden (`server_messages_v32.jsonl`).
+    /// trip's list and the client's golden (`server_messages_v33.jsonl`).
     #[allow(
         clippy::too_many_lines,
         reason = "one straight reading, top to bottom; splitting it would scatter the rule"
@@ -2262,10 +2272,10 @@ mod tests {
         assert!(decode::<ClientMessage>(r#"{"type":"teleport"}"#).is_err());
         assert!(decode::<ClientMessage>("not json").is_err());
     }
-    /// The reference chunk of the golden bytes: water and dry land, trees,
+    /// The reference chunk of the golden bytes: water, dry land and marsh, trees,
     /// plants, natural and stored items, on a chunk of 4 × 4 tiles.
     fn reference_chunk() -> ChunkFrame {
-        use Terrain::{Brook, Ford, Forest, Grass, Rock, Water};
+        use Terrain::{Brook, Ford, Forest, Grass, Marsh, Rock, Water};
         ChunkFrame {
             x: 3,
             y: -2,
@@ -2273,7 +2283,7 @@ mod tests {
             tiles: vec![
                 Grass, Forest, Water, Ford, //
                 Brook, Rock, Grass, Water, //
-                Forest, Forest, Grass, Grass, //
+                Forest, Forest, Grass, Marsh, //
                 Rock, Rock, Rock, Brook,
             ],
             currents: vec![
@@ -2445,6 +2455,14 @@ mod tests {
         let bytes = encode_chunk(&halves).unwrap();
         assert_eq!(bytes.len(), CHUNK_HEADER + 4 + 3 + 2 * 3 + 4 * 2);
         assert_eq!(decode_chunk(&bytes).unwrap(), halves);
+        // The marsh (v33): one more terrain of the palette, code 7, laid
+        // in runs as any other.
+        halves.tiles[100..300].fill(Terrain::Marsh);
+        let bytes = encode_chunk(&halves).unwrap();
+        assert_eq!(bytes[CHUNK_HEADER + 4..CHUNK_HEADER + 4 + 4], [3, 1, 7, 2]);
+        assert_eq!(decode_chunk(&bytes).unwrap(), halves);
+        assert_eq!(terrain_of_code(7), Some(Terrain::Marsh));
+        assert!(!is_water(Terrain::Marsh));
     }
 
     #[test]
@@ -2552,12 +2570,12 @@ mod tests {
     }
 
     /// The far view the client's tests decode
-    /// (`client/tests/fixtures/far_v32.bin`), written again as the golden
+    /// (`client/tests/fixtures/far_v33.bin`), written again as the golden
     /// chunk is (`SOUL_WRITE_GOLDEN=1`).
     #[test]
     fn the_golden_far_view_is_the_clients() {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../client/tests/fixtures/far_v32.bin");
+            .join("../../client/tests/fixtures/far_v33.bin");
         let mut cells = b"..gggg".to_vec();
         cells.extend(std::iter::repeat_n(b'f', 130));
         cells.extend(b"wobr");
@@ -2582,14 +2600,14 @@ mod tests {
     }
 
     /// The golden bytes the client's tests decode
-    /// (`client/tests/fixtures/chunk_v32.bin`): a change of the layout on
+    /// (`client/tests/fixtures/chunk_v33.bin`): a change of the layout on
     /// this side breaks this test until the file is written again
     /// (`SOUL_WRITE_GOLDEN=1`), and then the client's test until the
     /// client reads the new layout.
     #[test]
     fn the_golden_chunk_is_the_clients() {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../client/tests/fixtures/chunk_v32.bin");
+            .join("../../client/tests/fixtures/chunk_v33.bin");
         let bytes = encode_chunk(&reference_chunk()).unwrap();
         if std::env::var_os("SOUL_WRITE_GOLDEN").is_some() {
             std::fs::write(&path, &bytes).unwrap();
