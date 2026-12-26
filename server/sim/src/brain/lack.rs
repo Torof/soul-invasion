@@ -15,7 +15,8 @@
 //! weighing more than the old ones and fading), kept by a key the caller
 //! chooses ([`Awaited`]). At an occasion, what was expected and is not
 //! received leaves a lack in the need the thing served; what is received
-//! lowers it, whoever or whatever it comes from: a [`Level`] kept from
+//! answers the lack carried, in the share it gives of what was expected,
+//! whoever or whatever it comes from: a [`Level`] kept from
 //! one occasion to the next, fading between them as every memory does
 //! ([`belief::aged`], half at a season, as a counted belief's fresh swing
 //! fades). An expectation worn feeds the lack no more, and a lack fed no
@@ -53,12 +54,20 @@ impl Level {
         i64::try_from(left).unwrap_or(i64::MAX)
     }
 
-    /// One occasion: what it kept, faded, and what was `expected` less
-    /// what was `received`; more received than expected lowers it, never
-    /// under nothing. The level after.
+    /// One occasion: what it kept, faded, is answered by what was
+    /// `received`, in the share it gives of what was `expected` (all of
+    /// it received, the lack carried ends; none, it stays whole); then
+    /// what was expected and not received is added. Nothing expected:
+    /// nothing is answered and nothing added. The level after.
     pub(super) fn occasion(&mut self, expected: i64, received: i64, at: At) -> i64 {
         let kept = self.read(at.milli, at.day.1);
-        self.level = (kept + expected - received).max(0);
+        self.level = if expected > 0 {
+            let short = expected - received.clamp(0, expected);
+            let carried = i128::from(kept) * i128::from(short) / i128::from(expected);
+            i64::try_from(carried).unwrap_or(kept) + short
+        } else {
+            kept
+        };
         self.moved = at.milli;
         self.level
     }
@@ -165,16 +174,33 @@ mod tests {
         assert!(expected.windows(2).all(|w| w[1] <= w[0]), "{expected:?}");
     }
 
-    /// Received lowers it, whatever it comes from; more received than
-    /// expected never takes it under nothing; left alone it fades to
-    /// nothing.
+    /// What is received answers the lack carried in the share it gives
+    /// of what was expected: a thing back after five occasions without
+    /// it, the level falls at once; half of it, half the lack carried
+    /// stays; nothing expected, nothing answered nor added; left alone
+    /// it fades to nothing.
     #[test]
-    fn what_is_received_lowers_it_and_it_fades_to_nothing() {
+    fn what_is_received_answers_it_and_it_fades_to_nothing() {
         let at = |day| At::on((day, 16), 250);
         let mut level = Level::default();
-        assert_eq!(level.occasion(400, 0, at(1)), 400);
-        assert_eq!(level.occasion(400, 400, at(2)), 400 * 16 / 17);
-        assert_eq!(level.occasion(0, 1000, at(3)), 0);
+        let mut last = 0;
+        for night in 1..=5 {
+            let now = level.occasion(400, 0, at(night));
+            assert!(now > last, "night {night}: {now}");
+            last = now;
+        }
+        assert!(last > 1700, "{last}");
+        let mut half = level;
+        assert_eq!(level.occasion(400, 400, at(6)), 0, "back: it ends at once");
+        assert_eq!(level.occasion(400, 900, at(7)), 0, "more than expected");
+        assert_eq!(half.occasion(400, 200, at(6)), last * 16 / 17 / 2 + 200);
+        assert_eq!(level.occasion(400, 0, at(8)), 400);
+        assert_eq!(
+            level.occasion(0, 1000, at(9)),
+            400 * 16 / 17,
+            "nothing expected"
+        );
+        let mut level = Level::default();
         level.occasion(400, 0, at(4));
         assert_eq!(level.read(20_000, 16), 200, "half at a season");
         let mut n = 0;
