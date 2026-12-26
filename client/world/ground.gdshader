@@ -410,6 +410,8 @@ uniform float marsh_tile_m = 16.0;
 // stands (the moss's blades) stays upright. The squares of the map are
 // taken in the sheared space, so the tiles join as before.
 // marsh_shear is réglé: set by the project lead's eye in the game.
+// The world lays the same tiles (sim::marsh, D71): the shear, the
+// tile's side and the hash change there too, or not at all.
 uniform float marsh_shear = 0.5;
 vec2 marsh_sheared(vec2 v) {
 	return vec2(v.x, v.y + marsh_shear * v.x);
