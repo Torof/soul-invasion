@@ -702,6 +702,22 @@ struct Place {
     wood: Option<(u16, u32)>,
 }
 
+/// What a mind holds of a place ([`Mind::place_held`]), its kinds
+/// together: a measure's reading.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PlaceHeld {
+    /// The trees and plants bearing food it saw there, at most.
+    pub plants: u32,
+    /// How many of them held food when it last looked.
+    pub holding: u32,
+    /// What an hour of the fullest gave when it last looked, in
+    /// kilojoules; 0 when none held food.
+    pub best_kj: u64,
+    /// Whether it is out of its choices, and why: `searched` (nothing
+    /// worth a step found) or `mates` (its mates at its plants).
+    pub closed: Option<&'static str>,
+}
+
 /// Why a place is out of a body's choices (lot A of the search for food,
 /// 5 December 2026; the project lead: « elle n'y revient pas tant que rien
 /// de neuf ne lui dit que ça a changé », no written duration).
@@ -4866,6 +4882,24 @@ impl Mind {
         &self.stores
     }
 
+    /// What it holds of the place whose square holds `tile` (D53), as its
+    /// memory keeps it; `None`, it holds no such place. A measure's
+    /// reading (the return measured, 26 December 2026): no choice asks it.
+    #[must_use]
+    pub fn place_held(&self, rules: &Content, tile: Pos) -> Option<PlaceHeld> {
+        let place = self.places.get(&place_of(tile, place_side(rules)))?;
+        Some(PlaceHeld {
+            plants: place.kinds.iter().map(|s| u32::from(s.plants)).sum(),
+            holding: place.kinds.iter().map(|s| u32::from(s.holding)).sum(),
+            best_kj: place.kinds.iter().map(|s| s.best_kj).max().unwrap_or(0),
+            closed: match &place.closed {
+                None => None,
+                Some(Closed::Searched { .. }) => Some("searched"),
+                Some(Closed::Mates(_)) => Some("mates"),
+            },
+        })
+    }
+
     /// The drinking places it knows.
     pub fn drinking_places(&self) -> impl Iterator<Item = &DrinkingPlace> {
         self.water.values()
@@ -7825,6 +7859,10 @@ pub struct Brains {
     /// Each weighing of a move told with its shadow readings
     /// ([`News::MoveRead`], [`moved`]): a measure.
     trace_moves: bool,
+    /// The corner's runs ended since last taken, when asked
+    /// ([`Brains::trace_corners`]): who, and why ([`cost::CORNER_ENDS`]'s
+    /// index). A measure: nothing reads it.
+    corners_told: Option<Vec<(BodyId, usize)>>,
     /// The one weighing run in shadow beside the rank (lot 3.0).
     weigh_open: bool,
     /// Each hearth's reserve of food (D58).
@@ -8924,6 +8962,23 @@ impl Brains {
         self.trace_moves = true;
     }
 
+    /// Asks each corner's run ended to be kept, with who ended it and why,
+    /// until taken ([`Brains::take_corner_ends`]; the return measured, 26
+    /// December 2026). A measure: nothing reads it.
+    pub fn trace_corners(&mut self) {
+        self.corners_told = Some(Vec::new());
+    }
+
+    /// The corner's runs ended since last taken, in order: who, and why
+    /// as an index into [`CORNER_ENDS`]. None unless asked
+    /// ([`Brains::trace_corners`]).
+    pub fn take_corner_ends(&mut self) -> Vec<(BodyId, usize)> {
+        self.corners_told
+            .as_mut()
+            .map(std::mem::take)
+            .unwrap_or_default()
+    }
+
     /// Asks each thought to be told ([`News::Thought`]): what woke it, the
     /// gesture it cut, and with `shadow`, what the weighing by sequences
     /// would have chosen beside the rank, deciding nothing (lot P0 of the
@@ -8984,6 +9039,7 @@ impl Brains {
             measure_stops: false,
             count_thoughts: None,
             trace_moves: false,
+            corners_told: None,
             weigh_open: false,
             ties: pooling::Ties::default(),
             carried: BTreeMap::new(),
@@ -9737,6 +9793,9 @@ impl Brains {
             if matches!(mind.going, Some(going::Going::Corner(_))) {
                 self.cost
                     .corner_run(mind.corner_run.0, cost::CornerEnd::Woken);
+                if let Some(told) = self.corners_told.as_mut() {
+                    told.push((id, cost::CornerEnd::Woken as usize));
+                }
             }
             mind.corner_run = (0, None);
             mind.going = None;
@@ -10279,6 +10338,9 @@ impl Brains {
                     if corner {
                         self.cost
                             .corner_run(mind.corner_run.0, cost::CornerEnd::Rest);
+                        if let Some(told) = self.corners_told.as_mut() {
+                            told.push((id, cost::CornerEnd::Rest as usize));
+                        }
                         mind.corner_run = (0, None);
                     }
                 }
@@ -10297,6 +10359,9 @@ impl Brains {
                 if corner {
                     let end = mind.corner_run.1.unwrap_or(cost::CornerEnd::Passes);
                     self.cost.corner_run(mind.corner_run.0, end);
+                    if let Some(told) = self.corners_told.as_mut() {
+                        told.push((id, end as usize));
+                    }
                     mind.corner_run = (0, None);
                     corner_end = Some(end);
                 }
