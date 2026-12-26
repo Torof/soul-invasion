@@ -126,6 +126,30 @@ impl Close {
         }
     }
 
+    /// A dawn it lived nothing with it: every count keeps `keep` per
+    /// mille of itself ([`Mind::circle_dawn`]).
+    pub(super) fn apart(&mut self, keep: i64) {
+        let fade = |x: i32| i32::try_from(i64::from(x) * keep / 1000).unwrap_or(x);
+        self.weight = fade(self.weight);
+        self.help = fade(self.help);
+    }
+
+    /// A notebook's order: kin first, then the heaviest, the lower number
+    /// at a tie.
+    pub(super) fn rank(own: &mut [Close]) {
+        own.sort_unstable_by(|a, b| {
+            b.kin
+                .cmp(&a.kin)
+                .then(b.weight.cmp(&a.weight))
+                .then(a.who.cmp(&b.who))
+        });
+    }
+
+    /// Whether anything is held of it: kin, or a count not forgotten.
+    pub(super) fn held(&self) -> bool {
+        self.kin || self.weight != 0 || self.help != 0
+    }
+
     /// The hours it holds of it, in thousandths: kin never under their
     /// highest.
     pub(super) fn hours(&self) -> i64 {
@@ -244,7 +268,6 @@ impl Mind {
             return;
         }
         let keep = i64::from(moving.circle_keep_permille.min(1000));
-        let fade = |x: i32| i32::try_from(i64::from(x) * keep / 1000).unwrap_or(x);
         self.own.retain(|c| alive(c.who));
         self.expecting.retain(|&(m, _)| alive(m));
         for c in self
@@ -252,8 +275,7 @@ impl Mind {
             .iter_mut()
             .filter(|c| lived.iter().all(|s| s.who != c.who))
         {
-            c.weight = fade(c.weight);
-            c.help = fade(c.help);
+            c.apart(keep);
         }
         let points = |p: u32| i32::try_from(p).unwrap_or(i32::MAX);
         for s in lived {
@@ -286,14 +308,8 @@ impl Mind {
             c.peak = c.peak.max(c.weight);
             c.help_peak = c.help_peak.max(c.help);
         }
-        self.own.retain(|c| c.kin || c.weight != 0 || c.help != 0);
-        // Kin first, then the heaviest, the lower number at a tie.
-        self.own.sort_unstable_by(|a, b| {
-            b.kin
-                .cmp(&a.kin)
-                .then(b.weight.cmp(&a.weight))
-                .then(a.who.cmp(&b.who))
-        });
+        self.own.retain(Close::held);
+        Close::rank(&mut self.own);
         let kin = self.own.iter().filter(|c| c.kin).count();
         self.own
             .truncate(kin.saturating_add(size.saturating_mul(2)));

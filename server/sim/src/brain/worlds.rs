@@ -37,6 +37,13 @@ pub(super) enum Lives {
     With,
     /// At a place, whatever it does.
     At(Pos),
+    /// Near it by so much in each world, per mille, staying then going,
+    /// with no place said (the lack of what is expected, in shadow,
+    /// [`super::presence`]: a presence it counted on, a presence it had).
+    /// Such worlds have no places: the mouths are not read, and its care
+    /// for a child is the child's figure's part, the mind near it by so
+    /// much, as a night apart reads it ([`super::worth::own_apart`]).
+    Near(i64, i64),
 }
 
 impl Lives {
@@ -47,6 +54,7 @@ impl Lives {
     fn near(self, p: Pos, reach: u64) -> i64 {
         match self {
             Lives::With => 1000,
+            Lives::Near(..) => 0,
             Lives::At(q) => {
                 let d = u64::try_from(far(q, p).isqrt()).unwrap_or(u64::MAX);
                 i64::try_from(falls(d, reach)).unwrap_or(0)
@@ -125,6 +133,10 @@ pub(super) struct Ties {
     /// Each lack going rather than staying, weighed: intimate,
     /// relational, collective, care (its children's figure and safety).
     pub(super) held: [i64; 4],
+    /// The intimate, relational and collective needs and the care, going
+    /// rather than staying, unweighed (the lack of what is expected, in
+    /// shadow).
+    pub(super) needs: [i64; 4],
 }
 
 /// One union: `1 - Π(1 - x)`, the inputs `x` in millionths, kept as the
@@ -203,6 +215,7 @@ pub(super) fn ties(
     let mut mouth = |l: Lives, born: i64| {
         let (to, home) = match l {
             Lives::With => (true, true),
+            Lives::Near(..) => (false, false),
             Lives::At(q) => (within(q, w.to, chain), within(q, w.from, chain)),
         };
         let y = u64::from(young(born));
@@ -238,11 +251,12 @@ pub(super) fn ties(
     // others, at its sociability.
     let held_fig = mind.attachment(world, rules, body, w.alive);
     let part = i128::from(held_fig.part);
-    let near = |l: Lives| {
-        (
+    let near = |l: Lives| match l {
+        Lives::Near(here, there) => (i128::from(here), i128::from(there)),
+        _ => (
             i128::from(l.near(w.from, reach)),
             i128::from(l.near(w.to, reach)),
-        )
+        ),
     };
     // Each other of its notebook, where it believes it lives: its inputs
     // to the unions here and there, in millionths.
@@ -342,7 +356,7 @@ pub(super) fn ties(
         .spouse()
         .and_then(|s| lives(s).filter(|_| (w.alive)(s)));
     let place = |l: Lives, going: bool| match l {
-        Lives::With => {
+        Lives::With | Lives::Near(..) => {
             if going {
                 w.to
             } else {
@@ -353,13 +367,24 @@ pub(super) fn ties(
     };
     let mut care_going = 0u64;
     let mut d_care = 0i64;
+    let mut care_plain = 0i64;
     for &(l, care, age) in &children {
         if l == Lives::With {
             care_going += care;
         }
         let its_part = i128::from(rules.needs.ages.attachment_percent(age).min(100)) * 10;
         let mut needs = [0i64; 2];
+        if let Lives::Near(here, there) = l {
+            let part = i64::try_from(its_part).unwrap_or(0);
+            needs = [
+                im * part / 1000 * here / 1000,
+                im * part / 1000 * there / 1000,
+            ];
+        }
         for (k, going) in [(0, false), (1, true)] {
+            if matches!(l, Lives::Near(..)) {
+                break;
+            }
             let at = place(l, going);
             let me = if going { w.to } else { w.from };
             let mine = i128::from(falls_at(me, at, reach));
@@ -374,7 +399,9 @@ pub(super) fn ties(
             needs[k] = im * i64::try_from(figure).unwrap_or(0) / 1000
                 + i64::from(m.collective_permille) * safe.fill() / 1000;
         }
-        d_care += v((needs[1] - needs[0]) * i64::try_from(care).unwrap_or(0) / 1000);
+        let cared = (needs[1] - needs[0]) * i64::try_from(care).unwrap_or(0) / 1000;
+        care_plain += cared;
+        d_care += v(cared);
     }
     // A child of its own it knows of and never saw lives with its mother
     // (the projection audit, Fenush: never « at its home »): its needs
@@ -453,6 +480,7 @@ pub(super) fn ties(
         here,
         there,
         held,
+        needs: [d_intimate, d_relational, d_collective, care_plain],
     }
 }
 

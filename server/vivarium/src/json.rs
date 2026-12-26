@@ -510,6 +510,7 @@ impl Report {
                             "lacks_permille": w.lacks,
                             "belief": w.belief.is_some(),
                             "with": w.with.map(id),
+                            "reread_permille": w.reread,
                         })).collect::<Vec<_>>(),
                         "caller_weighed": c.own.map(|w| json!({
                             "balance_permille": w.balance,
@@ -529,6 +530,7 @@ impl Report {
                             "lacks_permille": w.lacks,
                             "belief": w.belief.is_some(),
                             "with": w.with.map(id),
+                            "reread_permille": w.reread,
                         })),
                         "unheard": c.unheard.iter().map(|(b, why, spouse)| json!({
                             "body": id(*b),
@@ -644,6 +646,7 @@ impl Report {
         value["effort"] = self.effort.clone();
         value["soi"] = self.soi.clone();
         value["fire_presence"] = self.fire_presence.json();
+        value["lack"] = self.lack.json();
         value["campements"] = self.campements.json();
         value["place"] = self.place.json();
         value["night_classes"] = self.night_classes.json();
@@ -759,6 +762,9 @@ impl Report {
         // --- who is at the evening fire (2 December 2026): last ---
         out.push_str(",\n  \"fire_presence\": ");
         layout(&value["fire_presence"], 1, &mut out);
+        // --- the lack of what is expected, in shadow (D79, 26 December 2026) ---
+        out.push_str(",\n  \"lack\": ");
+        layout(&value["lack"], 1, &mut out);
         // --- the campements (D64, 2 December 2026): last ---
         out.push_str(",\n  \"campements\": ");
         layout(&value["campements"], 1, &mut out);
