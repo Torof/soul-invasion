@@ -43,7 +43,26 @@
 //            before from: into the next year). Out of it, or without it,
 //            the shrub is drawn bare; in it, as much as is left of its
 //            crop, or laden when it bears none there (the elder).
+// spread:    how it gains ground, in foyers (D80): step_mm, what a foyer
+//            gains a year on the spot, in millimetres (0: the foyer is the
+//            bush itself); shadow_mm, its seed shadow, the shape of a
+//            foyer's thinning edge: where half of its seeds fall and 99 %
+//            of them (Vittoz & Engler 2007: thrown 1 m / 5 m, at the foot
+//            0.1 m / 1 m, spores 2 m / 15 m); jump_m, its long jump,
+//            which founds a foyer elsewhere: where half fall and 99 %, in
+//            metres (an animal 400 / 1500, wind 40 / 150, a plume 10 /
+//            500, ants 2 / 15), or None for anywhere (spores). Each line
+//            says above it where its figures come from: "field" (the
+//            study of 26 December 2026, read, summarised or from memory)
+//            or "réglé" (no source). Absent: placed without foyers. Read
+//            by nothing yet (the law in shadow).
+// foyers:    for every kind: how long a foyer lasts, in years, and the
+//            daughters a founder throws in that time. Both réglé (field
+//            for three kinds: bilberry 36 to 71 years, nettle 50 and
+//            more, a fairy ring about 100).
 (
+    foyers: (lasts_years: 100, daughters: 8),
+
     // --- Trees still to come: none now (alder, ash, linden and yew joined
     // species.ron with their images on 9 November 2026). A tree listed here
     // is known to the flora (a host) but not planted.
@@ -54,31 +73,43 @@
         (id: "bramble", name: "Bramble", height_m: 0.9,
             habitats: { "edge": 60, "clearing": 40, "meadow": 5 }, moisture: (20, 80), light: (50, 100),
             grouping: clump(2.5), per_thousand: 6,
+            // step: field; edge: réglé (roots); jump: field.
+            spread: Some((step_mm: 1000, shadow_mm: (1000, 5000), jump_m: Some((400, 1500)))),
             gives: ["blackberries", "thorny_stem"], season: "late summer",
             fruit: Some((from: (summer, 60), until: (autumn, 60)))),
         (id: "elder", name: "Elder", height_m: 2.5,
             habitats: { "bank": 40, "edge": 40, "camp": 10 }, moisture: (50, 90), light: (40, 100),
             grouping: single, per_thousand: 5,
+            // the foyer is the bush; jump: field (an animal).
+            spread: Some((step_mm: 0, jump_m: Some((400, 1500)))),
             gives: ["elderberries", "elderflowers"], season: "summer, late summer",
             fruit: Some((from: (summer, 60), until: (autumn, 40)))),
         (id: "hawthorn", name: "Hawthorn", height_m: 2.5,
             habitats: { "meadow": 30, "edge": 30, "copse": 20 }, moisture: (20, 70), light: (60, 100),
             grouping: clump(2.0), per_thousand: 2,
+            // the foyer is the bush; jump: field (an animal).
+            spread: Some((step_mm: 0, jump_m: Some((400, 1500)))),
             gives: ["haws", "thorny_stem"], season: "autumn",
             fruit: Some((from: (autumn, 0), until: (winter, 60)))),
         (id: "dog_rose", name: "Dog rose", height_m: 1.5,
             habitats: { "meadow": 40, "edge": 20 }, moisture: (10, 60), light: (70, 100),
             grouping: clump(1.5), per_thousand: 2,
+            // the foyer is the bush; jump: field (an animal).
+            spread: Some((step_mm: 0, jump_m: Some((400, 1500)))),
             gives: ["rose_hips"], season: "autumn, winter",
             fruit: Some((from: (autumn, 0), until: (winter, 100)))),
         (id: "raspberry", name: "Raspberry", height_m: 1.2,
             habitats: { "clearing": 60, "edge": 40 }, moisture: (40, 80), light: (40, 90),
             grouping: clump(3.0), per_thousand: 3,
+            // step: réglé; edge: réglé; jump: field.
+            spread: Some((step_mm: 1000, shadow_mm: (1000, 5000), jump_m: Some((400, 1500)))),
             gives: ["raspberries"], season: "summer",
             fruit: Some((from: (summer, 0), until: (summer, 100)))),
         (id: "wild_strawberry", name: "Wild strawberry", height_m: 0.15,
             habitats: { "edge": 40, "clearing": 40, "wood": 20 }, moisture: (30, 70), light: (30, 80),
             grouping: carpet(1.5), per_thousand: 5,
+            // step: field (0.2 to 1 m, from memory); edge: réglé; jump: field.
+            spread: Some((step_mm: 600, shadow_mm: (1000, 5000), jump_m: Some((400, 1500)))),
             gives: ["strawberries"], season: "early summer",
             fruit: Some((from: (summer, 0), until: (summer, 50)))),
         // More of the valley's food (the project lead, 16 November 2026):
@@ -87,41 +118,57 @@
         (id: "red_currant", name: "Red currant", height_m: 1.2,
             habitats: { "bank": 30, "edge": 30, "wood": 20 }, moisture: (50, 90), light: (30, 80),
             grouping: clump(1.5), per_thousand: 3,
+            // the foyer is the bush; jump: field (an animal).
+            spread: Some((step_mm: 0, jump_m: Some((400, 1500)))),
             gives: ["red_currants"], season: "early summer",
             fruit: Some((from: (summer, 0), until: (summer, 60)))),
         (id: "blackcurrant", name: "Blackcurrant", height_m: 1.5,
             habitats: { "bank": 50, "riverside": 20 }, moisture: (60, 95), light: (30, 90),
             grouping: clump(1.5), per_thousand: 2,
+            // the foyer is the bush; jump: field (an animal).
+            spread: Some((step_mm: 0, jump_m: Some((400, 1500)))),
             gives: ["blackcurrants"], season: "early summer",
             fruit: Some((from: (summer, 10), until: (summer, 70)))),
         (id: "gooseberry", name: "Gooseberry", height_m: 1.0,
             habitats: { "edge": 40, "wood": 20, "copse": 20 }, moisture: (30, 80), light: (30, 80),
             grouping: clump(1.0), per_thousand: 2,
+            // the foyer is the bush; jump: field (an animal).
+            spread: Some((step_mm: 0, jump_m: Some((400, 1500)))),
             gives: ["gooseberries"], season: "early summer",
             fruit: Some((from: (spring, 70), until: (summer, 60)))),
         (id: "bilberry", name: "Bilberry", height_m: 0.4,
             habitats: { "wood": 60, "heart": 30, "clearing": 20 }, moisture: (30, 80), light: (10, 70),
             grouping: carpet(4.0), per_thousand: 6,
+            // step: field; edge: réglé (roots); jump: field.
+            spread: Some((step_mm: 70, shadow_mm: (1000, 5000), jump_m: Some((400, 1500)))),
             gives: ["bilberries"], season: "summer",
             fruit: Some((from: (summer, 20), until: (summer, 100)))),
         (id: "cornelian_cherry", name: "Cornelian cherry", height_m: 4.0,
             habitats: { "edge": 40, "copse": 30, "meadow": 10 }, moisture: (20, 60), light: (50, 100),
             grouping: single, per_thousand: 1,
+            // the foyer is the bush; jump: field (an animal).
+            spread: Some((step_mm: 0, jump_m: Some((400, 1500)))),
             gives: ["cornels"], season: "late summer",
             fruit: Some((from: (summer, 70), until: (autumn, 60)))),
         (id: "wild_grape", name: "Wild grape", height_m: 3.0,
             habitats: { "riverside": 40, "edge": 30, "bank": 20 }, moisture: (50, 90), light: (40, 100),
             grouping: single, per_thousand: 1,
+            // the foyer is the bush; jump: field (an animal).
+            spread: Some((step_mm: 0, jump_m: Some((400, 1500)))),
             gives: ["grapes"], season: "autumn",
             fruit: Some((from: (autumn, 0), until: (autumn, 70)))),
         (id: "strawberry_tree", name: "Strawberry tree", height_m: 4.0,
             habitats: { "edge": 30, "copse": 30, "cliff_foot": 20 }, moisture: (10, 50), light: (40, 100),
             grouping: clump(2.0), per_thousand: 1,
+            // the foyer is the bush; jump: field (an animal).
+            spread: Some((step_mm: 0, jump_m: Some((400, 1500)))),
             gives: ["arbutus_berries"], season: "late autumn, winter",
             fruit: Some((from: (autumn, 50), until: (winter, 40)))),
         (id: "blackthorn", name: "Blackthorn", height_m: 2.5,
             habitats: { "edge": 50, "meadow": 20, "copse": 20 }, moisture: (20, 70), light: (60, 100),
             grouping: clump(3.0), per_thousand: 3,
+            // step: field (0.3 to 1 m, from memory); edge: réglé (roots); jump: field.
+            spread: Some((step_mm: 650, shadow_mm: (1000, 5000), jump_m: Some((400, 1500)))),
             gives: ["sloes", "thorny_stem"], season: "autumn, winter",
             fruit: Some((from: (autumn, 50), until: (winter, 60)))),
     ],
@@ -131,58 +178,86 @@
         (id: "wild_cereal", name: "Wild cereals", height_m: 0.8,
             habitats: { "meadow": 60 }, moisture: (20, 60), light: (80, 100),
             grouping: carpet(3.0), per_thousand: 3,
+            // step, edge: field; jump: field (in the fur, from memory).
+            spread: Some((step_mm: 1000, shadow_mm: (1000, 5000), jump_m: Some((400, 1500)))),
             gives: ["grain", "straw"], season: "late summer"),
         (id: "wild_pea", name: "Wild peas", height_m: 0.5,
             habitats: { "meadow": 40, "edge": 10 }, moisture: (30, 70), light: (70, 100),
             grouping: clump(1.5), per_thousand: 2,
+            // step, edge: field (thrown seed); jump: réglé.
+            spread: Some((step_mm: 1000, shadow_mm: (1000, 5000), jump_m: Some((400, 1500)))),
             gives: ["peas"], season: "summer"),
         (id: "nettle", name: "Nettle", height_m: 0.9,
             habitats: { "camp": 60, "bank": 20, "edge": 15 }, moisture: (50, 90), light: (30, 100),
             grouping: carpet(2.5), per_thousand: 3,
+            // step: field; edge: réglé (roots); jump: field.
+            spread: Some((step_mm: 400, shadow_mm: (1000, 5000), jump_m: Some((400, 1500)))),
             gives: ["nettle_leaves", "fibres"], season: "spring, summer"),
         (id: "cattail", name: "Cattail", height_m: 1.8,
             habitats: { "bank": 60, "shallows": 40 }, moisture: (90, 100), light: (70, 100),
             grouping: carpet(3.0), per_thousand: 25,
+            // step: field; edge: réglé (roots); jump: field (wind).
+            spread: Some((step_mm: 300, shadow_mm: (1000, 5000), jump_m: Some((40, 150)))),
             gives: ["cattail_root", "cattail_fluff", "reeds"], season: "all year"),
         (id: "reed", name: "Reed", height_m: 2.0,
             habitats: { "bank": 70 }, moisture: (85, 100), light: (70, 100),
             grouping: carpet(4.0), per_thousand: 40,
+            // step: field; edge: réglé (roots).
+            spread: Some((step_mm: 1500, shadow_mm: (1000, 5000), jump_m: None)),
             gives: ["reeds"], season: "all year"),
         (id: "wild_garlic", name: "Wild garlic", height_m: 0.3,
             habitats: { "wood": 50, "bank": 20 }, moisture: (60, 90), light: (10, 50),
             grouping: carpet(5.0), per_thousand: 3,
+            // step: field; edge: réglé; jump: field (ants, from memory).
+            spread: Some((step_mm: 125, shadow_mm: (100, 1000), jump_m: Some((2, 15)))),
             gives: ["garlic_leaves"], season: "spring"),
         (id: "plantain", name: "Plantain", height_m: 0.2,
             habitats: { "meadow": 30, "camp": 40, "edge": 20 }, moisture: (10, 80), light: (50, 100),
             grouping: carpet(0.9), per_thousand: 4,
+            // step, edge: field (at the foot); jump: réglé.
+            spread: Some((step_mm: 100, shadow_mm: (100, 1000), jump_m: Some((400, 1500)))),
             gives: ["plantain_leaves"], season: "spring to autumn"),
         (id: "fern", name: "Fern", height_m: 0.8,
             habitats: { "wood": 60, "heart": 50, "edge": 10 }, moisture: (40, 90), light: (0, 50),
             grouping: carpet(3.0), per_thousand: 10,
+            // step: field; edge: réglé (roots); jump: field (spores).
+            spread: Some((step_mm: 600, shadow_mm: (1000, 5000), jump_m: Some((2, 15)))),
             gives: ["fern_fronds"], season: "spring to autumn"),
         (id: "wild_flax", name: "Wild flax", height_m: 0.6,
             habitats: { "meadow": 40 }, moisture: (20, 60), light: (80, 100),
             grouping: clump(2.0), per_thousand: 2,
+            // step, edge: field (thrown seed); jump: réglé.
+            spread: Some((step_mm: 1000, shadow_mm: (1000, 5000), jump_m: Some((400, 1500)))),
             gives: ["flax_stems", "flax_seeds"], season: "summer"),
         (id: "dandelion", name: "Dandelion", height_m: 0.2,
             habitats: { "meadow": 50, "camp": 30, "edge": 20 }, moisture: (10, 80), light: (60, 100),
             grouping: carpet(0.9), per_thousand: 5,
+            // step: field (the plume); edge: réglé; jump: field (plume).
+            spread: Some((step_mm: 10000, shadow_mm: (1000, 5000), jump_m: Some((10, 500)))),
             gives: ["dandelion_leaves", "dandelion_root"], season: "spring to autumn"),
         (id: "water_mint", name: "Water mint", height_m: 0.4,
             habitats: { "bank": 60, "stream": 20 }, moisture: (80, 100), light: (40, 100),
             grouping: clump(1.5), per_thousand: 5,
+            // step: réglé; edge: réglé; jump: réglé.
+            spread: Some((step_mm: 1000, shadow_mm: (1000, 5000), jump_m: Some((400, 1500)))),
             gives: ["mint_leaves"], season: "summer"),
         (id: "yarrow", name: "Yarrow", height_m: 0.5,
             habitats: { "meadow": 50, "edge": 10 }, moisture: (10, 50), light: (70, 100),
             grouping: carpet(0.8), per_thousand: 2,
+            // step: field (from memory); edge: réglé (roots); jump: réglé.
+            spread: Some((step_mm: 135, shadow_mm: (1000, 5000), jump_m: Some((400, 1500)))),
             gives: ["yarrow"], season: "summer"),
         (id: "watercress", name: "Watercress", height_m: 0.2,
             habitats: { "stream": 80, "shallows": 20 }, moisture: (95, 100), light: (40, 100),
             grouping: carpet(1.5), per_thousand: 30,
+            // step: réglé; edge: réglé; jump: réglé.
+            spread: Some((step_mm: 1000, shadow_mm: (1000, 5000), jump_m: Some((400, 1500)))),
             gives: ["watercress"], season: "spring to autumn"),
         (id: "woad", name: "Woad", height_m: 0.9,
             habitats: { "meadow": 20, "edge": 10 }, moisture: (10, 50), light: (80, 100),
             grouping: clump(1.5), per_thousand: 1,
+            // step, edge: field (thrown seed); jump: réglé.
+            spread: Some((step_mm: 1000, shadow_mm: (1000, 5000), jump_m: Some((400, 1500)))),
             gives: ["woad_leaves"], season: "summer"),
         // More of the valley's food (16 November 2026): spring shoots and
         // leaves, summer greens, roots and bulbs for the cold months, and
@@ -191,46 +266,68 @@
         (id: "wild_asparagus", name: "Wild asparagus", height_m: 0.8,
             habitats: { "edge": 40, "meadow": 20 }, moisture: (10, 60), light: (50, 100),
             grouping: clump(1.0), per_thousand: 2,
+            // the foyer is the bush; jump: field (an animal).
+            spread: Some((step_mm: 0, jump_m: Some((400, 1500)))),
             gives: ["asparagus_shoots"], season: "spring"),
         (id: "hop", name: "Hop", height_m: 3.0,
             habitats: { "bank": 40, "edge": 40 }, moisture: (50, 90), light: (40, 100),
             grouping: clump(1.5), per_thousand: 3,
+            // step: réglé; edge: réglé; jump: réglé.
+            spread: Some((step_mm: 1000, shadow_mm: (1000, 5000), jump_m: Some((400, 1500)))),
             gives: ["hop_shoots", "fibres"], season: "spring"),
         (id: "sorrel", name: "Sorrel", height_m: 0.4,
             habitats: { "meadow": 50, "edge": 20 }, moisture: (30, 80), light: (60, 100),
             grouping: carpet(1.0), per_thousand: 4,
+            // step, edge: field (at the foot); jump: réglé.
+            spread: Some((step_mm: 100, shadow_mm: (100, 1000), jump_m: Some((400, 1500)))),
             gives: ["sorrel_leaves"], season: "spring, summer"),
         (id: "lambs_lettuce", name: "Lamb's lettuce", height_m: 0.1,
             habitats: { "meadow": 30, "edge": 20, "camp": 20 }, moisture: (20, 70), light: (50, 100),
             grouping: carpet(0.8), per_thousand: 3,
+            // step, edge: field (thrown seed); jump: réglé.
+            spread: Some((step_mm: 1000, shadow_mm: (1000, 5000), jump_m: Some((400, 1500)))),
             gives: ["lambs_lettuce"], season: "late winter, spring"),
         (id: "chickweed", name: "Chickweed", height_m: 0.1,
             habitats: { "camp": 50, "edge": 20, "clearing": 20 }, moisture: (30, 80), light: (30, 100),
             grouping: carpet(1.0), per_thousand: 5,
+            // step, edge: field (at the foot); jump: réglé.
+            spread: Some((step_mm: 100, shadow_mm: (100, 1000), jump_m: Some((400, 1500)))),
             gives: ["chickweed"], season: "spring to autumn"),
         (id: "purslane", name: "Purslane", height_m: 0.1,
             habitats: { "camp": 40, "meadow": 20, "edge": 10 }, moisture: (10, 60), light: (70, 100),
             grouping: carpet(0.8), per_thousand: 3,
+            // step, edge: field (at the foot); jump: réglé.
+            spread: Some((step_mm: 100, shadow_mm: (100, 1000), jump_m: Some((400, 1500)))),
             gives: ["purslane"], season: "summer"),
         (id: "fat_hen", name: "Fat hen", height_m: 0.8,
             habitats: { "camp": 60, "clearing": 20, "edge": 10 }, moisture: (20, 70), light: (60, 100),
             grouping: clump(1.5), per_thousand: 4,
+            // step, edge: field (at the foot); jump: réglé.
+            spread: Some((step_mm: 100, shadow_mm: (100, 1000), jump_m: Some((400, 1500)))),
             gives: ["fat_hen_leaves"], season: "late spring to autumn"),
         (id: "wild_onion", name: "Wild onion", height_m: 0.5,
             habitats: { "meadow": 40, "edge": 20 }, moisture: (20, 60), light: (60, 100),
             grouping: clump(0.6), per_thousand: 3,
+            // step, edge: field (at the foot); jump: réglé.
+            spread: Some((step_mm: 100, shadow_mm: (100, 1000), jump_m: Some((400, 1500)))),
             gives: ["wild_onions"], season: "all year"),
         (id: "silverweed", name: "Silverweed", height_m: 0.2,
             habitats: { "meadow": 30, "bank": 30, "camp": 20 }, moisture: (40, 90), light: (60, 100),
             grouping: carpet(1.5), per_thousand: 3,
+            // step: field (from memory); edge: réglé (roots); jump: réglé.
+            spread: Some((step_mm: 650, shadow_mm: (1000, 5000), jump_m: Some((400, 1500)))),
             gives: ["silverweed_root"], season: "autumn to spring"),
         (id: "arrowhead", name: "Arrowhead", height_m: 0.6,
             habitats: { "shallows": 60, "bank": 40 }, moisture: (90, 100), light: (60, 100),
             grouping: clump(1.5), per_thousand: 10,
+            // step: réglé; edge: réglé; jump: réglé.
+            spread: Some((step_mm: 1000, shadow_mm: (1000, 5000), jump_m: Some((400, 1500)))),
             gives: ["arrowhead_tubers"], season: "autumn to spring"),
         (id: "water_chestnut", name: "Water chestnut", height_m: 0.2,
             habitats: { "shallows": 70, "bank": 10 }, moisture: (95, 100), light: (60, 100),
             grouping: carpet(2.0), per_thousand: 10,
+            // step: réglé; edge: réglé; jump: réglé.
+            spread: Some((step_mm: 1000, shadow_mm: (1000, 5000), jump_m: Some((400, 1500)))),
             gives: ["water_chestnuts"], season: "autumn, winter"),
     ],
 
@@ -240,18 +337,26 @@
             habitats: { "wood": 40, "heart": 30, "edge": 20 }, moisture: (40, 80), light: (10, 60),
             host: Some((trees: ["oak", "pine"], within_m: 6.0)),
             grouping: clump(1.5), per_thousand: 2,
+            // a size: réglé (the chanterelle's); edge: réglé.
+            spread: Some((step_mm: 65, shadow_mm: (2000, 15000), jump_m: None)),
             gives: ["porcini"], season: "autumn"),
         (id: "chanterelle", name: "Chanterelle", height_m: 0.08,
             habitats: { "wood": 50, "heart": 30 }, moisture: (55, 90), light: (0, 50),
             grouping: carpet(2.0), per_thousand: 2,
+            // a size, not a step: 6.5 m at most (field); edge: réglé.
+            spread: Some((step_mm: 65, shadow_mm: (2000, 15000), jump_m: None)),
             gives: ["chanterelles"], season: "summer, autumn"),
         (id: "field_mushroom", name: "Field mushroom", height_m: 0.08,
             habitats: { "meadow": 60 }, moisture: (30, 70), light: (80, 100),
             grouping: ring(2.0), per_thousand: 1,
+            // step: field (a fairy ring's); edge: field (spores).
+            spread: Some((step_mm: 550, shadow_mm: (2000, 15000), jump_m: None)),
             gives: ["field_mushrooms"], season: "late summer, autumn"),
         (id: "parasol", name: "Parasol mushroom", height_m: 0.3,
             habitats: { "meadow": 30, "edge": 40 }, moisture: (20, 60), light: (50, 100),
             grouping: single, per_thousand: 1,
+            // a single foot (no figure).
+            spread: Some((step_mm: 0, jump_m: None)),
             gives: ["parasol"], season: "autumn"),
         (id: "oyster_mushroom", name: "Oyster mushroom", height_m: 0.1,
             habitats: { "riverside": 80, "wood": 10 }, moisture: (60, 100), light: (20, 100),
@@ -262,11 +367,15 @@
             habitats: { "wood": 40, "edge": 20 }, moisture: (40, 80), light: (10, 60),
             host: Some((trees: ["oak"], within_m: 6.0)),
             grouping: clump(1.0), per_thousand: 1,
+            // a size: réglé; edge: réglé.
+            spread: Some((step_mm: 10, shadow_mm: (2000, 15000), jump_m: None)),
             gives: ["death_cap"], season: "late summer, autumn"),
         (id: "fly_agaric", name: "Fly agaric", height_m: 0.2,
             habitats: { "wood": 30, "edge": 30, "cliff_foot": 30 }, moisture: (30, 80), light: (10, 70),
             host: Some((trees: ["birch", "pine"], within_m: 6.0)),
             grouping: clump(1.5), per_thousand: 2,
+            // a size: field; edge: réglé.
+            spread: Some((step_mm: 30, shadow_mm: (2000, 15000), jump_m: None)),
             gives: ["fly_agaric"], season: "autumn"),
         (id: "tinder_fungus", name: "Tinder fungus", height_m: 0.2,
             habitats: { "wood": 30, "heart": 40, "edge": 20 }, moisture: (30, 80), light: (0, 70),

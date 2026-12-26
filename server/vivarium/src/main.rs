@@ -19,6 +19,10 @@ vivarium [options]   runs a world of the simulation headless and accelerated,
                            recipe maps/NAME.ron of the content, made with
                            SEED (default 1; another seed, a sister map;
                            D71)
+  --foyers DIR             place every chunk of the world as it is and by
+                           the law of the foyers (D80, in shadow), write
+                           the counts and the views' plants to DIR, run
+                           nothing
   --side N                 the patch's side in tiles (default 50)
   --people N               people born at each camp (default 5): the whole
                            band with the pyramid start; the grown alone,
@@ -212,6 +216,9 @@ struct Options {
     prepare: bool,
     /// Draw the map to this file, run nothing (`--map-png`).
     map_png: Option<PathBuf>,
+    /// Study the flora's foyers into this directory, run nothing
+    /// (`--foyers`).
+    foyers: Option<PathBuf>,
     /// Where a scene's texts are written (`--scene-out`).
     scene_out: Option<PathBuf>,
 }
@@ -228,6 +235,7 @@ fn parse(args: &[String]) -> Result<Option<Options>, String> {
     let mut full_page = false;
     let mut prepare = false;
     let mut map_png = None;
+    let mut foyers = None;
     let mut tribes: Option<u32> = None;
     // The theatre (D74): the scene asked, piece by piece.
     let mut scene_at: Option<(u64, u32, u32)> = None;
@@ -319,6 +327,7 @@ fn parse(args: &[String]) -> Result<Option<Options>, String> {
             "--no-land-cache" => settings.lands = None,
             "--prepare-land" => prepare = true,
             "--map-png" => map_png = Some(PathBuf::from(value(&mut i, "--map-png")?)),
+            "--foyers" => foyers = Some(PathBuf::from(value(&mut i, "--foyers")?)),
             "--helpers" => settings.helpers = small(&mut i, "--helpers", "too many")?,
             "--fed" => settings.fed = true,
             "--ages" => {
@@ -470,6 +479,7 @@ fn parse(args: &[String]) -> Result<Option<Options>, String> {
         full_page,
         prepare,
         map_png,
+        foyers,
         scene_out,
     }))
 }
@@ -538,6 +548,20 @@ fn json_path(out: &Path) -> PathBuf {
     out.with_extension("json")
 }
 
+/// Says the line of a task that ran nothing, or why it could not be done.
+fn said(done: Result<String, vivarium::RunError>) -> ExitCode {
+    match done {
+        Ok(line) => {
+            println!("{line}");
+            ExitCode::SUCCESS
+        }
+        Err(error) => {
+            eprintln!("vivarium: {error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let mut options = match parse(&args) {
@@ -569,17 +593,11 @@ fn main() -> ExitCode {
             }
         };
     }
+    if let Some(dir) = &options.foyers {
+        return said(vivarium::foyers_study(&options.settings, dir));
+    }
     if options.prepare {
-        return match prepare(&options.settings) {
-            Ok(line) => {
-                println!("{line}");
-                ExitCode::SUCCESS
-            }
-            Err(error) => {
-                eprintln!("vivarium: {error}");
-                ExitCode::FAILURE
-            }
-        };
+        return said(prepare(&options.settings));
     }
     let content = vivarium::content_dir(&options.settings)
         .map_or_else(|_| "?".to_owned(), |dir| dir.display().to_string());
@@ -609,6 +627,11 @@ fn main() -> ExitCode {
     let data = json_path(&options.out);
     if let Err(error) = std::fs::write(&data, report.json()) {
         eprintln!("vivarium: cannot write {}: {error}", data.display());
+        return ExitCode::FAILURE;
+    }
+    let foyers = options.out.with_extension("foyers.json");
+    if let Err(error) = std::fs::write(&foyers, report.foyers.to_string()) {
+        eprintln!("vivarium: cannot write {}: {error}", foyers.display());
         return ExitCode::FAILURE;
     }
     let walks = options.out.with_extension("walks.jsonl");

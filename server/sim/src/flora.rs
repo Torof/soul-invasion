@@ -33,13 +33,17 @@
 // when the generator is rewritten: the patch shapes of `lay_patch` and a
 // host's reach in metres.
 
+mod spread;
+
+pub use spread::{Foyer, Foyers, Law, Spread};
+
 use std::cell::OnceCell;
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
 use crate::r#gen::scatter::{Frame, key, purpose};
-use crate::r#gen::{NoiseArea, hash, unit};
+use crate::r#gen::{NoiseArea, hash, noise, unit};
 use crate::map::{CHUNK_SIZE, ChunkPos, FinePos, Map, Pos, Terrain};
 use crate::woods::Habitat;
 
@@ -134,6 +138,12 @@ pub struct Kind {
     /// berries, hips, sloes. Out of it, or without it, it is drawn bare.
     #[serde(default)]
     pub fruit: Option<crate::crops::FruitWindow>,
+    /// How it gains ground, in foyers (D80); `None`: placed without them.
+    #[serde(default)]
+    pub spread: Option<Spread>,
+    /// What holds for every kind's foyers (set from the file's `foyers`).
+    #[serde(skip)]
+    pub foyers: Law,
 }
 
 fn default_family() -> Family {
@@ -151,6 +161,9 @@ struct FloraFile {
     shrubs: Vec<Kind>,
     plants: Vec<Kind>,
     mushrooms: Vec<Kind>,
+    /// What holds for every kind's foyers (D80); absent: no foyers.
+    #[serde(default)]
+    foyers: Law,
 }
 
 /// The places a kind may name: the trees' habitats and three more.
@@ -177,6 +190,7 @@ pub const PLACES: [&str; 13] = [
 /// The parser's error when the text does not parse.
 pub fn parse(text: &str) -> Result<Vec<Kind>, ron::error::SpannedError> {
     let file: FloraFile = ron::from_str(text)?;
+    let foyers = file.foyers;
     let mut kinds = Vec::new();
     for (family, list) in [
         (Family::Tree, file.trees),
@@ -186,6 +200,7 @@ pub fn parse(text: &str) -> Result<Vec<Kind>, ron::error::SpannedError> {
     ] {
         kinds.extend(list.into_iter().map(|mut k| {
             k.family = family;
+            k.foyers = foyers;
             k
         }));
     }
@@ -232,6 +247,9 @@ pub fn check(kind: &Kind, trees: &[&str]) -> Option<&'static str> {
     };
     if !(radius.is_finite() && (0.0..=MAX_RADIUS_M).contains(&radius)) {
         return Some("a group's radius is 0 to 8 metres");
+    }
+    if let Some(what) = kind.spread.as_ref().and_then(spread::check) {
+        return Some(what);
     }
     if let Some(host) = &kind.host {
         if host.trees.is_empty() || host.trees.iter().any(|t| !trees.contains(&t.as_str())) {
@@ -327,8 +345,9 @@ fn habitat_bit(h: Habitat) -> u16 {
 }
 
 /// The ground at `pos`, `distance` tiles from the nearest water (0 in it,
-/// `WATER_REACH + 1` for none near), on the background wetness `wet`.
-fn ground_at(map: &Map, wet: &NoiseArea, pos: Pos, distance: i32) -> Ground {
+/// `WATER_REACH + 1` for none near), on the background wetness `wet`
+/// there.
+fn ground_at(map: &Map, wet: u32, pos: Pos, distance: i32) -> Ground {
     let terrain = map.get(pos);
     let mut places = 0;
     match terrain {
@@ -345,8 +364,7 @@ fn ground_at(map: &Map, wet: &NoiseArea, pos: Pos, distance: i32) -> Ground {
         places |= const { place_bit("bank") };
     }
     let trees = i32::from(map.trees(pos));
-    let (wx, wy) = Frame::at(map.origin()).tile(pos.x, pos.y);
-    let background = 20 + i32::try_from(wet.at(wx, wy)).expect("small") / 20 + trees / 6;
+    let background = 20 + i32::try_from(wet).expect("small") / 20 + trees / 6;
     let near_water = if distance == 0 {
         100
     } else {
@@ -461,16 +479,141 @@ fn fit(kind: &Kind, weights: &[u32; PLACES.len()], best: u32, ground: &Ground) -
 /// in the chunk and around it), for `seed`. Sorted by place, so the same
 /// every time.
 #[must_use]
-#[allow(
-    clippy::too_many_lines,
-    reason = "one straight reading, top to bottom; splitting it would scatter the rule"
-)]
 pub fn plants_in(
     map: &Map,
     kinds: &[Kind],
     trees: &[TreeAt<'_>],
     seed: u64,
     chunk: ChunkPos,
+) -> Vec<Plant> {
+    place(map, kinds, trees, seed, chunk, None)
+}
+
+/// The plants [`plants_in`] would place if the flora followed the law of
+/// the foyers (D80, [`spread`]), `foyers` being those of `kinds`: a kind
+/// with growing foyers starts its patches where a foyer holds the tile,
+/// as thick there as a patch is today; a kind whose foyer is the bush,
+/// where a founder or a daughter lives; the others as [`plants_in`]. In
+/// shadow: nothing of the world reads it.
+#[must_use]
+pub fn plants_by_law(
+    map: &Map,
+    kinds: &[Kind],
+    trees: &[TreeAt<'_>],
+    seed: u64,
+    chunk: ChunkPos,
+    foyers: &Foyers,
+) -> Vec<Plant> {
+    place(map, kinds, trees, seed, chunk, Some(foyers))
+}
+
+/// The living foyers of kind `k` of `kinds` whose heart lies on the tiles
+/// from `lo` to `hi` of `map` (both included), each with its radius in
+/// millimetres (where one chance in two is left); its heart in the map's
+/// millimetres. None for a kind placed without foyers.
+#[must_use]
+pub fn foyers_within(
+    map: &Map,
+    kinds: &[Kind],
+    seed: u64,
+    foyers: &Foyers,
+    k: usize,
+    lo: Pos,
+    hi: Pos,
+) -> Vec<(i64, i64, u64)> {
+    let frame = Frame::at(map.origin());
+    let best: Vec<u32> = kinds
+        .iter()
+        .map(|k| k.habitats.values().copied().max().unwrap_or(0))
+        .collect();
+    let weights: Vec<[u32; PLACES.len()]> = kinds.iter().map(weights).collect();
+    let lives =
+        |k: usize, x: i64, y: i64| lives(map, seed, &kinds[k], &weights[k], best[k], (x, y));
+    let (ox, oy) = frame.mm(0, 0);
+    let (x0, y0) = frame.mm(lo.x * 1000, lo.y * 1000);
+    let (x1, y1) = frame.mm(hi.x * 1000 + 999, hi.y * 1000 + 999);
+    foyers
+        .near(k, (x0, y0), (x1, y1), seed, &lives)
+        .into_iter()
+        .filter(|f| (x0..=x1).contains(&f.x) && (y0..=y1).contains(&f.y))
+        .map(|f| (f.x - ox, f.y - oy, foyers.radius_mm(k, &f)))
+        .collect()
+}
+
+/// A length of the content, in metres, as millimetres.
+#[allow(
+    clippy::float_arithmetic,
+    reason = "one multiplication, the same result on every machine; the content gives lengths in metres"
+)]
+fn millimetres(metres: f32) -> u64 {
+    (metres * 1000.0) as u64
+}
+
+/// Whether `kind` can live on the tile `(x, y)` of the world: its niche
+/// holds there at all, read as a chunk's tiles are ([`ground_at`]), the
+/// water looked for around it. Off the map, nothing lives.
+fn lives(
+    map: &Map,
+    seed: u64,
+    kind: &Kind,
+    weights: &[u32; PLACES.len()],
+    best: u32,
+    (x, y): (i64, i64),
+) -> bool {
+    let (ox, oy) = map.origin();
+    let (Ok(tx), Ok(ty)) = (
+        i32::try_from(x - i64::from(ox)),
+        i32::try_from(y - i64::from(oy)),
+    ) else {
+        return false;
+    };
+    let pos = Pos::new(tx, ty);
+    if !matches!(
+        map.get(pos),
+        Some(Terrain::Grass | Terrain::Forest | Terrain::Brook | Terrain::Ford)
+    ) {
+        return false;
+    }
+    // The nearest water, ring by ring.
+    let wet = |p: Pos| {
+        matches!(
+            map.get(p),
+            Some(Terrain::Water | Terrain::Ford | Terrain::Brook)
+        )
+    };
+    let distance = (0..=WATER_REACH)
+        .find(|&d| {
+            (-d..=d).any(|i| {
+                wet(Pos::new(tx + i, ty - d))
+                    || wet(Pos::new(tx + i, ty + d))
+                    || wet(Pos::new(tx - d, ty + i))
+                    || wet(Pos::new(tx + d, ty + i))
+            })
+        })
+        .unwrap_or(WATER_REACH + 1);
+    let (wx, wy) = Frame::at(map.origin()).tile(tx, ty);
+    let ground = ground_at(
+        map,
+        noise(seed ^ purpose::WETNESS, WET_CELL, wx, wy),
+        pos,
+        distance,
+    );
+    fit(kind, weights, best, &ground) > 0
+}
+
+/// [`plants_in`], or with `law` [`plants_by_law`]: one placement, the
+/// law standing where a kind's stands do.
+#[allow(
+    clippy::too_many_lines,
+    reason = "one straight reading, top to bottom; splitting it would scatter the rule"
+)]
+fn place(
+    map: &Map,
+    kinds: &[Kind],
+    trees: &[TreeAt<'_>],
+    seed: u64,
+    chunk: ChunkPos,
+    law: Option<&Foyers>,
 ) -> Vec<Plant> {
     let size = i32::try_from(CHUNK_SIZE).expect("small chunk");
     let origin = Pos::new(chunk.x * size, chunk.y * size);
@@ -499,7 +642,9 @@ pub fn plants_in(
     let grounds: Vec<Ground> = (0..span * span)
         .map(|i| {
             let d = distances[usize::try_from(i).expect("inside")];
-            ground_at(map, &wet, Pos::new(lo.x + i % span, lo.y + i / span), d)
+            let pos = Pos::new(lo.x + i % span, lo.y + i / span);
+            let (wx, wy) = frame.tile(pos.x, pos.y);
+            ground_at(map, wet.at(wx, wy), pos, d)
         })
         .collect();
     let ground = |pos: Pos| -> Option<&Ground> {
@@ -550,6 +695,53 @@ pub fn plants_in(
     );
     let breaths = NoiseArea::new(seed ^ purpose::FLORA_BREATH, BREATH_CELL, from, to);
     let stands: Vec<OnceCell<NoiseArea>> = kinds.iter().map(|_| OnceCell::new()).collect();
+    // Under the law: what each kind's foyers make of the tiles the
+    // patches start from (a foyer kind: the chance a foyer holds the tile
+    // and since when; a bush kind: whether a bush stands on it).
+    let wide = size + 2 * MARGIN;
+    let start = |pos: Pos| {
+        usize::try_from((pos.y - origin.y + MARGIN) * wide + pos.x - origin.x + MARGIN)
+            .expect("a tile the patches start from")
+    };
+    let mut held: Vec<Vec<Option<spread::Held>>> = vec![Vec::new(); kinds.len()];
+    let mut bushes: Vec<Vec<bool>> = vec![Vec::new(); kinds.len()];
+    if let Some(law) = law {
+        let alive =
+            |k: usize, x: i64, y: i64| lives(map, seed, &kinds[k], &weights[k], best[k], (x, y));
+        let first = Pos::new(origin.x - MARGIN, origin.y - MARGIN);
+        let (x0, y0) = frame.mm(first.x * 1000, first.y * 1000);
+        let (x1, y1) = (
+            x0 + i64::from(wide) * 1000 - 1,
+            y0 + i64::from(wide) * 1000 - 1,
+        );
+        let tiles = usize::try_from(wide * wide).expect("small");
+        for k in 0..kinds.len() {
+            if law.as_today(k) {
+                continue;
+            }
+            let near = law.near(k, (x0, y0), (x1, y1), seed, &alive);
+            if near.is_empty() {
+                continue;
+            }
+            if law.bushes(k) {
+                bushes[k] = vec![false; tiles];
+                for bush in near {
+                    let (x, y) = ((bush.x - x0) / 1000, (bush.y - y0) / 1000);
+                    bushes[k][usize::try_from(y * i64::from(wide) + x).expect("in the window")] =
+                        true;
+                }
+            } else {
+                held[k] = (0..i64::from(wide * wide))
+                    .map(|i| {
+                        let (x, y) = (i % i64::from(wide), i / i64::from(wide));
+                        law.holds(k, &near, (x0 + x * 1000 + 500, y0 + y * 1000 + 500))
+                    })
+                    .collect();
+            }
+        }
+    }
+    let mut present: Vec<(usize, spread::Held)> = Vec::new();
+    let mut share = vec![0_u64; kinds.len()];
     // Then the patches, in a fixed order: tile by tile, kind by kind.
     for ty in origin.y - MARGIN..origin.y + size + MARGIN {
         for tx in origin.x - MARGIN..origin.x + size + MARGIN {
@@ -561,6 +753,23 @@ pub fn plants_in(
             let (wx, wy) = frame.tile(tx, ty);
             let (kx, ky) = frame.keys(tx, ty);
             let breath = 300 + breaths.at(wx, wy) * 14 / 10;
+            if law.is_some() {
+                // The foyer kinds that can grow here share the tile: the
+                // first come holds it.
+                present.clear();
+                for (k, of_kind) in held.iter().enumerate() {
+                    share[k] = 0;
+                    if let Some(Some(here_held)) = of_kind.get(start(pos))
+                        && fit(&kinds[k], &weights[k], best[k], here) > 0
+                    {
+                        present.push((k, *here_held));
+                    }
+                }
+                spread::first_come(&mut present);
+                for (k, here_held) in &present {
+                    share[*k] = here_held.chance;
+                }
+            }
             for (k, kind) in kinds.iter().enumerate() {
                 if kind.family == Family::Tree
                     || kind.on == GrowsOn::Trunk
@@ -572,17 +781,33 @@ pub fn plants_in(
                 if niche == 0 {
                     continue;
                 }
-                // The stand squared, in thousandths, about 1000 on average.
-                let stand = stands[k].get_or_init(|| {
-                    NoiseArea::new(
-                        seed ^ hash(&[purpose::FLORA_STAND, k as u64]),
-                        STAND_CELL,
-                        from,
-                        to,
-                    )
-                });
-                let stand = u64::from(stand.at(wx, wy)) + 50;
-                let stand = stand * stand * 2860 / 1_102_500;
+                let stand = match law.filter(|law| !law.as_today(k)) {
+                    // The stand squared, in thousandths, about 1000 on average.
+                    None => {
+                        let stand = stands[k].get_or_init(|| {
+                            NoiseArea::new(
+                                seed ^ hash(&[purpose::FLORA_STAND, k as u64]),
+                                STAND_CELL,
+                                from,
+                                to,
+                            )
+                        });
+                        let stand = u64::from(stand.at(wx, wy)) + 50;
+                        stand * stand * 2860 / 1_102_500
+                    }
+                    // A bush stands where a founder or a daughter lives:
+                    // as many points as patches before the law.
+                    Some(law) if law.bushes(k) => {
+                        if bushes[k].get(start(pos)).copied().unwrap_or(false) {
+                            1_000_000 / u64::from(kind.per_thousand)
+                        } else {
+                            0
+                        }
+                    }
+                    // In a foyer, as thick as a patch: the tile's share of
+                    // its foyers against the share of its niche they hold.
+                    Some(law) => share[k] * 1000 / law.share(k),
+                };
                 // A chance in a million: the density, times the niche, the
                 // stand and the breath (each in thousandths).
                 let chance = u64::from(kind.per_thousand)

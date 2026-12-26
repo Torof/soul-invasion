@@ -81,6 +81,7 @@ pub mod gathering;
 // --- the campements (D64, 2 December 2026) ---
 pub mod camps;
 // --- end of the search for an absent kin ---
+pub mod foyers;
 pub mod journal;
 pub mod json;
 pub mod land_food;
@@ -2389,6 +2390,9 @@ pub struct Report {
     /// The land's food by season (25 November 2026): what the plants hold
     /// day by day, untouched, and near each tribe's camp.
     pub land_food: land_food::LandFood,
+    /// The flora's foyers in shadow, around the start camps
+    /// ([`foyers::camps`]).
+    pub foyers: serde_json::Value,
     /// The ground's height over the map, a value every few tiles (lab 6,
     /// the relief map).
     pub relief: Relief,
@@ -4724,6 +4728,7 @@ pub fn run_watched(
     let bearers = bearers_map(&world, &content.crops, &presence, &rings, &mut land);
     let land_food = land.finish(&world, content, &land_camps, &land_picks);
     tracts_probe.finish(&land_food);
+    let foyers = foyers::camps(&world, content, &camps);
     heap_probe.finish((&world, &brains, content), &people);
     let relief = relief_of(world.map(), map_scale * 2);
     let needs = &content.needs;
@@ -4858,6 +4863,7 @@ pub fn run_watched(
         factors,
         bearers,
         land_food,
+        foyers,
         relief,
         wall_s,
         birth_s,
@@ -4947,6 +4953,30 @@ pub fn map_sheet(settings: &Settings) -> Result<(Vec<u8>, String), RunError> {
             started.elapsed().as_secs_f64()
         ),
     ))
+}
+
+/// Studies the flora's foyers on the world of `settings`
+/// ([`foyers::study`], `--foyers DIR`): every chunk placed as the world
+/// places it and by the law, written to `dir`. Nothing is simulated.
+///
+/// # Errors
+///
+/// As [`run`]; a patch, which has no start camps on a wide land; and a
+/// file that cannot be written.
+pub fn foyers_study(settings: &Settings, dir: &std::path::Path) -> Result<String, RunError> {
+    if matches!(settings.world, WorldKind::Patch { .. }) {
+        return Err(RunError::Prepare(
+            "--foyers: a vivarium world or a recipe's, not a patch".to_owned(),
+        ));
+    }
+    let content = load_content(&content_dir(settings)?)?;
+    let recipe = recipe_of(settings)?;
+    let map = vivarium_map(settings, recipe.as_ref());
+    let camps = camps(settings, &map, recipe.as_ref());
+    let calendar = settings.calendar().map_err(RunError::Calendar)?;
+    let world = World::on_valley(calendar, &content, map);
+    foyers::study(&world, &content, &camps, dir)
+        .map_err(|error| RunError::Prepare(format!("--foyers: {error}")))
 }
 
 /// Prepares the land of the world of `settings`, its trees and its plants
