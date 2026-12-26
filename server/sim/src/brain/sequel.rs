@@ -82,6 +82,21 @@
 //! journées are, `place::discounted`) are computed at the journée's close
 //! and counted ([`Run`]), with the weighings a far moment decided.
 //!
+//! **The period, in shadow** (26 December 2026; the model
+//! `content/ai-reserve/review/plan/cerveau/modele-prevoir-et-garder-2026-12-25.md`,
+//! its step 8; the project lead: « Le cerveau a l'habitude de se projeter
+//! dans le temps parce qu'il sait que des choses reviennent à date
+//! précise »). A thing came back after itself when the look-back finds its
+//! bound: the last thing touching the same that weighed as much, a thing
+//! with a size; the same note's last coming, a thing with none. The bound
+//! the sequels leave out is counted here, apart ([`Period`]): the times the
+//! thing came back by the delay between its comings (the sequel's own
+//! doubling lengths), those delays summed beside, and the journée it last
+//! came at each. Read by no weighing and no choice: the kept sequels and
+//! the far moments know nothing of it. Known limit, not mended here: a
+//! coming heavier than all before it has no bound, so no period that
+//! time.
+//!
 //! **Not yet** (named): a sequel is not told at the fire (law 2); a death and a birth
 //! have no size (the project lead's to say what one would be); a relief has none either (the unit is of losses); a moment that came far
 //! worse or far sooner than held corrects nothing (law 7's second half,
@@ -180,6 +195,21 @@ impl Sequel {
         let most = self.after.iter().copied().max().unwrap_or(0);
         self.after.iter().position(|&n| n == most).unwrap_or(0)
     }
+}
+
+/// A thing that came back after itself: the times by the delay between
+/// its comings, in shadow (read by no weighing, no choice).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Period {
+    /// What came back.
+    pub thing: Noted,
+    /// The times it came back, by the delay in journées since its coming
+    /// before (doubling lengths).
+    pub after: [u16; BUCKETS],
+    /// Those delays summed, in journées, by the same lengths.
+    pub days: [u32; BUCKETS],
+    /// The journée it last came back at each.
+    pub last: [u32; BUCKETS],
 }
 
 /// A far moment held: a thing a sign recalled, where and how sure.
@@ -352,6 +382,9 @@ pub struct Sequels {
     held: Vec<Moment>,
     /// The far moments it was ever recalled (a measure).
     recalled: u32,
+    /// The things that came back after themselves (in shadow: read by
+    /// nothing).
+    periods: Vec<Period>,
 }
 
 impl Sequels {
@@ -387,6 +420,27 @@ impl Sequels {
         if permille > 0 {
             self.losses.push((day, touch, permille));
         }
+    }
+
+    /// `thing` came back on `day`, `gap` journées after its coming
+    /// before.
+    fn back_after_itself(&mut self, thing: Noted, day: u32, gap: u32) {
+        let at = match self.periods.iter().position(|p| p.thing == thing) {
+            Some(i) => i,
+            None => {
+                self.periods.push(Period {
+                    thing,
+                    after: [0; BUCKETS],
+                    days: [0; BUCKETS],
+                    last: [0; BUCKETS],
+                });
+                self.periods.len() - 1
+            }
+        };
+        let (p, b) = (&mut self.periods[at], bucket(gap));
+        p.after[b] = p.after[b].saturating_add(1);
+        p.days[b] = p.days[b].saturating_add(gap);
+        p.last[b] = day;
     }
 
     /// Every thing going on that touches `touch` cost `permille` more.
@@ -442,7 +496,14 @@ impl Sequels {
                     before: self.last.clone(),
                 });
             }
-        } else if n.touch != Touch::Outside {
+        } else {
+            // A thing with no size came back after itself: the same
+            // note's last coming is its bound.
+            if let Some(b) = before {
+                self.back_after_itself(n, day, day.saturating_sub(b));
+            }
+        }
+        if !n.touch.sized() && n.touch != Touch::Outside {
             // It touches its ties or its body and has no size: it looks
             // back at once at what it noted since this last came.
             for i in 0..self.last.len() {
@@ -499,6 +560,10 @@ impl Sequels {
         match as_much {
             Some(at) => counted.back[bucket(lived.since.saturating_sub(at))] += 1,
             None => counted.back_whole += 1,
+        }
+        // The look-back found its bound: the thing came back after itself.
+        if let Some(at) = as_much {
+            self.back_after_itself(lived.thing, lived.since, lived.since.saturating_sub(at));
         }
         let size = u32::try_from(lived.size).unwrap_or(u32::MAX);
         for &(sign, at) in &lived.before {
@@ -827,6 +892,8 @@ pub struct Head {
     pub recalled: u32,
     /// The kinds of note it ever noted.
     pub noted: u32,
+    /// The things that came back after themselves.
+    pub periods: Vec<Period>,
     /// The things with a size it lived and still looks back to: what
     /// each touched, the journée it began, its size (each kept while none
     /// touching the same since weighed as much).
@@ -862,6 +929,7 @@ impl Brains {
                     held: mind.sequels.held.clone(),
                     recalled: mind.sequels.recalled,
                     noted: u32::try_from(mind.sequels.last.len()).unwrap_or(u32::MAX),
+                    periods: mind.sequels.periods.clone(),
                     past: mind
                         .sequels
                         .past
@@ -1031,6 +1099,81 @@ mod tests {
                     .filter(|l| !l.trim_start().starts_with("//"))
                     .any(|l| l.contains(named)),
                 "the far moment's law names {named}"
+            );
+        }
+    }
+
+    /// The period is in shadow: no weighing, and not the door of the far
+    /// moments, reads it.
+    #[test]
+    fn no_weighing_reads_the_period() {
+        for (file, text) in [
+            ("far.rs", include_str!("far.rs")),
+            ("shadow.rs", include_str!("shadow.rs")),
+            ("rank.rs", include_str!("rank.rs")),
+            ("weigh.rs", include_str!("weigh.rs")),
+            ("worth.rs", include_str!("worth.rs")),
+            ("cost.rs", include_str!("cost.rs")),
+            ("place.rs", include_str!("place.rs")),
+            ("belief.rs", include_str!("belief.rs")),
+            ("brain.rs", include_str!("../brain.rs")),
+        ] {
+            for named in ["Period", "periods", "back_after_itself"] {
+                assert!(!text.contains(named), "{file} reads the period");
+            }
+        }
+        // And within the memory itself, only the note that writes it and
+        // the measure that shows it.
+        let text = include_str!("sequel.rs");
+        let whole = text.split("#[cfg(test)]").next().expect("the module");
+        let reads = whole.matches(".periods").count();
+        assert_eq!(reads, 5, "the period is found, made and written in one place, shown in one");
+    }
+
+    /// A thing came back after itself when the look-back finds its bound,
+    /// whatever the note: the last as heavy touching the same, a thing
+    /// with a size (a heavier one finds none); the same note's last
+    /// coming, a thing with none. The sequels and the far moments are as
+    /// they were.
+    #[test]
+    fn a_thing_that_back_after_itself_after_itself_has_a_period_whatever_it_is() {
+        for &thing in &every_note() {
+            let (mut s, mut c) = (Sequels::default(), Counted::default());
+            // Journées 20, 84 and 148; a thing with a size costs 300,
+            // then 200, then 400.
+            for (day, cost) in [(20, 300), (84, 200), (148, 400)] {
+                s.note(thing, day, CAPS, &mut c);
+                if thing.touch.sized() && thing.begins {
+                    s.lose(thing.touch, cost);
+                    s.note(thing.other_end(), day + 3, CAPS, &mut c);
+                }
+            }
+            let mut after = [0; BUCKETS];
+            if thing.touch.sized() && !thing.begins {
+                // A thing's end is no thing.
+                assert!(s.periods.is_empty(), "{thing:?}");
+                continue;
+            }
+            let p = s.periods.iter().find(|p| p.thing == thing);
+            let p = p.unwrap_or_else(|| panic!("{thing:?} has no period"));
+            assert_eq!(s.periods.len(), 1, "{thing:?}");
+            let b = bucket(64);
+            if thing.touch.sized() {
+                // The second found the first as heavy; the third, heavier
+                // than all before, found none.
+                after[b] = 1;
+                assert_eq!((p.after, p.days[b], p.last[b]), (after, 64, 84));
+            } else {
+                after[b] = 2;
+                assert_eq!((p.after, p.days[b], p.last[b]), (after, 128, 148));
+            }
+            assert!(
+                s.held.iter().all(|m| m.sign != m.thing),
+                "{thing:?}: a period recalls nothing"
+            );
+            assert!(
+                s.kept.iter().all(|q| q.sign != q.thing),
+                "{thing:?}: a period is no sequel"
             );
         }
     }
