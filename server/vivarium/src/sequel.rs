@@ -87,7 +87,7 @@ pub(crate) fn sequels_json(brains: &Brains, m: &SequelsMeasure) -> Value {
             row[2] += u64::from(s.nothing);
             row[3 + standing(s)] += 1;
         }
-        if h.kept.is_empty() && h.recalled == 0 {
+        if h.kept.is_empty() && h.recalled == 0 && h.periods.is_empty() {
             continue;
         }
         people.push(json!({
@@ -99,6 +99,13 @@ pub(crate) fn sequels_json(brains: &Brains, m: &SequelsMeasure) -> Value {
                 format!("{touch:?}"),
                 since,
                 size,
+            ])).collect::<Vec<_>>(),
+            "periods": h.periods.iter().map(|p| json!([
+                label(brains, p.thing),
+                p.after,
+                p.days,
+                p.last,
+                p.thing.touch.sized(),
             ])).collect::<Vec<_>>(),
             "held": h.held.iter().map(|x| json!({
                 "sign": label(brains, x.sign),
