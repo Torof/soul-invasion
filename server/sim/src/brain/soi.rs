@@ -381,6 +381,19 @@ impl HungerForm {
         g
     }
 
+    /// Its gut `g` with what its stomach still holds after `minutes`
+    /// with nothing eaten ([`HungerForm::after`]'s stomach, nothing else
+    /// moved): what its pressing hunger is stilled by then.
+    pub(super) fn stomach_after(&self, g: &Gut, minutes: u64) -> Gut {
+        let mut g = *g;
+        if g.held_j > 0 && self.passes_j_per_hour > 0 {
+            let m = i128::from(minutes);
+            let passed = (i128::from(self.passes_j_per_hour) * m / 60).min(i128::from(g.held_j));
+            g.held_j -= i64::try_from(passed).unwrap_or(0);
+        }
+        g
+    }
+
     /// Its hunger's change from `g` over `minutes` burning `burn` a day,
     /// as it believes it
     /// (the form's change at its factor), in thousandths of a point; and

@@ -104,6 +104,7 @@ use worlds::{Lives, Worlds};
 mod absences;
 mod acting;
 mod asks;
+mod at_hand;
 mod bed;
 mod belief;
 mod book;
@@ -4009,9 +4010,9 @@ pub struct Mind {
     /// the trip's worth by its memory (the light brain, lot 3): what it
     /// sees there on arrival is judged against it.
     expected: Option<(PlaceKey, i64)>,
-    /// The food lying at its feet it is eating mouthful after mouthful
-    /// (the light brain, lot 4): seen as it eats, while it is still there.
-    eating: Option<ItemId>,
+    /// Its meal is on (the outing as lived, 26 December 2026,
+    /// [`at_hand`]): its hunger opened it, its satiety has not closed it.
+    meal: bool,
     /// Which thresholds its gauges were past when it last thought:
     /// thirsty (its thirst felt), hungry, asleep, collapsed.
     past: (bool, bool, bool, bool),
@@ -4621,7 +4622,7 @@ impl Mind {
             foreseen_rang: false,
             in_hands: [false; 2],
             expected: None,
-            eating: None,
+            meal: false,
             past: (false, false, false, false),
             due: true,
             stopped: false,
@@ -7752,6 +7753,11 @@ pub struct Brains {
     /// turn (7 December 2026): a thing told and kept by nobody is freed
     /// once the vivarium has read the night's news.
     told_tonight: Vec<RecordId>,
+    /// The bodies that took what was at hand last turn ([`at_hand`]): what
+    /// they ate or drank is no news to their mind.
+    took: BTreeSet<BodyId>,
+    /// The minds whose thought waited a turn for their body ([`at_hand`]).
+    waited: BTreeSet<BodyId>,
     /// Who lay down at each camp tonight, by the fire of their home's
     /// campement at dusk (D64, 2 December 2026; before, the 16-tile place
     /// of the home): the fire's circle, a campement's neighbours sharing
@@ -8940,6 +8946,8 @@ impl Brains {
             memory: Store::new(),
             nights: Vec::new(),
             told_tonight: Vec::new(),
+            took: BTreeSet::new(),
+            waited: BTreeSet::new(),
             at_fire: BTreeMap::new(),
             lay_to_talk: BTreeMap::new(),
             ears: ears::Ears::default(),
@@ -9655,6 +9663,8 @@ impl Brains {
         // piece, with no thought (the light brain, lot 3, [`going`]):
         // seeing no next piece, or a bell rung, they think with the due.
         let urgent = self.see_walking(world, rules, &mut due);
+        // What each body takes at hand, before any thought ([`at_hand`]).
+        let taken = self.take_at_hand(world, rules);
         let pieces = self.go_on(world, rules, &mut due);
         // The due think, by their ids from the first one the last turn
         // left waiting, while the turn's share of work lasts.
@@ -9692,6 +9702,14 @@ impl Brains {
                 self.waiting = due.len() - i;
                 break;
             }
+            // Its body answers first: it thinks at the next turn, with
+            // what it then feels ([`at_hand`]).
+            // One turn at most: a body that takes turn after turn does
+            // not keep its mind from thinking.
+            if self.took.contains(&id) && !urgent.contains(&id) && self.waited.insert(id) {
+                continue;
+            }
+            self.waited.remove(&id);
             let (Some(mind), Some(body)) = (self.minds.get_mut(&id), world.body(id)) else {
                 continue;
             };
@@ -10043,6 +10061,8 @@ impl Brains {
             }
         }
         decisions.extend(pieces);
+        // Stable: what its body took at hand goes before what it decided.
+        let mut decisions: Vec<(BodyId, Decision)> = taken.into_iter().chain(decisions).collect();
         decisions.sort_by_key(|(id, _)| *id);
         self.cost.nanos.think += cost::since(started);
         decisions
@@ -10128,6 +10148,26 @@ impl Brains {
         due.sort_unstable();
         due.dedup();
         urgent
+    }
+
+    /// What each body takes at hand this turn with no thought
+    /// ([`at_hand::takes`]), and who took ([`Brains::took`]).
+    fn take_at_hand(&mut self, world: &World, rules: &Content) -> Vec<(BodyId, Decision)> {
+        let mut taken = Vec::new();
+        let (bodies, mut at) = (world.bodies(), 0);
+        for (&id, mind) in &mut self.minds {
+            while bodies.get(at).is_some_and(|b| b.id() < id) {
+                at += 1;
+            }
+            let Some(body) = bodies.get(at).filter(|b| b.id() == id) else {
+                continue;
+            };
+            if let Some(decision) = at_hand::takes(world, rules, (id, body), mind) {
+                self.took.insert(id);
+                taken.push((id, decision));
+            }
+        }
+        taken
     }
 
     /// The bodies of this turn's goers do the next piece of what they are
@@ -10293,7 +10333,6 @@ impl Brains {
                 };
                 match (going, corner_end) {
                     _ if came => {}
-                    (Some(going::Going::Meal), _) => done(mind, 0),
                     (Some(going::Going::Lay), _) => done(mind, 1),
                     (Some(going::Going::Feed), _) => done(mind, 2),
                     (Some(going::Going::Hands), _) => done(mind, 3),
@@ -14175,11 +14214,18 @@ impl Brains {
     }
 
     /// Marks the minds the tick's events concern.
+    #[allow(
+        clippy::too_many_lines,
+        reason = "each event in turn: whom it concerns, and why it wakes or not"
+    )]
     fn notice(&mut self, events: &[Event], world: &World, rules: &Content) {
         let thought = &rules.needs.thought;
         // The young fed last turn: their meal is no thought of theirs
         // (step 5 of the audit of wakes).
         let handed = self.ties.take_handed();
+        // What a body took at hand with no thought last turn wakes none
+        // ([`at_hand`]).
+        let took = std::mem::take(&mut self.took);
         for event in events {
             let body = match event {
                 Event::DayStarted { .. } | Event::NightFell { .. } => {
@@ -14213,6 +14259,17 @@ impl Brains {
                 continue;
             }
             if echo(event, thought, &handed) {
+                continue;
+            }
+            if matches!(event, Event::BodyAte { .. } | Event::BodyDrank { .. })
+                && took.contains(&body)
+            {
+                if let Some(mind) = self.minds.get_mut(&body) {
+                    if let Event::BodyAte { item, .. } = event {
+                        mind.food.remove(item);
+                    }
+                    mind.slot.hears(event);
+                }
                 continue;
             }
             if let Some(mind) = self.minds.get_mut(&body) {

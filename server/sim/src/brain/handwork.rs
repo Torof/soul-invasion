@@ -8604,6 +8604,11 @@ mod tests {
             way_now(&world, &rules, (eye, here), mind),
             Some((put, here))
         );
+        // Not hungry: its body eats none of what its arms hold (the outing
+        // as lived, 26 December 2026), and its arms stay full.
+        let index = world.bodies.iter().position(|b| b.id() == eye).unwrap();
+        world.bodies[index].condition.deficit_j = 0;
+        world.bodies[index].condition.hunger = crate::Gauge::at(0);
         let mut events = Vec::new();
         let mut put_in = None;
         for _ in 0..4 {

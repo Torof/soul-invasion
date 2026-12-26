@@ -77,8 +77,8 @@ impl Felt {
     fn fills(self, entry: &Entry, begun: bool) -> bool {
         match entry.key().kind {
             Kind::Drink => !self.thirst,
-            Kind::Eat | Kind::EatCarried | Kind::EatHearth if begun => !self.unsated,
-            Kind::Eat | Kind::EatCarried | Kind::EatHearth => !self.hunger,
+            Kind::Eat | Kind::EatHearth if begun => !self.unsated,
+            Kind::Eat | Kind::EatHearth => !self.hunger,
             Kind::Project => !self.project,
             Kind::Bed => self.home,
             Kind::Embrace => !self.desire,
@@ -364,7 +364,7 @@ mod tests {
         let mut course = Course::default();
         let (drink, gather) = (entry(Kind::Drink, 1), entry(Kind::Store, 2));
         course.weighed(
-            (entry(Kind::EatCarried, 0), false),
+            (entry(Kind::EatHearth, 0), false),
             ([Some(drink), Some(gather)], None),
             (3, 64),
             NOW,
@@ -392,7 +392,7 @@ mod tests {
         let mut course = Course::default();
         let meal = entry(Kind::EatHearth, 1);
         course.weighed(
-            (entry(Kind::EatCarried, 0), false),
+            (entry(Kind::EatHearth, 0), false),
             ([Some(meal), None], None),
             (3, 64),
             NOW,
@@ -420,7 +420,7 @@ mod tests {
     fn what_it_holds_going_on_keeps_its_list_and_a_new_course_puts_the_old_to_sleep() {
         let mut course = Course::default();
         let (eat, drink, gather) = (
-            entry(Kind::EatCarried, 0),
+            entry(Kind::EatHearth, 0),
             entry(Kind::Drink, 1),
             entry(Kind::Store, 2),
         );
@@ -450,7 +450,7 @@ mod tests {
     fn its_bed_is_the_last_objective_waits_its_hour_and_is_never_a_memory() {
         let mut course = Course::default();
         let (drink, bed) = (entry(Kind::Drink, 1), entry(Kind::Bed, 9));
-        let eat = entry(Kind::EatCarried, 0);
+        let eat = entry(Kind::EatHearth, 0);
         course.weighed((eat, false), ([Some(drink), None], Some(bed)), (3, 64), NOW);
         let quenched = Felt {
             thirst: false,
