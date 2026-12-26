@@ -13,6 +13,11 @@
 // spread_m: how far its seeds fall from a mother tree, in metres (4 to
 //           36): heavy seeds close, in tight groups; light ones far.
 // pioneer:  the first to grow back in the woods' openings.
+// soaked:   it bears soaked ground (roots without air) and stands on
+//           waterlogged ground, a marsh's; the others do not. From the
+//           marsh's card (26 December 2026): on old rafts, "bouleau,
+//           saule, aulne" (read for the willow, from memory for the
+//           two others).
 // fruit:    when its fruit shows on the tree (D48): Some((from: (season,
 //           hundredths), until: (season, hundredths))), as a crop's in
 //           crops.ron (until before from: into the next year). Out of it,
@@ -44,7 +49,7 @@
     // On the banks too (D37, amended 25 November 2026, the project lead:
     // "Ok, va pour ça"): a pioneer of the river gravels, half the
     // willow's weight there, so it forms its own stands by the water.
-    (id: "birch", name: "Birch", height_m: 18.0, spread_m: 34, pioneer: true,
+    (id: "birch", name: "Birch", height_m: 18.0, soaked: true, spread_m: 34, pioneer: true,
         habitats: { heart: 5, wood: 10, edge: 45, cliff_foot: 20, lone: 35, riverside: 50 },
         // Its bark, thin and supple (D57).
         bark: Some("birch_bark")),
@@ -52,14 +57,14 @@
         habitats: { heart: 6, wood: 12, edge: 35, copse: 15, lone: 10 },
         // Hazelnuts.
         fruit: Some((from: (autumn, 0), until: (winter, 0)))),
-    (id: "willow", name: "Willow", height_m: 12.0, spread_m: 24,
+    (id: "willow", name: "Willow", height_m: 12.0, soaked: true, spread_m: 24,
         habitats: { riverside: 100 }),
     (id: "wild_apple", name: "Wild apple", height_m: 6.0, spread_m: 14,
         habitats: { edge: 5, copse: 40, lone: 40 },
         // Crab apples, as their crop in crops.ron.
         fruit: Some((from: (summer, 70), until: (autumn, 100)))),
     // Added on 9 November 2026 with the flora (content/flora.ron).
-    (id: "alder", name: "Alder", height_m: 18.0, spread_m: 22,
+    (id: "alder", name: "Alder", height_m: 18.0, soaked: true, spread_m: 22,
         habitats: { riverside: 60, edge: 10 }),
     (id: "ash", name: "Ash", height_m: 28.0, big: true, spread_m: 26,
         habitats: { heart: 15, wood: 30, edge: 25, copse: 20 }),

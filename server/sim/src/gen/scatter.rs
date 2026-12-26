@@ -57,6 +57,9 @@ pub(crate) mod purpose {
     pub(crate) const FLORA_TRUNK: u64 = 0xf_107a;
     /// A kind of flora's stands (an older salt, hashed with the kind).
     pub(crate) const FLORA_STAND: u64 = 0x5_7a4d;
+    /// The hearts of the plants' recipe (D81): a heart's cell, place and
+    /// size.
+    pub(crate) const FLORA_HEART: u64 = 0xf0_7e55;
     /// The ground's breath, for the flora (an older salt).
     pub(crate) const FLORA_BREATH: u64 = 0xb4ea;
     /// The valley's background wetness (an older salt).
@@ -280,7 +283,7 @@ pub(crate) mod purpose {
 
     /// Every purpose, to check that they differ.
     #[cfg(test)]
-    pub(crate) const ALL: [u64; 95] = [
+    pub(crate) const ALL: [u64; 96] = [
         PATIENCE,
         LOSS_FEAR,
         BEAST_NIGHT,
@@ -298,6 +301,7 @@ pub(crate) mod purpose {
         FLORA_TRUNK,
         FLORA_STAND,
         FLORA_BREATH,
+        FLORA_HEART,
         WETNESS,
         WOODS_MASSIF,
         WOODS_DETAIL,

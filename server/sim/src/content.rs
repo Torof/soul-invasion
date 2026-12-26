@@ -6995,6 +6995,10 @@ pub struct Species {
     /// (D57); `None`: cutting it gives nothing.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bark: Option<String>,
+    /// It bears soaked ground (roots without air): it stands on
+    /// waterlogged ground, a marsh's; the others do not (D81).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub soaked: bool,
 }
 
 /// Farthest a species' seeds may fall ([`Species::spread_m`]): the trees

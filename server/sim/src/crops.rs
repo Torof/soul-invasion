@@ -1948,6 +1948,7 @@ pub(crate) mod tests {
             pioneer: false,
             fruit: Some(FruitWindow { from, until }),
             bark: None,
+            soaked: false,
         }
     }
 
