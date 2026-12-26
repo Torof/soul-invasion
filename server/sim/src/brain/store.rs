@@ -213,6 +213,17 @@ impl Stores {
             .map(|y| y.grams)
     }
 
+    /// The grams it believes an hour gathering the food `material` gives,
+    /// by its own living alone: of the crops of that food it gathered
+    /// itself, the one it gathered longest. None when it never did.
+    pub(super) fn lived_grams_per_hour(&self, material: u16) -> Option<u32> {
+        self.yields
+            .iter()
+            .filter(|y| y.material == material && y.lived.1 > 0 && y.grams > 0)
+            .max_by_key(|y| y.lived.1)
+            .map(|y| y.grams)
+    }
+
     /// What it believes a kilogram of `material` feeds, kJ (K3).
     #[must_use]
     pub fn kj_per_kg(&self, material: u16) -> Option<u64> {

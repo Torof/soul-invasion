@@ -73,6 +73,7 @@ pub mod water;
 pub mod fatigue;
 // --- end of gain, cost and risk ---
 // --- who is at the evening fire (2 December 2026) ---
+pub mod belong;
 pub mod fire;
 pub mod lack;
 // --- gathering by patch, step 0 (7 December 2026) ---
@@ -2442,6 +2443,9 @@ pub struct Report {
     pub fire_presence: fire::FirePresence,
     /// The lack of what is expected, in shadow (D79, 26 December 2026).
     pub lack: lack::LackProbe,
+    /// The belonging by the effort seen, in shadow (D80, 26 December
+    /// 2026; [`belong::BelongProbe`]): its block of the JSON.
+    pub belonging: serde_json::Value,
     /// Where one lies (D70, 3 December 2026): the distances between
     /// sleepers, spouses, a mother and her small child, families; the
     /// tiles shared; the wakings by a neighbour.
@@ -3291,6 +3295,7 @@ pub fn run_watched(
     let mut children_probe = children::ChildrenProbe::default();
     let mut fire_probe = fire::FirePresence::default();
     let mut lack_probe = lack::LackProbe::default();
+    let mut belong_probe = belong::BelongProbe::default();
     let mut camps_probe = camps::Camps::default();
     let days_per_age_year = u64::from(calendar.days_per_age_year().max(1));
     let ticks_per_age_year = calendar.ticks_per_day() * days_per_age_year;
@@ -3913,6 +3918,8 @@ pub fn run_watched(
         journal.write((&world, content), (tick, day), &events, &batch);
         // --- the heap measured (25 December 2026) ---
         heap_probe.tick((&world, &brains, content), &events, &people);
+        // --- the belonging, in shadow (D80, 26 December 2026) ---
+        belong_probe.tick((&world, &brains, content), &events);
         // --- the food carried home (25 November 2026) ---
         carried.thoughts((&world, &brains, content), &decisions, &batch);
         // --- end of the food carried home ---
@@ -4784,6 +4791,7 @@ pub fn run_watched(
         children: children_probe,
         fire_presence: fire_probe,
         lack: lack_probe,
+        belonging: belong_probe.json((&world, &brains, content)),
         place: place_probe,
         night_classes: nights_probe,
         pesee: settings.pesee.then(|| pesee_probe.json()),

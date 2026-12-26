@@ -121,6 +121,25 @@ impl<K: Ord + Copy> Awaited<K> {
         );
     }
 
+    /// An amount of `key` lived, in the caller's unit: summed with what
+    /// it holds of it, worn as every counted belief's occasions are
+    /// ([`belief::aged`], half at a season).
+    pub(super) fn poured(&mut self, key: K, amount: u64, at: At) {
+        self.of.entry(key).or_default().pool(1000, amount, at);
+    }
+
+    /// Each key it holds: what was poured of it or the occasions it
+    /// rests on, as they count now, and its chance.
+    pub(super) fn held(&self, at: At) -> Vec<(K, u64, i64)> {
+        self.of
+            .iter()
+            .map(|(&k, known)| {
+                let chance = known.read(at.milli, at.day.1).clamp(0, 1000);
+                (k, known.occasions(at.day), chance)
+            })
+            .collect()
+    }
+
     /// Only the keys `keep` says stay.
     pub(super) fn retain(&mut self, keep: &dyn Fn(K) -> bool) {
         self.of.retain(|&k, _| keep(k));
@@ -229,5 +248,17 @@ mod tests {
         );
         awaited.retain(&|k| k == 0);
         assert_eq!(awaited.chance(1, at), 0);
+    }
+
+    /// Amounts poured sum, and wear by half at a season.
+    #[test]
+    fn what_is_poured_sums_and_wears() {
+        let mut held: Awaited<u8> = Awaited::default();
+        held.poured(0, 600, At::on((3, 16), 250));
+        held.poured(0, 400, At::on((3, 16), 250));
+        held.poured(1, 0, At::on((3, 16), 250));
+        let now = held.held(At::on((3, 16), 250));
+        assert_eq!((now[0].1, now[1].1), (1000, 0));
+        assert_eq!(held.held(At::on((19, 16), 250))[0].1, 500);
     }
 }

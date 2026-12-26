@@ -106,6 +106,7 @@ mod acting;
 mod asks;
 mod bed;
 mod belief;
+pub mod belong;
 mod book;
 mod carer;
 #[cfg(test)]
@@ -4083,6 +4084,9 @@ pub struct Mind {
     /// The presences it expects in its night and what it lacks of them
     /// (D79, the lack of what is expected, in shadow): read by no choice.
     presence: presence::Held,
+    /// Whose the things are by the effort seen, and what it expects of
+    /// what each brings (D80, in shadow).
+    belong: belong::Held,
     /// The circle of its own (lot D2 of the moves, law 4): the people it
     /// lived with the most lately, kin unfaded ([`Mind::circle_dawn`]).
     own: Vec<circle::Close>,
@@ -4663,6 +4667,7 @@ impl Mind {
             embrace: desire::Held::default(),
             deaths_seen: Vec::new(),
             presence: presence::Held::default(),
+            belong: belong::Held::default(),
             own: Vec::new(),
             beds: Vec::new(),
             book: book::Book::default(),
@@ -7706,6 +7711,8 @@ pub struct Brains {
     soi_lived: u64,
     /// The counter of the pages' door ([`page::Tally`], a measure).
     pages_tally: page::Tally,
+    /// The layings counted for the belonging (D80, a measure).
+    belong_tally: belong::Tally,
     /// The asks for the act for two perceived by the one asked and not
     /// yet answered by its weighing: who asked, of whom ([`desire`]).
     embrace_asks: Vec<(BodyId, BodyId)>,
@@ -8940,6 +8947,7 @@ impl Brains {
             stores_learnt: store::StoresLearnt::default(),
             soi_lived: 0,
             pages_tally: page::Tally::default(),
+            belong_tally: belong::Tally::default(),
             embrace_asks: Vec::new(),
             soi_told: 0,
             effort_learnt: 0,
@@ -9617,6 +9625,7 @@ impl Brains {
         self.hearth_events(events, world, rules);
         self.see_eaten(events, world, rules);
         self.see_laid(events, world, rules);
+        self.belong_events(events, world, rules);
         self.took_own(events);
         self.count_gathers(events, world, rules);
         self.count_effort(events, world.tick().0, rules);

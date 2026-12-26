@@ -765,6 +765,9 @@ impl Report {
         // --- the lack of what is expected, in shadow (D79, 26 December 2026) ---
         out.push_str(",\n  \"lack\": ");
         layout(&value["lack"], 1, &mut out);
+        // --- the belonging, in shadow (D80, 26 December 2026) ---
+        out.push_str(",\n  \"belonging\": ");
+        layout(&self.belonging, 1, &mut out);
         // --- the campements (D64, 2 December 2026): last ---
         out.push_str(",\n  \"campements\": ");
         layout(&value["campements"], 1, &mut out);
