@@ -25763,15 +25763,17 @@ mod tests {
         (world, rules, id, brains)
     }
 
-    /// Makes `id` weigh nearness hard (a tile of walk takes it a game
-    /// hour, [`a_trip_is_worth_its_net_rate_the_walk_home_counted`], and
+    /// Makes `id` weigh nearness hard (a tile of walk takes it four game
+    /// hours, [`a_trip_is_worth_its_net_rate_the_walk_home_counted`], and
     /// its effort is free): the bramble beside it stays its choice, while
     /// the valley holds richer plants a short walk away that its own pace
-    /// would send it to. The tests on the bramble are about hunger, stores
+    /// would send it to (since the plants' recipe, D81, a carpet of
+    /// bilberries three tiles from this bramble: at one hour a tile it
+    /// walked to it). The tests on the bramble are about hunger, stores
     /// and night, not about the choice of plant.
     fn near_sighted(brains: &mut Brains, id: BodyId) {
         let mind = brains.minds.get_mut(&id).unwrap();
-        mind.tile_umin = HOUR_UMIN;
+        mind.tile_umin = 4 * HOUR_UMIN;
         mind.effort_j = (0, 0);
     }
 
@@ -26857,6 +26859,11 @@ mod tests {
         // Plants seen as far as the terrain's sight (60 on grass, 25
         // chunks): more than a turn places (D53's 30 tiles see nine).
         rules.needs.thought.plant_sight_tiles = 60;
+        // A notebook wide enough for all it sees: what the notebook
+        // forgets when full is another law's (since the plants' recipe,
+        // D81, more places bear food in this sight than it keeps, and the
+        // places kept turn by turn are then not those of one look).
+        rules.needs.thought.places_remembered = 1000;
         run_to(&mut world, &rules, 28);
         let id = body_by(&mut world, &bramble);
         let at = world.body(id).unwrap().pos();
