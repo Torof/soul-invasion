@@ -403,12 +403,23 @@ uniform sampler2DArray marsh_set : repeat_enable, filter_linear_mipmap_anisotrop
 uniform int marsh_tiles = 0;
 uniform float marsh_tile_m = 16.0;
 
+// The marsh lies level (26 December 2026): as drawn, its islands and the
+// water's streaks all run down to the right, and the ground read as a
+// slope. The tiles are laid sheared, each column of the map marsh_shear
+// lower than the one to its west, so those lines lie level and what
+// stands (the moss's blades) stays upright. The squares of the map are
+// taken in the sheared space, so the tiles join as before.
+// marsh_shear is réglé: set by the project lead's eye in the game.
+uniform float marsh_shear = 0.5;
+vec2 marsh_sheared(vec2 v) {
+	return vec2(v.x, v.y + marsh_shear * v.x);
+}
 vec3 marsh_at(vec2 p, vec2 dx, vec2 dy) {
-	vec2 marsh_uv = p / marsh_tile_m;
+	vec2 marsh_uv = marsh_sheared(p) / marsh_tile_m;
 	ivec2 cell = ivec2(floor(marsh_uv));
 	uint h = slope_turf_hash(uint(cell.x) ^ slope_turf_hash(uint(cell.y)));
 	return textureGrad(marsh_set, vec3(marsh_uv, float(h % uint(marsh_tiles))),
-		dx / marsh_tile_m, dy / marsh_tile_m).rgb;
+		marsh_sheared(dx) / marsh_tile_m, marsh_sheared(dy) / marsh_tile_m).rgb;
 }
 
 // The slopes' one rule (the lead, 14 November 2026 in the evening:

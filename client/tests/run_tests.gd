@@ -689,9 +689,9 @@ func _test_the_ground_index_says_what_each_canvas_draws() -> void:
 		for cx in range(-8, 8):
 			used[ChunkView.marsh_tile_at(Vector2i(cx * 16, cy * 16), 6)] = true
 	_check(used.size() == 6, "every tile of the six is laid somewhere: %s" % [used.keys()])
-	_check(ChunkView.marsh_tile_at(Vector2i(1872, 3088), 6) == ChunkView.marsh_tile_at(Vector2i(1872 + 15, 3088 + 15), 6), "one tile a square of 16 m")
-	_check(ChunkView.marsh_tile_at(Vector2i(-1, -1), 6) == ChunkView.marsh_tile_at(Vector2i(-16, -16), 6), "west and north of the origin too")
-	_check(ChunkView.marsh_tile_at(Vector2i(1872, 3088), 6) == ChunkView.slope_turf_variant(Vector2i(117, 193), 6), "chosen by the hash of the square, the shader's")
+	_check(ChunkView.marsh_tile_at(Vector2i(1872, 3088), 6) == ChunkView.marsh_tile_at(Vector2i(1872 + 15, 3088), 6), "one tile a square of 16 m, taken in the sheared space")
+	_check(ChunkView.marsh_tile_at(Vector2i(-1, -1), 6) == ChunkView.marsh_tile_at(Vector2i(-16, -1), 6), "west and north of the origin too")
+	_check(ChunkView.marsh_tile_at(Vector2i(1872, 3088), 6) == ChunkView.slope_turf_variant(Vector2i(117, 251), 6), "chosen by the hash of the square, the shader's")
 	var grass_material := ChunkView.ground_material("grass")
 	ChunkView.want_marsh()
 	var set: Texture2DArray = grass_material.get_shader_parameter("marsh_set")
