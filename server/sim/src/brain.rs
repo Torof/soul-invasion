@@ -23661,6 +23661,7 @@ fn weigh_move_read(
                 drawn,
                 balance,
                 joined: weighed.joined,
+                fire: Some((present, lives)),
             },
         )
     });
@@ -23719,6 +23720,7 @@ fn move_thought_read(
             drawn: c.drawn,
             balance: value,
             joined: true,
+            fire: None,
         },
     );
     Some(moved::MoveRead {

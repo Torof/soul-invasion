@@ -116,11 +116,31 @@ impl MoveReads {
                 })
                 .collect()
         };
+        let ids = |list: &[BodyId]| list.iter().map(|b| b.0).collect::<Vec<_>>();
         let rows: Vec<Value> = self
             .rows
             .iter()
             .map(|row| {
                 let r = &row.read;
+                let place = json!({
+                        "balance": r.place.balance,
+                        "home": r.place.home,
+                        "to": r.place.to,
+                        "lived": r.place.lived,
+                        "spots": [r.place.spots.0, r.place.spots.1],
+                        "before": r.place.before.map(|v| i64::try_from(v).unwrap_or(-1)),
+                        "r5": needs(&r.place.needs[0]),
+                        "body": needs(&r.place.needs[1]),
+                });
+                let hearth = json!({
+                    "patience": r.hearth.patience,
+                    "without": r.hearth.without,
+                    "balance": r.hearth.balance,
+                    "told": !r.thought && !r.alone,
+                    "came": ids(&r.hearth.came),
+                    "stayed": ids(&r.hearth.near),
+                    "unheard": ids(&r.hearth.away),
+                });
                 json!({
                     "day": row.day,
                     "body": r.body.0,
@@ -154,16 +174,8 @@ impl MoveReads {
                     "unknown": r.unknown,
                     "reread": [r.reread.0, r.reread.1],
                     "shadow": r.shadow,
-                    "place": {
-                        "balance": r.place.balance,
-                        "home": r.place.home,
-                        "to": r.place.to,
-                        "lived": r.place.lived,
-                        "spots": [r.place.spots.0, r.place.spots.1],
-                        "before": r.place.before.map(|v| i64::try_from(v).unwrap_or(-1)),
-                        "r5": needs(&r.place.needs[0]),
-                        "body": needs(&r.place.needs[1]),
-                    },
+                    "hearth": hearth,
+                    "place": place,
                 })
             })
             .collect();

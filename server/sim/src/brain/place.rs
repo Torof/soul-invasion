@@ -124,6 +124,41 @@ pub(super) fn discounted(stay: u64, half_days: u64) -> i64 {
     i64::try_from(sum).unwrap_or(i64::MAX)
 }
 
+/// The journées without one who is not there and of whom nothing says
+/// when it is there again, as a mind counts them now, in thousandths (the
+/// hearth, step 1, 26 December 2026; **in shadow, a trial, not a law
+/// validated**: read by the move's trace alone, [`super::moved`]). No end and no bound: what is
+/// lost weighs less as it gets older, as every memory does
+/// ([`super::belief::aged`]: `season / (season + d)` at `d` journées),
+/// and each journée ahead counts by its patience ([`discounted`]:
+/// `H / (H + d)`); the two together sum to a finite time, the patience
+/// alone does not (its sum grows without end). The sum over every
+/// journée ahead of `H·S / ((H + d)(S + d))`, by its closed form: the
+/// harmonic steps between the two when they differ, else its first `H`
+/// terms and what is left past them. `None` with no patience to
+/// discount by (`half_days` 0) or no season: no finite sum.
+pub(super) fn without_end(half_days: u64, season: u64) -> Option<i64> {
+    const UNIT: u128 = 1_000_000_000;
+    if half_days == 0 || season == 0 {
+        return None;
+    }
+    let (lo, hi) = (
+        u128::from(half_days.min(season)),
+        u128::from(half_days.max(season)),
+    );
+    let sum = if lo == hi {
+        let near: u128 = (1..=lo)
+            .map(|d| lo * lo * UNIT / ((lo + d) * (lo + d)))
+            .sum();
+        // Past them: between 1 / (2H + 1) and 1 / 2H of H², at the middle.
+        near + lo * lo * UNIT * 2 / (4 * lo + 1)
+    } else {
+        let steps: u128 = (lo + 1..=hi).map(|k| UNIT / k).sum();
+        lo * hi * steps / (hi - lo)
+    };
+    i64::try_from(sum / (UNIT / 1000)).ok()
+}
+
 /// A journée lost to settling, in per mille of a day of need: a whole
 /// journée of need (the design's « une journée environ »; lot D1, round 2,
 /// the project lead, 11 December 2026). Before, a day of the body's own
@@ -413,6 +448,45 @@ mod tests {
         let s = discounted(16, 16);
         assert!((10_800..=10_900).contains(&s), "{s}");
         assert_eq!(discounted(16, 0), 16_000);
+    }
+
+    /// The edge a run cannot show: the time without one who is not there
+    /// is the sum, journée after journée, of what its patience keeps of a
+    /// journée ahead times what a memory keeps at that age, and it ends
+    /// by itself, where the patience alone never does.
+    #[test]
+    fn what_is_lost_fades_as_a_memory_does_and_the_time_without_ends_by_itself() {
+        for (half, season) in [(8u64, 16u64), (16, 16), (40, 16), (1, 16), (16, 3)] {
+            let n = 200_000u64;
+            let direct: u128 = (1..=n)
+                .map(|d| {
+                    let kept = crate::brain::belief::aged(
+                        1_000_000_000_000,
+                        u32::try_from(d).unwrap(),
+                        u32::try_from(season).unwrap(),
+                    );
+                    u128::from(kept) * u128::from(half) / u128::from(half + d)
+                })
+                .sum();
+            // What is left past the last journée summed: H·S / n.
+            let whole = i64::try_from(direct / 1_000_000_000).unwrap()
+                + i64::try_from(half * season * 1000 / n).unwrap();
+            let closed = without_end(half, season).unwrap();
+            assert!(
+                (closed - whole).abs() <= 25,
+                "{half} {season}: {closed} {whole}"
+            );
+        }
+        // Half at a season both ways: some ten journées and a half.
+        let t = without_end(8, 16).unwrap();
+        assert!((10_500..=10_700).contains(&t), "{t}");
+        // More than a stay of thirteen journées, less than a cycle.
+        assert!(t > discounted(13, 8) && t < discounted(64, 8));
+        // The patience alone has no end: it grows with every journée more.
+        // (each fourfold of the journées adds as much again).
+        assert!(discounted(1000, 8) > discounted(250, 8) + 8_000);
+        assert!(discounted(4000, 8) > discounted(1000, 8) + 8_000);
+        assert_eq!(without_end(0, 16), None);
     }
 
     #[test]

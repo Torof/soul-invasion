@@ -50,6 +50,34 @@ impl Whose {
     }
 }
 
+/// Those `mind` believes hold the place `at` (the hearth, step 1, 26
+/// December 2026, a measure: a thing held belongs to those it saw hold it):
+/// whoever it has itself seen sleep there ([`Mind::bed_of`]: the nights
+/// it lay near it, counted), within the tiles of a night lying near
+/// (`moving.circle_near_tiles`), the grain its counted nights have. One
+/// it believes dead sleeps nowhere. Never kept: read when asked.
+pub(super) fn holders(
+    rules: &Content,
+    mind: &Mind,
+    (today, season): (u32, u32),
+    at: Pos,
+) -> Vec<BodyId> {
+    let near = i32::try_from(rules.needs.moving.circle_near_tiles).unwrap_or(i32::MAX);
+    let mut sleepers: Vec<BodyId> = mind
+        .beds
+        .iter()
+        .map(|b| b.who)
+        .filter(|&who| !mind.absences.assumes(who))
+        .filter(|&who| {
+            mind.bed_of(who, today, season)
+                .is_some_and(|bed| super::within(bed, at, near))
+        })
+        .collect();
+    sleepers.sort_unstable();
+    sleepers.dedup();
+    sleepers
+}
+
 /// Whose a thing lying is, as a mind believes it (the model « whose a
 /// thing is », its lot 1, 25 December 2026, D78 amended; the project
 /// lead's choice 1: « posé se voit »). **In shadow: read by the measure
@@ -97,18 +125,7 @@ pub(super) fn believed(
         return Believed::Nobody;
     }
     let near = i32::try_from(rules.needs.moving.circle_near_tiles).unwrap_or(i32::MAX);
-    let mut sleepers: Vec<BodyId> = mind
-        .beds
-        .iter()
-        .map(|b| b.who)
-        .filter(|&who| !mind.absences.assumes(who))
-        .filter(|&who| {
-            mind.bed_of(who, today, season)
-                .is_some_and(|bed| super::within(bed, at, near))
-        })
-        .collect();
-    sleepers.sort_unstable();
-    sleepers.dedup();
+    let sleepers = holders(rules, mind, (today, season), at);
     let among = super::within(mind.ways.home, at, near);
     if sleepers.is_empty() && !among {
         return Believed::Someone;

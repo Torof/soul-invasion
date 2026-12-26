@@ -203,8 +203,44 @@ pub struct MoveRead {
     pub shadow: [i64; 12],
     /// The place read one way, in shadow ([`PlaceRead`]).
     pub place: PlaceRead,
+    /// Those who hold its home with it and the time without them, in
+    /// shadow ([`HearthRead`]).
+    pub hearth: HearthRead,
     /// The tick.
     pub at: u64,
+}
+
+/// A move read with the time without one's own (the hearth, step 1, 26
+/// December 2026; the model
+/// `content/ai-reserve/review/plan/cerveau/modele-le-foyer-est-le-groupe-2026-12-26.md`,
+/// its laws 1, 2 and 4). **In shadow, and a trial: no law validated, read
+/// by nothing.** Those it believes hold its home with it
+/// (`super::whose::holders`: whoever it saw sleep there), each as the
+/// weighing counted it: coming (with it in both worlds, or living at the
+/// place weighed: a word said, a hand up, one it carries), within the
+/// voice and not coming, or not there. And its ties counted over the time
+/// without those who do not come instead of over its stay: no move
+/// carries its return, so that time has no end, and is made finite by no
+/// bound (`super::place::without_end`: what is lost fades as a memory
+/// ages, times its patience). The ties a journée are the weighing's own,
+/// all of them at once, gained or lost (those who come weigh nothing in
+/// them already): a composition of this measure, named.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct HearthRead {
+    /// Its patience: the journées ahead at which a journée is worth half.
+    pub patience: u64,
+    /// The journées without those who do not come, as it counts them
+    /// now, in thousandths; `None`: no finite sum (no patience to
+    /// discount by).
+    pub without: Option<i64>,
+    /// Its balance with its ties counted over that time.
+    pub balance: Option<i64>,
+    /// Of those who hold its home with it: who comes.
+    pub came: Vec<BodyId>,
+    /// Who was within the voice and does not come.
+    pub near: Vec<BodyId>,
+    /// Who was not there.
+    pub away: Vec<BodyId>,
 }
 
 /// The readings of a place one way, in their order in
@@ -297,6 +333,55 @@ pub(super) struct Weighing<'a> {
     pub(super) drawn: u32,
     pub(super) balance: i64,
     pub(super) joined: bool,
+    /// Those within the voice and where each lives in its two worlds, as
+    /// the weighing counted them; `None`: a thought, said to nobody.
+    pub(super) fire: Option<Fire<'a>>,
+}
+
+/// Those within a voice, and where each lives in the two worlds weighed.
+pub(super) type Fire<'a> = (&'a [BodyId], &'a dyn Fn(BodyId) -> Option<worlds::Lives>);
+
+/// [`HearthRead`] of a weighing.
+fn hearth_read(
+    world: &World,
+    rules: &Content,
+    mind: &Mind,
+    to: Pos,
+    w: &Weighing<'_>,
+) -> HearthRead {
+    let season = super::season_days(world).max(1);
+    let patience = mind.half_days(rules, season);
+    let without = place::without_end(patience, u64::from(season));
+    let per_day = w.ties.per_day;
+    let balance = without.map(|t| {
+        (w.balance - w.frame.ties(per_day)).saturating_add(per_day.saturating_mul(t) / 1000)
+    });
+    let chain = i32::try_from(rules.needs.camps.chain_tiles).unwrap_or(i32::MAX);
+    let mut read = HearthRead {
+        patience,
+        without,
+        balance,
+        ..HearthRead::default()
+    };
+    for who in super::whose::holders(rules, mind, (today_u32(world), season), mind.ways.home) {
+        let (present, lives) = match w.fire {
+            Some((present, lives)) => (present.contains(&who), lives(who)),
+            None => (false, None),
+        };
+        let comes = match lives {
+            Some(worlds::Lives::With) => true,
+            Some(worlds::Lives::At(q)) => super::within(q, to, chain),
+            None => false,
+        };
+        if comes {
+            read.came.push(who);
+        } else if present {
+            read.near.push(who);
+        } else {
+            read.away.push(who);
+        }
+    }
+    read
 }
 
 /// The groves `mind`'s notes know within reach of the note of `at` (its
@@ -731,6 +816,7 @@ pub(super) fn read(
             w,
             (1000 + urgency + care, takes),
         ),
+        hearth: hearth_read(world, rules, mind, to, w),
         at: world.tick().0,
     }
 }
@@ -765,6 +851,44 @@ mod tests {
         assert_eq!(share(&Known::Figure(3000), one, 0, Some(1000)), Some(1000));
         assert_eq!(share(&Known::Mouth(400), one, 0, Some(1000)), Some(400));
         assert_eq!(share(&Known::Nothing, one, 0, None), None);
+    }
+
+    /// The guard of the shadow (the hearth, step 1): no weighing reads who
+    /// holds a home nor the time without them; they are named by this
+    /// trace alone, beside where each is written.
+    #[test]
+    fn no_weighing_reads_who_holds_a_home_nor_the_time_without_them() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut files = vec![dir.join("brain.rs")];
+        files.extend(
+            std::fs::read_dir(dir.join("brain"))
+                .expect("the brain's sources")
+                .map(|e| e.expect("a file").path()),
+        );
+        assert!(files.len() > 60, "{}", files.len());
+        let words = [
+            ["without", "end"].join("_"),
+            ["Hearth", "Read"].join(""),
+            ["hearth", "read"].join("_"),
+            ["whose", "holders"].join("::"),
+        ];
+        for path in files {
+            let name = path.file_name().unwrap().to_str().unwrap().to_owned();
+            let text = std::fs::read_to_string(&path).expect("a source");
+            let whole = text.split("#[cfg(test)]").next().expect("the module");
+            let allowed = |word: &str| match name.as_str() {
+                "moved.rs" => true,
+                // Where the time is written, and read by nothing there.
+                "place.rs" => word == words[0] && whole.matches(word).count() == 1,
+                _ => false,
+            };
+            for word in &words {
+                assert!(
+                    !whole.contains(word.as_str()) || allowed(word),
+                    "{name} reads {word}"
+                );
+            }
+        }
     }
 
     #[test]
