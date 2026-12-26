@@ -33313,7 +33313,7 @@ mod tests {
             "her way from her home to where she gathered"
         );
         assert_eq!(ends(infant), ends(mother), "its routes end where hers do");
-        assert!(brains.minds[&infant].carte.thread().is_empty());
+        assert_eq!(brains.minds[&infant].carte.thread(), &[]);
         assert_eq!(brains.minds[&infant].carte.detour_permille(), 1000);
     }
 
