@@ -425,18 +425,16 @@ impl Sequels {
     /// `thing` came back on `day`, `gap` journées after its coming
     /// before.
     fn back_after_itself(&mut self, thing: Noted, day: u32, gap: u32) {
-        let at = match self.periods.iter().position(|p| p.thing == thing) {
-            Some(i) => i,
-            None => {
-                self.periods.push(Period {
-                    thing,
-                    after: [0; BUCKETS],
-                    days: [0; BUCKETS],
-                    last: [0; BUCKETS],
-                });
-                self.periods.len() - 1
-            }
-        };
+        let known = self.periods.iter().position(|p| p.thing == thing);
+        let at = known.unwrap_or_else(|| {
+            self.periods.push(Period {
+                thing,
+                after: [0; BUCKETS],
+                days: [0; BUCKETS],
+                last: [0; BUCKETS],
+            });
+            self.periods.len() - 1
+        });
         let (p, b) = (&mut self.periods[at], bucket(gap));
         p.after[b] = p.after[b].saturating_add(1);
         p.days[b] = p.days[b].saturating_add(gap);
@@ -1127,7 +1125,10 @@ mod tests {
         let text = include_str!("sequel.rs");
         let whole = text.split("#[cfg(test)]").next().expect("the module");
         let reads = whole.matches(".periods").count();
-        assert_eq!(reads, 5, "the period is found, made and written in one place, shown in one");
+        assert_eq!(
+            reads, 5,
+            "the period is found, made and written in one place, shown in one"
+        );
     }
 
     /// A thing came back after itself when the look-back finds its bound,
