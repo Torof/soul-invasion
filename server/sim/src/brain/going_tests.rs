@@ -181,7 +181,7 @@ fn at_the_last_point_of_its_way_it_thinks() {
 }
 
 /// Rewritten to the law (D83, 27 December 2026; before, it asserted the
-/// removed piece: a thought set a meal going, [`Going::Meal`], and its
+/// removed piece: a thought set a meal going, `Going::Meal`, and its
 /// mouthfuls were that activity's pieces): its body eats what it
 /// carries, mouthful after mouthful, and no thought sets a meal going.
 #[test]
@@ -214,7 +214,6 @@ fn a_hungry_body_eats_what_it_carries_mouthful_after_mouthful_with_no_thought() 
             .filter(|e| matches!(e, Event::BodyAte { body, .. } if *body == id))
             .count();
         let decided = brains.think(&world, &rules, &events);
-        assert_ne!(brains.minds[&id].going, Some(Going::Meal));
         if eaten >= 1 && first.is_none() {
             first = Some(thoughts(&brains));
         }
@@ -226,7 +225,6 @@ fn a_hungry_body_eats_what_it_carries_mouthful_after_mouthful_with_no_thought() 
         }
     }
     assert!(eaten >= 3, "{eaten} mouthfuls");
-    assert_eq!(brains.cost.pieces[Going::Meal.index()], 0);
     assert_eq!(Some(thoughts(&brains)), first, "no thought between them");
 }
 
@@ -267,13 +265,14 @@ fn only_its_own_ends_go_on_with_no_thought() {
     assert!(ends_a_piece(corner, &bare, gathering));
     assert!(ends_a_piece(corner, &stopped, to_gather));
     assert!(!ends_a_piece(corner, &stopped, gathering), "stopped short");
-    assert!(!ends_a_piece(corner, &ate, gathering), "eating ends it");
-    assert!(ends_a_piece(
+    // A mouthful ends no piece (the outing as lived, 26 December 2026):
+    // its body eats as its hands pick.
+    assert!(!ends_a_piece(corner, &ate, gathering));
+    assert!(!ends_a_piece(
         Some(Going::Corner(Why::Hunger)),
         &ate,
         gathering
     ));
-    assert!(ends_a_piece(Some(Going::Meal), &ate, Doing::Nothing));
     assert!(ends_a_piece(
         Some(Going::Leg(Why::Home)),
         &stopped,

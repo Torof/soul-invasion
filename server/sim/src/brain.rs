@@ -4131,9 +4131,6 @@ pub struct Mind {
     /// the trip's worth by its memory (the light brain, lot 3): what it
     /// sees there on arrival is judged against it.
     expected: Option<(PlaceKey, i64)>,
-    /// The food lying at its feet it is eating mouthful after mouthful
-    /// (the light brain, lot 4): seen as it eats, while it is still there.
-    eating: Option<ItemId>,
     /// Its body is at a meal its hand began ([`hand`], D83): it goes on
     /// until its body says enough.
     at_meal: bool,
@@ -4765,7 +4762,6 @@ impl Mind {
             foreseen_rang: false,
             in_hands: false,
             expected: None,
-            eating: None,
             at_meal: false,
             hand_refused: Vec::new(),
             past: (false, false, false, false),
@@ -7929,6 +7925,8 @@ pub struct Brains {
     /// turn (7 December 2026): a thing told and kept by nobody is freed
     /// once the vivarium has read the night's news.
     told_tonight: Vec<RecordId>,
+    /// The minds whose thought waited a turn for their body ([`hand`]).
+    waited: BTreeSet<BodyId>,
     /// Who lay down at each camp tonight, by the fire of their home's
     /// campement at dusk (D64, 2 December 2026; before, the 16-tile place
     /// of the home): the fire's circle, a campement's neighbours sharing
@@ -9152,6 +9150,7 @@ impl Brains {
             memory: Store::new(),
             nights: Vec::new(),
             told_tonight: Vec::new(),
+            waited: BTreeSet::new(),
             at_fire: BTreeMap::new(),
             lay_to_talk: BTreeMap::new(),
             ears: ears::Ears::default(),
@@ -9897,10 +9896,14 @@ impl Brains {
                 break;
             }
             // Its hand at its mouth, its thought comes after the mouthful
-            // ([`hand`], D83): it stays due. A danger does not wait.
-            if eats.contains_key(&id) && !urgent.contains(&id) {
+            // ([`hand`], D83): it stays due. A danger does not wait. One
+            // turn at most (the outing as lived, 30 December 2026): a body
+            // that takes turn after turn does not keep its mind from
+            // thinking.
+            if eats.contains_key(&id) && !urgent.contains(&id) && self.waited.insert(id) {
                 continue;
             }
+            self.waited.remove(&id);
             let (Some(mind), Some(body)) = (self.minds.get_mut(&id), world.body(id)) else {
                 continue;
             };
