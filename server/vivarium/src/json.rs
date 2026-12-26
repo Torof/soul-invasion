@@ -832,6 +832,11 @@ impl Report {
         layout(&json!(sim::brain::moved::PLACE_READS), 1, &mut out);
         out.push_str(",\n  \"move_reads\": ");
         layout_lines(&self.move_reads.json(), 1, &mut out);
+        // --- the return measured (26 December 2026) ---
+        out.push_str(",\n  \"gather_end_columns\": ");
+        layout(&json!(crate::gather_ends::COLUMNS), 1, &mut out);
+        out.push_str(",\n  \"gather_ends\": ");
+        layout_lines(&self.gather_ends.json(), 1, &mut out);
         // --- the circles (12 December 2026): last ---
         out.push_str(",\n  \"circles\": ");
         layout_lines(&self.circles_json(), 1, &mut out);
