@@ -1392,6 +1392,25 @@ mod tests {
             kinds.contains("Water") && kinds.contains("Forest"),
             "{kinds:?}"
         );
+        // The marsh reaches the client (D71, protocol v33): in the frame
+        // of a chunk of the lake's marsh, the waterlogged grass is told
+        // `marsh`, tile for tile, and nothing else is.
+        let shared = crate::net::Shared::new(&world, &content, 1, 1.0);
+        let chunk = sim::map::ChunkPos { x: 58, y: 96 };
+        let sent = shared.chunk_message(chunk).expect("on the map");
+        let frame = protocol::decode_chunk(&sent.frame).expect("a whole frame");
+        let origin = chunk.origin();
+        let mut marsh = 0;
+        for (i, tile) in frame.tiles.iter().enumerate() {
+            let at = sim::Pos::new(
+                origin.x + i32::try_from(i % 32).unwrap(),
+                origin.y + i32::try_from(i / 32).unwrap(),
+            );
+            let told = *tile == protocol::Terrain::Marsh;
+            assert_eq!(told, ours.waterlogged(at), "{at:?}");
+            marsh += usize::from(told);
+        }
+        assert!(marsh > 0, "the chunk holds marsh");
         // Nobody lives on it until a client's body is born.
         assert_eq!(world.bodies().len(), 0);
         // A recipe that is not there is an error, never a panic.

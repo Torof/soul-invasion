@@ -653,6 +653,50 @@ func _test_the_ground_index_says_what_each_canvas_draws() -> void:
 	_check(shown == ["forest", "grass"], "one canvas a terrain drawn, none for the water: %s" % [shown])
 	view.free()
 	TerrainGrid.clear(origin, 32)
+	# The marsh (D71, protocol v33): grass whose ground is waterlogged is
+	# the grass's canvas, marked; the forest spills over it as over grass,
+	# and the land under the water's bank beside it is marsh.
+	var wet: Array = []
+	for y in 32:
+		for x in 32:
+			wet.append("forest" if x < 10 else ("water" if x >= 24 else "marsh"))
+	WaterMeshes.map_size = Vector2i(1024, 1024)
+	var marsh_view := ChunkView.new()
+	marsh_view.show_chunk(origin, 32, wet, [], {})
+	marsh_view._draw_ground_layers()
+	WaterMeshes.map_size = map_size
+	var marsh := grass | GroundIndex.WATERLOGGED
+	_check(TerrainGrid.code_of("marsh") == TerrainGrid.MARSH and TerrainGrid.MARSH == 7, "the marsh is terrain 7, as the server's protocol says")
+	_check(at.call(15, 5)[0] == marsh, "the marsh is the grass's canvas, marked waterlogged: %s" % at.call(15, 5))
+	_check(at.call(10, 5)[0] == marsh | GroundIndex.FRINGE and at.call(5, 5)[0] == forest, "the wood spills over the marsh as over the grass: %s" % at.call(10, 5))
+	_check(at.call(24, 5)[0] == marsh and at.call(25, 5)[0] == 0, "the marsh lies under the water at the bank: %s" % at.call(24, 5))
+	shown = []
+	for child in marsh_view.get_children():
+		if child is ChunkView.GroundCanvas and (child as ChunkView.GroundCanvas).shown:
+			shown.append((child as ChunkView.GroundCanvas).terrain)
+	shown.sort()
+	_check(shown == ["forest", "grass"], "the marsh has no canvas of its own: %s" % [shown])
+	marsh_view.free()
+	TerrainGrid.clear(origin, 32)
+	# Its tiles: six, there, one a square of 16 m of the map, always the
+	# same at the same place, and all six used.
+	var paths := ChunkView.marsh_paths()
+	_check(paths.size() == 6, "the marsh has six tiles: %d" % paths.size())
+	for path: String in paths:
+		_check(ResourceLoader.exists(path), "the marsh tile is there: %s" % path)
+	var used := {}
+	for cy in range(-8, 8):
+		for cx in range(-8, 8):
+			used[ChunkView.marsh_tile_at(Vector2i(cx * 16, cy * 16), 6)] = true
+	_check(used.size() == 6, "every tile of the six is laid somewhere: %s" % [used.keys()])
+	_check(ChunkView.marsh_tile_at(Vector2i(1872, 3088), 6) == ChunkView.marsh_tile_at(Vector2i(1872 + 15, 3088), 6), "one tile a square of 16 m, taken in the sheared space")
+	_check(ChunkView.marsh_tile_at(Vector2i(-1, -1), 6) == ChunkView.marsh_tile_at(Vector2i(-16, -1), 6), "west and north of the origin too")
+	_check(ChunkView.marsh_tile_at(Vector2i(1872, 3088), 6) == ChunkView.slope_turf_variant(Vector2i(117, 251), 6), "chosen by the hash of the square, the shader's")
+	var grass_material := ChunkView.ground_material("grass")
+	ChunkView.want_marsh()
+	var set: Texture2DArray = grass_material.get_shader_parameter("marsh_set")
+	_check(ChunkView.marsh_drawn and int(grass_material.get_shader_parameter("marsh_tiles")) == 6 and set != null and set.get_layers() == 6 and set.get_width() == 2048, "with the first marsh the grass's canvas holds the six tiles, 2048 px each")
+	_check(ChunkView.ground_material("forest").get_shader_parameter("marsh_tiles") == null, "the forest's canvas lays no marsh")
 
 
 ## Each ground canvas draws the rows of tiles it covers, not the whole
@@ -1024,11 +1068,11 @@ func _golden_messages(name: String) -> Array[Dictionary]:
 
 ## One of each server message, as the server writes it (its test
 ## `the_golden_messages_are_the_clients` keeps
-## tests/fixtures/server_messages_v32.jsonl), handled by the client as a
+## tests/fixtures/server_messages_v33.jsonl), handled by the client as a
 ## message from the socket: every signal fires with the fields read back.
 ## A key renamed on one side only breaks this test or the server's.
 func _test_the_golden_server_messages_are_handled() -> void:
-	var messages := _golden_messages("server_messages_v32.jsonl")
+	var messages := _golden_messages("server_messages_v33.jsonl")
 	_check(messages.size() == 37, "37 golden server messages: %d" % messages.size())
 	var ClientScript: GDScript = load("res://net/client.gd")
 	var net: Node = ClientScript.new()
@@ -1145,10 +1189,10 @@ func _test_the_golden_server_messages_are_handled() -> void:
 
 ## One of each client message, as the server expects it (its test
 ## `the_golden_messages_are_the_clients` keeps
-## tests/fixtures/client_messages_v32.jsonl): the client builds the same
+## tests/fixtures/client_messages_v33.jsonl): the client builds the same
 ## from the same values, `stow` and `chunk_missing` included.
 func _test_the_golden_client_messages_are_built_the_same() -> void:
-	var messages := _golden_messages("client_messages_v32.jsonl")
+	var messages := _golden_messages("client_messages_v33.jsonl")
 	_check(messages.size() == 14, "14 golden client messages: %d" % messages.size())
 	var kinds := {}
 	for golden in messages:
@@ -1190,19 +1234,19 @@ func _test_the_golden_client_messages_are_built_the_same() -> void:
 
 
 ## The chunk frame the server's protocol writes (its test
-## `the_golden_chunk_is_the_clients` keeps tests/fixtures/chunk_v32.bin):
+## `the_golden_chunk_is_the_clients` keeps tests/fixtures/chunk_v33.bin):
 ## every field read back. A change of the layout on one side only breaks
 ## this test or the server's.
 func _test_the_golden_chunk_decodes() -> void:
-	var bytes := FileAccess.get_file_as_bytes("res://tests/fixtures/chunk_v32.bin")
-	_check(bytes.size() == 157, "the golden chunk is there: %d bytes" % bytes.size())
+	var bytes := FileAccess.get_file_as_bytes("res://tests/fixtures/chunk_v33.bin")
+	_check(bytes.size() == 160, "the golden chunk is there: %d bytes" % bytes.size())
 	_check(Protocol.binary_kind(bytes) == Protocol.BINARY_CHUNK, "a chunk frame")
 	var c := Protocol.decode_chunk(bytes, PackedStringArray(["m0", "m1", "m2", "m3", "m4"]))
 	_check(not c.is_empty(), "the golden chunk decodes")
 	if c.is_empty():
 		return
 	_check([c["x"], c["y"], c["version"]] == [3, -2, 7], "its place and version: %s" % [[c["x"], c["y"], c["version"]]])
-	_check(c["tiles"] == PackedByteArray([1, 2, 3, 4, 5, 6, 1, 3, 2, 2, 1, 1, 6, 6, 6, 5]), "its tiles: %s" % c["tiles"])
+	_check(c["tiles"] == PackedByteArray([1, 2, 3, 4, 5, 6, 1, 3, 2, 2, 1, 7, 6, 6, 6, 5]), "its tiles, a tile of marsh among them (code 7, protocol v33): %s" % c["tiles"])
 	_check(c["currents"] == PackedInt32Array([0, 0, 1059, 50, 3073, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 4095]), "its currents: %s" % c["currents"])
 	_check(c["heights"] == PackedInt32Array([0, 1, -1, 7, 32767, -32768, 120, 121, 0, 0, 0, 0, 5, 4, 3, 2]), "its heights: %s" % c["heights"])
 	_check(c["trees"] == PackedInt32Array([2, 43_999, -8_000, 0, 13_500, -5_750]), "its trees: %s" % c["trees"])
@@ -1228,18 +1272,18 @@ func _test_the_golden_chunk_decodes() -> void:
 
 
 ## The far view the server's protocol writes (its test
-## `the_golden_far_view_is_the_clients` keeps tests/fixtures/far_v32.bin,
+## `the_golden_far_view_is_the_clients` keeps tests/fixtures/far_v33.bin,
 ## protocol v30): its runs read back as the letters the JSON far view
 ## carried, and the net tells them as before.
 func _test_the_golden_far_view_decodes() -> void:
-	var bytes := FileAccess.get_file_as_bytes("res://tests/fixtures/far_v32.bin")
+	var bytes := FileAccess.get_file_as_bytes("res://tests/fixtures/far_v33.bin")
 	_check(Protocol.binary_kind(bytes) == Protocol.BINARY_FAR_VIEW, "a far view")
 	var far := Protocol.decode_far_view(bytes)
 	var cells := "..gggg" + "f".repeat(130) + "wobr"
 	_check(far == {"cell": 8, "x": -3, "y": 40, "width": 20, "height": 7, "cells": cells}, "every field read back: %s" % [far])
 	_check(Protocol.decode_far_view(bytes.slice(0, bytes.size() - 1)).is_empty(), "a far view cut short is refused")
 	_check(Protocol.decode_chunk(bytes, PackedStringArray()).is_empty(), "a far view is no chunk")
-	_check(Protocol.decode_far_view(FileAccess.get_file_as_bytes("res://tests/fixtures/chunk_v32.bin")).is_empty(), "a chunk is no far view")
+	_check(Protocol.decode_far_view(FileAccess.get_file_as_bytes("res://tests/fixtures/chunk_v33.bin")).is_empty(), "a chunk is no far view")
 	var net: Node = load("res://net/client.gd").new()
 	var told: Array = []
 	net.far_view.connect(func(cell: int, x: int, y: int, width: int, height: int, letters: String) -> void: told.append([cell, x, y, width, height, letters]))
@@ -1307,7 +1351,7 @@ func _test_a_chunks_fruit_alone_comes_into_its_frame() -> void:
 	_check(levels["ok"] and levels["levels"] == PackedByteArray([0, 8, 1, 2]), "digits read as levels: %s" % [levels])
 	_check(not Protocol.fruit_levels("19")["ok"] and not Protocol.fruit_levels("1a")["ok"], "past the top level, or no digit: refused")
 	_check(Protocol.fruit_levels("")["ok"], "no tree: no level")
-	var bytes := FileAccess.get_file_as_bytes("res://tests/fixtures/chunk_v32.bin")
+	var bytes := FileAccess.get_file_as_bytes("res://tests/fixtures/chunk_v33.bin")
 	var with := Protocol.with_fruit(bytes, PackedByteArray([1, 3]), PackedByteArray([7, 0]))
 	var before := Protocol.decode_chunk(bytes, PackedStringArray())
 	var after := Protocol.decode_chunk(with, PackedStringArray())
@@ -3122,7 +3166,7 @@ func _test_the_net_knows_when_the_window_came() -> void:
 	_check(not net.window_received(), "no window told yet: not received")
 	net._handle({"type": "view", "x": 3, "y": -2, "width": 2, "height": 1})
 	_check(not net.window_received(), "the window told, nothing came")
-	net._handle_chunk(FileAccess.get_file_as_bytes("res://tests/fixtures/chunk_v32.bin"))
+	net._handle_chunk(FileAccess.get_file_as_bytes("res://tests/fixtures/chunk_v33.bin"))
 	_check(not net.window_received(), "one of two came")
 	net.frames.received(Vector2i(4, -2), _frame_header(4, -2, 0))
 	net._handle({"type": "chunk_same", "x": 4, "y": -2, "version": 0})

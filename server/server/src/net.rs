@@ -1711,6 +1711,34 @@ impl Shared {
         })
     }
 
+    /// `tiles`, of `chunk` ([`Map::chunk`]), as the client is told them:
+    /// each terrain's own word, and `marsh` for the grass whose ground is
+    /// waterlogged (D71: the view's word, the world keeps its flag). A map
+    /// with no biome (the valley, a filled map) has no marsh and is not
+    /// asked tile by tile.
+    fn tiles_view(&self, chunk: ChunkPos, tiles: &[sim::Terrain]) -> Vec<Terrain> {
+        let origin = chunk.origin();
+        if self.map.biome(origin).is_none() {
+            return tiles.iter().copied().map(terrain_view).collect();
+        }
+        let side = CHUNK_SIZE as usize;
+        tiles
+            .iter()
+            .enumerate()
+            .map(|(i, &tile)| {
+                let at = Pos::new(
+                    origin.x + i32::try_from(i % side).expect("small chunk side"),
+                    origin.y + i32::try_from(i / side).expect("small chunk side"),
+                );
+                if tile == sim::Terrain::Grass && self.map.waterlogged(at) {
+                    Terrain::Marsh
+                } else {
+                    terrain_view(tile)
+                }
+            })
+            .collect()
+    }
+
     /// What the map and the seed give `chunk`, as the pool builds it:
     /// no lock the simulation thread takes is held while the plants are
     /// placed (D29). `None` off the map.
@@ -1722,7 +1750,7 @@ impl Shared {
             chunk,
             version,
             made: Some(Made {
-                tiles: tiles.into_iter().map(terrain_view).collect(),
+                tiles: self.tiles_view(chunk, &tiles),
                 trees: self.trees_in(chunk),
                 plants: self.plants_in(chunk),
                 currents: self.map.chunk_currents(chunk)?,
@@ -1991,6 +2019,7 @@ impl Shared {
                     Terrain::Ford => 'o',
                     Terrain::Brook => 'b',
                     Terrain::Rock => 'r',
+                    Terrain::Marsh => 'm',
                 })
                 .collect();
             writeln!(out, "  {line}")?;

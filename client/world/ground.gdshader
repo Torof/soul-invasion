@@ -20,6 +20,7 @@ uniform sampler2D ground_index : filter_nearest, repeat_enable;
 uniform int index_bit = 1;
 uniform float index_tiles = 640.0;
 const int INDEX_FOREST = 2;
+const int INDEX_WATERLOGGED = 8;
 const int INDEX_FRINGE = 128;
 // The images' derivatives are scaled by this: one mipmap level sharper.
 const float SHARPEN = 0.5;
@@ -391,6 +392,36 @@ int slope_turf_row(vec2 cell, vec2 flip) {
 	return clamp(int(round((deg - slope_angle_first) / step)), 0, slope_turf_angles - 1);
 }
 
+// The marsh (D71, 26 December 2026): where the index marks a tile
+// waterlogged, this canvas (the grass's: marsh_tiles is 0 on the others)
+// lays one of the marsh's tiles instead of the meadow. marsh_set holds
+// them, one layer a tile, any lying beside any other; each covers
+// marsh_tile_m metres of the map either way, read top-down as the
+// meadow; the layer is the hash of its square of the map
+// (ChunkView.marsh_tile_at mirrors it), so it never changes.
+uniform sampler2DArray marsh_set : repeat_enable, filter_linear_mipmap_anisotropic;
+uniform int marsh_tiles = 0;
+uniform float marsh_tile_m = 16.0;
+
+// The marsh lies level (26 December 2026): as drawn, its islands and the
+// water's streaks all run down to the right, and the ground read as a
+// slope. The tiles are laid sheared, each column of the map marsh_shear
+// lower than the one to its west, so those lines lie level and what
+// stands (the moss's blades) stays upright. The squares of the map are
+// taken in the sheared space, so the tiles join as before.
+// marsh_shear is réglé: set by the project lead's eye in the game.
+uniform float marsh_shear = 0.5;
+vec2 marsh_sheared(vec2 v) {
+	return vec2(v.x, v.y + marsh_shear * v.x);
+}
+vec3 marsh_at(vec2 p, vec2 dx, vec2 dy) {
+	vec2 marsh_uv = marsh_sheared(p) / marsh_tile_m;
+	ivec2 cell = ivec2(floor(marsh_uv));
+	uint h = slope_turf_hash(uint(cell.x) ^ slope_turf_hash(uint(cell.y)));
+	return textureGrad(marsh_set, vec3(marsh_uv, float(h % uint(marsh_tiles))),
+		marsh_sheared(dx) / marsh_tile_m, marsh_sheared(dy) / marsh_tile_m).rgb;
+}
+
 // The slopes' one rule (the lead, 14 November 2026 in the evening:
 // "the best picture we have ever had"). Where the ground at map point
 // `p` (tiles) slopes, `lit` is the slope's colour at canvas point
@@ -516,6 +547,12 @@ vec2 canvas_dx = vec2(duv_x.x - duv_x.y, duv_x.x + duv_x.y) * 4.0 * TILE_HALF_PX
 vec2 canvas_dy = vec2(duv_y.x - duv_y.y, duv_y.x + duv_y.y) * 4.0 * TILE_HALF_PX;
 vec3 slope = vec3(0.0);
 bool sloped = slopes_drawn > 0 && slope_lit(at, canvas, canvas_dx, canvas_dy, slope);
+if (!sloped && marsh_tiles > 0 && (bits & INDEX_WATERLOGGED) != 0) {
+	// The marsh's tile covers the pixel whole, as a slope does: nothing
+	// of the meadow shows and none of its layers is read.
+	slope = marsh_at(at, duv_x * 4.0, duv_y * 4.0);
+	sloped = true;
+}
 float grain = 0.0;
 // The variants' weights, once for every layer, and the derivatives the
 // layers are read with (varied_once).

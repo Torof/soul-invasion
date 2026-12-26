@@ -8,8 +8,9 @@ extends RefCounted
 ## Before, each canvas was a mesh of six vertices a tile, built in
 ## GDScript and held by the graphics card.
 ##
-## R: which canvases draw the tile, one bit each (BITS), and FRINGE when
-## the forest's canvas spills over it with a soft edge.
+## R: which canvases draw the tile, one bit each (BITS), WATERLOGGED when
+## the grass's canvas draws the marsh's ground there (D71), and FRINGE
+## when the forest's canvas spills over it with a soft edge.
 ## G: how near the forest is at the tile's top corner (its north-west
 ## corner on the map), 0 to 255: the spill's opacity at that corner,
 ## which the shader spreads over the diamond's two triangles exactly as
@@ -18,6 +19,8 @@ extends RefCounted
 const TILES := 640
 ## The bit of each textured terrain's canvas.
 const BITS := {"grass": 1, "forest": 2, "water": 4}
+## The tile is marsh: the grass's canvas lays the marsh's tiles on it.
+const WATERLOGGED := 8
 ## The forest's spill over another terrain (its opacity in G).
 const FRINGE := 128
 
