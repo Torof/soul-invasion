@@ -348,6 +348,14 @@ impl Brains {
                             .any(|e| matches!(e, Event::ItemRemoved { item: i, .. } if i == item));
                     let causes = self.causes_of(world, eater, (*item, lay));
                     let kj = u64::from(*energy_kj);
+                    // What another brought served it (D80, in shadow).
+                    if let Some(mind) = self.minds.get_mut(body) {
+                        for cause in &causes {
+                            if let Cause::Seen(by) = cause {
+                                mind.belong.served(*by, *item, At::of(world, rules));
+                            }
+                        }
+                    }
                     if let Some(mind) = self.minds.get(body) {
                         let worth = meal_worth(world, rules, (eater, mind), kj);
                         if let Some(mind) = self.minds.get_mut(body) {
@@ -435,6 +443,15 @@ impl Brains {
                 .collect();
             if causes.is_empty() {
                 causes.push(Cause::Unseen);
+            }
+            // What another brought served it (D80, in shadow).
+            for &(thing, at) in &burning {
+                if let (true, Some(by)) = (
+                    within(at, body.pos(), WARMTH_TILES),
+                    mind.whose.laid_by(thing),
+                ) {
+                    mind.belong.served(by, thing, At::of(world, rules));
+                }
             }
             mind.pages
                 .moved(Need::Cold, spared, &causes, &mut self.pages_tally);

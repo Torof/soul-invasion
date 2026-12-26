@@ -238,7 +238,7 @@ mod tests {
         let mut seen = 0;
         for file in files {
             let name = file.file_name().unwrap().to_string_lossy().into_owned();
-            if name == "lack.rs" || name == "presence.rs" {
+            if name == "lack.rs" || name == "presence.rs" || name == "belong.rs" {
                 continue;
             }
             let text = std::fs::read_to_string(&file).unwrap();

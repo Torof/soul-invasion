@@ -1660,6 +1660,22 @@ At each season's end (D77, lot 2 of the perception, 25 December 2026): what each
 | `tracts.seasons[].people[].seen_mj`, `.stale` | What they stood for when seen, and those whose cell bears nothing at this season's last noon | megajoules; count |
 | `tracts.seasons[].people[].tribe_share_permille`, `.sure_permille`, `.bytes` | As above, this mind's | per mille; per mille; bytes |
 
+## The belonging by the effort seen (`belonging`)
+
+`belonging`, after `lack` (D80, 26 December 2026, in shadow: read by no choice; the block changes nothing in the run). What each mind holds of whose the things are, by the effort it put into them and the effort it judged of those it saw lay them, and what it expects of what each one brings.
+
+| Key | What | Unit |
+|---|---|---|
+| `belonging.unit` | the unit of every effort below | millionths of a day of the body's need |
+| `belonging.layings.own` | layings by a living body, its own effort poured into the thing | count |
+| `belonging.layings.seen_sized`, `.seen_unknown` | layings seen by another mind awake in sight: judged by the seer's own lived yield of that food, or of a thing it never gathered itself (the name kept, no size) | count, one a seer |
+| `belonging.brought.served`, `.unserved` | the things a mind saw another bring, closed: they served it (it ate of them, was warmed by them) or were gone or forgotten unserved | count |
+| `belonging.end.laid`, `.named` | **the world's truth**: the things lying at the run's end that a hand laid, and those of them some living mind holds a name for (the rest are « someone's ») | count |
+| `belonging.rows[].day`, `.body`, `.spouse` | at each dawn, one row for each living body with a living spouse: the journée beginning, the body, its spouse | ids |
+| `belonging.rows[].near` | **the world's truth**: the living bodies within 30 tiles of it at that dawn | ids |
+| `belonging.rows[].things[].kind`, `.mine`, `.others` | each thing its mind holds: the thing's material, or `fire` for what burns on a tile; its own effort in it; `[who, effort]` for each other it saw put effort into it, `null` when it cannot judge the size | |
+| `belonging.rows[].expects` | `[who, chance]` for each one of whose things it lived something: the chance it expects the next thing that one brings to serve it | per mille |
+
 ## The heap measured (`heap`)
 
 `heap`, after `tracts` (the model « possession et valeur », lot 1, 25 December 2026; D78): one measuring tool, five readings. It reads the world's truth and gives nothing to a mind; the block changes nothing in the run. A heap several laid into is mixed: what leaves it leaves each layer's share in proportion. The seasons are numbered from 0 at the run's start; a run ending inside a season reads it as it stands.
