@@ -148,6 +148,7 @@ mod hunger_store_tests;
 mod inventory;
 #[cfg(test)]
 mod kit_tests;
+mod lack;
 mod learning;
 mod look;
 #[cfg(test)]
@@ -163,6 +164,7 @@ mod others;
 mod page;
 mod place;
 mod pooling;
+mod presence;
 mod problems;
 mod rank;
 #[cfg(test)]
@@ -216,6 +218,7 @@ pub use objective::{
 };
 pub use page::{NEEDS as PAGE_NEEDS, Page, PagesHeld, Tally as PagesTally};
 pub use pooling::FireMoves;
+pub use presence::{LACK_NEEDS, LackFed, LackNight};
 pub use problems::{Problem, ProblemAim, ProblemStep};
 pub use search::{Quiet, SearchStep, Stayed, Tie};
 pub use shadow::{
@@ -1418,6 +1421,12 @@ pub struct Weighed {
     /// To whom it said « je viens si tu viens » at the fire (lot 1 of the
     /// moves): its hand goes with that one's.
     pub with: Option<BodyId>,
+    /// Its balance re-read, in shadow (D79, the model's step 1), deciding
+    /// nothing: its ties read once, the night to come in each world,
+    /// never times its stay; then the same with the deaths of its own it
+    /// saw left out of the place (they too are a sum over journées to
+    /// come).
+    pub reread: [i64; 2],
 }
 
 /// A group of the day (D56): a caller and those who joined it, walking to
@@ -2965,6 +2974,17 @@ pub enum News {
         /// When.
         at: u64,
     },
+    /// `body`'s lack of what it expected of the night of `day` (D79, in
+    /// shadow): what it expected of its notebook, what it received, its
+    /// level in each need after, and each one who fed it. A measure.
+    Lack {
+        /// Who.
+        body: BodyId,
+        /// The day the night closed.
+        day: u32,
+        /// The night's reading.
+        night: LackNight,
+    },
     /// `body`'s night (D53, amended 24 November 2026): `others` at its
     /// fire the night of `day`, 0 at no fire; its sociability; whether it
     /// was in its camp's circle (D55, 2 December 2026: a measure of who
@@ -4060,6 +4080,9 @@ pub struct Mind {
     embrace: desire::Held,
     /// The deaths of its own it saw, where and how heavy (lot D1, law 3).
     deaths_seen: Vec<place::DeathSeen>,
+    /// The presences it expects in its night and what it lacks of them
+    /// (D79, the lack of what is expected, in shadow): read by no choice.
+    presence: presence::Held,
     /// The circle of its own (lot D2 of the moves, law 4): the people it
     /// lived with the most lately, kin unfaded ([`Mind::circle_dawn`]).
     own: Vec<circle::Close>,
@@ -4639,6 +4662,7 @@ impl Mind {
             tracts: tracts::Tracts::default(),
             embrace: desire::Held::default(),
             deaths_seen: Vec::new(),
+            presence: presence::Held::default(),
             own: Vec::new(),
             beds: Vec::new(),
             book: book::Book::default(),
@@ -10967,7 +10991,12 @@ impl Brains {
                 if let (Some(k), Some(mind)) = (kinship, self.minds.get_mut(&id)) {
                     mind.learn_kin(o, k, b.born_day());
                     if k == Kinship::Spouse {
-                        mind.helped_before(o, founders_help(world, rules, (a, b)), lives);
+                        let help = founders_help(world, rules, (a, b));
+                        mind.helped_before(o, help, lives);
+                        // The same nights, each an occasion it lay in
+                        // its night (D79, in shadow).
+                        let nights = u64::try_from(help).unwrap_or(0);
+                        mind.presence.kit(o, nights, soi::At::of(world, rules));
                     }
                 }
             }
@@ -11272,6 +11301,7 @@ impl Brains {
             let present = circle.iter().copied().filter(|&o| o != id).chain(near);
             with.insert(id, present.map(page::Cause::Seen).collect());
         }
+        let deaths = &self.deaths;
         for (&id, mind) in &mut self.minds {
             let Some(night) = mind.night.as_mut() else {
                 continue;
@@ -11311,6 +11341,15 @@ impl Brains {
                     apart: worth::own_apart(world, rules, (body, &*mind), &with),
                 };
                 mind.ties_night = worth::night_ties(rules, mind.sociable, lived);
+                // What it expected of its night and did not receive
+                // (D79, in shadow): read by no choice.
+                let alive = |b: BodyId| deaths.believed_alive(world, id, b);
+                let night = presence::night(world, rules, (body, mind), &with, &alive);
+                self.news.push(News::Lack {
+                    body: id,
+                    day,
+                    night,
+                });
             }
             self.news.push(News::Company {
                 body: id,
@@ -23600,6 +23639,10 @@ fn weigh_move_read(
         lacks: [ties.held[0], ties.held[1], ties.held[2], ties.held[3], food],
         belief: frame.feared_most(believed, held),
         with: None,
+        reread: [
+            worth.saturating_add(ties.per_day),
+            worth.saturating_add(ties.per_day) - frame.deaths,
+        ],
     };
     if rules.needs.doubt.is_some() {
         // Its figure going weighs in its ties, as all its own do: when it

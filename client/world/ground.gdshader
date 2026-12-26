@@ -112,6 +112,10 @@ const float SLOPE_SHOWN_AT = 0.5 * (SLOPE_SHOW_FROM + SLOPE_SHOW_FULL);
 // four nearest cells' readings (bilinearly), so no seam shows. For the
 // meadow between the slopes.
 const float OFFSET_CELL_PX = 150.0;
+// How far the noise moves a cell's edge (in cells) and how sharp the
+// choice of one copy is; both réglé, set by the project lead's eye.
+const float OFFSET_RAG = 0.7;
+const float OFFSET_SHARP = 16.0;
 
 uniform sampler2D noise_texture : repeat_enable, filter_linear;
 // Noise period, in texture units (one unit is one texture, four metres).
@@ -424,6 +428,15 @@ vec3 marsh_at(vec2 p, vec2 dx, vec2 dy) {
 		marsh_sheared(dx) / marsh_tile_m, marsh_sheared(dy) / marsh_tile_m).rgb;
 }
 
+// The meadow lies level too (26 December 2026, the lead beside the marsh:
+// the grass's rows of tufts ran down to the right and read as a slope).
+// Every image of the land is laid with the marsh's shear, so what is
+// level in the drawing is level on the screen (D44: level reads flat, a
+// diagonal reads slope).
+vec2 laid_level(vec2 v) {
+	return vec2(v.x, v.y + marsh_shear * v.x);
+}
+
 // The slopes' one rule (the lead, 14 November 2026 in the evening:
 // "the best picture we have ever had"). Where the ground at map point
 // `p` (tiles) slopes, `lit` is the slope's colour at canvas point
@@ -560,6 +573,10 @@ float grain = 0.0;
 // layers are read with (varied_once).
 vec3 vw = vec3(0.0);
 vec4 ground = vec4(0.0, 0.0, 0.0, 1.0);
+// The land's images are read laid level (laid_level).
+vec2 luv = laid_level(uv);
+vec2 lduv_x = laid_level(duv_x);
+vec2 lduv_y = laid_level(duv_y);
 if (!sloped) {
 	grain = (texture(noise_texture, uv * 0.8 + vec2(0.37, 0.19)).r - 0.5) * 2.0 * meet_grain;
 	vw = variant_weights(uv);
@@ -571,13 +588,22 @@ if (sloped) {
 	vec4 cell_w;
 	vec4 cell_ox;
 	vec4 cell_oy;
-	offset_cells(canvas, cell_w, cell_ox, cell_oy);
-	ground = cell_w.x * varied_once_builtin(TEXTURE, uv + vec2(cell_ox.x, cell_oy.x), vw, duv_x, duv_y)
-		+ cell_w.y * varied_once_builtin(TEXTURE, uv + vec2(cell_ox.y, cell_oy.y), vw, duv_x, duv_y)
-		+ cell_w.z * varied_once_builtin(TEXTURE, uv + vec2(cell_ox.z, cell_oy.z), vw, duv_x, duv_y)
-		+ cell_w.w * varied_once_builtin(TEXTURE, uv + vec2(cell_ox.w, cell_oy.w), vw, duv_x, duv_y);
+	// The cells' edges ragged by the noise, and one copy at a time: the
+	// weights sharpened, so two copies show through each other only on a
+	// thin line (26 December 2026, the lead zooming in: "on voit des
+	// couches d'herbe qui se superposent"; blended across the whole cell,
+	// up to four copies showed through each other nearly everywhere).
+	vec2 cells_at = canvas + (vec2(texture(noise_texture, uv * 0.9 + vec2(0.13, 0.57)).r,
+		texture(noise_texture, uv * 0.9 + vec2(0.71, 0.29)).r) - 0.5) * OFFSET_RAG * OFFSET_CELL_PX;
+	offset_cells(cells_at, cell_w, cell_ox, cell_oy);
+	cell_w = pow(cell_w, vec4(OFFSET_SHARP));
+	cell_w /= cell_w.x + cell_w.y + cell_w.z + cell_w.w;
+	ground = cell_w.x * varied_once_builtin(TEXTURE, luv + vec2(cell_ox.x, cell_oy.x), vw, lduv_x, lduv_y)
+		+ cell_w.y * varied_once_builtin(TEXTURE, luv + vec2(cell_ox.y, cell_oy.y), vw, lduv_x, lduv_y)
+		+ cell_w.z * varied_once_builtin(TEXTURE, luv + vec2(cell_ox.z, cell_oy.z), vw, lduv_x, lduv_y)
+		+ cell_w.w * varied_once_builtin(TEXTURE, luv + vec2(cell_ox.w, cell_oy.w), vw, lduv_x, lduv_y);
 } else {
-	ground = varied_once_builtin(TEXTURE, uv, vw, duv_x, duv_y);
+	ground = varied_once_builtin(TEXTURE, luv, vw, lduv_x, lduv_y);
 }
 // Each layer is read only where it can show (meet_shows): the same
 // picture, fewer reads.
@@ -596,7 +622,7 @@ if (has_sibling && !sloped) {
 		}
 	}
 	if (bare_taken > 0.0 || meet_shows(ground, weight, grain)) {
-		vec4 sibling = varied_once(sibling_texture, uv, vw, duv_x, duv_y);
+		vec4 sibling = varied_once(sibling_texture, luv, vw, lduv_x, lduv_y);
 		sibling.rgb *= sibling_tint;
 		ground = mix(meet(ground, sibling, weight, grain), sibling, bare_taken);
 	}
@@ -612,13 +638,13 @@ if (!sloped) {
 if (has_second && !sloped) {
 	float w2 = patches(uv, second_scale, vec2(0.2, 0.7), second_cover, second_softness);
 	if (meet_shows(ground, w2, grain)) {
-		ground = meet(ground, varied_once(second_texture, uv, vw, duv_x, duv_y), w2, grain);
+		ground = meet(ground, varied_once(second_texture, luv, vw, lduv_x, lduv_y), w2, grain);
 	}
 }
 if (has_worn && !sloped) {
 	float w3 = patches(uv, worn_scale, vec2(0.5, 0.25), worn_cover, worn_softness);
 	if (meet_shows(ground, w3, grain)) {
-		ground = meet(ground, varied_once(worn_texture, uv, vw, duv_x, duv_y), w3, grain);
+		ground = meet(ground, varied_once(worn_texture, luv, vw, lduv_x, lduv_y), w3, grain);
 	}
 }
 // COLOR comes in already multiplied by the texture: rebuild it from
