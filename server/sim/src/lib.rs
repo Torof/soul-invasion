@@ -37,6 +37,7 @@ pub mod land;
 pub mod life;
 pub mod lru;
 pub mod map;
+pub mod marsh;
 pub mod memory;
 pub mod names;
 pub mod open_ground;

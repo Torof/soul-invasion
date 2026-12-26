@@ -272,6 +272,9 @@ const MARSH_TILE_M := 16
 ## marsh_shear), so the drawing's lines no longer run down to the right
 ## and read as a slope. Réglé: set by the project lead's eye in the game
 ## (26 December 2026).
+## Law of the world since the world reads the tiles (sim::marsh, SHEAR;
+## D71): it, MARSH_TILE_M and the order of the tiles change there too,
+## or not at all (content/references/marsh-squares.txt pins both sides).
 const MARSH_SHEAR := 0.5
 
 

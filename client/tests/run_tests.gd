@@ -692,6 +692,23 @@ func _test_the_ground_index_says_what_each_canvas_draws() -> void:
 	_check(ChunkView.marsh_tile_at(Vector2i(1872, 3088), 6) == ChunkView.marsh_tile_at(Vector2i(1872 + 15, 3088), 6), "one tile a square of 16 m, taken in the sheared space")
 	_check(ChunkView.marsh_tile_at(Vector2i(-1, -1), 6) == ChunkView.marsh_tile_at(Vector2i(-16, -1), 6), "west and north of the origin too")
 	_check(ChunkView.marsh_tile_at(Vector2i(1872, 3088), 6) == ChunkView.slope_turf_variant(Vector2i(117, 251), 6), "chosen by the hash of the square, the shader's")
+	# The world lays the same tiles (server/sim/src/marsh.rs): the squares
+	# pinned for both sides, and the tiles of content/marsh.ron in the
+	# order of ground.json.
+	var content_dir := ProjectSettings.globalize_path("res://").path_join("../content")
+	var pinned := 0
+	for line: String in FileAccess.get_file_as_string(content_dir.path_join("references/marsh-squares.txt")).split("\n"):
+		if line.begins_with("#") or line.strip_edges().is_empty():
+			continue
+		var n := line.split(" ", false)
+		_check(ChunkView.marsh_tile_at(Vector2i(int(n[0]), int(n[1])), 6) == int(n[2]), "the world's tile on the pinned square: %s" % line)
+		pinned += 1
+	_check(pinned >= 12, "the pinned squares are read: %d" % pinned)
+	var world_tiles := PackedStringArray()
+	var image_at := RegEx.create_from_string("image:\\s*\"(\\w+)\"")
+	for found: RegExMatch in image_at.search_all(FileAccess.get_file_as_string(content_dir.path_join("marsh.ron"))):
+		world_tiles.append("res://art/ground/%s.webp" % found.get_string(1))
+	_check(world_tiles == paths, "the world's marsh tiles are the client's, in order: %s" % [world_tiles])
 	var grass_material := ChunkView.ground_material("grass")
 	ChunkView.want_marsh()
 	var set: Texture2DArray = grass_material.get_shader_parameter("marsh_set")

@@ -33,6 +33,11 @@ real values live in a private repository (D30). Files here hold placeholders.
   biomes of the atlas (grassland, wooded steppe, steppe, marsh): how many
   of each a square kilometre, how large a grove. Worlds cut from the
   atlas only (versions 3 on); the valley's meadows have their own.
+- `marsh.ron` — where moss lies and where open water lies on each of the
+  six marsh tiles the client lays on waterlogged ground (D71), 64 × 64
+  cells of 25 cm a tile. Written by `tools/marsh-masks/marsh_masks.py`
+  from the tiles' images, never by hand; the order of its tiles is the
+  client's (`client/world/ground.json`). Read by no rule yet.
 - `names.ron` — the sounds of the peoples (D72): the syllables each
   founding people's names are made of. Lore, public. Optional: without
   it nobody is named.
