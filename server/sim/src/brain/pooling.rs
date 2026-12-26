@@ -362,7 +362,12 @@ pub(super) fn laid_kj_where(
 /// eating), not spoiled: of several, the one it believes spoils first
 /// (D58's written order, kept as it is). What its body eats with no
 /// thought ([`super::at_hand`]).
-pub(super) fn heap_at_hand(world: &World, rules: &Content, here: Pos, mind: &Mind) -> Option<ItemId> {
+pub(super) fn heap_at_hand(
+    world: &World,
+    rules: &Content,
+    here: Pos,
+    mind: &Mind,
+) -> Option<ItemId> {
     if !on(rules) {
         return None;
     }
@@ -774,7 +779,7 @@ pub(super) fn eat_at_hearth(
     if body.condition().full(&rules.needs) {
         return None;
     }
-    let (first, at, not_the_worlds) = heap_meal(world, rules, ties, (body, here), mind)?;
+    let (_, at, not_the_worlds) = heap_meal(world, rules, ties, (body, here), mind)?;
     let decision = |intention| {
         Some(Decision {
             intention,

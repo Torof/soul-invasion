@@ -681,12 +681,12 @@ impl Entry {
 
     /// Its piece as its head reads it now: a gathering until what it
     /// wants now, by the light left; anything else as it was.
-    pub(super) fn piece_now(&self, rules: &Content, body: &Body, mind: &Mind) -> Piece {
+    pub(super) fn piece_now(&self, mind: &Mind) -> Piece {
         if !self.gathers() {
             return self.piece;
         }
         let store = self.piece.key.kind == Kind::Store;
-        let want = want_kj(rules, body, mind, store, self.piece.keeps);
+        let want = want_kj(mind, store, self.piece.keeps);
         gather_at(mind, self.piece.kj, (self.piece.key.at, store, want))
             .in_arms(self.piece.kg_kj, mind)
             .doubted(self.piece.doubt)
@@ -1026,7 +1026,9 @@ impl Piece {
     /// wanted, three times what its arms took.
     pub(super) fn in_arms(mut self, kg_kj: u32, mind: &Mind) -> Self {
         self.kg_kj = kg_kj;
-        if kg_kj > 0 {
+        // A gathering it eats of fills no arms while its mouth is open:
+        // its satiety ends it (the outing as lived, 26 December 2026).
+        if kg_kj > 0 && self.key.kind == Kind::Store {
             let room_kj = u64::from(mind.room_g) * u64::from(kg_kj) / 1000;
             self.minutes = self
                 .minutes
@@ -1037,20 +1039,24 @@ impl Piece {
     }
 }
 
-/// What it wants of a gathering: its hunger; or, for later, what a
-/// kilojoule more would still relieve: what tonight still asks (the
-/// nearest moment, [`super::store::refresh_store`]) and what its far
-/// moments lack of a food keeping `keeps` journées
+/// What it wants of a gathering. To eat of: nothing sizes it (the outing
+/// as lived, 26 December 2026): the light bounds it, and its visit ends
+/// where its satiety closes its mouth ([`Laws::gather_lived`]). For
+/// later, what a kilojoule more would still relieve: what tonight still
+/// asks (the nearest moment, [`super::store::refresh_store`]) and what its
+/// far moments lack of a food keeping `keeps` journées
 /// ([`super::far::Fars::lacking`]). Past that, one more is worth nothing
 /// by the weighing's own law: the piece ends there.
 ///
-/// Before (25 December 2026): what tonight asks alone, a ceiling written
-/// by us; the far moment's lot removed it.
-pub(super) fn want_kj(rules: &Content, body: &Body, mind: &Mind, store: bool, keeps: u32) -> u64 {
+/// Before (26 December 2026): a gathering to eat of lasted its whole
+/// appetite, a length its body never lives. Before (25 December 2026),
+/// for later: what tonight asks alone, a ceiling written by us; the far
+/// moment's lot removed it.
+pub(super) fn want_kj(mind: &Mind, store: bool, keeps: u32) -> u64 {
     if store {
         mind.home_seen.1.saturating_add(mind.far.lacking(keeps))
     } else {
-        u64::from(body.condition().hunger.points()) * u64::from(rules.needs.kj_per_hunger_point)
+        u64::MAX
     }
 }
 
@@ -1105,13 +1111,7 @@ pub(super) fn held(
                     (
                         here,
                         store,
-                        want_kj(
-                            rules,
-                            body,
-                            mind,
-                            store,
-                            keeps_of(rules, mind, kind, Some(&*work.gives)),
-                        ),
+                        want_kj(mind, store, keeps_of(rules, mind, kind, Some(&*work.gives))),
                     ),
                 );
                 // The plant in hand, seen: what it still bears.
@@ -1136,7 +1136,7 @@ pub(super) fn held(
                     (
                         aim.at.tile(),
                         store,
-                        want_kj(rules, body, mind, store, keeps_of(rules, mind, kind, None)),
+                        want_kj(mind, store, keeps_of(rules, mind, kind, None)),
                     ),
                 )
             })
@@ -1501,6 +1501,10 @@ impl<'a> Laws<'a> {
     /// `m` minutes pass: each need it does not serve rises and weighs by
     /// its own curve, the two summed; an effort is paid at the fatigue it
     /// feels, and its fatigues move by its body's law.
+    #[allow(
+        clippy::too_many_lines,
+        reason = "a stretch read whole: cut at its body's moments, each need priced along it"
+    )]
     fn pass(&self, s: &mut State, m: u64, spend: Spend, by: (Holder, expect::Address)) {
         if m == 0 {
             return;
@@ -1867,9 +1871,18 @@ impl<'a> Laws<'a> {
                 self.eat(body, s, u64::MAX, chance);
             }
             Kind::Eat => {
+                // A gathering it eats of, read as its body lives it (the
+                // outing as lived, 26 December 2026): its mouth eats as
+                // its hands pick, and the visit ends where its satiety
+                // closes its mouth, the bell its body already lives
+                // ([`super::going`]: sated, it thinks); what its mouth
+                // left is in its arms. Before, the meal was read after
+                // the whole gathering, often at nightfall where it was
+                // worth nothing, and the gathering lasted its whole
+                // appetite.
                 let (minutes, rate, place) = self.gathering(s, (minutes, p.kj), p.key.at);
-                self.pass(s, minutes, Spend::Gather, place);
-                self.eat(body, s, rate * minutes / 60, chance);
+                let left = self.gather_lived(s, (minutes, rate, place), chance, None);
+                s.carried += left * u64::try_from(chance.clamp(0, 100)).unwrap_or(0) / 100;
             }
             Kind::Store => self.store(s, p, minutes, chance),
             Kind::Gesture => {
@@ -1938,16 +1951,87 @@ impl<'a> Laws<'a> {
         }
     }
 
+    /// A gathering of `rate` kilojoules an hour as its body lives it, for
+    /// `cap` minutes at most (the outing as lived, 26 December 2026; the
+    /// project lead: « on mange en cueillant et on ramène les surplus »):
+    /// while its hunger is open its mouth takes first of what its hands
+    /// pick ([`Laws::mouth`]), the rest goes to its arms. `arms`: it
+    /// gathers until its arms hold that much; none, until its satiety
+    /// closes its mouth. Gives back what its arms hold of it. Its mouth
+    /// open, it is read by the step of its gauge, the time its hands take
+    /// a point of it (no step of ours).
+    fn gather_lived(
+        &self,
+        s: &mut State,
+        (cap, rate, place): (u64, u64, (Holder, expect::Address)),
+        chance: i64,
+        arms: Option<u64>,
+    ) -> u64 {
+        let point = u64::try_from(self.kj_per_point).unwrap_or(1).max(1);
+        let burn = self.hunger.burn(Some(Exertion::Gather));
+        // No gathering outlasts a day's light.
+        let (mut left, mut picked, mut held) = (cap.min(self.day_light), 0_u64, 0_u64);
+        while left > 0 && rate > 0 && arms.is_none_or(|a| held < a) {
+            let step = if self.open(s) {
+                (point * 60).div_ceil(rate).clamp(1, left)
+            } else {
+                let Some(arms) = arms else {
+                    break;
+                };
+                // Its mouth closed: to its arms' fill, or to the moment
+                // its hunger opens again.
+                let fill = ((arms - held) * 60).div_ceil(rate).clamp(1, left);
+                let open_at = |m: u64| {
+                    let g = self.hunger.after(&s.gut, m, burn);
+                    self.press.level(self.press.after(s.liver, &s.gut, m), &g) >= 1000
+                        || self.hunger.opens(&g)
+                };
+                if open_at(fill) {
+                    let (mut lo, mut hi) = (0, fill);
+                    while hi - lo > 1 {
+                        let mid = lo + (hi - lo) / 2;
+                        if open_at(mid) {
+                            hi = mid;
+                        } else {
+                            lo = mid;
+                        }
+                    }
+                    hi
+                } else {
+                    fill
+                }
+            };
+            self.pass(s, step, Spend::Gather, place);
+            picked += rate * step;
+            let kj = picked / 60;
+            picked %= 60;
+            let eaten = self.mouth(s, kj, chance);
+            if arms.is_none() && eaten < kj {
+                // Its satiety closed its mouth: the visit's bell.
+                return held + kj - eaten;
+            }
+            held += kj - eaten;
+            left -= step;
+        }
+        arms.map_or(held, |a| held.min(a))
+    }
+
     /// A gathering for its store done for `minutes` at its chance: what
     /// tonight still asks, and the rest left for its far moments.
     fn store(&self, s: &mut State, p: &Piece, minutes: u64, chance: i64) {
+        // Read as its body lives it (the outing as lived, 26 December
+        // 2026): its hunger open, its mouth eats first of what its hands
+        // pick, and the gathering goes on until its arms hold what the
+        // piece wanted, the light bounding it. Before, a gathering for
+        // its store fed nobody on the way.
         let (minutes, rate, place) = self.gathering(s, (minutes, p.kj), p.key.at);
-        self.pass(s, minutes, Spend::Gather, place);
+        let wanted = rate * minutes / 60;
+        let cap = self.light_left(s.min).max(minutes);
+        let all = self.gather_lived(s, (cap, rate, place), chance, Some(wanted));
         if self.shadow.get() {
             // The one weighing in shadow: carried to its bed, worth
             // the hunger it fills there ([`Laws::pot`]).
-            let kj = rate * minutes / 60;
-            s.carried += kj * u64::try_from(chance.clamp(0, 100)).unwrap_or(0) / 100;
+            s.carried += all * u64::try_from(chance.clamp(0, 100)).unwrap_or(0) / 100;
             return;
         }
         // What tonight still asks of it is worth its share of a
@@ -1959,7 +2043,6 @@ impl<'a> Laws<'a> {
         // laid when the list comes to where it sleeps
         // ([`Laws::far`]).
         s.lays = true;
-        let all = rate * minutes / 60;
         let kj = all.min(s.store_left);
         s.store_left -= kj;
         let permille = i64::try_from(kj * 1_000_000 / self.need).unwrap_or(i64::MAX);
@@ -2134,7 +2217,6 @@ pub(super) fn bound(
     body: &Body,
     mind: &Mind,
     piece: &Piece,
-    carried: u64,
 ) -> i64 {
     let c = body.condition();
     let need = need_kj_per_day(rules, body).max(1);
@@ -2423,12 +2505,6 @@ impl FoodLaw {
         let felt =
             u64::try_from(lean.clamp(0, self.reserve) * 1_000_000 / self.reserve).unwrap_or(0);
         i64::try_from(super::fears::power_millionths(felt, self.power)).unwrap_or(0)
-    }
-
-    /// What a minute of light at `lean` costs, in thousandths of a per
-    /// mille of a day of need.
-    pub(super) fn per_minute(&self, lean: i64) -> i64 {
-        self.per_minute_at(self.share(lean))
     }
 
     /// What a minute of light costs with its fat spent felt at `fat`
@@ -2965,9 +3041,7 @@ pub(super) fn weigh(
     // Frozen: enduring wins over a rival that answers a need it feels.
     let answers = |p: &Piece| match p.key.kind {
         Kind::Drink => c.thirst.points() > 0,
-        Kind::Eat | Kind::EatHearth => {
-            c.felt_hunger(&rules.needs).felt() && !c.full(&rules.needs)
-        }
+        Kind::Eat | Kind::EatHearth => c.felt_hunger(&rules.needs).felt() && !c.full(&rules.needs),
         _ => false,
     };
     let frozen =
@@ -3655,14 +3729,17 @@ mod tests {
             gap.min(m) - 1
         );
         // Cut, it reads more stretches to the same minute and the same
-        // body; uncut, the weighing that decides reads one.
+        // body. Every list is read cut now, its body's law read at each
+        // of its moments (the outing as lived, 26 December 2026); before,
+        // the weighing that decided read one stretch.
         let by = (Holder::Body, NOWHERE);
         let (mut whole, mut cut) = (start, start);
+        assert!(laws.cut.get());
+        laws.cut.set(false);
         laws.pass(&mut whole, 600, Spend::Rest, by);
         assert_eq!(laws.stretches.get(), 0);
         laws.cut.set(true);
         laws.pass(&mut cut, 600, Spend::Rest, by);
-        laws.cut.set(false);
         assert!(laws.stretches.get() >= 2);
         assert_eq!((cut.min, cut.thirst), (whole.min, whole.thirst));
         // The pot at its bed.
@@ -3856,46 +3933,70 @@ mod tests {
             piece,
             then: None,
         };
+        // The same place gathered to eat of: its mouth is fed there either
+        // way (the outing as lived, 26 December 2026); what is weighed is
+        // filling its arms beyond its meal.
+        let meal = Rival {
+            step: Step::Hunger,
+            piece: Piece {
+                key: Key {
+                    kind: Kind::Eat,
+                    at: piece.key.at,
+                },
+                keeps: 0,
+                ..piece
+            },
+            then: None,
+        };
         let body = world.body(id).expect("its body");
         let mind = brains.minds.get(&id).expect("its mind");
-        let b = bound((&world, &rules), body, mind, &piece, 0);
-        let w = weighed(&world, &rules, &brains, id, (None, &[(b, rival)]));
+        let b = bound((&world, &rules), body, mind, &piece);
+        let m = bound((&world, &rules), body, mind, &meal.piece);
+        let w = weighed(
+            &world,
+            &rules,
+            &brains,
+            id,
+            (None, &[(m, meal), (b, rival)]),
+        );
         (w.first, w.far_decided.is_some())
     }
 
     #[test]
-    #[ignore = "the trial « même temps, même coût »: its outcome held by the middle's price"]
     fn what_a_list_leaves_for_a_far_moment_is_weighed_and_can_lose() {
+        // Rewritten to the law (the outing as lived, 26 December 2026):
+        // its mouth is fed at the place either way, so the choice the far
+        // moment makes is the project lead's « est-ce que je vais stocker
+        // ou pas ? »: eating there, or filling its arms there too. Before,
+        // the gathering for later fed nobody and was weighed against
+        // staying.
         use super::super::far::Fars;
-        let goes = (First::Rival(Step::GatherStore), true);
-        let stays = (First::Nothing, false);
-        // No far moment held, what tonight asks met: nothing to gather for.
-        assert_eq!(for_later(None, 64, (0, 20)), stays);
+        let goes = First::Rival(Step::GatherStore);
+        let eats = First::Rival(Step::Hunger);
+        let first = |far, keeps, held| for_later(far, keeps, held).0;
+        // No far moment held, what tonight asks met: it eats there and
+        // fills no arms.
+        assert_eq!(first(None, 64, (0, 200)), eats);
         // A hunger of four days of need twenty journées ahead, as likely
         // as not, a patience of a season: nuts that keep are gathered.
         let lean = || Some(Fars::one(20, (30_000, 0), 500, 16));
-        assert_eq!(for_later(lean(), 64, (0, 20)), goes);
+        assert_eq!(first(lean(), 64, (0, 200)), goes);
         // Berries that rot in three journées are not there then.
-        assert_eq!(for_later(lean(), 3, (0, 20)), stays);
+        assert_eq!(first(lean(), 3, (0, 200)), eats);
         // Its heaps covering the hunger it knew, one more is worth nothing.
         assert_eq!(
-            for_later(
+            first(
                 Some(Fars::one(20, (30_000, 30_000), 500, 16)),
                 64,
-                (30_000, 20)
+                (30_000, 200)
             ),
-            stays
+            eats
         );
         // Seen once and with little patience, the same nuts a long walk
         // off: the weighing says no.
-        assert_eq!(
-            for_later(Some(Fars::one(20, (30_000, 0), 200, 1)), 64, (0, 1_500)),
-            stays
-        );
-        assert_eq!(
-            for_later(Some(Fars::one(20, (30_000, 0), 200, 1)), 64, (0, 20)),
-            goes
-        );
+        let weak = || Some(Fars::one(20, (30_000, 0), 200, 1));
+        assert_eq!(first(weak(), 64, (0, 1_500)), eats);
+        assert_eq!(first(weak(), 64, (0, 200)), goes);
     }
 
     /// The lot's laws together in one small world (25 December 2026): a
@@ -3953,16 +4054,19 @@ mod tests {
         assert_eq!(far_of(None, Some(night)), 0, "held, not laid");
         let lay = Piece::at(Kind::Lay, home, 0);
         assert!(worth(8_000, 0) > 0);
-        assert_eq!(far_of(Some(lay), Some(night)), worth(8_000, 0));
-        assert_eq!(
-            bound((&world, &rules), body, mind, &lay, 8_000),
-            worth(8_000, 0)
-        );
+        let laid = far_of(Some(lay), Some(night));
+        assert_eq!(laid, worth(8_000, 0));
+        assert_eq!(bound((&world, &rules), body, mind, &lay), worth(8_000, 0));
         let nuts = gather_at(mind, 15_000, (home, true, 30_000))
             .in_arms(10_000, mind)
             .keeping(64);
         assert_eq!(nuts.minutes, 20);
-        assert_eq!(far_of(Some(nuts), Some(night)), worth(8_000, 5_000));
+        // Its mouth eats of what its hands pick and of what its arms hold
+        // when its hunger opens through the day (the outing as lived, 26
+        // December 2026): its far moment finds what its mouth left, more
+        // than the laying alone. Before, the whole 8 MJ and 5 MJ.
+        let more = far_of(Some(nuts), Some(night));
+        assert!(laid < more && more < worth(8_000, 5_000), "{more}");
         assert_eq!(far_of(Some(nuts), None), 0, "lying out, nothing is laid");
         // Its arms free, laying is worth the armful they can then take:
         // the list « lay, then gather » is weighed whole, and the
@@ -3997,7 +4101,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "the trial « même temps, même coût »: its outcome held by the middle's price"]
     fn a_gatherer_not_yet_thirsty_drinks_before_two_hours_of_gathering() {
         // Thirst at 7, under the line it is felt from
         // (`worth.thirst_felt_from`, 10), the water a walk away: the same
@@ -4119,7 +4222,7 @@ mod tests {
         let end = law.reserve + starve;
         let (mut lean, mut sum) = (0, 0_i64);
         while lean < end {
-            sum += law.per_minute(lean + law.rise / 2);
+            sum += law.per_minute_at(law.share(lean + law.rise / 2));
             lean += law.rise;
         }
         assert!(
@@ -4128,10 +4231,15 @@ mod tests {
             law.death
         );
         assert!(
-            law.per_minute(law.reserve / 2) * 2 < law.per_minute(law.reserve),
+            law.per_minute_at(law.share(law.reserve / 2)) * 2
+                < law.per_minute_at(law.share(law.reserve)),
             "convex"
         );
-        assert_eq!(law.per_minute(0), 0, "a full reserve costs nothing");
+        assert_eq!(
+            law.per_minute_at(law.share(0)),
+            0,
+            "a full reserve costs nothing"
+        );
         // A day of food at half its reserve walks back more than at a
         // tenth, and the whole road's food its death.
         let day = 1_000_000;
@@ -4184,7 +4292,10 @@ mod tests {
     #[test]
     fn every_kind_of_objective_holds_its_expectation_and_the_one_mechanism_reads_it() {
         use super::super::expect::{Beliefs, Serving};
-        let (world, rules, brains, id) = one(30);
+        let (world, rules, mut brains, id) = one(30);
+        // Its meal open: a gathering it eats of lasts while its mouth
+        // takes (the outing as lived, 26 December 2026).
+        brains.minds.get_mut(&id).expect("its mind").meal = true;
         let mind = brains.minds.get(&id).expect("its mind");
         let body = world.body(id).expect("its body");
         let here = body.pos();
@@ -4196,11 +4307,9 @@ mod tests {
         let start = start_of(&world, &rules, (id, body), mind);
         let ctx = (&world, &rules, body);
         let piece = |kind: Kind, at: Pos| match kind {
-            Kind::Drink
-            | Kind::EatHearth
-            | Kind::Endure
-            | Kind::Bed
-            | Kind::Lay => Piece::at(kind, at, 0),
+            Kind::Drink | Kind::EatHearth | Kind::Endure | Kind::Bed | Kind::Lay => {
+                Piece::at(kind, at, 0)
+            }
             Kind::Eat | Kind::Store => Piece {
                 minutes: 30,
                 stop: 30,

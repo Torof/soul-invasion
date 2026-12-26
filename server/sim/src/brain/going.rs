@@ -63,9 +63,9 @@
 use super::cost::CornerEnd;
 use super::{
     Aim, Bears, Decision, Doing, ELBOW_TILES, Land, Mind, PlaceKey, Target, Why, carer,
-    carried_believed, carried_food, carte, clock, far, go_gather, handwork, kj_of_an_hour, load,
-    on_the_way, pays, place_centre, place_of, place_open, place_side, pooling, read_place,
-    seen_at_work, store, today, too_dark, way_back, within,
+    carried_believed, carte, clock, far, go_gather, handwork, kj_of_an_hour, load, on_the_way,
+    pays, place_centre, place_of, place_open, place_side, pooling, read_place, seen_at_work, store,
+    today, too_dark, way_back, within,
 };
 use crate::content::Content;
 use crate::{Body, BodyId, Intention, Pos, World};
@@ -153,9 +153,7 @@ fn where_to(rules: &Content, here: Pos, mind: &Mind, going: Going) -> Option<Pos
             }
         }
         Going::Look => Some(here),
-        Going::Leg(_) | Going::Lay | Going::Feed | Going::Follow | Going::Hands => {
-            None
-        }
+        Going::Leg(_) | Going::Lay | Going::Feed | Going::Follow | Going::Hands => None,
     }
 }
 

@@ -181,7 +181,11 @@ fn at_the_last_point_of_its_way_it_thinks() {
 }
 
 #[test]
-fn a_hungry_body_eats_what_it_carries_mouthful_after_mouthful_with_one_thought() {
+fn a_hungry_body_eats_what_it_carries_with_no_thought() {
+    // The outing as lived (26 December 2026): its hunger open and food in
+    // its arms, its body eats it before any thought, mouthful after
+    // mouthful ([`super::at_hand`]). Before, this test showed the meal as
+    // a piece its thought had set going; the piece left with the rival.
     let rules = rules();
     let map = Map::filled(64, 64, Terrain::Grass).with_camp(5, 5);
     let mut world = World::empty(Calendar::new(1, 7200).unwrap(), map);
@@ -200,8 +204,8 @@ fn a_hungry_body_eats_what_it_carries_mouthful_after_mouthful_with_one_thought()
     world.bodies[0].condition.deficit_j = 60 * u64::from(rules.needs.kj_per_hunger_point) * 1000;
     world.bodies[0].condition.hunger = Gauge::at(60);
     world.bodies[0].condition.press_at(60);
-    let (mut events, mut eaten, mut meal) = (Vec::new(), 0, None);
-    for _ in 0..600 {
+    let (mut events, mut eaten) = (Vec::new(), 0);
+    for turn in 0..600 {
         events.clear();
         world.step(&rules, &mut events);
         world.bodies[0].condition.thirst = Gauge::at(0);
@@ -210,8 +214,14 @@ fn a_hungry_body_eats_what_it_carries_mouthful_after_mouthful_with_one_thought()
             .filter(|e| matches!(e, Event::BodyAte { body, .. } if *body == id))
             .count();
         let decided = brains.think(&world, &rules, &events);
-        if meal.is_none() && brains.minds[&id].going == Some(Going::Meal) {
-            meal = Some(thoughts(&brains));
+        if turn == 0 {
+            assert!(
+                decided
+                    .iter()
+                    .any(|(_, d)| matches!(d.intention, Intention::Eat { .. })),
+                "its body takes what is at hand"
+            );
+            assert_eq!(thoughts(&brains), 0, "before any thought");
         }
         for (_, decision) in decided {
             world.queue(decision.intention);
@@ -220,11 +230,7 @@ fn a_hungry_body_eats_what_it_carries_mouthful_after_mouthful_with_one_thought()
             break;
         }
     }
-    let at_meal = meal.expect("a meal set going");
     assert!(eaten >= 3, "{eaten} mouthfuls");
-    let pieces = brains.cost.pieces[Going::Meal.index()];
-    assert!(pieces >= 2, "{pieces} mouthfuls with no thought");
-    assert_eq!(thoughts(&brains), at_meal, "no thought after the first");
 }
 
 #[test]
@@ -263,13 +269,14 @@ fn only_its_own_ends_go_on_with_no_thought() {
     assert!(ends_a_piece(corner, &bare, gathering));
     assert!(ends_a_piece(corner, &stopped, to_gather));
     assert!(!ends_a_piece(corner, &stopped, gathering), "stopped short");
-    assert!(!ends_a_piece(corner, &ate, gathering), "eating ends it");
-    assert!(ends_a_piece(
+    // A mouthful ends no piece (the outing as lived, 26 December 2026):
+    // its body eats as its hands pick.
+    assert!(!ends_a_piece(corner, &ate, gathering));
+    assert!(!ends_a_piece(
         Some(Going::Corner(Why::Hunger)),
         &ate,
         gathering
     ));
-    assert!(ends_a_piece(Some(Going::Meal), &ate, Doing::Nothing));
     assert!(ends_a_piece(
         Some(Going::Leg(Why::Home)),
         &stopped,

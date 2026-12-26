@@ -68,8 +68,8 @@ use std::collections::BTreeSet;
 
 use super::shadow::{self, Kind, Piece};
 use super::{
-    Doing, Mind, PlaceKey, Why, carried_kj, food_rough, place_centre, place_of, place_open,
-    place_rough, place_side, plant_sight_at, sight_at, within,
+    Doing, Mind, PlaceKey, Why, food_rough, place_centre, place_of, place_open, place_rough,
+    place_side, plant_sight_at, sight_at, within,
 };
 use crate::content::Content;
 use crate::{Body, BodyId, ChunkPos, ItemId, Pos, World, map};
@@ -186,7 +186,7 @@ pub(super) fn known(world: &World, rules: &Content, here: Pos, mind: &Mind) -> K
 pub(super) fn wakes(
     world: &World,
     rules: &Content,
-    (id, body): (BodyId, &Body),
+    (_, body): (BodyId, &Body),
     mind: &Mind,
     before: &Known,
 ) -> bool {
@@ -200,8 +200,7 @@ pub(super) fn wakes(
     }
     let sight = sight_at(world, rules, here);
     let near = |p: Pos, reach: i32| (p.x - here.x).abs() <= reach && (p.y - here.y).abs() <= reach;
-    let carried = carried_kj(world, rules, id);
-    let bound = |piece: Piece| shadow::bound((world, rules), body, mind, &piece, carried);
+    let bound = |piece: Piece| shadow::bound((world, rules), body, mind, &piece);
     // Thirst: the waters in its sight it can walk to.
     let waters = mind
         .water
@@ -297,7 +296,6 @@ pub(super) fn at_hand(
 ) -> bool {
     let here = body.pos();
     let c = body.condition();
-    let carried = carried_kj(world, rules, id);
     let holds = in_hands(world, rules, (id, body));
     let felt = [c.thirst.points() > 0, c.felt_hunger(&rules.needs).felt()];
     // Food come to its hands is its body's (the outing as lived, 26
@@ -306,7 +304,7 @@ pub(super) fn at_hand(
     // that offered the meal.
     let piece = Piece::at(Kind::Drink, here, 0);
     holds[0] && felt[0] && {
-        let bound = shadow::bound((world, rules), body, mind, &piece, carried);
+        let bound = shadow::bound((world, rules), body, mind, &piece);
         mind.need_glance.at_hand_wakes(0, bound, !mind.in_hands[0])
     }
 }

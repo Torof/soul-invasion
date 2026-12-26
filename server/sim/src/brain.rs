@@ -7756,6 +7756,8 @@ pub struct Brains {
     /// The bodies that took what was at hand last turn ([`at_hand`]): what
     /// they ate or drank is no news to their mind.
     took: BTreeSet<BodyId>,
+    /// The minds whose thought waited a turn for their body ([`at_hand`]).
+    waited: BTreeSet<BodyId>,
     /// Who lay down at each camp tonight, by the fire of their home's
     /// campement at dusk (D64, 2 December 2026; before, the 16-tile place
     /// of the home): the fire's circle, a campement's neighbours sharing
@@ -8945,6 +8947,7 @@ impl Brains {
             nights: Vec::new(),
             told_tonight: Vec::new(),
             took: BTreeSet::new(),
+            waited: BTreeSet::new(),
             at_fire: BTreeMap::new(),
             lay_to_talk: BTreeMap::new(),
             ears: ears::Ears::default(),
@@ -9701,9 +9704,12 @@ impl Brains {
             }
             // Its body answers first: it thinks at the next turn, with
             // what it then feels ([`at_hand`]).
-            if self.took.contains(&id) && !urgent.contains(&id) {
+            // One turn at most: a body that takes turn after turn does
+            // not keep its mind from thinking.
+            if self.took.contains(&id) && !urgent.contains(&id) && self.waited.insert(id) {
                 continue;
             }
+            self.waited.remove(&id);
             let (Some(mind), Some(body)) = (self.minds.get_mut(&id), world.body(id)) else {
                 continue;
             };
@@ -14208,6 +14214,10 @@ impl Brains {
     }
 
     /// Marks the minds the tick's events concern.
+    #[allow(
+        clippy::too_many_lines,
+        reason = "each event in turn: whom it concerns, and why it wakes or not"
+    )]
     fn notice(&mut self, events: &[Event], world: &World, rules: &Content) {
         let thought = &rules.needs.thought;
         // The young fed last turn: their meal is no thought of theirs
