@@ -47,6 +47,54 @@ use sim::{BodyId, Event, ItemId, Pos, World};
 
 use crate::Person;
 
+/// A hungry hour by the spouse's food, as [`cause`] reads it.
+#[derive(Debug, Clone, Copy)]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "each a condition of the meal, read as the rank reads it"
+)]
+struct Hour {
+    hungry: bool,
+    full: bool,
+    night: bool,
+    ate_minutes_ago: Option<u64>,
+    tiles: i64,
+    spoiled: bool,
+    own_too: bool,
+    known: bool,
+    /// What the winner of its last thought's weighing does first.
+    first: Option<&'static str>,
+}
+
+/// Why a body feeling hunger within a voice of food its spouse laid is
+/// not eating it, the first that holds: the rank's own conditions of a
+/// meal offered (`sim::brain::rank`), read from outside.
+fn cause(h: &Hour) -> String {
+    let meal = |k: &str| matches!(k, "eat" | "eat_hearth" | "eat_carried");
+    if !h.hungry {
+        "not_hungry_no_meal_offered"
+    } else if h.ate_minutes_ago.is_some_and(|m| m < 60) {
+        "ate_within_the_hour"
+    } else if h.spoiled {
+        "food_spoiled"
+    } else if h.own_too {
+        "own_heap_too"
+    } else if !h.known {
+        "not_in_the_food_it_knows"
+    } else if h.night && h.tiles > 1 {
+        "night_and_farther_than_a_tile"
+    } else if h.full && h.tiles <= 1 {
+        "stomach_full_at_hand"
+    } else {
+        return match h.first {
+            Some(k) if meal(k) => "a_meal_won_the_weighing".to_owned(),
+            Some(k) => format!("weighed_and_{k}_won"),
+            None => "no_weighing_at_its_last_thought".to_owned(),
+        };
+    }
+    .to_owned()
+}
+
 /// The classes of who eats a heap, against who laid it.
 const CLASSES: [&str; 5] = ["layer", "fed_by_layer", "same_camp", "other", "layer_dead"];
 /// Whether the eater had seen a laying into the heap.
@@ -285,6 +333,12 @@ pub struct HeapProbe {
     /// spouse lay, still lying; of them, within a voice's reach of it;
     /// of those, feeling hunger.
     by_spouse_food: [u64; 3],
+    /// Each of those last hours, a line ([`HeapProbe::hungry_hours`]),
+    /// and their count by cause ([`cause`]).
+    hungry_hours: Vec<Value>,
+    hungry_by_cause: BTreeMap<String, u64>,
+    /// By body, the tick it last ate.
+    last_ate: BTreeMap<BodyId, u64>,
     season: u64,
     dawn_tick: u64,
     last_day: u64,
@@ -474,6 +528,116 @@ impl HeapProbe {
         l.1 += kj;
     }
 
+    /// Once an hour, each married body awake by food it remembers seeing
+    /// its spouse lay, still lying; the hours it feels hunger within a
+    /// voice of it are told one by one, with what could keep it from
+    /// eating there.
+    fn hour(&mut self, (world, brains, content): (&World, &Brains, &Content)) {
+        let tick = world.tick().0;
+        let per_day = world.calendar().ticks_per_day().max(1);
+        let reach = i64::from(content.needs.trials.imitate_tiles);
+        let night = world.is_night(content);
+        for body in world.bodies() {
+            let c = body.condition();
+            let Some(spouse) = body.spouse().filter(|_| !c.asleep) else {
+                continue;
+            };
+            let here = body.pos();
+            let tiles = |p: Pos| i64::from((p.x - here.x).abs().max((p.y - here.y).abs()));
+            let laid: Vec<(ItemId, i64)> = brains
+                .seen_laid_by(body.id(), spouse)
+                .into_iter()
+                .filter_map(|i| world.item(i))
+                .filter(|i| {
+                    content
+                        .material(i.material())
+                        .is_some_and(|m| m.food.is_some())
+                })
+                .filter_map(|i| Some((i.id(), tiles(i.pos()?))))
+                .collect();
+            if laid.is_empty() {
+                continue;
+            }
+            self.by_spouse_food[0] += 1;
+            // The nearest still good to eat, else the nearest.
+            let Some(&(item, far)) = laid
+                .iter()
+                .filter(|(_, far)| *far <= reach)
+                .min_by_key(|(i, far)| (world.is_spoiled(*i, content), *far, i.0))
+            else {
+                continue;
+            };
+            self.by_spouse_food[1] += 1;
+            if c.hunger_shown(&content.needs).day == 0 {
+                continue;
+            }
+            self.by_spouse_food[2] += 1;
+            let weighed = brains.last_weighed(body.id());
+            let hour = Hour {
+                hungry: c.hungry(&content.needs),
+                full: c.full(&content.needs),
+                night,
+                ate_minutes_ago: self
+                    .last_ate
+                    .get(&body.id())
+                    .map(|at| (tick - at) * 1_440 / per_day),
+                tiles: far,
+                spoiled: world.is_spoiled(item, content),
+                own_too: brains.laid_heap(body.id(), item),
+                known: brains.food_known(body.id(), item),
+                first: weighed.map(|w| w.1),
+            };
+            *self.hungry_by_cause.entry(cause(&hour)).or_default() += 1;
+            let act = if body.carried_by().is_some() {
+                "carried"
+            } else if body.work().is_some() {
+                "working"
+            } else if body.making().is_some() {
+                "making"
+            } else if body.is_walking() {
+                "walking"
+            } else if body.is_lying() {
+                "lying"
+            } else if body.is_pausing() {
+                "pausing"
+            } else {
+                "idle"
+            };
+            self.hungry_hours.push(json!({
+                "body": body.id().0,
+                "tick": tick,
+                "day": tick / per_day,
+                "hour": tick % per_day * 24 / per_day,
+                "pressing_hunger": c.pressing_points(&content.needs),
+                "hungry": hour.hungry,
+                "stomach_full": hour.full,
+                "night": night,
+                "act": act,
+                "ate_minutes_ago": hour.ate_minutes_ago,
+                "item": item.0,
+                "tiles": far,
+                "spoiled": hour.spoiled,
+                "own_heap_too": hour.own_too,
+                "in_food_known": hour.known,
+                "things_near": laid.iter().filter(|(_, far)| *far <= reach).count(),
+                "weighed_step": weighed.map(|w| w.0),
+                "weighed_first": hour.first,
+                "cause": cause(&hour),
+            }));
+        }
+    }
+
+    /// The hungry hours by the spouse's food, one JSON object a line
+    /// (`NAME.hungry-hours.jsonl`).
+    #[must_use]
+    pub fn hungry_hours(&self) -> String {
+        self.hungry_hours.iter().fold(String::new(), |mut out, l| {
+            out.push_str(&l.to_string());
+            out.push('\n');
+            out
+        })
+    }
+
     /// A tick's events, after the brains thought.
     #[allow(clippy::too_many_lines)]
     pub fn tick(
@@ -487,37 +651,13 @@ impl HeapProbe {
         let day = tick / per_day;
         self.last_day = day;
         let tribe = |b: BodyId| people.get(&b).map_or(0, |p| p.tribe);
-        if tick % (per_day / 24).max(1) == 0 {
-            let reach = i64::from(content.needs.trials.imitate_tiles);
-            for body in world.bodies() {
-                let Some(spouse) = body.spouse().filter(|_| !body.condition().asleep) else {
-                    continue;
-                };
-                let here = body.pos();
-                let laid: Vec<Pos> = brains
-                    .seen_laid_by(body.id(), spouse)
-                    .into_iter()
-                    .filter_map(|i| world.item(i))
-                    .filter(|i| {
-                        content
-                            .material(i.material())
-                            .is_some_and(|m| m.food.is_some())
-                    })
-                    .filter_map(sim::Item::pos)
-                    .collect();
-                if laid.is_empty() {
-                    continue;
-                }
-                self.by_spouse_food[0] += 1;
-                let near =
-                    |p: &Pos| i64::from((p.x - here.x).abs().max((p.y - here.y).abs())) <= reach;
-                if laid.iter().any(near) {
-                    self.by_spouse_food[1] += 1;
-                    if body.condition().hunger_shown(&content.needs).day > 0 {
-                        self.by_spouse_food[2] += 1;
-                    }
-                }
+        for event in events {
+            if let Event::BodyAte { body, .. } = event {
+                self.last_ate.insert(*body, tick);
             }
+        }
+        if tick % (per_day / 24).max(1) == 0 {
+            self.hour((world, brains, content));
         }
         let ate: BTreeSet<(BodyId, ItemId)> = events
             .iter()
@@ -1221,6 +1361,7 @@ impl HeapProbe {
                 "awake_remembering": self.by_spouse_food[0],
                 "within_a_voice": self.by_spouse_food[1],
                 "and_hungry": self.by_spouse_food[2],
+                "hungry_by_cause": self.hungry_by_cause,
             },
             "layers": layers,
             "story": story,

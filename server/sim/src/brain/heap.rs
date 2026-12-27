@@ -698,6 +698,26 @@ impl Brains {
         })
     }
 
+    /// Whether `seer` holds `item` among the food it saw lying, the food
+    /// its hunger's answers read (a measure).
+    #[must_use]
+    pub fn food_known(&self, seer: BodyId, item: ItemId) -> bool {
+        self.minds
+            .get(&seer)
+            .is_some_and(|m| m.food.contains_key(&item))
+    }
+
+    /// The weighing at `body`'s last thought, when it weighed there: the
+    /// proposer whose answer won and what the winner does first (a
+    /// measure: read by no choice).
+    #[must_use]
+    pub fn last_weighed(&self, body: BodyId) -> Option<(&'static str, &'static str)> {
+        self.minds
+            .get(&body)
+            .and_then(|m| m.weighed)
+            .map(|w| (w.step, w.first.kind.name()))
+    }
+
     /// Whether `mouth` is one of those `hand` feeds: its hand gave to it
     /// lately (`super::dependence`, as `super::eaten::asks` reads
     /// those its hand feeds; a measure).
