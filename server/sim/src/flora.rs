@@ -6,15 +6,22 @@
 //! be stored as a change when gathering comes.
 //!
 //! Each kind has a **niche**: the places it grows (the trees' habitats,
-//! plus `bank`, `stream`, `shallows`), the moisture of the soil and the
-//! light it needs, and for some mushrooms a host tree. Where its niche
-//! holds, patches of it start (a single plant, a clump, a carpet, a fairy
-//! ring) with a chance set by its density, times:
+//! plus `bank`, `stream`, `shallows`, `soaked`), the moisture of the soil
+//! and the light it needs, and for some mushrooms a host tree. Where its
+//! niche holds, patches of it start (a single plant, a clump, a carpet, a
+//! fairy ring).
+//!
+//! Where the patches of a kind that gains ground on the spot start is the
+//! **recipe**'s (D81, `flora/recipe.rs`): dense hearts with halos that mix, more
+//! and wider on richer ground, and the kinds birds sow scattered over
+//! their niche. The other kinds (the mushrooms, the fern, the dandelion)
+//! start theirs as before, with a chance set by their density, times:
 //!
 //! - its **stand**: a smooth noise per kind, so a kind comes in places
 //!   and fades out, kinds mixing where their stands meet;
 //! - the **breath** of the ground: a smooth noise for all, so the
-//!   undergrowth is thick here and sparse a little further.
+//!   undergrowth is thick here and sparse a little further (the
+//!   scattered kinds read it too).
 //!
 //! Plants with volume (half a metre and taller) keep their room: one does
 //! not start where another already stands, nor at the foot of a tree.
@@ -33,15 +40,20 @@
 // when the generator is rewritten: the patch shapes of `lay_patch` and a
 // host's reach in metres.
 
+mod recipe;
+
+pub use recipe::Spread;
+
 use std::cell::OnceCell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 
 use crate::r#gen::scatter::{Frame, key, purpose};
-use crate::r#gen::{NoiseArea, hash, unit};
+use crate::r#gen::{NoiseArea, hash, noise, unit};
 use crate::map::{CHUNK_SIZE, ChunkPos, FinePos, Map, Pos, Terrain};
 use crate::woods::Habitat;
+use recipe::{Recipe, Stand};
 
 /// What a kind of flora is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -134,6 +146,10 @@ pub struct Kind {
     /// berries, hips, sloes. Out of it, or without it, it is drawn bare.
     #[serde(default)]
     pub fruit: Option<crate::crops::FruitWindow>,
+    /// How it gains ground (D81, the recipe); `None`: placed as before
+    /// the recipe.
+    #[serde(default)]
+    pub spread: Option<Spread>,
 }
 
 fn default_family() -> Family {
@@ -153,8 +169,9 @@ struct FloraFile {
     mushrooms: Vec<Kind>,
 }
 
-/// The places a kind may name: the trees' habitats and three more.
-pub const PLACES: [&str; 13] = [
+/// The places a kind may name: the trees' habitats and four more (the
+/// last, `soaked`, is waterlogged ground, a marsh's: roots without air).
+pub const PLACES: [&str; 14] = [
     "meadow",
     "edge",
     "wood",
@@ -168,6 +185,7 @@ pub const PLACES: [&str; 13] = [
     "bank",
     "stream",
     "shallows",
+    "soaked",
 ];
 
 /// Parses `content/flora.ron` into one list, trees first, then shrubs,
@@ -233,6 +251,9 @@ pub fn check(kind: &Kind, trees: &[&str]) -> Option<&'static str> {
     if !(radius.is_finite() && (0.0..=MAX_RADIUS_M).contains(&radius)) {
         return Some("a group's radius is 0 to 8 metres");
     }
+    if let Some(what) = kind.spread.as_ref().and_then(recipe::check) {
+        return Some(what);
+    }
     if let Some(host) = &kind.host {
         if host.trees.is_empty() || host.trees.iter().any(|t| !trees.contains(&t.as_str())) {
             return Some("a host names no kind of tree, or an unknown one");
@@ -280,12 +301,85 @@ const NICHE_SOFT: i32 = 12;
 /// Plants a square metre in a clump, in a carpet.
 const CLUMP_DENSITY: f32 = 0.9;
 const CARPET_DENSITY: f32 = 2.2;
+/// The same two caps, in plants a thousand square metres (the recipe's
+/// integers).
+const CLUMP_PER_1000_M2: u64 = 900;
+const CARPET_PER_1000_M2: u64 = 2200;
 /// Most plants in one patch.
 const MOST_IN_PATCH: u32 = 60;
 /// Room a plant with volume keeps, in millimetres; and how near a tree's
 /// foot nothing grows (the trunk is there).
 const ROOM_MM: i32 = 450;
 const TRUNK_MM: i32 = 600;
+/// The recipe: the room a plant with volume keeps in a heart of its
+/// kind (réglé: a field of one thing stands closer).
+const HEART_ROOM_MM: i32 = 250;
+/// The recipe's grounds (D81). The world does not know its soil yet: a
+/// noise stands in for it, `SOIL_CELL` tiles wide (réglé, to be replaced
+/// by the continent's soil), read every `RICH_STEP` tiles and smoothed
+/// between (a choice of the calculation). It makes three grounds, whose
+/// shares of the land are réglé by the project lead's eye (26 December
+/// 2026; the card's « Trois terres »): poor below `SOIL_POOR` (31 % of
+/// the land), middling up to `SOIL_RICH` (49 %), rich above (20 %), as
+/// rich as can be from `SOIL_FULL`. The richness of the
+/// middling ground lies within `MIDDLING` thousandths, the poor falls
+/// from its low end to nothing, the rich rises to `RICHEST` (under 1000,
+/// so that hearts never fill the land). All réglé.
+const RICH_STEP: i32 = 4;
+const SOIL_CELL: u32 = 200;
+const SOIL_POOR: i64 = 330;
+const SOIL_RICH: i64 = 670;
+const SOIL_FULL: i64 = 800;
+const MIDDLING: (i64, i64) = (250, 450);
+const RICHEST: i64 = 750;
+/// The slope, in per cent, up to which the soil is whole and from which
+/// none is left (réglé); what waterlogged ground keeps of its richness,
+/// in thousandths (réglé).
+const SLOPE_WHOLE: i64 = 5;
+const SLOPE_BARE: i64 = 35;
+const WATERLOGGED_KEEPS: i64 = 300;
+/// The soil's moisture on waterlogged ground, however far the open
+/// water: as wet as ground at the water's own level (réglé; without it
+/// no kind of the water would hold far from a river).
+const SOAKED_MOISTURE: i32 = 96;
+/// The salt of the noise that stands in for the soil, beside the
+/// breath's.
+const SOIL_SALT: u64 = 0x5011;
+
+/// How rich the ground is at `pos`, in thousandths (the recipe): the
+/// stand-in for the soil, less on a slope (the soil is thin there), less
+/// on waterlogged ground (roots without air).
+fn richness(map: &Map, seed: u64, frame: Frame, pos: Pos) -> u16 {
+    let (wx, wy) = frame.tile(pos.x, pos.y);
+    let soil = i64::from(noise(
+        seed ^ purpose::FLORA_BREATH ^ SOIL_SALT,
+        SOIL_CELL,
+        wx,
+        wy,
+    ));
+    let mut rich = if soil < SOIL_POOR {
+        MIDDLING.0 * soil * soil / (SOIL_POOR * SOIL_POOR)
+    } else if soil < SOIL_RICH {
+        MIDDLING.0 + (MIDDLING.1 - MIDDLING.0) * (soil - SOIL_POOR) / (SOIL_RICH - SOIL_POOR)
+    } else {
+        (MIDDLING.1 + (RICHEST - MIDDLING.1) * (soil - SOIL_RICH) / (SOIL_FULL - SOIL_RICH))
+            .min(RICHEST)
+    };
+    // The slope over `RICH_STEP` tiles, in per cent (heights in decimetres).
+    let high = |dx: i32, dy: i32| map.elevation(Pos::new(pos.x + dx, pos.y + dy));
+    if let (Some(here), Some(east), Some(south)) =
+        (high(0, 0), high(RICH_STEP, 0), high(0, RICH_STEP))
+    {
+        let rise = i64::from((east - here).abs().max((south - here).abs()));
+        let slope = rise * 10 / i64::from(RICH_STEP);
+        rich = rich * (SLOPE_BARE - slope).clamp(0, SLOPE_BARE - SLOPE_WHOLE)
+            / (SLOPE_BARE - SLOPE_WHOLE);
+    }
+    if map.waterlogged(pos) {
+        rich = rich * WATERLOGGED_KEEPS / 1000;
+    }
+    u16::try_from(rich).expect("thousandths")
+}
 /// Height from which a plant keeps its room, in metres.
 const VOLUME_M: f32 = 0.5;
 
@@ -336,19 +430,29 @@ fn ground_at(map: &Map, wet: &NoiseArea, pos: Pos, distance: i32) -> Ground {
         Some(Terrain::Ford) => places |= const { place_bit("shallows") },
         _ => {}
     }
-    places |= habitat_bit(map.habitat(pos));
     let rooted = matches!(
         terrain,
         Some(Terrain::Grass | Terrain::Forest | Terrain::Brook | Terrain::Ford)
     );
-    if rooted && distance > 0 && distance <= 2 {
-        places |= const { place_bit("bank") };
+    // Waterlogged ground is its own place and no other: neither the
+    // habitat the woods give it nor a bank, so only the kinds the content
+    // says bear soaked ground stand on it.
+    let soaked = map.waterlogged(pos);
+    if soaked {
+        places = const { place_bit("soaked") };
+    } else {
+        places |= habitat_bit(map.habitat(pos));
+        if rooted && distance > 0 && distance <= 2 {
+            places |= const { place_bit("bank") };
+        }
     }
     let trees = i32::from(map.trees(pos));
     let (wx, wy) = Frame::at(map.origin()).tile(pos.x, pos.y);
     let background = 20 + i32::try_from(wet.at(wx, wy)).expect("small") / 20 + trees / 6;
     let near_water = if distance == 0 {
         100
+    } else if soaked {
+        SOAKED_MOISTURE
     } else {
         96 - distance * 11
     };
@@ -460,6 +564,9 @@ fn fit(kind: &Kind, weights: &[u32; PLACES.len()], best: u32, ground: &Ground) -
 /// flora; trees are left out), on `map`, around the trees `trees` (those
 /// in the chunk and around it), for `seed`. Sorted by place, so the same
 /// every time.
+///
+/// Where the patches of a kind start follows the recipe (D81,
+/// `flora/recipe.rs`), made from the kinds at every chunk: nothing is kept.
 #[must_use]
 #[allow(
     clippy::too_many_lines,
@@ -550,6 +657,38 @@ pub fn plants_in(
     );
     let breaths = NoiseArea::new(seed ^ purpose::FLORA_BREATH, BREATH_CELL, from, to);
     let stands: Vec<OnceCell<NoiseArea>> = kinds.iter().map(|_| OnceCell::new()).collect();
+    // The recipe: how well each kind of hearts grows on each tile the
+    // patches start from, how rich the ground is there, then who holds
+    // each of them.
+    let recipe = Recipe::new(kinds);
+    let wide = size + 2 * MARGIN;
+    let first = Pos::new(origin.x - MARGIN, origin.y - MARGIN);
+    let start = |pos: Pos| {
+        usize::try_from((pos.y - first.y) * wide + pos.x - first.x)
+            .expect("a tile the patches start from")
+    };
+    let mut fits = vec![0_u16; usize::try_from(wide * wide).expect("small") * kinds.len()];
+    for i in 0..wide * wide {
+        let Some(here) = ground(Pos::new(first.x + i % wide, first.y + i / wide)) else {
+            continue;
+        };
+        if !here.rooted {
+            continue;
+        }
+        let row = usize::try_from(i).expect("positive") * kinds.len();
+        for (k, kind) in kinds.iter().enumerate() {
+            if recipe.holds(k) {
+                fits[row + k] =
+                    u16::try_from(fit(kind, &weights[k], best[k], here)).expect("thousandths");
+            }
+        }
+    }
+    let rich = richness_around(map, seed, frame, first, wide);
+    let held = recipe.held(seed, frame.tile(first.x, first.y), wide, &fits, &rich);
+    let mut share = vec![0_u64; kinds.len()];
+    let mut stand_in = vec![Stand::Mix; kinds.len()];
+    // In a heart, one plant with volume a square of `HEART_ROOM_MM`.
+    let mut heart_cells = HashSet::new();
     // Then the patches, in a fixed order: tile by tile, kind by kind.
     for ty in origin.y - MARGIN..origin.y + size + MARGIN {
         for tx in origin.x - MARGIN..origin.x + size + MARGIN {
@@ -561,6 +700,10 @@ pub fn plants_in(
             let (wx, wy) = frame.tile(tx, ty);
             let (kx, ky) = frame.keys(tx, ty);
             let breath = 300 + breaths.at(wx, wy) * 14 / 10;
+            // The hearts and halos that hold the tile, layer by layer.
+            share.fill(0);
+            stand_in.fill(Stand::Mix);
+            recipe.shares(&held, start(pos), &mut share, &mut stand_in);
             for (k, kind) in kinds.iter().enumerate() {
                 if kind.family == Family::Tree
                     || kind.on == GrowsOn::Trunk
@@ -572,25 +715,37 @@ pub fn plants_in(
                 if niche == 0 {
                     continue;
                 }
-                // The stand squared, in thousandths, about 1000 on average.
-                let stand = stands[k].get_or_init(|| {
-                    NoiseArea::new(
-                        seed ^ hash(&[purpose::FLORA_STAND, k as u64]),
-                        STAND_CELL,
-                        from,
-                        to,
-                    )
-                });
-                let stand = u64::from(stand.at(wx, wy)) + 50;
-                let stand = stand * stand * 2860 / 1_102_500;
-                // A chance in a million: the density, times the niche, the
-                // stand and the breath (each in thousandths).
-                let chance = u64::from(kind.per_thousand)
-                    * 1000
-                    * u64::from(niche)
-                    * stand
-                    * u64::from(breath)
-                    / 1_000_000_000;
+                let chance = if recipe.holds(k) {
+                    // In hearts: the tile's share of the kind, at the
+                    // thickness of where it stands.
+                    recipe.chance(k, share[k], stand_in[k])
+                } else {
+                    let stand = if recipe.scattered(k) {
+                        // Scattered: the content's chance on every tile.
+                        1000
+                    } else {
+                        // As before the recipe: the stand squared, in
+                        // thousandths, about 1000 on average.
+                        let stand = stands[k].get_or_init(|| {
+                            NoiseArea::new(
+                                seed ^ hash(&[purpose::FLORA_STAND, k as u64]),
+                                STAND_CELL,
+                                from,
+                                to,
+                            )
+                        });
+                        let stand = u64::from(stand.at(wx, wy)) + 50;
+                        stand * stand * 2860 / 1_102_500
+                    };
+                    // A chance in a million: the density, times the niche,
+                    // the stand and the breath (each in thousandths).
+                    u64::from(kind.per_thousand)
+                        * 1000
+                        * u64::from(niche)
+                        * stand
+                        * u64::from(breath)
+                        / 1_000_000_000
+                };
                 let roll = hash(&[seed, purpose::FLORA_PATCH, k as u64, kx, ky]) % 1_000_000;
                 if roll >= chance {
                     continue;
@@ -621,6 +776,7 @@ pub fn plants_in(
                 };
                 lay_patch(
                     kind,
+                    (stand_in[k] == Stand::Heart).then_some(&mut heart_cells),
                     k,
                     pos,
                     (kx, ky),
@@ -638,9 +794,62 @@ pub fn plants_in(
     plants
 }
 
+/// How rich the ground is on each tile of the window `wide` tiles a side
+/// from `first`, in thousandths ([`richness`]): read every `RICH_STEP`
+/// tiles and taken between four readings, so that no step follows the
+/// tiles.
+fn richness_around(map: &Map, seed: u64, frame: Frame, first: Pos, wide: i32) -> Vec<u16> {
+    let across = wide / RICH_STEP + 2;
+    let coarse: Vec<u16> = (0..across * across)
+        .map(|i| {
+            let pos = Pos::new(
+                first.x + i % across * RICH_STEP,
+                first.y + i / across * RICH_STEP,
+            );
+            richness(map, seed, frame, pos)
+        })
+        .collect();
+    (0..wide * wide)
+        .map(|i| {
+            let (x, y) = (i % wide, i / wide);
+            let at = |dx: i32, dy: i32| {
+                i32::from(
+                    coarse[usize::try_from((y / RICH_STEP + dy) * across + x / RICH_STEP + dx)
+                        .expect("inside")],
+                )
+            };
+            let (fx, fy) = (x % RICH_STEP, y % RICH_STEP);
+            let top = at(0, 0) * (RICH_STEP - fx) + at(1, 0) * fx;
+            let bottom = at(0, 1) * (RICH_STEP - fx) + at(1, 1) * fx;
+            u16::try_from((top * (RICH_STEP - fy) + bottom * fy) / (RICH_STEP * RICH_STEP))
+                .expect("thousandths")
+        })
+        .collect()
+}
+
+/// The plants a patch of `kind` draws before any is turned away (a
+/// clump's or a carpet's: its disc at its density, [`MOST_IN_PATCH`] at
+/// most; else one).
+#[allow(
+    clippy::float_arithmetic,
+    reason = "float maths of the simulation, the same result on every run"
+)]
+fn patch_count(kind: &Kind) -> u32 {
+    match kind.grouping {
+        Grouping::Clump(r) => {
+            ((std::f32::consts::PI * r * r * CLUMP_DENSITY) as u32).clamp(1, MOST_IN_PATCH)
+        }
+        Grouping::Carpet(r) => {
+            ((std::f32::consts::PI * r * r * CARPET_DENSITY) as u32).clamp(1, MOST_IN_PATCH)
+        }
+        Grouping::Single | Grouping::Ring(_) => 1,
+    }
+}
+
 /// The plants of one patch of `kind` started at `pos`, those that fall in
 /// the chunk (`inside`), on ground where it grows (`grows`), and find
-/// room.
+/// room. In a heart of its kind (`heart`, the squares already taken in
+/// the chunk's hearts), a plant with volume stands closer.
 #[allow(
     clippy::too_many_arguments,
     clippy::too_many_lines,
@@ -648,6 +857,7 @@ pub fn plants_in(
 )]
 fn lay_patch(
     kind: &Kind,
+    mut heart: Option<&mut HashSet<(i32, i32)>>,
     k: usize,
     pos: Pos,
     world: (u64, u64),
@@ -682,21 +892,10 @@ fn lay_patch(
             centre.y + jitter(0, 2, 400),
         )],
         Grouping::Clump(r) | Grouping::Carpet(r) => {
-            let density = if matches!(kind.grouping, Grouping::Carpet(_)) {
-                CARPET_DENSITY
-            } else {
-                CLUMP_DENSITY
-            };
             // Float exceptions, to go when the generator is rewritten: a clump's or
-            // a carpet's count, reach and thinning are worked out in floats,
-            // with `f64::hypot`.
-            #[allow(
-                clippy::cast_possible_truncation,
-                clippy::cast_sign_loss,
-                clippy::float_arithmetic,
-                reason = "values bounded by the world size and the content ranges; values checked non-negative by the surrounding rule; float maths of the simulation, the same result on every run"
-            )]
-            let n = ((std::f32::consts::PI * r * r * density) as u32).clamp(1, MOST_IN_PATCH);
+            // a carpet's count ([`patch_count`]), reach and thinning are
+            // worked out in floats, with `f64::hypot`.
+            let n = patch_count(kind);
             #[allow(
                 clippy::cast_possible_truncation,
                 clippy::float_arithmetic,
@@ -760,11 +959,25 @@ fn lay_patch(
         if !grows(at) {
             continue;
         }
-        if !free(taken, at, if volume { ROOM_MM } else { TRUNK_MM / 3 }) {
-            continue;
-        }
-        if volume {
-            taken.push(at);
+        if let Some(cells) = heart.as_deref_mut().filter(|_| volume) {
+            // In a heart of its kind: one plant a square of
+            // `HEART_ROOM_MM`, the first that falls there; clear of
+            // trunks and of the plants outside the hearts only.
+            if !free(taken, at, TRUNK_MM / 3)
+                || !cells.insert((
+                    at.x.div_euclid(HEART_ROOM_MM),
+                    at.y.div_euclid(HEART_ROOM_MM),
+                ))
+            {
+                continue;
+            }
+        } else {
+            if !free(taken, at, if volume { ROOM_MM } else { TRUNK_MM / 3 }) {
+                continue;
+            }
+            if volume {
+                taken.push(at);
+            }
         }
         plants.push(Plant {
             at,
@@ -915,5 +1128,138 @@ mod tests {
         // The same every time.
         let (_, _, again, _) = sample();
         assert_eq!(chunks, again);
+    }
+
+    /// The trees around `chunk` and its plants, on `map`.
+    fn made(map: &Map, species: &[Species], kinds: &[Kind], chunk: ChunkPos) -> Vec<Plant> {
+        let open = crate::open_ground::OpenGround::default();
+        let trees: Vec<crate::trees::Tree> = (-1..=1)
+            .flat_map(|dy| (-1..=1).map(move |dx| ChunkPos::new(chunk.x + dx, chunk.y + dy)))
+            .flat_map(|near| crate::trees::trees_in(map, species, &open, 1, near))
+            .collect();
+        for tree in &trees {
+            assert!(
+                species[tree.species].soaked || !map.waterlogged(tree.at.tile()),
+                "{} on soaked ground",
+                species[tree.species].id
+            );
+        }
+        let near: Vec<TreeAt<'_>> = trees
+            .iter()
+            .map(|t| TreeAt {
+                at: t.at,
+                species: &species[t.species].id,
+            })
+            .collect();
+        plants_in(map, kinds, &near, 1, chunk)
+    }
+
+    /// The recipe's laws together (D81), on a small world: 25 chunks of
+    /// map C′ at the rim of its lake's marsh, then a bare ground of one
+    /// richness for the hearts.
+    #[test]
+    fn the_recipe_places_by_the_place_the_ground_and_the_hearts() {
+        let species: Vec<Species> = ron::from_str(SPECIES).expect("species.ron parses");
+        let kinds = kinds();
+        let c_prime = || {
+            let recipe =
+                crate::plan::Recipe::parse(include_str!("../../../content/maps/c-prime.ron"))
+                    .expect("a recipe");
+            Map::on_recipe(&recipe, 1).expect("the waters hold")
+        };
+        let map = c_prime();
+        let frame = Frame::at(map.origin());
+        let middle = ChunkPos::new(58, 96);
+        let mut soaked = 0;
+        let mut dry = 0;
+        let mut fullest = (middle, Vec::new());
+        for dy in -2..=2 {
+            for dx in -2..=2 {
+                let chunk = ChunkPos::new(middle.x + dx, middle.y + dy);
+                let plants = made(&map, &species, &kinds, chunk);
+                for plant in &plants {
+                    let kind = &kinds[usize::from(plant.kind)];
+                    let pos = plant.at.tile();
+                    // A kind is absent where it cannot live: every plant
+                    // stands on ground its niche holds on.
+                    let (wx, wy) = frame.tile(pos.x, pos.y);
+                    let wet = NoiseArea::new(1 ^ purpose::WETNESS, WET_CELL, (wx, wy), (wx, wy));
+                    let ground = ground_at(&map, &wet, pos, water_distances(&map, pos, 1)[0]);
+                    let best = kind.habitats.values().copied().max().unwrap_or(0);
+                    assert!(
+                        kind.on == GrowsOn::Trunk || fit(kind, &weights(kind), best, &ground) > 0,
+                        "{} where it cannot live, {pos:?}",
+                        kind.id
+                    );
+                    // Soaked ground holds only its kinds.
+                    if map.waterlogged(pos) {
+                        assert!(
+                            kind.habitats.get("soaked").is_some_and(|w| *w > 0),
+                            "{} on soaked ground",
+                            kind.id
+                        );
+                        soaked += 1;
+                    } else {
+                        dry += 1;
+                    }
+                }
+                if plants.len() > fullest.1.len() {
+                    fullest = (chunk, plants);
+                }
+            }
+        }
+        assert!(
+            soaked > 0 && dry > 0,
+            "{soaked} on soaked ground, {dry} off it"
+        );
+        // A chunk made alone is the chunk made with its neighbours.
+        assert!(fullest.1.len() > 100, "{} plants", fullest.1.len());
+        assert_eq!(made(&c_prime(), &species, &kinds, fullest.0), fullest.1);
+
+        // A heart is thicker than its halo: on 160 m of even ground where
+        // every kind grows fully, the patches a tile of the wild cereals
+        // in their hearts, against those in the mix around.
+        let recipe = Recipe::new(&kinds);
+        let cereal = kinds
+            .iter()
+            .position(|k| k.id == "wild_cereal")
+            .expect("in the content");
+        assert!(recipe.holds(cereal));
+        let wide = 160_i32;
+        let tiles = usize::try_from(wide * wide).expect("small");
+        let held = recipe.held(
+            1,
+            (0, 0),
+            wide,
+            &vec![1000; tiles * kinds.len()],
+            &vec![450; tiles],
+        );
+        // Patches a tile summed, and tiles: in a heart, in the mix.
+        let (mut heart, mut mix) = ((0, 0_u64), (0, 0_u64));
+        let mut share = vec![0; kinds.len()];
+        let mut stand = vec![Stand::Mix; kinds.len()];
+        for tile in 0..tiles {
+            share.fill(0);
+            stand.fill(Stand::Mix);
+            recipe.shares(&held, tile, &mut share, &mut stand);
+            let chance = recipe.chance(cereal, share[cereal], stand[cereal]);
+            match stand[cereal] {
+                Stand::Heart => heart = (heart.0 + chance, heart.1 + 1),
+                Stand::Mix if chance > 0 => mix = (mix.0 + chance, mix.1 + 1),
+                Stand::Mix => {}
+                // Another kind's heart bars it.
+                Stand::Barred => assert_eq!(chance, 0),
+            }
+        }
+        assert!(
+            heart.1 > 0 && mix.1 > 0,
+            "{heart:?} in hearts, {mix:?} in the mix"
+        );
+        assert!(
+            heart.0 / heart.1 > 2 * (mix.0 / mix.1),
+            "{} a heart's tile, {} a tile of the mix",
+            heart.0 / heart.1,
+            mix.0 / mix.1
+        );
     }
 }

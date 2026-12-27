@@ -4314,7 +4314,9 @@ mod tests {
         // dead wood at its density by habitat (789,834 bytes before, block 2
         // lot B1, 13 December 2026: more branches lie in the woods, none in
         // the meadows), then for a quarter of it (961,983 bytes before,
-        // block 2 lot L3, 13 December 2026).
+        // block 2 lot L3, 13 December 2026), then for the plants' recipe
+        // (797,829 bytes before, D81, 27 December 2026: plants have no
+        // generator version, and the dense hearts bear many more of them).
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../content");
         let content = crate::content::load(&dir).expect("repository content");
         let map = Map::valley_by(sim::map::FIRST_GENERATOR, 768, 768, sim::VALLEY_SEED);
@@ -4330,7 +4332,7 @@ mod tests {
                 }
             }
         }
-        assert_eq!((print, bytes), (0x5917_03bf_fcef_0228, 797_829));
+        assert_eq!((print, bytes), (0xeef7_8f39_f1a2_f7c6, 2_242_233));
     }
 
     #[test]

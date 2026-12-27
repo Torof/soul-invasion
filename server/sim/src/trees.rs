@@ -629,8 +629,26 @@ impl<'a> Planting<'a> {
 /// tile) and the meadows'. Reads the map within `MOST_SPREAD_M` and a
 /// mother cell around the chunk, and `MEADOW_REACH` around its meadow
 /// trees.
+///
+/// On waterlogged ground (a marsh's) only the kinds that bear soaked
+/// ground stand ([`Species::soaked`], D81); a tree of another kind
+/// placed there is not.
 #[must_use]
 pub fn trees_in(
+    map: &Map,
+    species: &[Species],
+    open: &OpenGround,
+    seed: u64,
+    chunk: ChunkPos,
+) -> Vec<Tree> {
+    let mut trees = trees_placed_in(map, species, open, seed, chunk);
+    trees.retain(|t| species[t.species].soaked || !map.waterlogged(t.at.tile()));
+    trees
+}
+
+/// The trees of `chunk` as the woods place them, before the ground has
+/// its say on who bears it ([`trees_in`]).
+fn trees_placed_in(
     map: &Map,
     species: &[Species],
     open: &OpenGround,
