@@ -2510,6 +2510,10 @@ pub struct Report {
     /// The heap measured (the model « possession et valeur », lot 1, 25
     /// December 2026; [`heap::HeapProbe`]): its block of the JSON.
     pub heap: serde_json::Value,
+    /// The hours a married body felt hunger within a voice of food it
+    /// saw its spouse lay, one JSON object a line, written beside the
+    /// JSON (`NAME.hungry-hours.jsonl`; [`heap::HeapProbe`], a measure).
+    pub hungry_hours: String,
     /// Trust read at each season's end, with `--count-trust`
     /// ([`trust::TrustProbe`], 9 December 2026).
     pub trust: trust::TrustProbe,
@@ -4785,6 +4789,7 @@ pub fn run_watched(
         well: well_probe,
         sectors: sectors_probe,
         tracts: tracts_probe,
+        hungry_hours: heap_probe.hungry_hours(),
         heap: heap_probe.json(&people, ticks_per_day),
         trust: trust_probe,
         circles,

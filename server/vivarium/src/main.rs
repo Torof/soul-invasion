@@ -538,6 +538,22 @@ fn json_path(out: &Path) -> PathBuf {
     out.with_extension("json")
 }
 
+/// The files of lines written beside the report: the walks, and the
+/// hungry hours by the spouse's food. False when one cannot be written.
+fn lines_beside(out: &Path, report: &vivarium::Report) -> bool {
+    [
+        ("walks.jsonl", report.walks.lines()),
+        ("hungry-hours.jsonl", report.hungry_hours.clone()),
+    ]
+    .into_iter()
+    .all(|(extension, lines)| {
+        let path = out.with_extension(extension);
+        std::fs::write(&path, lines)
+            .inspect_err(|error| eprintln!("vivarium: cannot write {}: {error}", path.display()))
+            .is_ok()
+    })
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let mut options = match parse(&args) {
@@ -611,9 +627,7 @@ fn main() -> ExitCode {
         eprintln!("vivarium: cannot write {}: {error}", data.display());
         return ExitCode::FAILURE;
     }
-    let walks = options.out.with_extension("walks.jsonl");
-    if let Err(error) = std::fs::write(&walks, report.walks.lines()) {
-        eprintln!("vivarium: cannot write {}: {error}", walks.display());
+    if !lines_beside(&options.out, &report) {
         return ExitCode::FAILURE;
     }
     if let Some(pesee) = &report.pesee {

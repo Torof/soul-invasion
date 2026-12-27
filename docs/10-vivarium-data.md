@@ -1739,6 +1739,7 @@ At each season's end (D77, lot 2 of the perception, 25 December 2026): what each
 | `heap.load_weighed[].another_list_wins_under_its_load` | Those whose winner another list beats under the load (counted; no choice changed) | count |
 | `heap.load_weighed[].an_owner_s_loss_weighed`, `.an_owner_s_loss_decided` | D82 (27 December 2026): the weighings where the loss of those the head believes a thing of weighed against a list (law 3 of the belonging, a meal of food it saw another lay), and those of them it decided: without it another list won | counts |
 | `heap.married_hours_by_food_the_spouse_laid.awake_remembering`, `.within_a_voice`, `.and_hungry` | Read once an hour for each married body awake: it remembers food it saw its spouse lay, still lying; of those hours, within a voice's reach of it (`trials.imitate_tiles`); of those, feeling hunger | hours |
+| `heap.married_hours_by_food_the_spouse_laid.hungry_by_cause.*` | The `and_hungry` hours by the first cause that holds, each hour a line of `NAME.hungry-hours.jsonl` (below, « Beside the data: the hungry hours », where the causes are listed) | hours |
 | `heap.layers[].id`, `.name`, `.tribe` | The twelve who laid the most | id; text; 0 or 1 |
 | `heap.layers[].layings`, `.laid_kj` | This layer's heaps over the run: the layings of food where its layer sleeps, and what they held; what is taken up from a heap and laid again is no new laying | count; kilojoules |
 | `heap.layers[].eaten_kj`, `.rotted_kj`, `.gone_otherwise_kj` | Of it, eaten (off the heap, or from the arms that took it up), rotted, and gone by the world's own | kilojoules |
@@ -1945,6 +1946,32 @@ target after looking again); `skirt` (it walks along an obstacle, seeing no way 
 `no_way`; `pause:WHY:MEANS` (ordered to stay where it stands: a rest, a stop); `sleep:WHY:MEANS`
 (it lies down to sleep). A turn or an arrival on the tile of the point before is not written;
 a point of the same tick and tile as the one before replaces it.
+
+## Beside the data: the hungry hours
+
+`NAME.hungry-hours.jsonl`, written beside `NAME.json` (27 December 2026), one JSON object a line:
+each hour a married body, awake, showed some hunger (`Condition::hunger_shown`) within a voice
+(`trials.imitate_tiles`) of food it remembers seeing its spouse lay, still lying; the hours
+`heap.married_hours_by_food_the_spouse_laid.and_hungry` counts. A measure read by no choice: it
+tells why the body is not eating that food. The thing told is the nearest one still good to eat,
+else the nearest.
+
+Each line holds:
+
+- `body`, `tick`, `day`, `hour`: who, the tick, the journée and its hour from dawn (0 to 23) (id; tick; number; number).
+- `pressing_hunger`: its pressing hunger (`Condition::pressing_points`) (points).
+- `hungry`: `Condition::hungry`: the body's signal that opens a meal; under it no meal is offered (boolean).
+- `stomach_full`: `Condition::full`: no meal is offered where it stands (boolean).
+- `night`: `World::is_night` (boolean).
+- `act`: what its body does: `carried`, `working` (a gathering), `making` (a gesture of its hands), `walking`, `lying`, `pausing`, `idle`, the first that holds (text).
+- `ate_minutes_ago`: since its last meal off anything; `null` when it never ate (game minutes).
+- `item`, `tiles`: the thing, and how far it lies (the larger of the two gaps) (id; tiles).
+- `things_near`: the things of its spouse within the voice (count).
+- `spoiled`: the thing has spoiled (`World::is_spoiled`) (boolean).
+- `own_heap_too`: its own hands laid on it too (`Brains::laid_heap`): eaten through the hearth meal (boolean).
+- `in_food_known`: the thing is among the food its mind holds (`Brains::food_known`), what its hunger's answers read (boolean).
+- `weighed_step`, `weighed_first`: the weighing at its last thought (`Brains::last_weighed`): the proposer whose answer won, and what the winner does first (`shadow::Kind`'s name); `null` when that thought weighed nothing. Whether a meal was among the rivals is not told: the list of rivals does not leave the weighing (text or `null`).
+- `cause`: the first that holds: `not_hungry_no_meal_offered`; `ate_within_the_hour`; `food_spoiled`; `own_heap_too`; `not_in_the_food_it_knows`; `night_and_farther_than_a_tile` (the rank offers food lying beyond its reach by day only); `stomach_full_at_hand`; then by its last weighing `a_meal_won_the_weighing`, `weighed_and_KIND_won`, `no_weighing_at_its_last_thought` (text).
 
 ## Beside the data: a scene of the theatre (`--scene-at`)
 
