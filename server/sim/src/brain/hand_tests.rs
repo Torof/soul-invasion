@@ -181,3 +181,67 @@ fn a_hungry_body_eats_what_is_under_its_hand_and_its_head_holds_it_back_only_for
         "a walk is weighed"
     );
 }
+
+/// Runs the world and its brains `ticks` turns; the mouthfuls of `id`.
+fn live(world: &mut World, rules: &Content, brains: &mut Brains, id: BodyId, ticks: u32) -> usize {
+    let (mut events, mut ate) = (Vec::new(), 0);
+    for _ in 0..ticks {
+        events.clear();
+        world.step(rules, &mut events);
+        ate += events
+            .iter()
+            .filter(|e| matches!(e, Event::BodyAte { body, .. } if *body == id))
+            .count();
+        for (_, decision) in brains.think(world, rules, &events) {
+            world.queue(decision.intention);
+        }
+    }
+    ate
+}
+
+/// The law in one small world (D84, 27 December 2026). One sits three
+/// tiles from berries it knows, not hungry: no meal is thought. Its body
+/// says « hungry », and nothing else happens in the world: its head hears
+/// it, weighs, walks the three tiles, and its hand eats. Its body says
+/// enough: it walks to no other food, the berries lying three tiles
+/// farther stay where they are. (The night is the runs' to show: in this
+/// world a body in the dark sleeps.)
+#[test]
+fn its_head_hears_the_hunger_its_body_says_walks_to_the_food_and_stops_when_its_body_says_enough() {
+    let rules = Content::sample();
+    let at = Pos::new(20, 20);
+    let (near_at, far_at) = (Pos::new(23, 20), Pos::new(26, 20));
+    let (mut world, mut brains, ids) = field(&rules, &[at]);
+    let me = ids[0];
+    let near = world.spawn_item("berries", 2000, near_at);
+    let far = world.spawn_item("berries", 2000, far_at);
+    assert_eq!(live(&mut world, &rules, &mut brains, me, 30), 0);
+    assert_eq!(world.body(me).unwrap().pos(), at, "not hungry, it stays");
+    assert!(brains.minds[&me].food.contains_key(&near), "it knows them");
+    // Its appetite alone, nothing pressing yet: the hunger of a few
+    // hours after a meal.
+    hungry(&mut world, &rules, me, 60);
+    let body = world.bodies.iter_mut().find(|b| b.id() == me).unwrap();
+    body.condition.press_at(0);
+    assert!(body.condition().hungry(&rules.needs), "its body says it");
+    assert_eq!(body.condition().pressing_points(&rules.needs), 0);
+    // The line whose crossing wakes its head is that signal; the hunger
+    // that weighs a minute of work, which it read before, says nothing.
+    let body = world.body(me).unwrap();
+    assert!(super::pasts_of(&world, body, &rules).1, "its head hears it");
+    assert!(!super::feels_hungry(&world, &rules, body, brains.mind(me)));
+    let ate = live(&mut world, &rules, &mut brains, me, 60);
+    assert!(ate > 0, "it walked to the berries and ate");
+    let c = world.body(me).unwrap().condition();
+    assert!(!c.hungry(&rules.needs), "its body says enough");
+    for _ in 0..120 {
+        live(&mut world, &rules, &mut brains, me, 1);
+        let here = world.body(me).unwrap().pos();
+        assert!(
+            !super::within(here, far_at, 1),
+            "sated, it walks to no other food: {here:?}"
+        );
+    }
+    assert!(world.item(far).is_some(), "the far berries untouched");
+    assert!(world.item(near).is_some(), "a meal, not the heap");
+}
