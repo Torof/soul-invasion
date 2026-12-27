@@ -365,7 +365,7 @@ pub(super) fn decide_own(
     let c = body.condition();
     let here = body.pos();
     stand_on(world, rules, (id, here), mind, news);
-    let (_, hungry, asleep, _) = pasts(world, rules, id, Some(mind));
+    let (_, hungry, asleep, _) = pasts(world, rules, id);
     if !asleep {
         fire::see_fires(world, rules, &ties.camps, here, mind);
     }

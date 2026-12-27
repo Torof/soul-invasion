@@ -14812,7 +14812,7 @@ fn glanced(
     mind: &mut Mind,
     (id, now, spread): (BodyId, u64, u64),
 ) -> (bool, bool, bool, bool) {
-    let past = pasts_of(world, body, rules, Some(&*mind));
+    let past = pasts_of(world, body, rules);
     let c = body.condition();
     let body_law = past.2 != mind.past.2 || past.3 != mind.past.3;
     if !body_law {
@@ -14839,29 +14839,24 @@ fn glanced(
 /// down again if it rose ([`World::sleep_holds`]); without the law, its
 /// fatigue at [`COLLAPSED`] or more. It thinks again when it has slept
 /// under it.
-/// Hungry: [`feels_hungry`], by its own `mind` (an idle body's without).
-fn pasts(
-    world: &World,
-    rules: &Content,
-    id: BodyId,
-    mind: Option<&Mind>,
-) -> (bool, bool, bool, bool) {
+/// Hungry: the signal its body gives ([`crate::Condition::hungry`]), the
+/// one its hand and the meal offered to its weighing read (D84, 27
+/// December 2026). Before, [`feels_hungry`], a third hunger (a minute of
+/// it weighing a minute of work: a pressing hunger at its top, or its
+/// exhaustion): its body said « hungry », its hand ate, and its head was
+/// told nothing (seed 829: nine hours sat 2 m from food, no thought).
+fn pasts(world: &World, rules: &Content, id: BodyId) -> (bool, bool, bool, bool) {
     world.body(id).map_or((false, false, false, false), |body| {
-        pasts_of(world, body, rules, mind)
+        pasts_of(world, body, rules)
     })
 }
 
 /// [`pasts`] of a body already found.
-fn pasts_of(
-    world: &World,
-    body: &Body,
-    rules: &Content,
-    mind: Option<&Mind>,
-) -> (bool, bool, bool, bool) {
+fn pasts_of(world: &World, body: &Body, rules: &Content) -> (bool, bool, bool, bool) {
     let c = body.condition();
     (
         c.thirst_felt(&rules.needs) > 0,
-        feels_hungry(world, rules, body, mind),
+        c.hungry(&rules.needs),
         c.asleep,
         c.asleep
             && world
@@ -31264,7 +31259,7 @@ mod tests {
         thirst(&mut world, 60);
         let body = &world.bodies[0];
         assert_eq!(world.sleep_holds(body, &rules), Some(true));
-        assert!(pasts_of(&world, body, &rules, None).3, "collapsed");
+        assert!(pasts_of(&world, body, &rules).3, "collapsed");
         // What the world does to it woken: down again in its first tick.
         world.bodies[0].condition.asleep = false;
         world.step(&rules, &mut Vec::new());
@@ -31272,7 +31267,7 @@ mod tests {
         // Slept under the threshold, it may rise.
         world.bodies[0].condition.fatigue = Gauge::at(10);
         assert_eq!(world.sleep_holds(&world.bodies[0], &rules), Some(false));
-        assert!(!pasts_of(&world, &world.bodies[0], &rules, None).3);
+        assert!(!pasts_of(&world, &world.bodies[0], &rules).3);
     }
 
     #[test]
