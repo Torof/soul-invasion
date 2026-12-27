@@ -1919,6 +1919,20 @@ fn hunger(t: &mut Thought<'_>, mind: &mut Mind) -> Option<Offer> {
         mind.doing = Doing::Nothing;
         return None;
     }
+    // Its body says enough: the walk to food it held is done, and no
+    // other food is walked to (the mending of D83: « my hunger calmed »
+    // is filled when its body is sated, weighing step 4; since its hand
+    // eats, nothing read it here, and one sated, the food at its hand
+    // no longer gone for, walked to the next food and back, seed 829: 25
+    // walks in 72 ticks after one meal).
+    let c = t.body.condition();
+    if matches!(mind.doing, Doing::ToEat(..))
+        && !c.hungry(&rules.needs)
+        && !(mind.at_meal && c.can_eat(&rules.needs))
+    {
+        mind.doing = Doing::Nothing;
+        return None;
+    }
     let nearest = food_to_go_for(
         world,
         rules,
