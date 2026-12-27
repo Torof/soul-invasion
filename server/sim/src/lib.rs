@@ -2932,10 +2932,11 @@ pub enum Event {
         /// move names the person); `None`: the world's own.
         by: Option<BodyId>,
     },
-    /// Food laid on a tile joined the heap lying there of the same food,
-    /// laid by the same body and going spoiled the same journée (N1, 10
+    /// Food laid on a tile joined the heap lying there of the same food
+    /// going spoiled the same journée, whoever laid that heap (N1, 10
     /// December 2026: one way of setting a thing down; D58's heaps, at the
-    /// hearth as anywhere): the item laid is no more.
+    /// hearth as anywhere; D80 amended 27 December 2026: a heap takes what
+    /// any hand lays on it): the item laid is no more.
     Joined {
         /// The item laid.
         item: ItemId,
@@ -7514,8 +7515,9 @@ impl World {
         let material = dropped.material.clone();
         let mass_g = dropped.mass_g;
         // One way of setting a thing down (N1, 10 December 2026): food
-        // laid where a heap of it lies, laid by the same body and going
-        // spoiled the same journée, joins it, at a hearth as anywhere
+        // laid where a heap of it lies, going spoiled the same journée,
+        // joins it, whoever laid the heap (D80 amended 27 December 2026:
+        // a pile is a pile), at a hearth as anywhere
         // (D58's heaps, the project lead, 26 November 2026: « 125
         // noisettes, ce n'est pas 125 fois une noisette mais une fois 125
         // noisettes »).
@@ -7526,7 +7528,11 @@ impl World {
                 return None;
             };
             match into.merge(laid) {
-                Ok(()) => Some(heap),
+                Ok(()) => {
+                    // A heap no hand had laid is now one a hand laid on.
+                    into.laid_by.get_or_insert(id);
+                    Some(heap)
+                }
                 Err(laid) => {
                     self.items.insert(item, laid);
                     None
@@ -7608,8 +7614,13 @@ impl World {
 
     /// The heap lying at `at` that the food `item`, laid there, joins (N1,
     /// 10 December 2026; D58, amended 26 November 2026): of the same food,
-    /// loose, laid by the same body, its heap going spoiled at the start
-    /// of the same journée.
+    /// loose, its heap going spoiled at the start of the same journée,
+    /// the first there by id. **Whoever laid it, or nobody** (D80 amended 27
+    /// December 2026; before, « laid by the same body »: two bodies laid
+    /// two heaps of one food side by side on one tile, and no heap ever
+    /// held two hands' effort). The world's record of who laid the heap
+    /// ([`Item::laid_by`]) stays its first hand's: the one who first laid
+    /// it, or who first laid onto a heap no hand had laid.
     fn heap_for(&self, item: ItemId, at: Pos, rules: &Content) -> Option<ItemId> {
         let laid = self.items.get(&item)?;
         if laid.hollow_ml > 0 || rules.material(&laid.material)?.food.is_none() {
@@ -7623,7 +7634,6 @@ impl World {
                     && heap.within.is_none()
                     && heap.hollow_ml == 0
                     && heap.material == laid.material
-                    && heap.laid_by == laid.laid_by
             })
             .find(|heap| self.heap_goes_on(heap, rules) == Some(day))
             .map(Item::id)
@@ -11903,7 +11913,7 @@ mod tests {
     }
 
     #[test]
-    fn food_laid_joins_its_own_layer_s_heap_of_the_same_food_spoiling_the_same_journee() {
+    fn food_laid_joins_the_heap_of_the_same_food_spoiling_the_same_journee_whoever_laid_it() {
         let (mut w, berries, _) = laid_berries(100);
         let made = w.item(berries).unwrap().made();
         // More of the same journée, by the same hands: one heap of both,
@@ -11925,16 +11935,23 @@ mod tests {
             e,
             Event::ItemAdded { item, .. } if *item == older
         )));
-        // Another's berries on the same tile: never joined (N1: heaps join
-        // per layer).
-        let theirs = w.spawn_item("berries", 30, Pos::new(1, 1));
-        w.items.get_mut(&theirs).unwrap().laid_by = Some(BodyId(2));
+        // That heap were another's: what this body lays on it joins it
+        // all the same, told with the hand that laid (D80 amended 27
+        // December 2026: a heap takes what any hand lays on it; before,
+        // « never joined », heaps joined per layer). The world's record
+        // of who laid the heap stays its first hand's.
+        w.items.get_mut(&older).unwrap().laid_by = Some(BodyId(2));
         let (mine, events) = lay(&mut w, "berries", 10, Some(Tick(0)));
         assert!(events.iter().any(|e| matches!(
             e,
-            Event::Joined { item, into, .. } if *item == mine && *into == older
+            Event::Joined { item, into, laid_g: 10, mass_g: 30, by: BodyId(1), .. }
+                if *item == mine && *into == older
         )));
-        assert_eq!(w.item(theirs).map(Item::mass_g), Some(30));
+        assert!(w.item(mine).is_none());
+        assert_eq!(
+            w.item(older).map(|h| (h.mass_g(), h.laid_by())),
+            Some((30, Some(BodyId(2))))
+        );
         // A stone never spoils: never joined either.
         let (stone, _) = lay(&mut w, "flint", 400, None);
         let (stone2, _) = lay(&mut w, "flint", 400, None);

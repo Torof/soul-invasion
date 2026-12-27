@@ -1632,9 +1632,10 @@ impl World {
 
     /// `mass_g` grams of the loose `material` fall on the ground at
     /// `pos` (D57, amended 27 November 2026): they join the pile of it
-    /// lying there that `by` let fall, told as the pile gone and there
-    /// again, heavier; else they are a new pile, laid by `by` (N1). The
-    /// pile.
+    /// lying there, whoever let it fall (D80 amended 27 December 2026: a
+    /// pile takes what any hand lets fall on it; before, only the pile
+    /// `by` itself let fall), told as the pile gone and there again,
+    /// heavier; else they are a new pile, laid by `by` (N1). The pile.
     fn falls(
         &mut self,
         (material, mass_g): (&str, u32),
@@ -1643,12 +1644,7 @@ impl World {
     ) -> ItemId {
         let pile = self
             .laid_in(pos.chunk())
-            .find(|i| {
-                i.pos() == Some(pos)
-                    && i.material == material
-                    && i.hollow_ml == 0
-                    && i.laid_by == Some(by)
-            })
+            .find(|i| i.pos() == Some(pos) && i.material == material && i.hollow_ml == 0)
             .map(|i| i.id);
         let item = if let Some(pile) = pile {
             self.change(pos.chunk(), |_| {});
@@ -1660,6 +1656,9 @@ impl World {
             });
             if let Some(thing) = self.items.get_mut(&pile) {
                 thing.mass_g = thing.mass_g.saturating_add(mass_g);
+                // A pile no hand had laid is now one a hand let fall on;
+                // else the world's record stays its first hand's.
+                thing.laid_by.get_or_insert(by);
             }
             self.change(pos.chunk(), |_| {});
             pile
@@ -2428,9 +2427,13 @@ mod tests {
             item: handful,
         });
         world.advance(1, &rules, &mut Vec::new());
-        // Laid by it, apart from a heap nobody laid.
-        assert_eq!(world.item(handful).map(Item::mass_g), Some(1000));
-        assert_eq!(world.item(handful).and_then(Item::laid_by), Some(id));
+        // Laid back on the heap it came from, it joins it, a heap nobody
+        // had laid as any other (D80 amended 27 December 2026: a heap
+        // takes what any hand lays on it; before, « laid by it, apart
+        // from a heap nobody laid »), and the heap is now one a hand laid.
+        assert!(world.item(handful).is_none());
+        assert_eq!(world.item(heavy).map(Item::mass_g), Some(1500));
+        assert_eq!(world.item(heavy).and_then(Item::laid_by), Some(id));
         let berries = picked(&mut world, &rules, id, "berries", 800);
         assert!(body(&world, id).has(berries));
         assert_eq!(body(&world, id).food_room_g(&rules.movement), 200);
