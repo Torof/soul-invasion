@@ -382,7 +382,7 @@ impl Ties {
 
     /// A heap taken to eat or to feed: `not_the_worlds` when it is not the
     /// world's first to spoil among those weighed (a measure).
-    fn counted_meal(&mut self, not_the_worlds: bool) {
+    pub(super) fn counted_meal(&mut self, not_the_worlds: bool) {
         self.meal_order.0 += 1;
         self.meal_order.1 += u64::from(not_the_worlds);
     }
@@ -702,6 +702,26 @@ fn first_heap(
         .min_by_key(|h| (h.ends, h.item))
         .map(|h| h.item);
     Some((first, worlds != Some(first.item)))
+}
+
+/// Of the heaps `mind` laid that lie under its hand at `here` (the next
+/// tile, the reach of the act of eating), the one it believes spoils
+/// first, and whether that is not the world's first of them (a measure):
+/// what the body's hand eats ([`super::hand`], D83).
+pub(super) fn heap_at_hand(
+    world: &World,
+    rules: &Content,
+    here: Pos,
+    mind: &Mind,
+) -> Option<(ItemId, bool)> {
+    let mut heaps = own_heaps_read(world, rules, here, mind, false);
+    heaps.retain(|h| h.ends > world.tick().0 && h.at.is_some_and(|at| near(at, here)));
+    let first = believed_first(&heaps, mind, world.calendar().ticks_per_day())?;
+    let worlds = heaps
+        .iter()
+        .min_by_key(|h| (h.ends, h.item))
+        .map(|h| h.item);
+    Some((first.item, worlds != Some(first.item)))
 }
 
 /// Where `body` at `here` can eat a heap it laid now ([`heap_meal`]):
