@@ -259,9 +259,10 @@ impl Brains {
         }
         let mut causes: Vec<Cause> = mind
             .whose
-            .laid_by(thing)
+            .hands(thing)
+            .iter()
+            .copied()
             .map(Cause::Seen)
-            .into_iter()
             .collect();
         if mind.handwork.laid.iter().any(|l| l.item == thing) {
             causes.push(Cause::Own);
@@ -288,7 +289,7 @@ impl Brains {
             .iter()
             .filter(|&(&id, mind)| {
                 id != by
-                    && mind.whose.laid_by(thing) != Some(by)
+                    && !mind.whose.saw_lay(thing, by)
                     && mind.handwork.laid.iter().any(|l| l.item == thing)
             })
             .map(|(&id, _)| id)

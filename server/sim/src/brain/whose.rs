@@ -25,10 +25,13 @@ use crate::{BodyId, Content, Event, ItemId, Place, Pos, World};
 /// What a mind believes of whose the things lying around it are.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(super) struct Whose {
-    /// The things it saw another lay, each with who laid it and the tick
-    /// it saw it laid: kept while the thing lies there, and at most the
-    /// content's `hands.laid_days` journées.
-    seen: BTreeMap<ItemId, (BodyId, u64)>,
+    /// The things it saw another lay, each with the hands it saw lay it
+    /// or lay onto it, in the order seen, and the tick it last saw one:
+    /// kept while the thing lies there, and at most the content's
+    /// `hands.laid_days` journées. A heap takes what any hand lays on it
+    /// (D80 amended 27 December 2026): a head that saw two hands lay on
+    /// it knows two hands.
+    seen: BTreeMap<ItemId, (Vec<BodyId>, u64)>,
 }
 
 impl Whose {
@@ -39,9 +42,34 @@ impl Whose {
         self.seen.contains_key(&item)
     }
 
-    /// Who it saw lay `item`, if it saw another lay it.
+    /// Who it last saw lay `item` or lay onto it, if it saw another.
     pub(super) fn laid_by(&self, item: ItemId) -> Option<BodyId> {
-        self.seen.get(&item).map(|&(by, _)| by)
+        self.hands(item).last().copied()
+    }
+
+    /// Every other hand it saw lay `item` or lay onto it, in the order
+    /// seen.
+    pub(super) fn hands(&self, item: ItemId) -> &[BodyId] {
+        self.seen.get(&item).map_or(&[], |(hands, _)| hands)
+    }
+
+    /// Whether it saw `by` lay `item` or lay onto it.
+    pub(super) fn saw_lay(&self, item: ItemId, by: BodyId) -> bool {
+        self.hands(item).contains(&by)
+    }
+
+    /// It saw `by` lay the thing `item` at `now`: onto what lay there
+    /// (`onto`), one more hand of it; else the thing was set down anew,
+    /// and is that hand's alone.
+    fn sees(&mut self, item: ItemId, by: BodyId, (onto, now): (bool, u64)) {
+        let (hands, seen) = self.seen.entry(item).or_default();
+        if !onto {
+            hands.clear();
+        }
+        if !hands.contains(&by) {
+            hands.push(by);
+        }
+        *seen = now;
     }
 
     /// How many things it remembers another laid (a measure).
@@ -67,8 +95,8 @@ pub(super) enum Believed {
     Nobody,
     /// Its own: its hands remember laying it.
     Own,
-    /// Of the one it saw lay it, and remembers.
-    SeenLaid(BodyId),
+    /// Of those it saw lay it or lay onto it, and remembers.
+    SeenLaid(Vec<BodyId>),
     /// Of those it believes sleep there, all together; and whether it
     /// sleeps there itself.
     Sleepers(Vec<BodyId>, bool),
@@ -90,8 +118,9 @@ pub(super) fn believed(
     if mind.handwork.laid.iter().any(|l| l.item == item) {
         return Believed::Own;
     }
-    if let Some(by) = mind.whose.laid_by(item) {
-        return Believed::SeenLaid(by);
+    let hands = mind.whose.hands(item);
+    if !hands.is_empty() {
+        return Believed::SeenLaid(hands.to_vec());
     }
     if !laid {
         return Believed::Nobody;
@@ -164,22 +193,34 @@ impl Brains {
 
     /// What the minds saw laid this tick (N1): a body awake within sight
     /// of a thing laid by another, alive, believes it that one's. The one
-    /// who laid it follows it in its own memory when it joined a heap. At
-    /// dawn, what it no longer sees there or saw too long ago is forgotten.
+    /// who laid it follows it in its own memory when it joined a heap. A
+    /// hand seen laying onto what lies there (a heap joined, a pile told
+    /// gone and there again as it grew) is one more hand of it; a thing
+    /// set down anew is its layer's alone. At dawn, what it no longer
+    /// sees there or saw too long ago is forgotten.
     pub(super) fn see_laid(&mut self, events: &[Event], world: &World, rules: &Content) {
         let now = world.tick().0;
         let mut dawn = false;
+        // The piles told gone by a hand this tick: one told there again
+        // by the same hand never left the ground, it grew.
+        let mut grew: Vec<(ItemId, BodyId)> = Vec::new();
         for event in events {
-            let (item, gone, at, by) = match event {
+            let (item, gone, at, by, onto) = match event {
+                Event::ItemRemoved {
+                    item, by: Some(by), ..
+                } => {
+                    grew.push((*item, *by));
+                    continue;
+                }
                 Event::ItemAdded {
                     item,
                     at,
                     by: Some(by),
                     ..
-                } => (*item, None, *at, *by),
+                } => (*item, None, *at, *by, grew.contains(&(*item, *by))),
                 Event::Joined {
                     item, into, at, by, ..
-                } => (*into, Some(*item), *at, *by),
+                } => (*into, Some(*item), *at, *by, true),
                 Event::DayStarted { .. } => {
                     dawn = true;
                     continue;
@@ -205,7 +246,7 @@ impl Brains {
                     .body(seer)
                     .is_some_and(|s| !s.condition().asleep && super::within(s.pos(), at, sight))
                 {
-                    mind.whose.seen.insert(item, (by, now));
+                    mind.whose.sees(item, by, (onto, now));
                 }
             }
         }
@@ -456,8 +497,8 @@ mod tests {
         assert_eq!(of(mind, far, true), Believed::Someone);
         let home = mind.ways.home;
         assert_eq!(of(mind, home, true), Believed::Sleepers(Vec::new(), true));
-        mind.whose.seen.insert(thing, (other, 0));
-        assert_eq!(of(mind, far, true), Believed::SeenLaid(other));
+        mind.whose.seen.insert(thing, (vec![other], 0));
+        assert_eq!(of(mind, far, true), Believed::SeenLaid(vec![other]));
     }
 
     /// The guard of the shadow (lot 1, 25 December 2026): no weighing,

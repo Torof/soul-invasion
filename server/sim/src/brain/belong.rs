@@ -84,8 +84,10 @@ pub(super) struct Held {
     /// What it expects of what each brings (law 2).
     expects: Awaited<BodyId>,
     /// The things it saw another bring, by whom, and whether each served
-    /// it yet: the occasions under way.
-    brought: BTreeMap<ItemId, (BodyId, bool)>,
+    /// it yet: the occasions under way, one a thing and a hand (a heap
+    /// takes what any hand lays on it, D80 amended 27 December 2026:
+    /// what two brought into one heap is two occasions).
+    brought: BTreeMap<(ItemId, BodyId), bool>,
     /// The effort in what its arms carry, millionths of a day of need.
     arms: u64,
     /// Its body's ledger when it last read it, and the journée, while a
@@ -192,14 +194,14 @@ impl Held {
     /// occasion of that thing has come, once; a thing it did not see
     /// brought (given by a hand) is an occasion come each time.
     pub(super) fn served(&mut self, by: BodyId, thing: ItemId, at: At) {
-        match self.brought.get_mut(&thing) {
-            Some((who, served)) if *who == by => {
+        match self.brought.get_mut(&(thing, by)) {
+            Some(served) => {
                 if !*served {
                     *served = true;
                     self.expects.occasion(by, true, at);
                 }
             }
-            _ => self.expects.occasion(by, true, at),
+            None => self.expects.occasion(by, true, at),
         }
     }
 }
@@ -292,8 +294,8 @@ impl Brains {
                 let whose = &mind.whose;
                 let held = &mut mind.belong;
                 let expects = &mut held.expects;
-                held.brought.retain(|&item, &mut (by, served)| {
-                    if whose.laid_by(item) == Some(by) {
+                held.brought.retain(|&(item, by), &mut served| {
+                    if whose.saw_lay(item, by) {
                         return true;
                     }
                     if served {
@@ -362,10 +364,7 @@ impl Brains {
                 self.belong_tally.unknown += 1;
             }
             // One more thing it saw that one bring: an occasion under way.
-            let occasion = mind.belong.brought.entry(item).or_insert((by, false));
-            if occasion.0 != by || occasion.1 {
-                *occasion = (by, false);
-            }
+            mind.belong.brought.insert((item, by), false);
         }
     }
 
@@ -480,6 +479,78 @@ mod tests {
         }
         assert_eq!(world.body(id).unwrap().pos(), to);
         does((world, brains), rules, Intention::Drop { body: id, item });
+    }
+
+    /// The small world of « two hands into one heap » (D80 amended 27
+    /// December 2026). Two carry berries of the same journée and lay
+    /// them on one tile, each under the other's eyes and a third's: the
+    /// world holds one heap of both. Each holds it by its own effort and
+    /// knows the other's hand in it: « ours », by law 1 alone. Each
+    /// keeps it among the heaps it laid, and remembers seeing the other
+    /// lay onto it. The third knows two hands; one far away knows none.
+    #[test]
+    fn a_heap_two_hands_fed_is_ours_in_both_heads() {
+        let mut rules = Content::sample();
+        rules.needs.walk_j_per_m = 130;
+        rules.needs.hunger_per_day = 100;
+        rules.needs.kj_per_hunger_point = 100;
+        let (hearth, far) = (Pos::new(60, 20), Pos::new(120, 120));
+        let (from_a, from_b) = (Pos::new(40, 20), Pos::new(61, 40));
+        let (mut world, mut brains, ids) =
+            field(&rules, &[from_a, Pos::new(61, 21), Pos::new(62, 20), far]);
+        let (a, b, third, away) = (ids[0], ids[1], ids[2], ids[3]);
+        let kind = u16::try_from(rules.material_index("berries").unwrap()).unwrap();
+        let remembers = |brains: &mut Brains, id, item, grams| {
+            brains
+                .minds
+                .get_mut(&id)
+                .unwrap()
+                .handwork
+                .lay_heap(item, hearth, (kind, grams), 0);
+        };
+        // The first lays hers, the second watching from a tile away.
+        let heap = world.spawn_item("berries", 400, from_a);
+        remembers(&mut brains, a, heap, 400);
+        carries((&mut world, &mut brains), &rules, a, (heap, hearth));
+        // The second fetches his and lays them on the same tile.
+        world.queue(Intention::move_to(b, from_b));
+        for _ in 0..4000 {
+            world.step(&rules, &mut Vec::new());
+            if world.body(b).unwrap().pos() == from_b {
+                break;
+            }
+        }
+        let more = world.spawn_item("berries", 300, from_b);
+        remembers(&mut brains, b, more, 300);
+        carries((&mut world, &mut brains), &rules, b, (more, hearth));
+        // The world: one heap of both, the second's item no more.
+        assert!(world.item(more).is_none());
+        assert_eq!(world.item(heap).map(crate::Item::mass_g), Some(700));
+        // Law 1, as D80 counts it: each its own effort, and the other's
+        // hand (of a size it cannot judge: neither ever gathered berries).
+        for (me, other) in [(a, b), (b, a)] {
+            let held = brains.belonging(&world, &rules, me).unwrap();
+            let ours: Vec<_> = held
+                .things
+                .iter()
+                .filter(|t| t.thing == Thing::Item(heap))
+                .collect();
+            assert_eq!(ours.len(), 1);
+            assert!(ours[0].mine > 0, "its own effort is in the heap");
+            assert_eq!(ours[0].others, vec![(other, None)]);
+            // Its hands remember the heap as one it laid, and its eyes
+            // the other laying onto it.
+            let mind = &brains.minds[&me];
+            assert!(brains.laid_heap(me, heap));
+            assert_eq!(mind.whose.hands(heap), [other]);
+        }
+        // The third saw two hands lay, and knows two hands; far away, none.
+        assert_eq!(brains.minds[&third].whose.hands(heap), [a, b]);
+        assert_eq!(
+            brains.belonging(&world, &rules, third).unwrap().things[0].others,
+            vec![(a, None), (b, None)]
+        );
+        assert_eq!(brains.minds[&away].whose.hands(heap), []);
     }
 
     /// The lot's small world. One carries berries forty tiles and lays

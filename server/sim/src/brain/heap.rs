@@ -460,7 +460,7 @@ impl Brains {
         let (today, season) = (today_u32(world), season_days(world));
         let (door, owners, among) = match whose::believed(rules, mind, (today, season), thing) {
             Believed::Own => (Door::Own, Vec::new(), true),
-            Believed::SeenLaid(by) => (Door::SeenLaid, vec![by], false),
+            Believed::SeenLaid(hands) => (Door::SeenLaid, hands, false),
             Believed::Sleepers(who, among) => (Door::Sleeper, who, among),
             Believed::Someone => (Door::Unknown, Vec::new(), false),
             Believed::Nobody => (Door::Nobody, Vec::new(), false),

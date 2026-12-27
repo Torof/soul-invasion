@@ -9,15 +9,21 @@
 //! **The world's truth, read here only and named so**: who lies within
 //! thirty tiles of it at dawn (`near`), and, at the run's end, the
 //! things lying that a hand laid (`end.laid`) beside those of them some
-//! living mind holds a name for (`end.named`).
+//! living mind holds a name for (`end.named`); and, since a heap takes
+//! what any hand lays on it (D80 amended 27 December 2026), the hands
+//! that truly laid into each heap of food lying: the heaps two hands or
+//! more fed (`heaps`), each laying of food by how near a heap of the
+//! same food another hand fed lay (`layings_near_another_s`: whether
+//! the tile is what keeps two hands apart), and the bites a married
+//! body ate off a lying heap its spouse fed (`bites_off_spouse_fed`).
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::{Value, json};
 use sim::brain::Brains;
 use sim::brain::belong::Thing;
 use sim::content::Content;
-use sim::{BodyId, Event, ItemId, Place, World};
+use sim::{BodyId, Event, ItemId, Place, Pos, World};
 
 /// How far a body lying counts as near at dawn, in tiles (the measure's
 /// own: the grain of a campement in the probes of the moves).
@@ -27,7 +33,24 @@ const NEAR_TILES: i32 = 30;
 #[derive(Debug, Clone, Default)]
 pub struct BelongProbe {
     rows: Vec<Value>,
+    /// The hands that laid into each heap of food lying (the truth).
+    hands: BTreeMap<ItemId, BTreeSet<BodyId>>,
+    /// The heaps two hands or more fed, ever, and the layings that
+    /// joined a heap another hand had fed.
+    many: BTreeSet<ItemId>,
+    joined_another_s: u64,
+    /// The layings of food: all, then those with a heap of the same
+    /// food another hand fed on the very tile, within one tile, within
+    /// three (each counted in the wider ones too).
+    near: [u64; 4],
+    /// The bites a married body ate off a lying heap its spouse fed,
+    /// their grams, and those of them off a heap it fed too.
+    bites: [u64; 3],
 }
+
+/// How far the nearest heap of the same food another hand fed is looked
+/// for around a laying, in tiles (the measure's own).
+const HEAP_TILES: i32 = 3;
 
 fn alive(world: &World, id: BodyId) -> bool {
     world
@@ -43,6 +66,7 @@ impl BelongProbe {
         (world, brains, content): (&World, &Brains, &Content),
         events: &[Event],
     ) {
+        self.hands_of(world, content, events);
         let Some(day) = events.iter().find_map(|e| match e {
             Event::DayStarted { day } => Some(*day),
             _ => None,
@@ -98,6 +122,114 @@ impl BelongProbe {
         }
     }
 
+    /// The hands of each heap of food, followed from the tick's events:
+    /// a thing set down is its layer's, a laying onto what lies there
+    /// (a heap joined, a pile told gone and there again as it grew) one
+    /// more hand of it; taken up or gone, it is no heap any more.
+    fn hands_of(&mut self, world: &World, content: &Content, events: &[Event]) {
+        let food = |material: &str| content.material(material).is_some_and(|m| m.food.is_some());
+        let mut lifted: BTreeMap<(ItemId, BodyId), BTreeSet<BodyId>> = BTreeMap::new();
+        for event in events {
+            match event {
+                Event::ItemRemoved { item, by, .. } => {
+                    if let (Some(hands), Some(by)) = (self.hands.remove(item), by) {
+                        lifted.insert((*item, *by), hands);
+                    }
+                }
+                Event::ItemAdded {
+                    item,
+                    material,
+                    at,
+                    by: Some(by),
+                    ..
+                } if food(material) => {
+                    let grew = lifted.remove(&(*item, *by));
+                    if grew.is_none() {
+                        self.laying(world, (*item, material, *at), *by);
+                    }
+                    let hands = self.hands.entry(*item).or_insert(grew.unwrap_or_default());
+                    hands.insert(*by);
+                    if hands.len() > 1 {
+                        self.many.insert(*item);
+                    }
+                }
+                Event::Joined {
+                    into,
+                    material,
+                    at,
+                    by,
+                    ..
+                } => {
+                    self.laying(world, (*into, material, *at), *by);
+                    let hands = self.hands.entry(*into).or_default();
+                    if hands.iter().any(|h| h != by) {
+                        self.joined_another_s += 1;
+                    }
+                    hands.insert(*by);
+                    if hands.len() > 1 {
+                        self.many.insert(*into);
+                    }
+                }
+                Event::BodyAte {
+                    body, item, grams, ..
+                } => {
+                    let lying = world
+                        .item(*item)
+                        .is_none_or(|i| matches!(i.place(), Place::Ground { .. }));
+                    let spouse = world.body(*body).and_then(sim::Body::spouse);
+                    if let (true, Some(spouse), Some(hands)) = (lying, spouse, self.hands.get(item))
+                        && hands.contains(&spouse)
+                    {
+                        self.bites[0] += 1;
+                        self.bites[1] += u64::from(*grams);
+                        self.bites[2] += u64::from(hands.contains(body));
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// One laying of the food `material` by `by`, as or into `item` at
+    /// `at`: counted, and by how near the nearest heap of the same food
+    /// another hand fed lies (the heap it joined, if another fed it).
+    fn laying(&mut self, world: &World, (item, material, at): (ItemId, &str, Pos), by: BodyId) {
+        self.near[0] += 1;
+        let another_s = |id: ItemId| {
+            self.hands
+                .get(&id)
+                .is_some_and(|hands| hands.iter().any(|h| *h != by))
+        };
+        let (low, high) = (
+            Pos::new(at.x - HEAP_TILES, at.y - HEAP_TILES).chunk(),
+            Pos::new(at.x + HEAP_TILES, at.y + HEAP_TILES).chunk(),
+        );
+        let mut nearest: Option<i32> = another_s(item).then_some(0);
+        for y in low.y..=high.y {
+            for x in low.x..=high.x {
+                for heap in world.food_laid_in(sim::ChunkPos::new(x, y)) {
+                    let Some(pos) = heap.pos() else {
+                        continue;
+                    };
+                    let far = (pos.x - at.x).abs().max((pos.y - at.y).abs());
+                    if heap.id() != item
+                        && heap.material() == material
+                        && far <= HEAP_TILES
+                        && nearest.is_none_or(|n| far < n)
+                        && another_s(heap.id())
+                    {
+                        nearest = Some(far);
+                    }
+                }
+            }
+        }
+        if let Some(far) = nearest {
+            self.near[1] += u64::from(far == 0);
+            self.near[2] += u64::from(far <= 1);
+            self.near[3] += 1;
+        }
+    }
+
     /// The JSON's `belonging` block, the run ended.
     pub fn json(&self, (world, brains, content): (&World, &Brains, &Content)) -> Value {
         let mut named: BTreeSet<ItemId> = BTreeSet::new();
@@ -128,6 +260,21 @@ impl BelongProbe {
             "end": {
                 "laid": laid.len(),
                 "named": laid.iter().filter(|i| named.contains(i)).count(),
+            },
+            "heaps": {
+                "of_many_hands": self.many.len(),
+                "layings_onto_another_s": self.joined_another_s,
+            },
+            "layings_near_another_s": {
+                "food_layings": self.near[0],
+                "same_tile": self.near[1],
+                "within_1": self.near[2],
+                "within_3": self.near[3],
+            },
+            "bites_off_spouse_fed": {
+                "bites": self.bites[0],
+                "grams": self.bites[1],
+                "of_a_heap_it_fed_too": self.bites[2],
             },
             "rows": self.rows,
         })
