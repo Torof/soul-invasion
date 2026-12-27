@@ -164,7 +164,6 @@ pub(super) fn offer(
     rules: &Content,
     (id, body, here): (BodyId, &Body, Pos),
     mind: &Mind,
-    carried: u64,
 ) -> Option<(i64, Rival)> {
     let felt = world.desire_permille(rules, body);
     if felt == 0 {
@@ -174,7 +173,7 @@ pub(super) fn offer(
     let felt = (felt, At::of(world, rules));
     let mut best: Option<(i64, Piece)> = None;
     let mut weigh = |p: Piece| {
-        let b = shadow::bound((world, rules), body, mind, &p, carried);
+        let b = shadow::bound((world, rules), body, mind, &p);
         if best.is_none_or(|(bb, _)| b > bb) {
             best = Some((b, p));
         }

@@ -217,10 +217,6 @@ pub enum Means {
     PutDown,
     /// It eats at its hearth's reserve, or walks to it, the young first.
     EatAtHearth,
-    /// It eats the food it carries.
-    EatCarried,
-    /// It eats food lying beside it.
-    EatSeen,
     /// It walks to food it sees lying.
     ToFoodSeen,
     /// Hungry, it goes to gather where its reckoning says.
@@ -285,9 +281,7 @@ impl Means {
             M::ToStartWater => (W::Cease, R::Thirst, S::StartingMemory),
             M::FeedYoung => (W::Cease, R::YoungHungry, S::Reflex),
             M::ToFeedYoung => (W::Cease, R::YoungHungry, S::Written),
-            M::EatCarried | M::EatSeen | M::ToFoodSeen | M::LookForFood => {
-                (W::Cease, R::Hunger, S::Reflex)
-            }
+            M::ToFoodSeen | M::LookForFood => (W::Cease, R::Hunger, S::Reflex),
             M::EatAtHearth => (W::Cease, R::Hunger, S::Written),
             M::GatherHungry => (W::Cease, R::Hunger, S::Weighed),
             M::SearchKin => (W::Cease, R::KinAbsent, S::Weighed),

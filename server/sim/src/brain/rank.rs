@@ -59,7 +59,7 @@ pub(super) enum Step {
     Asleep,
     /// The group weighed by sequences (lot P1 of the thought): what it
     /// holds (the gathering, the gesture, a walk to drink, eat or gather)
-    /// against thirst, eating carried or at its hearth, and hunger.
+    /// against thirst, eating at its hearth, and hunger.
     Weighed,
     /// Thirst: a rival of the group.
     Thirst,
@@ -1380,14 +1380,14 @@ fn rivals(t: &mut Thought<'_>, mind: &mut Mind) -> (Vec<(i64, Rival)>, Option<i6
     let beyond = Pos::new(here.x + sight, here.y);
     let mut out: Vec<(i64, Rival)> = Vec::with_capacity(4);
     let offer = |out: &mut Vec<(i64, Rival)>, mind: &Mind, step, piece: Piece| {
-        let b = shadow::bound((world, rules), body, mind, &piece, carried);
+        let b = shadow::bound((world, rules), body, mind, &piece);
         // An answer is weighed against what staying costs, its walk in the
         // weighing (the projection, 23 December 2026: before, an answer
         // whose walk cost more than it relieved was not offered); what
         // relieves nothing where it stands has nothing to weigh.
         let mut near = piece;
         near.key.at = here;
-        if b > 0 || shadow::bound((world, rules), body, mind, &near, carried) > 0 {
+        if b > 0 || shadow::bound((world, rules), body, mind, &near) > 0 {
             out.push((b, Rival::of(step, piece)));
         }
     };
@@ -1406,7 +1406,7 @@ fn rivals(t: &mut Thought<'_>, mind: &mut Mind) -> (Vec<(i64, Rival)>, Option<i6
                 || Piece::looked(SKind::Drink, beyond, 0),
                 |at| Piece::at(SKind::Drink, at, 0),
             );
-        let b = shadow::bound((world, rules), body, mind, &piece, carried);
+        let b = shadow::bound((world, rules), body, mind, &piece);
         offer(&mut out, mind, Step::Thirst, piece);
         Some(b)
     };
@@ -1471,7 +1471,6 @@ fn rivals(t: &mut Thought<'_>, mind: &mut Mind) -> (Vec<(i64, Rival)>, Option<i6
                 body,
                 mind,
                 &Piece::at(SKind::Eat, here, u64::MAX),
-                carried,
             );
             let above = out.iter().filter(|(b, _)| *b >= bound).count();
             let goal = if gathers && above < 2 {
@@ -1595,7 +1594,7 @@ fn rivals(t: &mut Thought<'_>, mind: &mut Mind) -> (Vec<(i64, Rival)>, Option<i6
             None
         };
         mind.room_g = now;
-        let bound = |piece: &Piece| shadow::bound((world, rules), body, mind, piece, carried);
+        let bound = |piece: &Piece| shadow::bound((world, rules), body, mind, piece);
         let b = bound(&lay) + then.map_or(0, |p| bound(&p).max(0));
         if b > 0 {
             out.push((
@@ -1651,7 +1650,7 @@ fn rivals(t: &mut Thought<'_>, mind: &mut Mind) -> (Vec<(i64, Rival)>, Option<i6
         let mut best: Option<(i64, Pos, i64)> = None;
         for (at, worth) in super::look::offers(world, rules, (id, here), mind) {
             let piece = Piece::way(at, minutes, worth);
-            let b = shadow::bound((world, rules), body, mind, &piece, carried);
+            let b = shadow::bound((world, rules), body, mind, &piece);
             if b > 0 && best.is_none_or(|(bb, _, _)| b > bb) {
                 best = Some((b, at, worth));
             }
@@ -1666,7 +1665,7 @@ fn rivals(t: &mut Thought<'_>, mind: &mut Mind) -> (Vec<(i64, Rival)>, Option<i6
     // walk to the person paid by the weighing.
     super::desire::settle(mind, super::soi::At::of(world, rules));
     mind.embrace.offered = None;
-    if let Some((b, rival)) = super::desire::offer(world, rules, (id, body, here), mind, carried) {
+    if let Some((b, rival)) = super::desire::offer(world, rules, (id, body, here), mind) {
         mind.embrace.offered = Some(rival.piece);
         out.push((b, rival));
     }

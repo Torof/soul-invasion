@@ -4042,9 +4042,9 @@ pub struct Mind {
     foreseen: Option<u64>,
     /// Its foreseen hour came since its last thought.
     foreseen_rang: bool,
-    /// What answered a need in its hands at its last weighing: (water,
-    /// food) ([`eye::in_hands`]).
-    in_hands: [bool; 2],
+    /// Whether water was in its hands at its last weighing
+    /// ([`eye::in_hands`]).
+    in_hands: bool,
     /// The place it chose to gather at and what it expected of it then,
     /// the trip's worth by its memory (the light brain, lot 3): what it
     /// sees there on arrival is judged against it.
@@ -9957,7 +9957,7 @@ impl Brains {
                     // Its glance is set by its weighing ([`rank`]); with
                     // none, no need rising can change what it does.
                     mind.need_glance = shadow::Glance::default();
-                    mind.in_hands = eye::in_hands(world, rules, (id, body));
+                    mind.in_hands = eye::in_hands(world, rules, id);
                     mind.foreseen = None;
                     mind.kept = None;
                 }

@@ -70,7 +70,7 @@ struct Hour {
 /// not eating it, the first that holds: the rank's own conditions of a
 /// meal offered (`sim::brain::rank`), read from outside.
 fn cause(h: &Hour) -> String {
-    let meal = |k: &str| matches!(k, "eat" | "eat_hearth" | "eat_carried");
+    let meal = |k: &str| matches!(k, "eat" | "eat_hearth");
     if !h.hungry {
         "not_hungry_no_meal_offered"
     } else if h.ate_minutes_ago.is_some_and(|m| m < 60) {
