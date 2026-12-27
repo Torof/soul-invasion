@@ -15004,9 +15004,11 @@ fn look_timed(
     }
     let food_from = Instant::now();
     nanos.look_water += cost::since_until(started, food_from);
-    // Food: what lies in the chunks in sight, within sight; a thing it
-    // saw another lay, or a heap it laid where it sleeps, is no food lying
-    // about (N1, D58). Rotten food is seen and smelt for what it is (D45,
+    // Food: what lies in the chunks in sight, within sight; a heap it
+    // laid where it sleeps is no food lying about (D58). Food it saw
+    // another lay is food lying as any (D82, 27 December 2026: the
+    // provisional rule gone for food; eating it is weighed with what it
+    // does to those it believes it of, [`heap::against`]). Rotten food is seen and smelt for what it is (D45,
     // amended 3 December 2026): no food to want.
     let now = world.tick().0;
     let mut seen: Vec<(ItemId, (Pos, u64))> = Vec::new();
@@ -15015,12 +15017,10 @@ fn look_timed(
     // (the light brain, 5 December 2026: before, a reserve's was asked
     // first and its material found three times, for each pebble and
     // branch in sight; the same answers).
-    let (whose, heaps) = (&mind.whose, &mind.handwork.laid);
+    let heaps = &mind.handwork.laid;
     // Its own heaps laid where it sleeps are its heaps, eaten as such
     // (D58, amended 18 December 2026), not food lying about: counted once.
-    let not_lying = |item: ItemId| {
-        whose.another_s(item) || heaps.iter().any(|l| l.item == item && l.food.is_some())
-    };
+    let not_lying = |item: ItemId| heaps.iter().any(|l| l.item == item && l.food.is_some());
     let food_of = |item: &crate::Item| -> Option<u64> {
         let food = rules.material(item.material())?.food.as_ref()?;
         if not_lying(item.id()) || world.spoils_at(item, rules).is_some_and(|at| now >= at) {

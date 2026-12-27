@@ -128,6 +128,11 @@ impl<K: Ord + Copy> Awaited<K> {
         self.of.entry(key).or_default().pool(1000, amount, at);
     }
 
+    /// What was poured of `key`, as it counts now.
+    pub(super) fn poured_of(&self, key: K, at: At) -> u64 {
+        self.of.get(&key).map_or(0, |k| k.occasions(at.day))
+    }
+
     /// Each key it holds: what was poured of it or the occasions it
     /// rests on, as they count now, and its chance.
     pub(super) fn held(&self, at: At) -> Vec<(K, u64, i64)> {

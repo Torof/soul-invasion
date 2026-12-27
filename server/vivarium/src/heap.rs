@@ -281,6 +281,10 @@ pub struct HeapProbe {
     /// Seasons closed: its number, its day, and what was read then.
     left: Vec<Value>,
     load: Vec<(u64, LoadWeighed)>,
+    /// The hours a married body was awake remembering food it saw its
+    /// spouse lay, still lying; of them, within a voice's reach of it;
+    /// of those, feeling hunger.
+    by_spouse_food: [u64; 3],
     season: u64,
     dawn_tick: u64,
     last_day: u64,
@@ -483,6 +487,38 @@ impl HeapProbe {
         let day = tick / per_day;
         self.last_day = day;
         let tribe = |b: BodyId| people.get(&b).map_or(0, |p| p.tribe);
+        if tick % (per_day / 24).max(1) == 0 {
+            let reach = i64::from(content.needs.trials.imitate_tiles);
+            for body in world.bodies() {
+                let Some(spouse) = body.spouse().filter(|_| !body.condition().asleep) else {
+                    continue;
+                };
+                let here = body.pos();
+                let laid: Vec<Pos> = brains
+                    .seen_laid_by(body.id(), spouse)
+                    .into_iter()
+                    .filter_map(|i| world.item(i))
+                    .filter(|i| {
+                        content
+                            .material(i.material())
+                            .is_some_and(|m| m.food.is_some())
+                    })
+                    .filter_map(sim::Item::pos)
+                    .collect();
+                if laid.is_empty() {
+                    continue;
+                }
+                self.by_spouse_food[0] += 1;
+                let near =
+                    |p: &Pos| i64::from((p.x - here.x).abs().max((p.y - here.y).abs())) <= reach;
+                if laid.iter().any(near) {
+                    self.by_spouse_food[1] += 1;
+                    if body.condition().hunger_shown(&content.needs).day > 0 {
+                        self.by_spouse_food[2] += 1;
+                    }
+                }
+            }
+        }
         let ate: BTreeSet<(BodyId, ItemId)> = events
             .iter()
             .filter_map(|e| match e {
@@ -1114,6 +1150,8 @@ impl HeapProbe {
                     "winner_as_counted_millionths": l.counted - before.counted,
                     "winner_under_its_load_millionths": l.loaded - before.loaded,
                     "another_list_wins_under_its_load": l.flips - before.flips,
+                    "an_owner_s_loss_weighed": l.owned - before.owned,
+                    "an_owner_s_loss_decided": l.owner_decided - before.owner_decided,
                 });
                 before = l;
                 v
@@ -1179,6 +1217,11 @@ impl HeapProbe {
             "heaps_seen": self.seen_json(people),
             "carried": carried,
             "load_weighed": load,
+            "married_hours_by_food_the_spouse_laid": {
+                "awake_remembering": self.by_spouse_food[0],
+                "within_a_voice": self.by_spouse_food[1],
+                "and_hungry": self.by_spouse_food[2],
+            },
             "layers": layers,
             "story": story,
         })

@@ -86,6 +86,7 @@
 
 use super::expect::{Holder, Holds};
 use super::noted::Noted;
+use super::soi::At;
 use super::whose::{self, Believed};
 use super::{Brains, Mind, clock, expect, others, pooling, season_days, today_u32};
 use crate::content::Content;
@@ -372,6 +373,12 @@ pub struct LoadWeighed {
     pub loaded: i64,
     /// Those whose winner another list beats under the load.
     pub flips: u64,
+    /// The weighings where an owner's loss weighed against a list (law
+    /// 3 of the belonging, D82), and those of them it decided: without
+    /// it another list won.
+    pub owned: u64,
+    /// See [`LoadWeighed::owned`].
+    pub owner_decided: u64,
 }
 
 impl LoadWeighed {
@@ -386,8 +393,18 @@ impl LoadWeighed {
         }
     }
 
+    /// An owner's loss weighed in a weighing, and whether it decided.
+    pub(super) fn owner(&mut self, decided: Option<bool>) {
+        if let Some(decided) = decided {
+            self.owned += 1;
+            self.owner_decided += u64::from(decided);
+        }
+    }
+
     /// `other` summed into it.
     pub(super) fn add(&mut self, other: Self) {
+        self.owned += other.owned;
+        self.owner_decided += other.owner_decided;
         self.lists += other.lists;
         self.carrying += other.carrying;
         self.counted = self.counted.saturating_add(other.counted);
@@ -438,6 +455,71 @@ pub struct WouldTake {
     pub against: i64,
     /// The same, the whole of it at the strongest of its ties.
     pub against_most: i64,
+}
+
+/// What weighs against `mind` eating `eaten` kJ of the thing `item`
+/// lying (law 3 of the belonging, D82, 27 December 2026: using a thing
+/// is weighed with what it does to those the head believes it of), in
+/// millionths of its day of need. Of a thing it saw others lay, and no
+/// hand of its own in it: what it believes they lose, a loss of what is
+/// one's own (`whose::owner_loss`, its own fear of losing), each for
+/// the part of the thing the effort it saw makes theirs
+/// (`super::belong`), at its tie with each (`others::tie`). Of a thing
+/// it saw nobody lay, nothing: it knows no one to weigh.
+///
+/// Simplifications, named. **A head imagines another's loss by its
+/// own**: what the thing as it saw it would leave to its own far
+/// moments in the owner's place (`super::far::Fars::worth`), before the
+/// meal less after. A part it could not size is an equal share. What
+/// it expects the owner to do is not counted: nothing answers a hand
+/// yet. **Not built**: the others' part of what is « ours » (a thing
+/// its own hand laid on too is eaten as its own heap).
+pub(super) fn against(
+    world: &World,
+    rules: &Content,
+    (body, mind): (&Body, &Mind),
+    item: ItemId,
+    eaten: u64,
+) -> i64 {
+    if mind.handwork.laid.iter().any(|l| l.item == item) {
+        return 0;
+    }
+    let hands = mind.whose.hands(item);
+    let (Some(&(_, before)), Some(thing)) = (mind.food.get(&item), world.item(item)) else {
+        return 0;
+    };
+    if hands.is_empty() || eaten == 0 {
+        return 0;
+    }
+    let keeps = rules
+        .materials
+        .iter()
+        .position(|m| m.id == thing.material())
+        .and_then(|i| u16::try_from(i).ok())
+        .and_then(|m| mind.stores.keep(m))
+        .map_or(0, |k| u64::from(k.days));
+    let per_day = world.calendar().ticks_per_day().max(1);
+    let end = thing.made().0.saturating_add(keeps.saturating_mul(per_day)) / per_day;
+    let keeps = u32::try_from(end.saturating_sub(u64::from(today_u32(world)))).unwrap_or(u32::MAX);
+    let need = super::need_kj_per_day(rules, body).max(1);
+    let left = |kj: u64| mind.far.worth(need, (0, 0), (kj, keeps));
+    let loss = (left(before) - left(before - eaten.min(before))).max(0);
+    if loss == 0 {
+        return 0;
+    }
+    let parts = mind.belong.parts(item, hands, At::of(world, rules));
+    hands
+        .iter()
+        .zip(parts)
+        .map(|(&who, part)| {
+            let tie = mind
+                .circle(rules)
+                .find(|c| c.who == who)
+                .map_or(0, |c| others::tie(world, rules, (body, mind), c));
+            let theirs = loss.saturating_mul(i64::try_from(part).unwrap_or(0)) / 1_000_000;
+            whose::owner_loss(rules, mind, theirs, true).saturating_mul(tie) / 1000
+        })
+        .sum()
 }
 
 impl Brains {
@@ -586,8 +668,17 @@ impl Brains {
         sum
     }
 
-    /// Whether `seer` remembers having seen another lay `item` (the
-    /// provisional rule's own memory, `super::whose`; a measure).
+    /// The things lying `seer` remembers seeing `by` lay or lay onto (a
+    /// measure).
+    #[must_use]
+    pub fn seen_laid_by(&self, seer: BodyId, by: BodyId) -> Vec<ItemId> {
+        self.minds
+            .get(&seer)
+            .map_or_else(Vec::new, |m| m.whose.seen_laid_by(by))
+    }
+
+    /// Whether `seer` remembers having seen another lay `item`
+    /// (`super::whose`; a measure).
     #[must_use]
     pub fn saw_laid(&self, seer: BodyId, item: ItemId) -> bool {
         self.minds
@@ -729,11 +820,12 @@ mod tests {
                 assert_eq!(count(&text, &measure), 0, "{name} reads the measure");
             }
             // The load measured: counted in the mind and the brains,
-            // noted by the thought, never read back.
+            // noted by the thought (and with it whether an owner's loss
+            // decided, D82), never read back.
             let load = ["load", "weighed"].join("_");
             let allowed = match name.as_str() {
                 "brain.rs" => 6,
-                "rank.rs" => 1,
+                "rank.rs" => 2,
                 "heap.rs" => usize::MAX,
                 _ => 0,
             };

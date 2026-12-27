@@ -20,8 +20,9 @@
 //! - **Eating.** Hungry at its camp, it eats the heaps it laid that lie in
 //!   its campement, the one it believes spoils first first, by the same
 //!   weighing as any meal (D61); other food it knows lies about is food
-//!   lying about ([`super::whose`]: not one it saw another lay, the
-//!   interim rule (b), provisional).
+//!   lying about, the food it saw another lay too: eating that is
+//!   weighed with what it does to those it believes it of (D82,
+//!   [`super::heap::against`]).
 //! - **The young.** A grown one that sees a young one hungry near it, one
 //!   that depends on others by its count (D69), feeds it as its care says
 //!   (a short giver): from what it carries, walking to it, or a
@@ -1262,9 +1263,11 @@ mod tests {
     fn food_lies_where_its_layer_sleeps_and_feeds_her_child_and_herself() {
         // D58, amended 18 December 2026 (the pile per campement removed):
         // a mother short of her store lays what she carries at her bed;
-        // her child, who saw it laid, does not eat it (the interim rule
-        // (b)), nor does the neighbour who saw it: the child hungry, she
-        // hands it a handful of her heap. Her bed moved a few steps, she
+        // the child hungry, she hands it a handful of her heap. Rewritten
+        // to the law (D82, 27 December 2026; before, it asserted the
+        // provisional rule: neither the child nor the neighbour who saw
+        // it laid ate it): the neighbour who saw it laid and holds no
+        // tie to her has nothing weighing against, and eats of it. Her bed moved a few steps, she
         // still eats her heap when hungry. The body clock and the ketosis
         // are set aside (felt hunger, 23 December 2026: a pressing hunger
         // at its top is an empty liver, which the clock holds under its
@@ -1282,7 +1285,7 @@ mod tests {
         // she carries, the second joining the first.
         let mut berries = ItemId(0);
         for _ in 0..2 {
-            let item = world.spawn_item("berries", 1000, Pos::new(5, 6));
+            let item = world.spawn_item("berries", 3000, Pos::new(5, 6));
             world.queue(Intention::PickUp { body: mother, item });
             world.step(&rules, &mut Vec::new());
             {
@@ -1305,7 +1308,7 @@ mod tests {
             }
         }
         assert_eq!(world.item(berries).and_then(crate::Item::pos), Some(bed));
-        assert_eq!(world.item(berries).map(crate::Item::mass_g), Some(2000));
+        assert_eq!(world.item(berries).map(crate::Item::mass_g), Some(6000));
         assert_eq!(
             world.item(berries).and_then(crate::Item::laid_by),
             Some(mother)
@@ -1320,8 +1323,8 @@ mod tests {
         for seer in [child, neighbour] {
             assert!(brains.minds[&seer].whose.another_s(berries), "seen laid");
         }
-        // The child hungry, the neighbour too: neither eats it; her
-        // child is handed a handful of it.
+        // The child hungry, the neighbour too: her child is handed a
+        // handful of it; the neighbour eats of it.
         hungry(&mut world, &rules, child, H);
         hungry(&mut world, &rules, neighbour, H);
         for id in [mother, neighbour] {
@@ -1334,12 +1337,8 @@ mod tests {
         let before = world.item(berries).map_or(0, crate::Item::mass_g);
         let ate = live(&mut world, &rules, &mut brains, (200, berries));
         assert!(
-            !ate.contains(&(child, berries, true)),
-            "the child ate no heap lying"
-        );
-        assert!(
-            !ate.iter().any(|&(b, i, _)| b == neighbour && i == berries),
-            "nor the neighbour"
+            ate.iter().any(|&(b, i, _)| b == neighbour && i == berries),
+            "the neighbour ate of it: {ate:?}"
         );
         assert!(
             ate.iter().any(|&(b, _, _)| b == child),

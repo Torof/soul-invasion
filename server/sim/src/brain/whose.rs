@@ -9,13 +9,20 @@
 //! of a hearth's fire was believed the hearth's too, wherever one saw it:
 //! gone with the pile per campement, D58.)
 //!
-//! **Provisional, named (the interim rule (b), the project lead on 18
-//! December 2026: « Ok, on avance. Oui, effectivement. »):** a body
-//! neither takes nor eats a thing it saw another lay, until reciprocity
-//! (the memory of who made it lose or helped it, step 3 of the design card
-//! `conception-possession-2026-12-18.md`) and the owner's loss (its step 2)
-//! replace it by a weighing. Its own laid things it remembers in its
-//! hands' memory ([`super::handwork::Laid`]).
+//! **Food it saw another lay is weighed, not forbidden** (D82, 27
+//! December 2026; the project lead: « Il faut comprendre, si ce n'est
+//! pas moi qui ai posé, ce n'est pas [à moi]. À qui est-il ? Je pense
+//! que c'est une règle plus intéressante. »). The provisional rule « a
+//! body neither takes nor eats food it saw another lay » is gone for
+//! food: such food is food lying as any, and eating it is weighed with
+//! what it does to those the head believes it of (law 3 of the
+//! belonging, [`super::heap::against`]).
+//!
+//! **Provisional, named, for every other thing (the interim rule (b),
+//! the project lead on 18 December 2026: « Ok, on avance. Oui,
+//! effectivement. »):** its hands do not take up a thing it saw another
+//! lay, until a thing has a worth to weigh. Its own laid things it
+//! remembers in its hands' memory ([`super::handwork::Laid`]).
 
 use std::collections::BTreeMap;
 
@@ -36,8 +43,8 @@ pub(super) struct Whose {
 
 impl Whose {
     /// Whether it believes `item` another's (N1): it saw another lay it.
-    /// Such a thing it neither takes nor eats (the interim rule (b),
-    /// provisional, named above).
+    /// Such a thing its hands do not take up (the interim rule (b),
+    /// provisional, named above); food is weighed (D82).
     pub(super) fn another_s(&self, item: ItemId) -> bool {
         self.seen.contains_key(&item)
     }
@@ -51,6 +58,15 @@ impl Whose {
     /// seen.
     pub(super) fn hands(&self, item: ItemId) -> &[BodyId] {
         self.seen.get(&item).map_or(&[], |(hands, _)| hands)
+    }
+
+    /// The things it remembers seeing `by` lay or lay onto (a measure).
+    pub(super) fn seen_laid_by(&self, by: BodyId) -> Vec<ItemId> {
+        self.seen
+            .iter()
+            .filter(|(_, (hands, _))| hands.contains(&by))
+            .map(|(&item, _)| item)
+            .collect()
     }
 
     /// Whether it saw `by` lay `item` or lay onto it.
@@ -334,11 +350,13 @@ mod tests {
         assert_eq!(world.item(flint).unwrap().laid_by(), Some(ids[0]));
     }
 
+    /// Rewritten to the law (D82, 27 December 2026; before, it asserted
+    /// the provisional rule: food seen laid by another was not eaten):
+    /// food it saw another lay is food lying, weighed; one it holds no
+    /// tie to weighs nothing against, and a hungry body eats it as it
+    /// eats food nobody laid.
     #[test]
-    fn food_it_saw_another_lay_it_neither_takes_nor_eats_food_nobody_laid_it_eats() {
-        // The interim piece of N1 (D58, amended 10 December 2026): until
-        // N2's weighing, a body does not take or eat what it believes
-        // another's.
+    fn food_it_saw_another_lay_a_hungry_body_with_no_tie_to_the_layer_eats() {
         let rules = Content::sample();
         let eat = |laid: bool| {
             let (mut world, mut brains, ids) = field(&rules, &[Pos::new(20, 20), Pos::new(20, 21)]);
@@ -373,7 +391,93 @@ mod tests {
             false
         };
         assert!(eat(false), "food nobody laid is eaten");
-        assert!(!eat(true), "food it saw another lay is not");
+        assert!(eat(true), "food it saw a stranger lay too");
+    }
+
+    /// Law 3 of the belonging in one small world (D82, 27 December
+    /// 2026): three by a heap one of them laid, a far moment held. What
+    /// weighs against eating it is what the eater believes the layer
+    /// loses, a loss of one's own, at its tie with the layer: nothing
+    /// for a stranger's, nothing for what its own hand laid, nothing for
+    /// a thing it saw nobody lay; a second hand seen laying onto it, of
+    /// an effort it cannot size, holds an equal share.
+    #[test]
+    fn eating_a_thing_weighs_what_those_it_believes_it_of_lose_at_its_tie_with_each() {
+        use super::super::circle::Close;
+        use super::super::far::Fars;
+        use super::super::heap::against;
+        use super::super::others;
+        let mut rules = Content::sample();
+        rules.needs.moving.circle_size = 12;
+        let at = [Pos::new(20, 20), Pos::new(21, 20), Pos::new(22, 20)];
+        let (mut world, mut brains, ids) = field(&rules, &at);
+        let (me, layer, third) = (ids[1], ids[0], ids[2]);
+        let heap = lays((&mut world, &mut brains), &rules, layer, ("berries", 2000));
+        let weighs = |brains: &Brains, world: &World| {
+            against(
+                world,
+                &rules,
+                (world.body(me).unwrap(), &brains.minds[&me]),
+                heap,
+                1000,
+            )
+        };
+        {
+            let mind = brains.minds.get_mut(&me).unwrap();
+            assert_eq!(mind.whose.hands(heap), [layer]);
+            mind.food.insert(heap, (at[0], 5000));
+            mind.stores = super::super::Stores::kit(&world, &rules, 7, me);
+            mind.far = Fars::one(1, (30_000, 0), 1000, 16);
+        }
+        let berries = rules
+            .materials
+            .iter()
+            .position(|m| m.id == "berries")
+            .and_then(|i| u16::try_from(i).ok())
+            .unwrap();
+        let keeps = brains.minds[&me].stores.keep(berries).unwrap().days;
+        assert_eq!(weighs(&brains, &world), 0, "a stranger's weighs nothing");
+        let born = world.body(layer).unwrap().born_day();
+        brains.minds.get_mut(&me).unwrap().own.push(Close {
+            who: layer,
+            weight: 50_000,
+            peak: 50_000,
+            help: 0,
+            help_peak: 0,
+            kin: false,
+            child: false,
+            born,
+            at: None,
+            seen: None,
+            gone_from: None,
+        });
+        let whole = weighs(&brains, &world);
+        let (body, mind) = (world.body(me).unwrap(), &brains.minds[&me]);
+        let need = super::super::need_kj_per_day(&rules, body);
+        let left = |kj: u64| mind.far.worth(need, (0, 0), (kj, keeps));
+        let loss = left(5000) - left(4000);
+        let tie = others::tie(&world, &rules, (body, mind), &mind.own[0]);
+        assert!(loss > 0 && tie > 0, "{loss} {tie}");
+        assert_eq!(
+            whole,
+            super::owner_loss(&rules, mind, loss, true) * tie / 1000
+        );
+        // A second hand seen laying onto it, a stranger's: half is the
+        // layer's, half weighs nothing.
+        let mind = brains.minds.get_mut(&me).unwrap();
+        mind.whose.seen.get_mut(&heap).unwrap().0.push(third);
+        let half = weighs(&brains, &world);
+        assert!((half - whole / 2).abs() <= 1, "{half} {whole}");
+        // Its own hand laid on it too: eaten as its own heap, nothing
+        // weighs yet (the others' part of what is « ours »: not built).
+        let mind = brains.minds.get_mut(&me).unwrap();
+        mind.handwork.lay_heap(heap, at[0], (0, 2000), 0);
+        assert_eq!(weighs(&brains, &world), 0);
+        // A thing it saw nobody lay: it knows no one to weigh.
+        let mind = brains.minds.get_mut(&me).unwrap();
+        mind.handwork.laid.clear();
+        mind.whose.seen.clear();
+        assert_eq!(weighs(&brains, &world), 0);
     }
 
     #[test]
