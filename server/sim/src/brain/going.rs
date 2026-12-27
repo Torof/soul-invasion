@@ -327,9 +327,7 @@ fn meal(
         return Some(eat(item));
     }
     let item = mind.eating.filter(|&item| {
-        lying_at_feet(world, here, item).is_some()
-            && !world.is_spoiled(item, rules)
-            && !mind.whose.another_s(item)
+        lying_at_feet(world, here, item).is_some() && !world.is_spoiled(item, rules)
     })?;
     mind.doing = Doing::Nothing;
     Some(eat(item))

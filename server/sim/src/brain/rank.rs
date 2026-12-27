@@ -812,6 +812,7 @@ fn weighed(t: &mut Thought<'_>, mind: &mut Mind) -> Option<Offer> {
         mind.weighed = Some(weighed.shade);
         mind.far_decided.extend(weighed.far_decided);
         mind.load_weighed.note(weighed.loaded);
+        mind.load_weighed.owner(weighed.owner);
         mind.far_weighed[0] += u32::from(!mind.far.is_empty());
         mind.far_weighed[2] += u32::from(weighed.first == First::Rival(Step::GatherStore));
         mind.need_glance = weighed.glance;
@@ -1468,13 +1469,13 @@ fn rivals(t: &mut Thought<'_>, mind: &mut Mind) -> (Vec<(i64, Rival)>, Option<i6
         // walked home, and a body whose walk was refused sat hungry).
         let gathers = t.can_carry && !t.fed && !t.night;
         let looks = !t.night && !t.fed && ripe_known(mind);
-        if let Some((_, pos)) = lying {
+        if let Some((item, pos)) = lying {
             if if reach(pos) { room } else { !t.night } {
                 offer(
                     &mut out,
                     mind,
                     Step::Hunger,
-                    Piece::at(SKind::Eat, pos, u64::MAX),
+                    Piece::at(SKind::Eat, pos, u64::MAX).of(item),
                 );
             }
         } else if gathers || looks {

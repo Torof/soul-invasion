@@ -190,6 +190,36 @@ impl Held {
         }
     }
 
+    /// The part of the thing `item` it holds each of `hands` to, in
+    /// millionths, summing to the whole (law 3's reader, D82): each by
+    /// the effort it saw that hand put into it. A hand whose effort it
+    /// could not size (a thing it never gathered itself) holds an equal
+    /// share, a simplification, named; the hands it could size share
+    /// the rest by their efforts.
+    pub(super) fn parts(&self, item: ItemId, hands: &[BodyId], at: At) -> Vec<u64> {
+        let efforts: Vec<u64> = hands
+            .iter()
+            .map(|&who| self.efforts.poured_of((Thing::Item(item), who), at))
+            .collect();
+        let all = u64::try_from(hands.len().max(1)).unwrap_or(u64::MAX);
+        let sized = u64::try_from(efforts.iter().filter(|e| **e > 0).count()).unwrap_or(0);
+        let sum = efforts
+            .iter()
+            .fold(0u64, |a, e| a.saturating_add(*e))
+            .max(1);
+        efforts
+            .iter()
+            .map(|&e| {
+                if e == 0 {
+                    1_000_000 / all
+                } else {
+                    let whole = u128::from(1_000_000 * sized / all);
+                    u64::try_from(whole * u128::from(e) / u128::from(sum)).unwrap_or(0)
+                }
+            })
+            .collect()
+    }
+
     /// The thing `thing` that `by` brought served it (law 2): the
     /// occasion of that thing has come, once; a thing it did not see
     /// brought (given by a hand) is an occasion come each time.
@@ -647,10 +677,30 @@ mod tests {
     }
 
     /// In shadow: outside this module, the brain names it only where
-    /// the mind holds it, where the events feed it and where what served
-    /// is told to it; no weighing reads it.
+    /// the mind holds it, where the events feed it, where what served is
+    /// told to it, and the one reading of a thing's parts by the meal's
+    /// weighing (law 3, D82, `heap::against`); nothing else reads it.
+    /// The parts of a thing (D82), an edge the runs cannot show apart:
+    /// hands it could size share by their efforts; one it could not
+    /// holds an equal share, the sized ones the rest.
     #[test]
-    fn no_weighing_reads_the_belonging() {
+    fn a_thing_s_parts_follow_the_efforts_seen_and_an_unsized_hand_holds_an_equal_share() {
+        use super::super::soi::At;
+        let at = At::on((0, 16), 300);
+        let (item, a, b, c) = (ItemId(7), BodyId(1), BodyId(2), BodyId(3));
+        let mut held = super::Held::default();
+        held.efforts.poured((Thing::Item(item), a), 300, at);
+        held.efforts.poured((Thing::Item(item), b), 100, at);
+        assert_eq!(held.parts(item, &[a, b], at), [750_000, 250_000]);
+        assert_eq!(held.parts(item, &[c], at), [1_000_000]);
+        assert_eq!(
+            held.parts(item, &[a, b, c], at),
+            [499_999, 166_666, 333_333]
+        );
+    }
+
+    #[test]
+    fn only_the_meal_s_weighing_reads_the_belonging() {
         let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
         let mut files = vec![src.join("brain.rs")];
         for entry in std::fs::read_dir(src.join("brain")).unwrap() {
@@ -665,6 +715,7 @@ mod tests {
             "self.belong_events(events, world, rules);",
             "mind.belong.served(*by, *item, At::of(world, rules));",
             "mind.belong.served(by, thing, At::of(world, rules));",
+            "let parts = mind.belong.parts(item, hands, At::of(world, rules));",
             "if name == \"lack.rs\" || name == \"presence.rs\" || name == \"belong.rs\" {",
         ];
         let mut seen = 0;

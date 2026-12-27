@@ -101,8 +101,8 @@ use super::{
     Body, Content, Doing, Food, Mind, Pos, World, carried_kj, far, grove_side, kj_per_hour,
     need_kj_per_day, place_of, place_side, today_u32, worth,
 };
-use crate::BodyId;
 use crate::content::{Exertion, Needs, SPENT_POINT, Spent, Tiredness};
+use crate::{BodyId, ItemId};
 
 /// What a piece of a sequence does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -345,6 +345,9 @@ pub(super) struct Piece {
     /// A gathering: the kilojoules a kilogram of what it gathers holds
     /// (0: not known, its arms not read).
     kg_kj: u32,
+    /// A meal of a thing lying: the thing, whose it believes it read by
+    /// the meal's weighing ([`super::heap::against`]).
+    thing: Option<ItemId>,
 }
 
 impl Piece {
@@ -361,6 +364,15 @@ impl Piece {
             who: None,
             keeps: 0,
             kg_kj: 0,
+            thing: None,
+        }
+    }
+
+    /// The same piece, a meal of the thing `item` lying there.
+    pub(super) fn of(self, item: ItemId) -> Self {
+        Piece {
+            thing: Some(item),
+            ..self
         }
     }
 
@@ -746,6 +758,9 @@ pub(super) struct Weighed {
     /// Its winning list as counted and as its body's load would price
     /// it, when it carries something (a measure, [`super::heap`]).
     pub(super) loaded: Option<super::heap::Loaded>,
+    /// An owner's loss weighed against one of its lists, and whether it
+    /// decided (a measure, [`super::heap::against`]).
+    pub(super) owner: Option<bool>,
     /// The need its winner serves, if any.
     served: Option<usize>,
 }
@@ -900,6 +915,9 @@ struct State {
     lays: bool,
     /// What its far moments added to its value ([`Laws::far`]).
     far: i64,
+    /// What the loss of those it believes a thing of took from its
+    /// value ([`super::heap::against`]).
+    owed: i64,
     /// What it lacks at the thought and has not relieved yet: thirst in
     /// thousandths of a point, hunger in kilojoules. A sequence relieves
     /// what is lacking now; what its needs rise meanwhile is the price of
@@ -998,6 +1016,7 @@ pub(super) fn gather_at(mind: &Mind, kj: u64, (at, store, want_kj): (Pos, bool, 
         who: None,
         keeps: 0,
         kg_kj: 0,
+        thing: None,
     }
 }
 
@@ -1080,6 +1099,7 @@ pub(super) fn held(
                 who: None,
                 keeps: 0,
                 kg_kj: 0,
+                thing: None,
             }),
         };
     }
@@ -1728,7 +1748,16 @@ impl<'a> Laws<'a> {
                 s.share -= eaten;
             }
             Kind::Eat if p.kj == u64::MAX => {
-                self.eat(body, s, u64::MAX, chance);
+                let eaten = self.eat(body, s, u64::MAX, chance);
+                // Using a thing is weighed with what it does to those it
+                // believes it of (law 3 of the belonging, D82).
+                if let Some(item) = p.thing {
+                    let owed = super::heap::against(world, rules, (body, self.mind), item, eaten)
+                        * chance
+                        / 100;
+                    s.value -= owed;
+                    s.owed += owed;
+                }
             }
             Kind::Eat => {
                 let (minutes, rate, place) = self.gathering(s, (minutes, p.kj), p.key.at);
@@ -2393,6 +2422,7 @@ fn start_of(world: &World, rules: &Content, (id, body): (BodyId, &Body), mind: &
         laid: 0,
         lays: false,
         far: 0,
+        owed: 0,
         thirst_owed: i64::from(c.thirst.points()) * 1000,
         hunger_owed: u64::from(c.hunger.points()) * u64::from(rules.needs.kj_per_hunger_point),
         liver: press.lack(c.liver_signal_ppm(&rules.needs), &gut),
@@ -2705,6 +2735,12 @@ pub(super) fn weigh(
         let without: Vec<i64> = ends.iter().map(|(s, ..)| s.value - s.far).collect();
         pick(&without).0 != win
     };
+    // Whether an owner's loss decided (a measure): without what it
+    // weighs against a list, another list wins.
+    let owner = ends.iter().any(|(s, ..)| s.owed > 0).then(|| {
+        let without: Vec<i64> = ends.iter().map(|(s, ..)| s.value + s.owed).collect();
+        pick(&without).0 != win
+    });
     // What it would have counted with the load its body has (the heap
     // measured, 25 December 2026, [`super::heap`]): the same lists read
     // again by the same laws, its walks under its load as its body would
@@ -2890,6 +2926,7 @@ pub(super) fn weigh(
         recall_dead: false,
         far_decided: far_decided.then(|| mind.far.nearest()).flatten(),
         loaded,
+        owner,
         served,
     })
 }
@@ -3535,6 +3572,7 @@ mod tests {
             who: None,
             keeps: 0,
             kg_kj: 0,
+            thing: None,
         }
     }
 
@@ -3794,6 +3832,7 @@ mod tests {
                 who: None,
                 keeps: 0,
                 kg_kj: 0,
+                thing: None,
             };
             let rival = (
                 1,
