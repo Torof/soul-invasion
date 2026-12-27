@@ -28238,10 +28238,12 @@ mod tests {
         let go = |mind: &Mind, hearth: Option<u64>| {
             food_to_go_for(&world, &rules, (here, sight), mind, hearth).map(|f| f.0)
         };
-        // At hand, it is eaten whatever it gives.
+        // At hand, it is not gone for: its body eats it ([`hand`], D83,
+        // 27 December 2026; rewritten to the law: before, « at hand, it
+        // is eaten whatever it gives » was this reading's first answer).
         mind.food
             .insert(ItemId(1), (Pos::new(here.x + 1, here.y), 1));
-        assert_eq!(go(&mind, Some(5_000)), Some(ItemId(1)));
+        assert_eq!(go(&mind, Some(5_000)), None);
         mind.food.clear();
         // A crumb five tiles off costs more than it gives: none.
         mind.food

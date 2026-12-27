@@ -10058,7 +10058,12 @@ mod tests {
             count_trust: true,
             ..small()
         };
-        let report = run_checked(&settings, &forced_trials());
+        // Forced calm too (D83, 27 December 2026): its people eat what is
+        // under their hand and no longer end a journée of this patch
+        // hungry, the distress the forced trials waited for.
+        let mut content = forced_trials();
+        content.needs.trials.calm_try_permille_by_will = vec![(0, 1000)];
+        let report = run_checked(&settings, &content);
         assert!(
             !report.trials.is_empty(),
             "trials are forced, so there are some"
