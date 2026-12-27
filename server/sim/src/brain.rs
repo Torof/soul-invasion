@@ -3813,6 +3813,10 @@ pub enum News {
 /// What a mind last felt of its body and of the light (amended 3
 /// December 2026): each change to it makes it think.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "what it last felt, each a signal of its own"
+)]
 struct Sensed {
     /// Drowsy: lying down, it would fall asleep. Becoming so, it thinks
     /// where to lie.
@@ -3821,6 +3825,12 @@ struct Sensed {
     /// dark falling makes it think, as the dusk's hour does, but when it
     /// sees it.
     dark: bool,
+    /// Its body's signal of thirst ([`crate::Condition::thirst_felt`]):
+    /// beginning or ending, it makes it think (D84).
+    thirsty: bool,
+    /// Its body's signal of hunger ([`crate::Condition::hungry`]):
+    /// beginning or ending, it makes it think (D84).
+    hungry: bool,
 }
 
 /// One body's mind: its ways, its memory of places and what it is about.
@@ -14802,11 +14812,11 @@ fn wake_of(event: &Event) -> Wake {
 /// Between thoughts (lot P1 of the thought): a need rising wakes a body
 /// awake by its value, no longer by a line, when what it rose by pays
 /// what its answer lacked at its last thought (its glance, N3 § 3.6,
-/// point 4). The lines of thirst and hunger crossed are kept quietly in
-/// `mind.past` (their other readers); only falling asleep or waking are
-/// left to wake it by them (lot S1, 15 December 2026: before, parched
-/// asleep too, D45). Its gauges past their lines, as [`pasts_of`] reads
-/// them.
+/// point 4). Its body's signals of thirst and hunger, beginning or
+/// ending, wake it too (D84, 27 December 2026: before, the lines crossed
+/// were kept quietly in `mind.past`); asleep, only falling asleep or
+/// waking wake it (lot S1, 15 December 2026: before, parched asleep too,
+/// D45). Its gauges past their lines, as [`pasts_of`] reads them.
 fn glanced(
     (world, rules, body): (&World, &Content, &Body),
     mind: &mut Mind,
@@ -14818,6 +14828,28 @@ fn glanced(
     if !body_law {
         mind.past = past;
     }
+    // A head perceives its own body's signals (D84, 27 December 2026):
+    // when one begins or ends, a thought is woken, as the dark falling
+    // wakes one ([`Sensed`]). Before, the lines of thirst and hunger
+    // crossed were kept quietly: a need woke a thought only by what its
+    // answer lacked at the last weighing, and a body that grew hungry
+    // after a thought with no meal to weigh had no such lack (seed 829:
+    // 104 of 105 hungry hours sampled by known food, the last thought
+    // 4 h 45 before at the median, up to 10 h 40).
+    let felt = Sensed {
+        thirsty: past.0,
+        hungry: c.hungry(&rules.needs),
+        ..mind.felt
+    };
+    if !c.asleep {
+        if felt.thirsty != mind.felt.thirsty {
+            mind.wake_spread(id, now, spread, Wake::Thirst);
+        }
+        if felt.hungry != mind.felt.hungry {
+            mind.wake_spread(id, now, spread, Wake::Hunger);
+        }
+    }
+    mind.felt = felt;
     if !c.asleep
         && mind
             .need_glance

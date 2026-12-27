@@ -104,6 +104,10 @@ pub enum Wake {
     Drowsy,
     /// The dark fell where it stands.
     Dark,
+    /// Its body's signal of thirst began or ended (D84).
+    Thirst,
+    /// Its body's signal of hunger began or ended (D84).
+    Hunger,
     /// Its point of no return came.
     Turn,
     /// A time it set itself came (a wait, a group's hour).
@@ -127,7 +131,7 @@ pub enum Wake {
 
 impl Wake {
     /// Every cause, in the order a thought is told by when several woke it.
-    pub const ALL: [Wake; 18] = [
+    pub const ALL: [Wake; 20] = [
         Wake::Blocked,
         Wake::Arrived,
         Wake::Ate,
@@ -138,6 +142,8 @@ impl Wake {
         Wake::Need,
         Wake::Drowsy,
         Wake::Dark,
+        Wake::Thirst,
+        Wake::Hunger,
         Wake::Turn,
         Wake::Timer,
         Wake::Glance,
@@ -162,6 +168,8 @@ impl Wake {
             Wake::Need => "need",
             Wake::Drowsy => "drowsy",
             Wake::Dark => "dark",
+            Wake::Thirst => "body_thirst",
+            Wake::Hunger => "body_hunger",
             Wake::Turn => "turn",
             Wake::Timer => "timer",
             Wake::Glance => "glance",
@@ -468,17 +476,17 @@ pub struct Parts {
 #[derive(Debug, Clone, Default)]
 pub struct Cost {
     /// Thoughts by cause ([`Wake::ALL`]'s order) and age group ([`AGES`]).
-    pub thoughts: [[u64; 4]; 18],
+    pub thoughts: [[u64; 4]; 20],
     /// The register of the door of wakes (6 December 2026): by cause
     /// ([`Wake::ALL`]'s order), the thoughts that changed something: what
     /// the mind is about, or a new order to its body (not the one its
     /// last thought or piece gave). The others took up the same thing
     /// again.
-    pub changed: [u64; 18],
+    pub changed: [u64; 20],
     /// The same register, coarse: by cause, the thoughts that took up the
     /// same thing again (`same_again`): the same activity at the same
     /// place, or what it did before a bite or a sip.
-    pub same: [u64; 18],
+    pub same: [u64; 20],
     /// The minds swept, summed over the ticks: a mind-tick each.
     pub mind_ticks: u64,
     /// The pieces of an activity a body did with no thought (the light
