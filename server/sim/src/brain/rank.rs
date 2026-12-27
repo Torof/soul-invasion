@@ -1455,14 +1455,17 @@ fn rivals(t: &mut Thought<'_>, mind: &mut Mind) -> (Vec<(i64, Rival)>, Option<i6
         let gathers = t.can_carry && !t.fed && !t.night;
         let looks = !t.night && !t.fed && ripe_known(mind);
         if let Some((item, pos)) = lying {
-            if !t.night {
-                offer(
-                    &mut out,
-                    mind,
-                    Step::Hunger,
-                    Piece::at(SKind::Eat, pos, u64::MAX).of(item),
-                );
-            }
+            // By night as by day (D84, 27 December 2026): its walk is
+            // weighed with the dark as it believes it (its pace, its
+            // fears, the cold of a walk with no fire, [`shadow`]). Before,
+            // a written line: by night, food lying farther than a tile
+            // was not offered.
+            offer(
+                &mut out,
+                mind,
+                Step::Hunger,
+                Piece::at(SKind::Eat, pos, u64::MAX).of(item),
+            );
         } else if gathers || looks {
             // The gathering's bound is what it lacks: weighed whole only
             // when it may rank among the two best.
@@ -1861,20 +1864,17 @@ fn keep_to_carer(t: &mut Thought<'_>, mind: &mut Mind) -> Option<Offer> {
     }
 }
 
-/// Hungry: food in its hand's reach, food it goes for, or a gathering;
-/// by night only what its hand reaches, the walk weighed against the light.
+/// Hungry: food it goes for, by night as by day (D84), or a gathering,
+/// which waits for the light.
 fn hunger(t: &mut Thought<'_>, mind: &mut Mind) -> Option<Offer> {
     let (world, rules, id, here, night, seed) = (t.world, t.rules, t.id, t.here, t.night, t.seed);
     let (fed, going_home) = (t.fed, t.going_home);
     // J3 gone (the night weighed, 12 December 2026): hungry in its night
     // (the dark, or drowsy), a body is no longer told to sleep on its
     // hunger, weak or not. What its hand reaches it eats; a walk for food
-    // is weighed against the same walk at first light, and loses: in the
-    // dark a trip is worth at most what it is in the light
-    // ([`worth_bound`]'s proof: the dark only slows the walk and adds its
-    // risk), the food waits for it, and the pain of a hungry night is not
-    // priced (named in [`weigh`]). So it sleeps on its hunger because the
-    // walk is not worth it, not by a gate; and a gathering waits for the
+    // it sees or remembers is weighed with the dark as it believes it
+    // (D84, 27 December 2026: before, a gate here and at its offer kept
+    // every such walk for the light); a gathering waits for the
     // light that shows the fruit (a law of the world). Since lot P1 of the
     // thought no line of hunger asks it: the group's weighing does.
     // Food lying beyond an obstacle it keeps is out of reach from here
@@ -1946,10 +1946,8 @@ fn hunger(t: &mut Thought<'_>, mind: &mut Mind) -> Option<Offer> {
             // stands (lot 2); it thinks again.
             return Some(Offer::of(None).doing(Doing::Nothing).wake(Wake::Again));
         }
-        // In its night the walk waits for the light (above).
-        if night {
-            return None;
-        }
+        // In its night too (D84): its weighing chose the walk, the dark
+        // weighed. Before, a written line: the walk waited for the light.
         return Some(
             Offer::of(decided(Intention::move_to(id, pos), Why::Hunger))
                 .doing(Doing::ToEat(item, pos))
