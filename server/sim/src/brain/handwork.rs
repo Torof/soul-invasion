@@ -8588,6 +8588,10 @@ mod tests {
         // the way it saw and its hands do it.
         let own_hollow = with_a_hollow(&mut world, &rules, eye);
         set_down(&mut world, &rules, &mut brains, eye, own_hollow);
+        // Fed, so that its hand leaves the nuts it carries (D83: hungry,
+        // its body eats them before any weighing).
+        let fed = world.bodies.iter_mut().find(|b| b.id() == eye).unwrap();
+        (fed.condition.deficit_j, fed.condition.hunger) = (0, crate::Gauge::at(0));
         let nuts = [
             loaded(&mut world, &rules, eye, "hazelnuts", 600),
             loaded(&mut world, &rules, eye, "hazelnuts", 400),
@@ -8609,15 +8613,16 @@ mod tests {
         for _ in 0..4 {
             let decisions = brains.think(&world, &rules, &events);
             events.clear();
-            let Some((_, d)) = decisions.into_iter().find(|(b, _)| *b == eye) else {
-                world.advance(1, &rules, &mut events);
-                continue;
-            };
-            if let Intention::PutIn { item, into, .. } = d.intention {
-                put_in = Some((item, into));
+            for (_, d) in decisions.into_iter().filter(|(b, _)| *b == eye) {
+                if let Intention::PutIn { item, into, .. } = d.intention {
+                    put_in = Some((item, into));
+                    break;
+                }
+                world.queue(d.intention);
+            }
+            if put_in.is_some() {
                 break;
             }
-            world.queue(d.intention);
             world.advance(1, &rules, &mut events);
         }
         assert!(

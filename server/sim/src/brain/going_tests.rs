@@ -180,8 +180,12 @@ fn at_the_last_point_of_its_way_it_thinks() {
     assert_ne!(mind.woke & Wake::Arrived.bit(), 0);
 }
 
+/// Rewritten to the law (D83, 27 December 2026; before, it asserted the
+/// removed piece: a thought set a meal going, [`Going::Meal`], and its
+/// mouthfuls were that activity's pieces): its body eats what it
+/// carries, mouthful after mouthful, and no thought sets a meal going.
 #[test]
-fn a_hungry_body_eats_what_it_carries_mouthful_after_mouthful_with_one_thought() {
+fn a_hungry_body_eats_what_it_carries_mouthful_after_mouthful_with_no_thought() {
     let rules = rules();
     let map = Map::filled(64, 64, Terrain::Grass).with_camp(5, 5);
     let mut world = World::empty(Calendar::new(1, 7200).unwrap(), map);
@@ -200,7 +204,7 @@ fn a_hungry_body_eats_what_it_carries_mouthful_after_mouthful_with_one_thought()
     world.bodies[0].condition.deficit_j = 60 * u64::from(rules.needs.kj_per_hunger_point) * 1000;
     world.bodies[0].condition.hunger = Gauge::at(60);
     world.bodies[0].condition.press_at(60);
-    let (mut events, mut eaten, mut meal) = (Vec::new(), 0, None);
+    let (mut events, mut eaten, mut first) = (Vec::new(), 0, None);
     for _ in 0..600 {
         events.clear();
         world.step(&rules, &mut events);
@@ -210,8 +214,9 @@ fn a_hungry_body_eats_what_it_carries_mouthful_after_mouthful_with_one_thought()
             .filter(|e| matches!(e, Event::BodyAte { body, .. } if *body == id))
             .count();
         let decided = brains.think(&world, &rules, &events);
-        if meal.is_none() && brains.minds[&id].going == Some(Going::Meal) {
-            meal = Some(thoughts(&brains));
+        assert_ne!(brains.minds[&id].going, Some(Going::Meal));
+        if eaten >= 1 && first.is_none() {
+            first = Some(thoughts(&brains));
         }
         for (_, decision) in decided {
             world.queue(decision.intention);
@@ -220,11 +225,9 @@ fn a_hungry_body_eats_what_it_carries_mouthful_after_mouthful_with_one_thought()
             break;
         }
     }
-    let at_meal = meal.expect("a meal set going");
     assert!(eaten >= 3, "{eaten} mouthfuls");
-    let pieces = brains.cost.pieces[Going::Meal.index()];
-    assert!(pieces >= 2, "{pieces} mouthfuls with no thought");
-    assert_eq!(thoughts(&brains), at_meal, "no thought after the first");
+    assert_eq!(brains.cost.pieces[Going::Meal.index()], 0);
+    assert_eq!(Some(thoughts(&brains)), first, "no thought between them");
 }
 
 #[test]

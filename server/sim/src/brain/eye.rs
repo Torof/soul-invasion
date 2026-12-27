@@ -68,8 +68,8 @@ use std::collections::BTreeSet;
 
 use super::shadow::{self, Kind, Piece};
 use super::{
-    Doing, Mind, PlaceKey, Why, carried_kj, food_rough, place_centre, place_of, place_open,
-    place_rough, place_side, plant_sight_at, sight_at, within,
+    Doing, Mind, PlaceKey, Why, food_rough, place_centre, place_of, place_open, place_rough,
+    place_side, plant_sight_at, sight_at, within,
 };
 use crate::content::Content;
 use crate::{Body, BodyId, ChunkPos, ItemId, Pos, World, map};
@@ -186,7 +186,7 @@ pub(super) fn known(world: &World, rules: &Content, here: Pos, mind: &Mind) -> K
 pub(super) fn wakes(
     world: &World,
     rules: &Content,
-    (id, body): (BodyId, &Body),
+    (_, body): (BodyId, &Body),
     mind: &Mind,
     before: &Known,
 ) -> bool {
@@ -200,8 +200,7 @@ pub(super) fn wakes(
     }
     let sight = sight_at(world, rules, here);
     let near = |p: Pos, reach: i32| (p.x - here.x).abs() <= reach && (p.y - here.y).abs() <= reach;
-    let carried = carried_kj(world, rules, id);
-    let bound = |piece: Piece| shadow::bound((world, rules), body, mind, &piece, carried);
+    let bound = |piece: Piece| shadow::bound((world, rules), body, mind, &piece);
     // Thirst: the waters in its sight it can walk to.
     let waters = mind
         .water
@@ -274,21 +273,19 @@ pub(super) fn wakes(
     }
 }
 
-/// What answers a need in its hands now: (water, food it has room to
-/// eat). Read at each weighing and at each act's end ([`at_hand`]).
-pub(super) fn in_hands(world: &World, rules: &Content, (id, body): (BodyId, &Body)) -> [bool; 2] {
-    [
-        !world.water_carried(id, rules).is_empty(),
-        !body.condition().full(&rules.needs) && super::carried_food(world, rules, id).is_some(),
-    ]
+/// Whether water answers its thirst in its hands now. Read at each
+/// weighing and at each act's end ([`at_hand`]). Food in its hands is no
+/// answer to weigh (D83, 27 December 2026): its body eats it
+/// ([`super::hand`]); before, (water, food it has room to eat).
+pub(super) fn in_hands(world: &World, rules: &Content, id: BodyId) -> bool {
+    !world.water_carried(id, rules).is_empty()
 }
 
-/// Whether an answer to a need come to its hands could change what it
-/// weighs (weigh on news, 23 December 2026): the module's law for what it
-/// sees, read for what it holds. A need it feels, an answer in its hands:
-/// one it did not hold when it weighed, or one whose bound now beats its
-/// last answer's by what that lacked ([`shadow::Glance::at_hand_wakes`]).
-/// A pure read.
+/// Whether water come to its hands could change what it weighs (weigh on
+/// news, 23 December 2026): the module's law for what it sees, read for
+/// what it holds. A thirst it feels, water in its hands: water it did not
+/// hold when it weighed, or whose bound now beats its last answer's by
+/// what that lacked ([`shadow::Glance::at_hand_wakes`]). A pure read.
 pub(super) fn at_hand(
     world: &World,
     rules: &Content,
@@ -296,21 +293,11 @@ pub(super) fn at_hand(
     mind: &Mind,
 ) -> bool {
     let here = body.pos();
-    let c = body.condition();
-    let carried = carried_kj(world, rules, id);
-    let holds = in_hands(world, rules, (id, body));
-    let felt = [c.thirst.points() > 0, c.felt_hunger(&rules.needs).felt()];
-    let pieces = [
-        Piece::at(Kind::Drink, here, 0),
-        Piece::at(Kind::EatCarried, here, carried),
-    ];
-    (0..2).any(|need| {
-        holds[need] && felt[need] && {
-            let bound = shadow::bound((world, rules), body, mind, &pieces[need], carried);
-            mind.need_glance
-                .at_hand_wakes(need, bound, !mind.in_hands[need])
-        }
-    })
+    in_hands(world, rules, id) && body.condition().thirst.points() > 0 && {
+        let piece = Piece::at(Kind::Drink, here, 0);
+        let bound = shadow::bound((world, rules), body, mind, &piece);
+        mind.need_glance.at_hand_wakes(0, bound, !mind.in_hands)
+    }
 }
 
 /// Whether, from the tile it stands on, it sees burning on its way ahead

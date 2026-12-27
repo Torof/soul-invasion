@@ -109,8 +109,6 @@ use crate::{BodyId, ItemId};
 pub enum Kind {
     /// Drink at a water.
     Drink,
-    /// Eat what it carries.
-    EatCarried,
     /// Eat at its hearth's reserve.
     EatHearth,
     /// Gather to eat, or eat food lying there.
@@ -140,9 +138,8 @@ pub enum Kind {
 impl Kind {
     /// Every kind of objective there is, in the order of the measures
     /// ([`Kind::index`], whose match refuses a kind not listed).
-    pub const ALL: [Kind; 12] = [
+    pub const ALL: [Kind; 11] = [
         Kind::Drink,
-        Kind::EatCarried,
         Kind::EatHearth,
         Kind::Eat,
         Kind::Store,
@@ -160,17 +157,16 @@ impl Kind {
     pub const fn index(self) -> usize {
         match self {
             Kind::Drink => 0,
-            Kind::EatCarried => 1,
-            Kind::EatHearth => 2,
-            Kind::Eat => 3,
-            Kind::Store => 4,
-            Kind::Gesture => 5,
-            Kind::Way => 6,
-            Kind::Project => 7,
-            Kind::Endure => 8,
-            Kind::Bed => 9,
-            Kind::Embrace => 10,
-            Kind::Lay => 11,
+            Kind::EatHearth => 1,
+            Kind::Eat => 2,
+            Kind::Store => 3,
+            Kind::Gesture => 4,
+            Kind::Way => 5,
+            Kind::Project => 6,
+            Kind::Endure => 7,
+            Kind::Bed => 8,
+            Kind::Embrace => 9,
+            Kind::Lay => 10,
         }
     }
 
@@ -179,7 +175,6 @@ impl Kind {
     pub fn name(self) -> &'static str {
         match self {
             Kind::Drink => "drink",
-            Kind::EatCarried => "eat_carried",
             Kind::EatHearth => "eat_hearth",
             Kind::Eat => "eat",
             Kind::Store => "store",
@@ -197,7 +192,7 @@ impl Kind {
     pub(super) fn need(self) -> Option<usize> {
         match self {
             Kind::Drink => Some(0),
-            Kind::EatCarried | Kind::EatHearth | Kind::Eat => Some(1),
+            Kind::EatHearth | Kind::Eat => Some(1),
             _ => None,
         }
     }
@@ -1739,10 +1734,6 @@ impl<'a> Laws<'a> {
                 s.thirst_owed = s.thirst_owed * (100 - chance) / 100;
                 s.thirst = s.thirst * (100 - chance) / 100;
             }
-            Kind::EatCarried => {
-                let eaten = self.eat(body, s, s.carried, chance);
-                s.carried -= eaten;
-            }
             Kind::EatHearth => {
                 let eaten = self.eat(body, s, s.share, chance);
                 s.share -= eaten;
@@ -2027,7 +2018,6 @@ pub(super) fn bound(
     body: &Body,
     mind: &Mind,
     piece: &Piece,
-    carried: u64,
 ) -> i64 {
     let c = body.condition();
     let need = need_kj_per_day(rules, body).max(1);
@@ -2048,7 +2038,6 @@ pub(super) fn bound(
     let relief = match piece.key.kind {
         Kind::Drink => ThirstLaw::of(world, rules, (Some(&mind.soi), 0), mind.loss_percent(rules))
             .relief(i64::from(c.thirst.points()) * 1000),
-        Kind::EatCarried => food(carried),
         Kind::EatHearth => food(piece.kj),
         Kind::Eat => food(u64::MAX),
         Kind::Store => {
@@ -2808,9 +2797,7 @@ pub(super) fn weigh(
     // Frozen: enduring wins over a rival that answers a need it feels.
     let answers = |p: &Piece| match p.key.kind {
         Kind::Drink => c.thirst.points() > 0,
-        Kind::Eat | Kind::EatCarried | Kind::EatHearth => {
-            c.felt_hunger(&rules.needs).felt() && !c.full(&rules.needs)
-        }
+        Kind::Eat | Kind::EatHearth => c.felt_hunger(&rules.needs).felt() && !c.full(&rules.needs),
         _ => false,
     };
     let frozen =
@@ -2984,7 +2971,7 @@ impl Act {
     pub(super) fn of(kind: Kind) -> Self {
         match kind {
             Kind::Drink => Act::Drink,
-            Kind::EatCarried | Kind::EatHearth | Kind::Eat => Act::Eat,
+            Kind::EatHearth | Kind::Eat => Act::Eat,
             // Laying is of its store: what it brought, left.
             Kind::Store | Kind::Lay => Act::Store,
             Kind::Gesture | Kind::Way => Act::Hands,
@@ -3641,7 +3628,7 @@ mod tests {
         };
         let body = world.body(id).expect("its body");
         let mind = brains.minds.get(&id).expect("its mind");
-        let b = bound((&world, &rules), body, mind, &piece, 0);
+        let b = bound((&world, &rules), body, mind, &piece);
         let w = weighed(&world, &rules, &brains, id, (None, &[(b, rival)]));
         (w.first, w.far_decided.is_some())
     }
@@ -3736,10 +3723,7 @@ mod tests {
         let lay = Piece::at(Kind::Lay, home, 0);
         assert!(worth(8_000, 0) > 0);
         assert_eq!(far_of(Some(lay), Some(night)), worth(8_000, 0));
-        assert_eq!(
-            bound((&world, &rules), body, mind, &lay, 8_000),
-            worth(8_000, 0)
-        );
+        assert_eq!(bound((&world, &rules), body, mind, &lay), worth(8_000, 0));
         let nuts = gather_at(mind, 15_000, (home, true, 30_000))
             .in_arms(10_000, mind)
             .keeping(64);
@@ -3978,12 +3962,9 @@ mod tests {
         let start = start_of(&world, &rules, (id, body), mind);
         let ctx = (&world, &rules, body);
         let piece = |kind: Kind, at: Pos| match kind {
-            Kind::Drink
-            | Kind::EatCarried
-            | Kind::EatHearth
-            | Kind::Endure
-            | Kind::Bed
-            | Kind::Lay => Piece::at(kind, at, 0),
+            Kind::Drink | Kind::EatHearth | Kind::Endure | Kind::Bed | Kind::Lay => {
+                Piece::at(kind, at, 0)
+            }
             Kind::Eat | Kind::Store => Piece {
                 minutes: 30,
                 stop: 30,
@@ -4049,7 +4030,6 @@ mod tests {
             timeless,
             [
                 Kind::Drink,
-                Kind::EatCarried,
                 Kind::EatHearth,
                 Kind::Gesture,
                 Kind::Way,

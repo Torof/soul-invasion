@@ -62,8 +62,7 @@ impl Kind {
         match self {
             Kind::Drink => Some(Remembered::Water),
             Kind::Eat => Some(Remembered::Place),
-            Kind::EatCarried
-            | Kind::EatHearth
+            Kind::EatHearth
             | Kind::Store
             | Kind::Gesture
             | Kind::Way

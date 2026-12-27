@@ -142,6 +142,9 @@ pub mod fire;
 mod going;
 #[cfg(test)]
 mod going_tests;
+mod hand;
+#[cfg(test)]
+mod hand_tests;
 mod handwork;
 pub mod heap;
 #[cfg(test)]
@@ -4039,9 +4042,9 @@ pub struct Mind {
     foreseen: Option<u64>,
     /// Its foreseen hour came since its last thought.
     foreseen_rang: bool,
-    /// What answered a need in its hands at its last weighing: (water,
-    /// food) ([`eye::in_hands`]).
-    in_hands: [bool; 2],
+    /// Whether water was in its hands at its last weighing
+    /// ([`eye::in_hands`]).
+    in_hands: bool,
     /// The place it chose to gather at and what it expected of it then,
     /// the trip's worth by its memory (the light brain, lot 3): what it
     /// sees there on arrival is judged against it.
@@ -4049,6 +4052,12 @@ pub struct Mind {
     /// The food lying at its feet it is eating mouthful after mouthful
     /// (the light brain, lot 4): seen as it eats, while it is still there.
     eating: Option<ItemId>,
+    /// Its body is at a meal its hand began ([`hand`], D83): it goes on
+    /// until its body says enough.
+    at_meal: bool,
+    /// The food the world refused its hand since its last thought: its
+    /// hand lets it be until it has thought.
+    hand_refused: Vec<ItemId>,
     /// Which thresholds its gauges were past when it last thought:
     /// thirsty (its thirst felt), hungry, asleep, collapsed.
     past: (bool, bool, bool, bool),
@@ -4662,9 +4671,11 @@ impl Mind {
             list_ended: None,
             foreseen: None,
             foreseen_rang: false,
-            in_hands: [false; 2],
+            in_hands: false,
             expected: None,
             eating: None,
+            at_meal: false,
+            hand_refused: Vec::new(),
             past: (false, false, false, false),
             due: true,
             stopped: false,
@@ -7867,6 +7878,9 @@ pub struct Brains {
     weigh_open: bool,
     /// Each hearth's reserve of food (D58).
     ties: pooling::Ties,
+    /// The bodies whose hand took a mouthful last turn ([`hand`], D83):
+    /// that meal is no thought of theirs.
+    by_hand: BTreeSet<BodyId>,
     /// The infants each carrier carries, with a mind, as of the last
     /// nightfall: they keep the way it walks (D53, amended 25 November
     /// 2026).
@@ -9042,6 +9056,7 @@ impl Brains {
             corners_told: None,
             weigh_open: false,
             ties: pooling::Ties::default(),
+            by_hand: BTreeSet::new(),
             carried: BTreeMap::new(),
             learning_nanos: 0,
             corpses: BTreeMap::new(),
@@ -9743,6 +9758,9 @@ impl Brains {
         // The bodies that go on with what they are about, piece after
         // piece, with no thought (the light brain, lot 3, [`going`]):
         // seeing no next piece, or a bell rung, they think with the due.
+        // The bodies whose hand is at their mouth ([`hand`], D83): the
+        // body's act, before any thought.
+        let eats = self.hands(world, rules);
         let urgent = self.see_walking(world, rules, &mut due);
         let pieces = self.go_on(world, rules, &mut due);
         // The due think, by their ids from the first one the last turn
@@ -9781,6 +9799,11 @@ impl Brains {
                 self.waiting = due.len() - i;
                 break;
             }
+            // Its hand at its mouth, its thought comes after the mouthful
+            // ([`hand`], D83): it stays due. A danger does not wait.
+            if eats.contains_key(&id) && !urgent.contains(&id) {
+                continue;
+            }
             let (Some(mind), Some(body)) = (self.minds.get_mut(&id), world.body(id)) else {
                 continue;
             };
@@ -9788,6 +9811,7 @@ impl Brains {
             mind.wake_at = None;
             mind.glance = None;
             mind.go_on = None;
+            mind.hand_refused.clear();
             // A corner's run a thought broke into (step 0 of gathering by
             // patch: a measure).
             if matches!(mind.going, Some(going::Going::Corner(_))) {
@@ -9933,7 +9957,7 @@ impl Brains {
                     // Its glance is set by its weighing ([`rank`]); with
                     // none, no need rising can change what it does.
                     mind.need_glance = shadow::Glance::default();
-                    mind.in_hands = eye::in_hands(world, rules, (id, body));
+                    mind.in_hands = eye::in_hands(world, rules, id);
                     mind.foreseen = None;
                     mind.kept = None;
                 }
@@ -10135,6 +10159,30 @@ impl Brains {
             }
         }
         decisions.extend(pieces);
+        // The hands' mouthfuls, unless what the body is about eats
+        // already or uses that food this turn; each before what its body
+        // goes on with (the mouthful first: it would stop the handful
+        // begun after it).
+        let mut mouthfuls = Vec::new();
+        for (id, item) in eats {
+            let taken = decisions.iter().any(|(by, d)| {
+                *by == id
+                    && (matches!(d.intention, Intention::Eat { .. })
+                        || d.intention.item_act().is_some_and(|(_, i)| i == item))
+            });
+            if !taken {
+                self.by_hand.insert(id);
+                mouthfuls.push((
+                    id,
+                    Decision {
+                        intention: Intention::Eat { body: id, item },
+                        why: Why::Hunger,
+                    },
+                ));
+            }
+        }
+        mouthfuls.append(&mut decisions);
+        let mut decisions = mouthfuls;
         decisions.sort_by_key(|(id, _)| *id);
         self.cost.nanos.think += cost::since(started);
         decisions
@@ -10220,6 +10268,37 @@ impl Brains {
         due.sort_unstable();
         due.dedup();
         urgent
+    }
+
+    /// The body's hand at its mouth ([`hand`], D83): each body hungry
+    /// with room in its stomach, or at a meal its hand began, and the
+    /// food under its hand it takes this turn. No thought, no weighing.
+    fn hands(&mut self, world: &World, rules: &Content) -> BTreeMap<BodyId, ItemId> {
+        let mut eats = BTreeMap::new();
+        let now = world.tick().0;
+        for (&id, mind) in &mut self.minds {
+            let Some(body) = world.body(id) else {
+                continue;
+            };
+            // An infant is nursed (lot 3 B).
+            let taken = (hand::open(rules, body, mind) && !world.is_infant(body, rules))
+                .then(|| hand::takes(world, rules, (id, body), mind))
+                .flatten();
+            mind.at_meal = taken.is_some();
+            let Some((item, from)) = taken else {
+                continue;
+            };
+            match from {
+                hand::From::Heap(not_the_worlds) => self.ties.counted_meal(not_the_worlds),
+                hand::From::Lying if too_dark(world, rules, body.pos()) => {
+                    self.news
+                        .push(fears::news(id, NightLived::AteInTheDark, now));
+                }
+                hand::From::Lying | hand::From::Carried => {}
+            }
+            eats.insert(id, item);
+        }
+        eats
     }
 
     /// The bodies of this turn's goers do the next piece of what they are
@@ -14288,11 +14367,13 @@ impl Brains {
     }
 
     /// Marks the minds the tick's events concern.
+    #[allow(clippy::too_many_lines, reason = "each event in turn, read in order")]
     fn notice(&mut self, events: &[Event], world: &World, rules: &Content) {
         let thought = &rules.needs.thought;
         // The young fed last turn: their meal is no thought of theirs
         // (step 5 of the audit of wakes).
         let handed = self.ties.take_handed();
+        let by_hand = std::mem::take(&mut self.by_hand);
         for event in events {
             let body = match event {
                 Event::DayStarted { .. } | Event::NightFell { .. } => {
@@ -14323,6 +14404,17 @@ impl Brains {
                 // itself. Not a stop, and nothing to think about: read as
                 // one, each trunk on a far walk sent it back to its camp
                 // (22 November 2026).
+                continue;
+            }
+            if let Event::BodyAte { item, .. } = event
+                && by_hand.contains(&body)
+            {
+                // A mouthful its hand took ([`hand`], D83): no thought of
+                // its own; what it ate from is looked at again when seen,
+                // as after any mouthful.
+                if let Some(mind) = self.minds.get_mut(&body) {
+                    mind.food.remove(item);
+                }
                 continue;
             }
             if echo(event, thought, &handed) {
@@ -14388,6 +14480,17 @@ impl Brains {
                     // is still there and still good: kept in mind; the
                     // refusal is felt as its fullness, nothing more.
                     mind.food.remove(item);
+                }
+                if let Event::ActRefused {
+                    act: crate::ItemAct::Eat,
+                    item,
+                    reason,
+                    ..
+                } = event
+                    && *reason != crate::Refusal::Sated
+                {
+                    // Its hand lets it be until it has thought ([`hand`]).
+                    mind.hand_refused.push(*item);
                 }
                 if let Event::DrinkRefused { at, .. } = event {
                     mind.water.retain(|_, place| place.water != *at);
@@ -16309,17 +16412,11 @@ fn food_to_go_for(
     // kilojoules.
     type Near = std::cmp::Reverse<(i64, ItemId)>;
     type Ranked = ((i64, Near), Pos, Trip, (u64, u64), u64);
+    // The food under its hand is not gone for (D83, 27 December 2026):
+    // its body eats it ([`hand`]), or its head holds its hand back.
+    // Before, the nearest in its reach came first, unweighed.
+    let at_hand = |pos: Pos| (pos.x - here.x).abs() <= 1 && (pos.y - here.y).abs() <= 1;
     let open = |pos: Pos| !mind.barred_seeing(world, rules, (here, pos));
-    let at_hand = mind
-        .food
-        .iter()
-        .filter(|(_, (pos, _))| (pos.x - here.x).abs() <= 1 && (pos.y - here.y).abs() <= 1)
-        .map(|(&item, &(pos, _))| (far(pos, here), item, pos))
-        .filter(|&(_, _, pos)| open(pos))
-        .min_by_key(|&(d, item, _)| (d, item));
-    if let Some((_, item, pos)) = at_hand {
-        return Some((item, pos));
-    }
     let way_home = mind.walk_home(rules, here);
     let fear = mind.dark_fear.as_ref();
     let bar = hearth.map_or(0, |kj| {
@@ -16346,6 +16443,7 @@ fn food_to_go_for(
     let mut ranked: Vec<Ranked> = mind
         .food
         .iter()
+        .filter(|(_, (pos, _))| !at_hand(*pos))
         .filter_map(|(&item, &(pos, kj))| {
             let d = far(pos, here);
             let (bound, trip, straight) = food_rough(mind, (here, sight), (pos, kj));
@@ -28140,10 +28238,12 @@ mod tests {
         let go = |mind: &Mind, hearth: Option<u64>| {
             food_to_go_for(&world, &rules, (here, sight), mind, hearth).map(|f| f.0)
         };
-        // At hand, it is eaten whatever it gives.
+        // At hand, it is not gone for: its body eats it ([`hand`], D83,
+        // 27 December 2026; rewritten to the law: before, « at hand, it
+        // is eaten whatever it gives » was this reading's first answer).
         mind.food
             .insert(ItemId(1), (Pos::new(here.x + 1, here.y), 1));
-        assert_eq!(go(&mind, Some(5_000)), Some(ItemId(1)));
+        assert_eq!(go(&mind, Some(5_000)), None);
         mind.food.clear();
         // A crumb five tiles off costs more than it gives: none.
         mind.food
