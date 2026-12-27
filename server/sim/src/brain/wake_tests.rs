@@ -100,6 +100,60 @@ fn a_sleeper_thinks_neither_falling_asleep_nor_at_dawn_but_when_it_wakes() {
     }
 }
 
+/// A head perceives its own body's signals (D84): one beginning or ending
+/// wakes a thought, with no meal and no drink weighed before; asleep, none.
+#[test]
+fn a_signal_of_its_body_beginning_or_ending_wakes_a_thought() {
+    use super::Wake;
+    use crate::Gauge;
+    let (mut world, rules, mut brains) = field(1);
+    let id = world.bodies()[0].id();
+    let now = world.tick().0;
+    let swept = |world: &World, brains: &mut Brains| {
+        let mind = brains.minds.get_mut(&id).unwrap();
+        (mind.due, mind.wake_at, mind.woke) = (false, None, 0);
+        let due = brains.sweep_minds(world, &rules, now);
+        let mind = &brains.minds[&id];
+        (
+            !due.is_empty() || mind.due || mind.wake_at.is_some(),
+            mind.woke,
+        )
+    };
+    // Its body as it is, felt once: nothing more to hear of it.
+    world.bodies[0].condition.thirst = Gauge::at(0);
+    world.bodies[0].condition.hunger = Gauge::at(0);
+    swept(&world, &mut brains);
+    assert_eq!(swept(&world, &mut brains), (false, 0), "nothing changed");
+    let c = &world.bodies[0].condition;
+    assert!(!c.hungry(&rules.needs) && c.thirst_felt(&rules.needs) == 0);
+    // Its hunger begins, then ends.
+    world.bodies[0].condition.hunger = Gauge::at(40);
+    world.bodies[0].condition.press_at(40);
+    assert!(world.bodies[0].condition.hungry(&rules.needs));
+    let (woken, woke) = swept(&world, &mut brains);
+    assert!(woken && woke & Wake::Hunger.bit() != 0, "its hunger begins");
+    assert_eq!(swept(&world, &mut brains), (false, 0), "said once");
+    world.bodies[0].condition.hunger = Gauge::at(0);
+    world.bodies[0].condition.press_at(0);
+    let (woken, woke) = swept(&world, &mut brains);
+    assert!(woken && woke & Wake::Hunger.bit() != 0, "its hunger ends");
+    // Its thirst begins.
+    world.bodies[0].condition.thirst = Gauge::at(90);
+    assert!(world.bodies[0].condition.thirst_felt(&rules.needs) > 0);
+    let (woken, woke) = swept(&world, &mut brains);
+    assert!(woken && woke & Wake::Thirst.bit() != 0, "its thirst begins");
+    // Asleep, a signal ending wakes no thought by itself.
+    world.bodies[0].condition.asleep = true;
+    swept(&world, &mut brains);
+    world.bodies[0].condition.thirst = Gauge::at(0);
+    let (_, woke) = swept(&world, &mut brains);
+    assert_eq!(
+        woke & (Wake::Thirst.bit() | Wake::Hunger.bit()),
+        0,
+        "asleep"
+    );
+}
+
 /// A group of `members` called by the first, set off or not.
 fn group(members: Vec<BodyId>, started: bool) -> Group {
     Group {
