@@ -450,6 +450,7 @@ mod tests {
             at: None,
             seen: None,
             gone_from: None,
+            seen_gone: false,
         });
         let whole = weighs(&brains, &world);
         let (body, mind) = (world.body(me).unwrap(), &brains.minds[&me]);

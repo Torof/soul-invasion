@@ -78,10 +78,12 @@
 //! it say at the fire that it goes today (the evening's word, said for the
 //! morrow: [`Held::heard`], kept by whom its ears heard, the place said);
 //! else where it **saw** it this journée (its last sighting,
-//! [`Close::seen`]); else where it **lives** ([`Close::believed_at`]). The
+//! [`Close::last_seen`]); else where it **lives** ([`Close::believed_at`]). The
 //! word ends with its journée; the word and the sighting end when what it
 //! sees contradicts them, as its home's belief does (D79 amended): standing
-//! where it believed it, and not seeing it ([`look`]). Nothing is read of
+//! where it believed it, and not seeing it (the word: [`look`]; the
+//! sighting and the home: [`super::others::see_own`], one fact for every
+//! reader). Nothing is read of
 //! another's body out of its sight, nor of another's mind.
 //!
 //! **What a list costs of company** ([`Reader::price`]): the signal's own
@@ -103,9 +105,7 @@ use super::lack::{Awaited, Level};
 use super::presence;
 use super::shadow::Kind;
 use super::soi::At;
-use super::{
-    Mind, PlaceKey, place_centre, place_of, place_side, sight_at, today_u32, within, worth,
-};
+use super::{Mind, PlaceKey, place_centre, place_of, place_side, today_u32, within, worth};
 use crate::{Body, BodyId, Content, Pos, World};
 
 /// What a mind holds of its company by day (in shadow): its level in
@@ -120,9 +120,6 @@ pub(super) struct Held {
     set_offs: Vec<SetOff>,
     /// Where it heard each of its own say it goes, and the journée said.
     words: BTreeMap<BodyId, Word>,
-    /// Those it last saw where it since stood in sight of without seeing
-    /// them: the tick of the sighting that no longer holds.
-    unseen: BTreeMap<BodyId, u64>,
     /// Its weighings priced since the last tick, for the measure.
     weighings: Vec<CompanyWeighed>,
     /// Whether the measure is asked ([`super::Brains::trace_company`]):
@@ -172,15 +169,15 @@ impl Spot {
 /// What `mind` sees of where it believed its own today, standing at
 /// `here` (read at each thought, after [`super::others::see_own`] wrote
 /// its sightings): one seen now is where it sees it; one it does not see
-/// while it stands in the place it heard it say it goes today, or in sight
-/// of where it last saw it, is believed there no more.
+/// while it stands in the place it heard it say it goes today is believed
+/// there no more (in sight of where it last saw it: the sighting's own
+/// fact, [`Close::last_seen`], written by [`super::others::see_own`]).
 pub(super) fn look(world: &World, rules: &Content, here: Pos, mind: &mut Mind) {
     let (now, today) = (world.tick().0, today_u32(world));
-    let (sight, side) = (sight_at(world, rules, here), place_side(rules));
+    let side = place_side(rules);
     let held = &mut mind.company_day;
     for c in &mind.own {
         if c.seen.is_some_and(|s| s.tick == now) {
-            held.unseen.remove(&c.who);
             continue;
         }
         if let Some(w) = held.words.get_mut(&c.who)
@@ -188,11 +185,6 @@ pub(super) fn look(world: &World, rules: &Content, here: Pos, mind: &mut Mind) {
             && place_of(here, side) == w.to
         {
             w.gone = true;
-        }
-        if let Some(seen) = c.seen
-            && within(seen.at, here, sight)
-        {
-            held.unseen.insert(c.who, seen.tick);
         }
     }
 }
@@ -387,9 +379,8 @@ impl<'a> Reader<'a> {
         {
             return Some(Spot::Said(w.to));
         }
-        if let Some(seen) = c.seen
+        if let Some(seen) = c.last_seen()
             && seen.tick >= self.dawn
-            && held.unseen.get(&c.who) != Some(&seen.tick)
         {
             return Some(Spot::Seen(seen.at));
         }

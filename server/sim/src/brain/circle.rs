@@ -79,6 +79,10 @@ pub(super) struct Close {
     /// Where it believed it was, stood in sight of, and did not see it:
     /// it believes it is there no more, till it sees it again.
     pub(super) gone_from: Option<Pos>,
+    /// It stood in sight of where it last saw it ([`Close::seen`]) and
+    /// did not see it: it believes it is there no more, till it sees it
+    /// again.
+    pub(super) seen_gone: bool,
 }
 
 /// One of its own as the mind last saw it (weighing step 5, 23 December
@@ -118,6 +122,16 @@ impl Close {
         self.at.filter(|&at| self.gone_from != Some(at))
     }
 
+    /// Where the mind believes it is by its last sighting
+    /// ([`Close::seen`]), the same fact correcting the same belief: stood
+    /// in sight of that place and not seeing it there
+    /// ([`Close::seen_gone`], [`super::others::see_own`]), it no longer
+    /// believes it there, till it sees it again. The sighting itself (when,
+    /// what its body showed) stays what it saw.
+    pub(super) fn last_seen(&self) -> Option<Seen> {
+        self.seen.filter(|_| !self.seen_gone)
+    }
+
     /// One newly in its notebook: `hours` and `help` lived, nothing else.
     fn new(who: BodyId, (hours, help): (i32, i32), (kin, child): (bool, bool), born: i64) -> Self {
         Self {
@@ -132,6 +146,7 @@ impl Close {
             at: None,
             seen: None,
             gone_from: None,
+            seen_gone: false,
         }
     }
 
