@@ -298,10 +298,14 @@ fn lots(world: &World, rules: &Content, (here, mind): (crate::Pos, &Mind), arms:
             (kj, u32::try_from(last).unwrap_or(u32::MAX))
         })
     };
-    let laid = pooling::laid_lots(world, rules, here, mind)
-        .into_iter()
-        .filter(|_| !arms)
-        .filter_map(|(kj, ends)| lot(kj, ends));
+    // Its heaps are read only when asked for (the lightening pass, 28
+    // December 2026: read and thrown away for what it carries).
+    let laid = if arms {
+        Vec::new()
+    } else {
+        pooling::laid_lots(world, rules, here, mind)
+    };
+    let laid = laid.into_iter().filter_map(|(kj, ends)| lot(kj, ends));
     let carried = mind.arms.items.iter().filter(|_| arms).filter_map(|c| {
         let food = c.food?;
         let days = u64::from(mind.stores.keep(food)?.days);
