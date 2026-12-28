@@ -767,7 +767,7 @@ pub struct Run {
 }
 
 /// The age, in years, from which the measure counts an adult's hour.
-const ADULT_YEARS: u64 = 16;
+pub(super) const ADULT_YEARS: u64 = 16;
 
 /// The marks of its day that changed since the day before are noted:
 /// `marks` in the order of [`super::noted::DAY_MARKS`].
@@ -811,14 +811,21 @@ pub(super) fn close(world: &World, rules: &Content, body: &Body, mind: &mut Mind
     row.far[3] += u32::try_from(decided.len()).unwrap_or(0);
 }
 
-/// [`Hour`] for `mind` on `day`.
-fn hour(world: &World, rules: &Content, body: &Body, mind: &Mind, day: u32) -> Hour {
+/// What an hour of its hands costs `mind`, per mille of a day of its
+/// need: its effort at the fatigue it feels, and what gathering burns
+/// above rest.
+pub(super) fn hour_cost(rules: &Content, body: &Body, mind: &Mind) -> u64 {
     let need = mind.stores.need_kj().max(1);
     let c = body.condition();
     let worth = &rules.needs.worth;
     let felt = u64::from(worth.felt(c.fatigue.points(), c.deep_points(&rules.needs)));
-    let cost = u64::from(worth.tired_permille_per_hour) * felt / 100
-        + mind.effort_j.1 / 1000 * 1000 / need;
+    u64::from(worth.tired_permille_per_hour) * felt / 100 + mind.effort_j.1 / 1000 * 1000 / need
+}
+
+/// [`Hour`] for `mind` on `day`.
+fn hour(world: &World, rules: &Content, body: &Body, mind: &Mind, day: u32) -> Hour {
+    let need = mind.stores.need_kj().max(1);
+    let cost = hour_cost(rules, body, mind);
     // The food that keeps `days` journées, bearing now as it believes:
     // the most an hour gives.
     let best = |days: u32| {

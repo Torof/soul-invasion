@@ -116,6 +116,7 @@ mod carte;
 mod causes;
 mod circle;
 mod clock;
+pub mod coming;
 mod company_day;
 mod cost;
 pub mod counted;
@@ -1852,6 +1853,21 @@ impl Seasons {
             return false;
         }
         lived.rose.is_some_and(|rose| into < rose) || lived.rising.is_some_and(|r| into <= r)
+    }
+
+    /// How many journées more it believes the crop `bears` of `kind`
+    /// bears after `today`: what the kind's last crop bore as it lived it
+    /// ([`CropsLived::bore`]), less the journées since it saw this one
+    /// come on. `None`: it never lived one to its end, or did not see
+    /// this one come, and believes no end; away, it believes what it last
+    /// saw.
+    fn bears_for(&self, kind: u16, bears: Bears, today: u32) -> Option<u32> {
+        let lived = self.lived(kind)?;
+        let (crop, came) = lived.came?;
+        if crop != (bears.crop, bears.year) {
+            return None;
+        }
+        Some(came.saturating_add(lived.bore?).saturating_sub(today))
     }
 }
 
@@ -4249,6 +4265,9 @@ pub struct Mind {
     /// holding a far moment, those a gathering for later was offered to,
     /// and those that chose it.
     far_weighed: [u32; 3],
+    /// What its weighings counted of its journées to come since its last
+    /// close (in shadow, a measure: no choice reads it).
+    coming: coming::Run,
     /// What it found again of what it left, since its birth (« what I
     /// left, I find again », [`heap`], in shadow: read by no choice).
     left_found: heap::Found,
@@ -4794,6 +4813,7 @@ impl Mind {
             far: far::Fars::default(),
             far_decided: Vec::new(),
             far_weighed: [0; 3],
+            coming: coming::Run::default(),
             left_found: heap::Found::default(),
             heap_shadow: heap::Shadow::default(),
             load_weighed: heap::LoadWeighed::default(),
@@ -7850,6 +7870,8 @@ pub struct Brains {
     effort_learnt: u64,
     /// What the run counted of the sequels (D76; a measure).
     sequel_run: sequel::Run,
+    /// What the run counted of the coming journées (in shadow, a measure).
+    coming_run: coming::Run,
     /// What the weighings would have counted with the true load, of the
     /// journées closed ([`heap`]; a measure).
     load_weighed: heap::LoadWeighed,
@@ -9115,6 +9137,7 @@ impl Brains {
             soi_told: 0,
             effort_learnt: 0,
             sequel_run: sequel::Run::default(),
+            coming_run: coming::Run::default(),
             load_weighed: heap::LoadWeighed::default(),
             sequel_first_sights: 0,
             camp_waters: BTreeMap::new(),
@@ -11041,6 +11064,7 @@ impl Brains {
                     }
                 }
                 sequel::close(world, rules, body, mind, &mut self.sequel_run);
+                coming::close(world, rules, body, mind, &mut self.coming_run);
                 self.load_weighed
                     .add(std::mem::take(&mut mind.load_weighed));
             }
