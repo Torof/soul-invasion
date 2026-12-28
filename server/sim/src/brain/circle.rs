@@ -461,6 +461,20 @@ impl Mind {
         }
     }
 
+    /// The life in common it held with `who`, its spouse, is over (D49,
+    /// amended 28 December 2026): it files it as its spouse no more, and
+    /// what it holds of it is held as of anyone, by what they lived, fading
+    /// as every tie does; a tie of blood is untouched.
+    pub(super) fn parted(&mut self, who: BodyId) {
+        if !self.knows_kin(who, Kinship::Spouse) {
+            return;
+        }
+        self.known_kin.retain(|k| k.0 != who);
+        if let Some(c) = self.own.iter_mut().find(|c| c.who == who) {
+            c.kin = false;
+        }
+    }
+
     /// The help it saw from `who`, one of its kin, before the world began
     /// (the founders' start kit, [`super::founders_help`]): held as the
     /// help it saw in play is, kin never under the most they reached; and

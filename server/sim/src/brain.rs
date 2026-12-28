@@ -14070,6 +14070,7 @@ impl Brains {
                 leader,
             });
         }
+        self.part_at_fire(world, rules, &calls, moves_to, said);
         // Its proposal was its word tonight: one who goes with none says
         // nothing more.
         for c in &calls {
@@ -14077,6 +14078,86 @@ impl Brains {
                 .or_insert((Act::Nothing, None, None, 0));
         }
         calls
+    }
+
+    /// A couple ends when one goes to live elsewhere and the other does
+    /// not, each knowing the other's answer (D49 and D56, amended 28
+    /// December 2026; the project lead: « Se mettre ensemble veut dire que
+    /// l'un va déménager avec l'autre. Et ne plus être ensemble, déménager,
+    /// veut dire qu'on ne sera plus ensemble », « Je ne suis plus avec toi,
+    /// l'autre doit le comprendre, et donc ça s'éteint dans la tête des
+    /// deux »). At this fire, for each place called: one whose hand stayed
+    /// up for it and who goes (its home is there from tonight), and one
+    /// who weighed the same call, saw that hand, and whose own settled
+    /// hand says it lives on in another campement (the homes of one
+    /// campement lie within `camps.chain_tiles`, the existing figure): a
+    /// life in common the two held is over for both. The only such thing
+    /// held today is the wedding: each head files the other as its spouse
+    /// no more ([`Mind::parted`]), and the world undoes both links
+    /// ([`Brains::take_unlinked`], `World::unlink`), a wife's first, so a
+    /// man's remaining wife is his own. A hand down to go and see first
+    /// (`Doubted::Verify`) is no answer yet; one absent, or who did not
+    /// weigh the call, has not answered; a night out, a trip, a search
+    /// raise no hand: none of them ends anything. Nothing is counted.
+    fn part_at_fire(
+        &mut self,
+        world: &World,
+        rules: &Content,
+        calls: &[Discussed],
+        moves_to: &BTreeMap<BodyId, Pos>,
+        said: &Said,
+    ) {
+        let chain = i32::try_from(rules.needs.camps.chain_tiles).unwrap_or(i32::MAX);
+        // Where each who goes tonight goes to live.
+        let goes = |b: BodyId| -> Option<Pos> {
+            let s = said.get(&b)?;
+            if s.1.is_some() || !matches!(s.0, Act::Moves | Act::Joined) {
+                return None;
+            }
+            moves_to.get(&s.2?).copied()
+        };
+        let wed = |a: BodyId, b: BodyId| {
+            let holds = |x: BodyId, y: BodyId| world.body(x).is_some_and(|x| x.spouse() == Some(y));
+            holds(a, b) || holds(b, a)
+        };
+        let mut parted: BTreeSet<(BodyId, BodyId)> = BTreeSet::new();
+        for call in calls {
+            for up in call.weighed.iter().filter(|w| w.joined) {
+                let a = up.body;
+                if goes(a) != Some(call.to) {
+                    continue;
+                }
+                for other in &call.weighed {
+                    let b = other.body;
+                    if b == a || other.doubted == Doubted::Verify || !wed(a, b) {
+                        continue;
+                    }
+                    let Some(lives) = goes(b).or_else(|| self.minds.get(&b).map(|m| m.ways.home))
+                    else {
+                        continue;
+                    };
+                    if !within(lives, call.to, chain) {
+                        parted.insert((a.min(b), a.max(b)));
+                    }
+                }
+            }
+        }
+        // A wife's link first: a man left by his first wife takes the
+        // wife who still holds him, never one parted the same evening.
+        let female = |x: BodyId| {
+            world
+                .body(x)
+                .is_some_and(|b| b.sex() == crate::content::Sex::Female)
+        };
+        let mut links: Vec<(BodyId, BodyId)> =
+            parted.iter().flat_map(|&(a, b)| [(a, b), (b, a)]).collect();
+        links.sort_by_key(|&(x, y)| (!female(x), x, y));
+        for (x, y) in links {
+            if let Some(mind) = self.minds.get_mut(&x) {
+                mind.parted(y);
+            }
+            self.unlinked.push((x, y));
+        }
     }
 
     /// What each who weighed the place `to` at the fire saw of the hands
@@ -41968,6 +42049,90 @@ mod tests {
         // (here, the body has not walked).
         brains.feel_own(&world, &rules, &[(camp, present)]);
         assert_ne!(at(&brains), Some(to));
+    }
+
+    /// A couple at a fire of six, she calls a place `tiles` off and goes
+    /// alone, he keeps his hand down (`he_sits`: he is at the fire): the
+    /// links to undo, and whether each still files the other as spouse.
+    fn couple_at_a_call(tiles: i32, he_sits: bool) -> (Vec<(BodyId, BodyId)>, [bool; 2], bool) {
+        let (mut world, mut rules, mut brains, camp) = levels(6, 60);
+        rules.needs.moving.circle_size = 8;
+        rules.needs.moving.others_k_permille = None;
+        let (she, he) = (BodyId(1), BodyId(2));
+        wed(&mut world, she, he);
+        let to = Pos::new(camp.x + tiles, camp.y);
+        let caller = brains.minds.get_mut(&she).unwrap();
+        (caller.sociable, caller.will) = (0, 90);
+        caller.home_share = (300_000, 1000, camp);
+        // What keeps him: the others of the fire, lived with long.
+        campmates(&world, &mut brains, 2..=6, (100, camp));
+        // And his refuge among them, who are out tonight and stay: the
+        // help seen from 4, far more than from her.
+        let his = brains.minds.get_mut(&he).unwrap();
+        his.sociable = 100;
+        for c in his.own.iter_mut().filter(|c| c.who == BodyId(4)) {
+            (c.help, c.help_peak) = (640_000, 640_000);
+        }
+        calling_at(&world, &mut brains, she, to, 400);
+        let calling = brains.minds.get_mut(&she).unwrap().calling.as_mut();
+        calling.unwrap().told.holds = Some(1000);
+        let present: Vec<BodyId> = (1..=6).map(BodyId).collect();
+        let sat = away(&present, if he_sits { 4..=6 } else { 2..=2 });
+        let news = decide_evening(&world, &rules, &mut brains, camp, &sat);
+        let gone = gone_to(&brains, to);
+        let went = gone.contains(&1) && !gone.contains(&2);
+        if he_sits {
+            let weighed = weighed_of(&news);
+            assert!(
+                weighed.iter().any(|w| w.body == he && !w.joined),
+                "{weighed:?}"
+            );
+        }
+        let files = |a: BodyId, b: BodyId| {
+            let m = &brains.minds[&a];
+            m.knows_kin(b, circle::Kinship::Spouse) || m.close(b).is_some_and(|c| c.kin)
+        };
+        let filed = [files(she, he), files(he, she)];
+        (brains.take_unlinked(), filed, went)
+    }
+
+    #[test]
+    fn a_couple_ends_when_one_goes_to_live_elsewhere_and_the_other_stays_each_knowing() {
+        // D49, D56, amended 28 December 2026 (seed 611, journée 3: wed on
+        // journée 2, a move called 683 m away, her hand up, his down, she
+        // goes; the world kept them wed 94 dawns in two camps). At the
+        // fire she goes to live in another campement, he saw her hand and
+        // kept his down: over for both, in both heads and in the world.
+        let (links, filed, went) = couple_at_a_call(600, true);
+        assert!(went, "she goes alone");
+        let mut both = links.clone();
+        both.sort_unstable();
+        assert_eq!(both, [(BodyId(1), BodyId(2)), (BodyId(2), BodyId(1))]);
+        assert_eq!(filed, [false, false], "neither files a spouse");
+        // The world undoes both links: each is as any unwed body.
+        let (mut world, ..) = levels(6, 60);
+        wed(&mut world, BodyId(1), BodyId(2));
+        for (a, b) in links {
+            assert!(world.unlink(a, b));
+        }
+        for id in [1, 2] {
+            assert_eq!(world.body(BodyId(id)).unwrap().spouse(), None);
+        }
+    }
+
+    #[test]
+    fn a_night_out_or_a_home_moved_within_the_camp_ends_nothing() {
+        // The same fire, the place within the campement's reach (the
+        // homes of one campement, `camps.chain_tiles`): she moves her
+        // home, he keeps his hand down, they live in one camp still.
+        let (links, filed, went) = couple_at_a_call(8, true);
+        assert!(went && links.is_empty(), "{links:?}");
+        assert_eq!(filed, [true, true]);
+        // He is out tonight (a night out, a trip, a search): he answered
+        // nothing, she goes; nothing ends.
+        let (links, filed, went) = couple_at_a_call(600, false);
+        assert!(went && links.is_empty(), "{links:?}");
+        assert_eq!(filed, [true, true]);
     }
 
     #[test]
