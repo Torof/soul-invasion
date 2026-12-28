@@ -16025,12 +16025,98 @@ struct Patched {
 /// on its **patch**: on every plant of its kind within `reach` tiles of it
 /// on each axis, itself counted (a kind bears one crop at a time, so the
 /// same crop); 0 for those filling it alone, weighed alone as before.
-/// A forager picks a patch of dandelions, not a dandelion. The plants are
+/// A forager picks a patch of dandelions, not a dandelion. The grams of
+/// each kind are laid on a grid over its plants and summed from its
+/// corner once, so each plant's patch is read at four corners of that
+/// grid, not plant by plant (the lightening pass, 28 December 2026: in
+/// the dense stands of the recipe a plant has some 130 neighbours of its
+/// kind, and summing them one by one for each was an eighth of a run);
+/// the same sums to the gram, a sum past `u32::MAX` kept there as the
+/// adding one by one kept it. A kind spread wider than
+/// [`PATCH_GRID_MOST`] is summed by squares ([`patch_grams_by_squares`]).
+fn patch_grams(plants: &[Patched], reach: i32) -> Vec<u32> {
+    let reach = reach.max(1);
+    let mut order: Vec<usize> = (0..plants.len()).collect();
+    order.sort_unstable_by_key(|&j| plants[j].kind);
+    let at = |tiles: i64| usize::try_from(tiles).unwrap_or(0);
+    let mut out = vec![0u32; plants.len()];
+    let mut grid: Vec<u64> = Vec::new();
+    let mut next = 0;
+    while next < order.len() {
+        let kind = plants[order[next]].kind;
+        let of_kind =
+            &order[next..next + order[next..].partition_point(|&j| plants[j].kind == kind)];
+        next += of_kind.len();
+        let holding = || of_kind.iter().map(|&j| plants[j]).filter(|p| p.left_g > 0);
+        let Some(first) = holding().next() else {
+            continue;
+        };
+        let (lo, hi) = holding().fold((first.tile, first.tile), |(lo, hi), p| {
+            (
+                Pos::new(lo.x.min(p.tile.x), lo.y.min(p.tile.y)),
+                Pos::new(hi.x.max(p.tile.x), hi.y.max(p.tile.y)),
+            )
+        });
+        let (wide, high) = (
+            i64::from(hi.x) - i64::from(lo.x) + 1,
+            i64::from(hi.y) - i64::from(lo.y) + 1,
+        );
+        if wide > PATCH_GRID_MOST || high > PATCH_GRID_MOST || wide * high > PATCH_GRID_MOST {
+            return patch_grams_by_squares(plants, reach);
+        }
+        // The grams from the grid's corner to each tile, a row and a
+        // column of zeros before the first.
+        let (wide, high) = (at(wide), at(high));
+        let row = wide + 1;
+        grid.clear();
+        grid.resize(row * (high + 1), 0);
+        for p in holding() {
+            let x = at(i64::from(p.tile.x) - i64::from(lo.x));
+            let y = at(i64::from(p.tile.y) - i64::from(lo.y));
+            grid[(y + 1) * row + x + 1] += u64::from(p.left_g);
+        }
+        for y in 1..=high {
+            let mut along = 0u64;
+            for x in 1..=wide {
+                along += grid[y * row + x];
+                grid[y * row + x] = grid[(y - 1) * row + x] + along;
+            }
+        }
+        for &j in of_kind {
+            let plant = plants[j];
+            if plant.alone {
+                continue;
+            }
+            let (px, py) = (i64::from(plant.tile.x), i64::from(plant.tile.y));
+            let (span, lo_x, lo_y) = (i64::from(reach), i64::from(lo.x), i64::from(lo.y));
+            let (x0, x1) = ((px - span).max(lo_x), (px + span).min(i64::from(hi.x)));
+            let (y0, y1) = ((py - span).max(lo_y), (py + span).min(i64::from(hi.y)));
+            if x0 > x1 || y0 > y1 {
+                continue;
+            }
+            let (left, right) = (at(x0 - lo_x), at(x1 - lo_x) + 1);
+            let (top, bottom) = (at(y0 - lo_y), at(y1 - lo_y) + 1);
+            let grams = grid[bottom * row + right] + grid[top * row + left]
+                - grid[top * row + right]
+                - grid[bottom * row + left];
+            out[j] = u32::try_from(grams).unwrap_or(u32::MAX);
+        }
+    }
+    out
+}
+
+/// The widest grid [`patch_grams`] lays a kind's grams on, in tiles
+/// (« réglé »: half a megabyte; a sight of plants is some 61 tiles a
+/// side).
+const PATCH_GRID_MOST: i64 = 1 << 16;
+
+/// [`patch_grams`] for plants spread too wide for its grid, each sum
+/// adding plant by plant. The plants are
 /// sorted once into squares of `reach`, so each sum reads the nine
 /// squares around it, not every plant: three rows of three squares
 /// side by side, each row found once for all the plants of a square
 /// (D51, amended 26 November 2026; the same plants in the same order).
-fn patch_grams(plants: &[Patched], reach: i32) -> Vec<u32> {
+fn patch_grams_by_squares(plants: &[Patched], reach: i32) -> Vec<u32> {
     let reach = reach.max(1);
     let square = |p: Pos| (p.x.div_euclid(reach), p.y.div_euclid(reach));
     let mut sorted: Vec<((u16, i32, i32), usize)> = plants
@@ -26658,6 +26744,11 @@ mod tests {
                 })
                 .collect();
             assert_eq!(patch_grams(&plants, reach), read, "reach {reach}");
+            assert_eq!(
+                patch_grams_by_squares(&plants, reach),
+                read,
+                "by squares, reach {reach}"
+            );
         }
     }
 
