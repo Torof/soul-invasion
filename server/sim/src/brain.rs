@@ -4265,6 +4265,12 @@ pub struct Mind {
     /// holding a far moment, those a gathering for later was offered to,
     /// and those that chose it.
     far_weighed: [u32; 3],
+    /// Whether the gathering for later it is on was chosen by its
+    /// weighing ([`rank`]'s rival) or sent by the rank's order: the first
+    /// goes on while its journées to come lack, the second ends as it
+    /// did before they were read ([`going`]; PROVISIONAL with that
+    /// order).
+    store_won: bool,
     /// What its weighings counted of its journées to come since its last
     /// close (in shadow, a measure: no choice reads it).
     coming: coming::Run,
@@ -4813,6 +4819,7 @@ impl Mind {
             far: far::Fars::default(),
             far_decided: Vec::new(),
             far_weighed: [0; 3],
+            store_won: false,
             coming: coming::Run::default(),
             left_found: heap::Found::default(),
             heap_shadow: heap::Shadow::default(),
@@ -21628,23 +21635,6 @@ fn carried_believed(world: &World, rules: &Content, id: BodyId, mind: &mut Mind)
         // Spoiled, as [`World::is_spoiled`] reads it of the item in hand.
         .filter(|c| c.spoils.is_none_or(|at| now < at))
         .filter_map(|c| Some(mind.stores.kj_of(c.food?, u64::from(c.grams))))
-        .sum()
-}
-
-/// What `mind` carries, as it last read its arms, that it believes still
-/// good at the tick `by`: each food gathered when it was, keeping what it
-/// believes it keeps ([`store::Stores::keep`]; the far moment,
-/// [`far`]).
-fn carried_kept(mind: &Mind, per_day: u64, by: u64) -> u64 {
-    mind.arms
-        .items
-        .iter()
-        .filter_map(|c| {
-            let food = c.food?;
-            let days = u64::from(mind.stores.keep(food)?.days);
-            (c.made.0.saturating_add(days.saturating_mul(per_day)) >= by)
-                .then(|| mind.stores.kj_of(food, u64::from(c.grams)))
-        })
         .sum()
 }
 

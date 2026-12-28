@@ -38,14 +38,39 @@
 //! What it would still gather counts what it carries as on its way
 //! ([`Fars::lacking`]).
 //!
-//! **Keeping is yes or no**: food rots at a date in the world; the head
-//! reads what it believes each food keeps ([`super::store::Stores::keep`])
-//! against the journées left.
+//! **The journées to come are moments too** (D76 amended, 28 December
+//! 2026; the model
+//! `content/ai-reserve/review/plan/cerveau/modele-prevoir-et-garder-2026-12-25.md`,
+//! its § 2 and its step 3). A head lived a need every journée it lived
+//! ([`super::coming`]): each journée to come is a moment at the list's
+//! end as a far moment is, nearer and sure, asking what it and those its
+//! hand feeds eat in a journée, and costing with nothing made ready the
+//! lesser of two, the need itself or its next answer made that journée.
+//! A far moment costs the need itself, at its chance. **A need is
+//! counted once**: a far moment sits at its journée with the size it
+//! came with, and the journées it covers from there, as many as that
+//! size in days of need, are not counted as journées to come as well (a
+//! ruling of the main session, 28 December 2026, not the project
+//! lead's).
+//!
+//! **Each moment within what a thing keeps.** What is left is lots, each
+//! with the last journée its head believes it good at
+//! ([`super::store::Stores::keep`]): a lot relieves the moments up to
+//! that journée and none past it, the nearest moment first, the lot
+//! ending soonest first, once. What tonight still asks eats first from
+//! what is held and is given no worth here (the weighing's own).
+//!
+//! Before (the written piece removed, 28 December 2026): keeping was yes
+//! or no. A food left counted whole at a far moment if believed to keep
+//! until it and for nothing at all otherwise, so what keeps three
+//! journées was worth nothing for later, and what keeps a cycle nothing
+//! before the far moment.
 //!
 //! Simplifications, named: what a list gathers for later is not eaten
 //! within that list; the others' needs then are theirs of a journée as it
 //! believes them, by its tie, at the size its own thing came with; whether
-//! a heap will still be its own is not read (possession: its lot).
+//! a heap will still be its own is not read (possession: its lot); those
+//! of [`super::coming`] (no crop foreseen coming on; journée by journée).
 
 use super::noted::{Need, Noted, Touch};
 use super::{Mind, pooling, season_days, today_u32};
@@ -68,66 +93,131 @@ pub(super) struct Far {
     /// The need then, kJ: the size the thing came with, of its own day's
     /// eating and of those its hand feeds.
     need_kj: u64,
-    /// What it laid where it sleeps that it believes still good then, kJ.
-    have_kj: u64,
-    /// What it carries that it believes still good then, kJ: left there
-    /// only by a list that lays it.
-    carried_kj: u64,
+    /// The journées it covers from there: its size in days of need.
+    covers: u32,
     /// Its chance, per mille.
     chance: u64,
 }
 
-/// The far moments a mind holds that something a list leaves relieves,
-/// the nearest first, and its patience.
+/// A thing left: the last journée to come it is believed good at, and
+/// its kilojoules.
+type Lot = (u32, u64);
+
+/// A moment at a list's end: the journées to it, what it asks, kJ, and
+/// what it costs with nothing made ready, per mille of the need itself
+/// (a far moment: its chance; a journée to come: its next answer's
+/// price); whether it is a far moment.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Moment {
+    at: u32,
+    need_kj: u64,
+    cost: u64,
+    far: bool,
+}
+
+/// The moments a mind holds that something a list leaves relieves, the
+/// nearest first, with what it holds for them and its patience.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(super) struct Fars {
+    /// Its far moments, the nearest first.
     list: Vec<Far>,
+    /// Its far moments and its journées to come, the nearest first.
+    moments: Vec<Moment>,
+    /// What tonight still asks, kJ: eaten first from what it holds.
+    tonight: u64,
+    /// What it laid where it sleeps, and what it carries (left there
+    /// only by a list that lays it): lots, the soonest ending first.
+    laid: Vec<Lot>,
+    carried: Vec<Lot>,
     /// Its patience: the journées at which a thing is worth half.
     half: u64,
 }
 
+/// Of `lots` (the soonest ending first), the `cap` kJ that end last:
+/// what is eaten of them is eaten of the soonest ending first.
+fn capped(lots: &[Lot], cap: u64, into: &mut Vec<Lot>) {
+    let all = lots.iter().fold(0_u64, |sum, l| sum.saturating_add(l.1));
+    let mut gone = all.saturating_sub(cap);
+    for &(last, kj) in lots {
+        let takes = kj.min(gone);
+        gone -= takes;
+        if kj > takes {
+            into.push((last, kj - takes));
+        }
+    }
+}
+
 impl Fars {
-    /// Whether it holds none.
+    /// Whether it holds no far moment.
     pub(super) fn is_empty(&self) -> bool {
         self.list.is_empty()
     }
 
-    /// How many it holds.
+    /// How many far moments it holds.
     pub(super) fn count(&self) -> usize {
         self.list.len()
     }
 
-    /// The nearest moment's thing.
+    /// The nearest far moment's thing.
     pub(super) fn nearest(&self) -> Option<Noted> {
         self.list.first().map(|f| f.thing)
     }
 
     /// What `old` kJ left of what it had laid, `laid` kJ of what it
     /// carried laid by the list, and `new` kJ more, believed to keep
-    /// `keeps` journées, relieve at its far moments, in millionths of a
-    /// day of `need` kJ; with what each moment still lacks, summed over
-    /// those `new` would reach.
-    fn read(&self, need: u64, (old, laid): (u64, u64), (new, keeps): (u64, u32)) -> (i64, u64) {
+    /// `keeps` journées, relieve at its moments, in millionths of a day
+    /// of `need` kJ; with what each moment still lacks, summed over
+    /// those `new` would reach. `days`: its journées to come read with
+    /// its far moments, tonight eating first; without, its far moments
+    /// alone.
+    fn read(
+        &self,
+        need: u64,
+        (old, laid): (u64, u64),
+        (new, keeps): (u64, u32),
+        days: bool,
+    ) -> (i64, u64) {
         let need = need.max(1);
-        let (mut used, mut value, mut lack) = (0_u64, 0_u128, 0_u64);
-        for f in &self.list {
-            let reach = keeps >= f.left;
-            let stock = f
-                .have_kj
-                .min(old)
-                .saturating_add(f.carried_kj.min(laid))
-                .saturating_add(if reach { new } else { 0 });
-            let relief = stock.saturating_sub(used).min(f.need_kj);
-            used += relief;
-            if reach {
-                lack += f.need_kj - relief;
+        let mut lots = Vec::with_capacity(self.laid.len() + self.carried.len() + 1);
+        capped(&self.laid, old, &mut lots);
+        capped(&self.carried, laid, &mut lots);
+        lots.sort_unstable();
+        if days {
+            let mut asks = self.tonight;
+            for lot in &mut lots {
+                let takes = lot.1.min(asks);
+                lot.1 -= takes;
+                asks -= takes;
+            }
+        }
+        if new > 0 {
+            let at = lots.partition_point(|l| l.0 <= keeps);
+            lots.insert(at, (keeps, new));
+        }
+        let (mut from, mut value, mut lack) = (0, 0_u128, 0_u64);
+        for m in self.moments.iter().filter(|m| days || m.far) {
+            while lots.get(from).is_some_and(|l| l.0 < m.at) {
+                from += 1;
+            }
+            let mut lacks = m.need_kj;
+            for lot in &mut lots[from..] {
+                let takes = lot.1.min(lacks);
+                lot.1 -= takes;
+                lacks -= takes;
+                if lacks == 0 {
+                    break;
+                }
+            }
+            if keeps >= m.at && m.cost > 0 {
+                lack = lack.saturating_add(lacks);
             }
             let fade = if self.half == 0 {
                 1000
             } else {
-                self.half * 1000 / (self.half + u64::from(f.left))
+                self.half * 1000 / (self.half + u64::from(m.at))
             };
-            value += u128::from(relief) * 1_000_000 / u128::from(need) * u128::from(f.chance)
+            value += u128::from(m.need_kj - lacks) * 1_000_000 / u128::from(need)
+                * u128::from(m.cost)
                 / 1000
                 * u128::from(fade)
                 / 1000;
@@ -137,16 +227,55 @@ impl Fars {
 
     /// What a list that leaves `old` kJ of what it had laid, `laid` kJ of
     /// what it carried, and `new` kJ more keeping `keeps` journées is
-    /// worth at its far moments.
+    /// worth at its moments.
     pub(super) fn worth(&self, need: u64, held: (u64, u64), new: (u64, u32)) -> i64 {
-        self.read(need, held, new).0
+        self.read(need, held, new, true).0
     }
 
     /// The kilojoules more of a food keeping `keeps` journées that would
-    /// still relieve something at its far moments: past them, one more is
+    /// still relieve something at its moments: past them, one more is
     /// worth nothing there. What it carries counts as on its way.
     pub(super) fn lacking(&self, keeps: u32) -> u64 {
-        self.read(1, (u64::MAX, u64::MAX), (0, keeps)).1
+        self.read(1, (u64::MAX, u64::MAX), (0, keeps), true).1
+    }
+
+    /// [`Fars::lacking`] at its far moments alone: the end of a gathering
+    /// the rank's order sent, as it was before the journées to come were
+    /// read (PROVISIONAL with that order, `rank::gather_store`).
+    pub(super) fn lacking_far(&self, keeps: u32) -> u64 {
+        self.read(1, (u64::MAX, u64::MAX), (0, keeps), false).1
+    }
+
+    /// Its moments set from its far moments and the journées to come
+    /// `days` (each with what it asks and its price), a need counted
+    /// once (the module's text).
+    fn set(&mut self, mut list: Vec<Far>, days: &[(u64, u64)]) {
+        list.sort_by_key(|f| (f.left, f.thing));
+        let covered = |d: u32| {
+            list.iter()
+                .any(|f| d >= f.left && d - f.left < f.covers.max(1))
+        };
+        let mut moments: Vec<Moment> = list
+            .iter()
+            .map(|f| Moment {
+                at: f.left,
+                need_kj: f.need_kj,
+                cost: f.chance,
+                far: true,
+            })
+            .collect();
+        moments.extend((1_u32..).zip(days).filter(|(d, _)| !covered(*d)).map(
+            |(d, &(need_kj, price))| Moment {
+                at: d,
+                need_kj,
+                cost: price,
+                far: false,
+            },
+        ));
+        // The nearest first; of one journée, as its far moments stand.
+        moments.sort_by_key(|m| m.at);
+        self.list = list;
+        self.moments = moments;
     }
 }
 
@@ -161,32 +290,35 @@ impl Fars {
         chance: u64,
         half: u64,
     ) -> Self {
-        Fars {
-            list: vec![Far {
+        let mut fars = Fars {
+            laid: vec![(u32::MAX, have_kj)],
+            half,
+            ..Fars::default()
+        };
+        fars.set(
+            vec![Far {
                 thing: Noted::of(super::noted::Source::Lean, 0, true),
                 left,
                 need_kj,
-                have_kj,
-                carried_kj: 0,
+                covers: 1,
                 chance,
             }],
-            half,
-        }
+            &[],
+        );
+        fars
     }
 
     /// The same, carrying `kj` that keeps till its moments (a test's).
     pub(in crate::brain) fn carrying(mut self, kj: u64) -> Self {
-        for f in &mut self.list {
-            f.carried_kj = kj;
-        }
+        self.carried = vec![(u32::MAX, kj)];
         self
     }
 }
 
-/// The far moments `mind` holds now, as its weighing reads them: read at
+/// The moments `mind` holds now, as its weighing reads them: read at
 /// its thought, as what home holds for it is.
 pub(super) fn refresh(world: &World, rules: &Content, body: &Body, mind: &mut Mind) {
-    mind.far.list.clear();
+    mind.far = Fars::default();
     // In shadow: what it had counted for a moment it holds no more.
     super::heap::moments_gone(world, rules, body, mind);
     if mind
@@ -199,30 +331,49 @@ pub(super) fn refresh(world: &World, rules: &Content, body: &Body, mind: &mut Mi
     }
     let day = today_u32(world);
     let per_day = world.calendar().ticks_per_day();
-    mind.far.half = mind.half_days(rules, season_days(world));
     let eats = mind.stores.need_kj() + super::eaten::asks(world, rules, body, mind).0;
-    let mut list: Vec<Far> = mind
+    let list: Vec<Far> = mind
         .sequels
         .held()
         .iter()
         .filter(|m| m.thing.begins && m.size > 0 && relieved_by_food(m.thing.touch))
-        .map(|m| {
-            let left = m.left(day);
-            let by = (u64::from(day) + u64::from(left)) * per_day;
-            Far {
-                thing: m.thing,
-                left,
-                need_kj: eats * u64::from(m.size) / 1000,
-                have_kj: pooling::kept_kj(world, rules, body.pos(), mind, by),
-                carried_kj: super::carried_kept(mind, per_day, by),
-                chance: u64::from(m.chance),
-            }
+        .map(|m| Far {
+            thing: m.thing,
+            left: m.left(day),
+            need_kj: eats * u64::from(m.size) / 1000,
+            covers: m.size.div_ceil(1000),
+            chance: u64::from(m.chance),
         })
         .collect();
-    list.sort_by_key(|f| (f.left, f.thing));
-    // In shadow: the most it counted as laid for each.
-    super::heap::moments_counted(mind, day, list.iter().map(|f| (f.thing, f.have_kj)));
-    mind.far.list = list;
+    let ahead = super::coming::ahead(world, rules, body, mind);
+    let lots = |lots: Vec<(u64, u32)>| {
+        let mut lots: Vec<Lot> = lots.into_iter().map(|(kj, last)| (last, kj)).collect();
+        lots.sort_unstable();
+        lots
+    };
+    let mut far = Fars {
+        tonight: ahead.tonight,
+        laid: lots(ahead.laid),
+        carried: lots(ahead.carried),
+        half: mind.half_days(rules, season_days(world)),
+        ..Fars::default()
+    };
+    far.set(list, &ahead.days);
+    // In shadow: the most it counted as laid for each far moment, what
+    // it laid that it believes still good then.
+    let counted: Vec<(Noted, u64)> = far
+        .list
+        .iter()
+        .map(|f| {
+            let by = (u64::from(day) + u64::from(f.left)) * per_day;
+            (
+                f.thing,
+                pooling::kept_kj(world, rules, body.pos(), mind, by),
+            )
+        })
+        .collect();
+    super::heap::moments_counted(mind, day, counted.into_iter());
+    mind.far = far;
 }
 
 #[cfg(test)]
@@ -230,28 +381,33 @@ mod tests {
     use super::{Far, Fars};
     use crate::brain::noted::{Noted, Source};
 
-    fn far(left: u32, need_kj: u64, have_kj: u64, chance: u64) -> Far {
+    fn far(left: u32, need_kj: u64, chance: u64) -> Far {
         Far {
             thing: Noted::of(Source::Lean, 0, true),
             left,
             need_kj,
-            have_kj,
-            carried_kj: 0,
+            covers: 1,
             chance,
         }
     }
 
-    /// The edges of the law a run cannot show apart: what rots before the
-    /// moment is worth nothing there; past the size the thing came with a
-    /// kilojoule more is worth nothing; a kilojoule relieves once, the
-    /// nearest moment first; patience fades the far.
+    fn fars(list: Vec<Far>, days: &[(u64, u64)], half: u64) -> Fars {
+        let mut f = Fars {
+            half,
+            ..Fars::default()
+        };
+        f.set(list, days);
+        f
+    }
+
+    /// The edges of the far moment a run cannot show apart: what rots
+    /// before the moment is worth nothing there; past the size the thing
+    /// came with a kilojoule more is worth nothing; a kilojoule relieves
+    /// once, the nearest moment first; patience fades the far.
     #[test]
     fn what_a_list_leaves_is_worth_the_need_relieved_then_once_if_it_keeps() {
         let need = 7_500;
-        let one = Fars {
-            list: vec![far(16, 30_000, 0, 500)],
-            half: 16,
-        };
+        let one = fars(vec![far(16, 30_000, 500)], &[], 16);
         // A food that keeps 3 journées is not there in 16.
         assert_eq!(one.worth(need, (0, 0), (15_000, 3)), 0);
         assert_eq!(one.lacking(3), 0);
@@ -265,22 +421,13 @@ mod tests {
             one.worth(need, (0, 0), (90_000, 64))
         );
         // What it already holds that keeps counts first.
-        let held = Fars {
-            list: vec![far(16, 30_000, 20_000, 500)],
-            half: 16,
-        };
+        let held = Fars::one(16, (30_000, 20_000), 500, 16);
         assert_eq!(held.lacking(64), 10_000);
         // Eaten into, what it held relieves less.
         assert!(held.worth(need, (5_000, 0), (0, 0)) < held.worth(need, (20_000, 0), (0, 0)));
         // What it carries is left there only by a list that lays it, and
         // counts as on its way for what it would still gather.
-        let arms = Fars {
-            list: vec![Far {
-                carried_kj: 8_000,
-                ..far(16, 30_000, 0, 500)
-            }],
-            half: 16,
-        };
+        let arms = Fars::one(16, (30_000, 0), 500, 16).carrying(8_000);
         assert_eq!(arms.worth(need, (0, 0), (0, 0)), 0);
         assert_eq!(
             arms.worth(need, (0, 8_000), (0, 0)),
@@ -288,20 +435,71 @@ mod tests {
         );
         assert_eq!(arms.lacking(64), 22_000);
         // Two moments of one lean time: a kilojoule relieves once.
-        let two = Fars {
-            list: vec![far(16, 30_000, 0, 500), far(16, 30_000, 0, 500)],
-            half: 16,
-        };
+        let two = fars(vec![far(16, 30_000, 500), far(16, 30_000, 500)], &[], 16);
         assert_eq!(
             two.worth(need, (0, 0), (30_000, 64)),
             one.worth(need, (0, 0), (30_000, 64))
         );
         assert_eq!(two.lacking(64), 60_000);
         // No patience read: no fading.
-        let patient = Fars {
-            list: vec![far(16, 30_000, 0, 500)],
-            half: 0,
-        };
+        let patient = fars(vec![far(16, 30_000, 500)], &[], 0);
         assert_eq!(patient.worth(need, (0, 0), (15_000, 64)), 1_000_000);
+    }
+
+    /// The new law's edges: a thing left is worth each journée to come
+    /// within what it keeps, at that journée's next answer's price, and
+    /// nothing past it; the lot ending soonest relieves first; tonight
+    /// eats first of what is held and is given no worth; a need is
+    /// counted once, the journées a far moment covers being its own; a
+    /// gathering the order sent reads its far moments alone.
+    #[test]
+    fn a_thing_left_is_worth_each_moment_within_what_it_keeps_a_need_counted_once() {
+        let need = 10_000;
+        // Four journées asking a day each: a cheap answer the first two,
+        // none after. No fading.
+        let days = [(need, 100), (need, 100), (need, 1000), (need, 1000)];
+        let near = fars(vec![], &days, 0);
+        // What keeps one journée is worth that journée at its price,
+        // however much of it; what keeps three reaches the third, at the
+        // need itself.
+        assert_eq!(near.worth(need, (0, 0), (90_000, 1)), 100_000);
+        assert_eq!(near.worth(need, (0, 0), (30_000, 3)), 1_200_000);
+        assert_eq!(near.lacking(1), 10_000);
+        assert_eq!(near.lacking(3), 30_000);
+        // The lot ending soonest relieves first: what it holds that
+        // keeps one journée spares the load its first journée.
+        let mut held = near.clone();
+        held.laid = vec![(1, 10_000)];
+        assert_eq!(
+            held.worth(need, (u64::MAX, 0), (20_000, 3)) - held.worth(need, (u64::MAX, 0), (0, 0)),
+            100_000 + 1_000_000
+        );
+        assert_eq!(held.lacking(3), 20_000);
+        // Tonight eats first of what is held, and is given no worth.
+        held.tonight = 10_000;
+        assert_eq!(held.worth(need, (u64::MAX, 0), (0, 0)), 0);
+        assert_eq!(held.lacking(3), 30_000);
+        // A far moment three journées ahead, two days of need in size,
+        // one chance in two: the journées it covers are its own.
+        let mut lean = fars(
+            vec![Far {
+                covers: 2,
+                ..far(3, 20_000, 500)
+            }],
+            &days,
+            0,
+        );
+        assert_eq!(lean.moments.len(), 3);
+        assert_eq!(lean.lacking(64), 10_000 + 10_000 + 20_000);
+        assert_eq!(
+            lean.worth(need, (0, 0), (40_000, 64)),
+            100_000 + 100_000 + 1_000_000
+        );
+        // What keeps two journées never reaches it.
+        assert_eq!(lean.worth(need, (0, 0), (40_000, 2)), 200_000);
+        // The order's end reads the far moment alone, tonight apart.
+        lean.tonight = 5_000;
+        assert_eq!(lean.lacking_far(64), 20_000);
+        assert_eq!(lean.lacking_far(2), 0);
     }
 }

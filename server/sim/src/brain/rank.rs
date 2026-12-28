@@ -2174,6 +2174,9 @@ fn gather_store(t: &mut Thought<'_>, mind: &mut Mind, won: bool) -> Option<Offer
     let (Some(goal), _) = gather else {
         return None;
     };
+    // Whose gathering it is: its weighing's, or still the one its
+    // weighing chose and holds; otherwise the order's.
+    mind.store_won = won || (held && mind.store_won);
     let (world, rules, id, here) = (t.world, t.rules, t.id, t.here);
     let decision = go_for(
         world,
