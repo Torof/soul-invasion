@@ -10,23 +10,44 @@
 //! union law, the intimate, the relational, the collective and its care
 //! for a child of its own), and a lack rises and is answered by one
 //! mechanism ([`Level::occasion`], D79: what is received answers the
-//! level carried in the share it gives of what was wanted, then what was
-//! wanted and not received is added). The night's caller
-//! ([`super::presence`]) reads an expectation at an occasion a night;
-//! this one reads the body's need at an occasion an hour of the clock:
-//! **wanted**, what all those of its notebook it believes alive would
-//! fill were they near; **received**, what those within earshot of where
-//! it stands fill (`trials.imitate_tiles`, the reach the night reads its
-//! company in), awake or asleep, whoever they are and wherever that is.
-//! Company is people: the law names no place and no kind of person.
+//! level carried in the share it gives of what was expected, then what
+//! was expected and not received is added).
 //!
-//! **Its rise** is the one number of the lot
-//! (`company.alone_hour_percent`, réglé; Tomova et al. 2020, a weak
-//! source): an hour with none of its own raises it, at its emptiest, as
+//! **Expected by the hour of the journée** (D85 amended, lot 3 of « être
+//! ensemble », 28 December 2026, in shadow; the card's last section, « La
+//! forme du signal »): D79 word for word, the occasion being this hour of
+//! the journée. A body expects of a moment what it lived at that same
+//! moment the journées before: the chance each of its notebook is with it
+//! at this hour is a counted belief ([`Awaited`], by the hour and the one;
+//! the last result weighing more than the old ones and fading), lived
+//! once a journée. **Expected**, what those of its notebook would fill,
+//! each near by that chance; **received**, what those within earshot of
+//! where it stands fill (`trials.imitate_tiles`, the reach the night reads
+//! its company in), awake or asleep, whoever they are and wherever that
+//! is; then the hour itself moves each expectation, it came or it did not
+//! ([`Held::lived`]). Company is people: the law names no place and no
+//! kind of person. An expectation worn feeds the lack no more: away from
+//! its own it rises, peaks and falls, as D79's night does; an hour it is
+//! used to spend alone costs nothing. It replaces lot 1's « wanted, what
+//! the whole notebook would fill », which never wore.
+//!
+//! **Three readings, the coordinator's, open for the project lead**:
+//! D79's guard of the usual absence ([`super::search::KinSeen::counted_on`])
+//! is not read here, the expectation by the hour already holds the habit;
+//! a presence nothing was expected of answers nothing of the lack carried
+//! at once, it raises that hour's expectation; and the law makes no pull
+//! toward a company never lived: who has grown used to being alone lacks
+//! nothing.
+//!
+//! **Its rise** is the one number (`company.alone_hour_percent`, réglé):
+//! an hour with none of those it expected raises it, at its emptiest, as
 //! an hour of a fast raises the pressing hunger
-//! ([`crate::content::Needs::liver_stretch`] of a full liver); the needs
-//! share it by the weights a move's ties already hold, by its
-//! sociability. One who holds nobody wants nothing, and nothing rises.
+//! ([`crate::content::Needs::liver_stretch`] of a full liver). Its source
+//! says a signal of the same kind as hunger, not of the same strength
+//! (Tomova et al. 2020: ten hours alone, a social craving of 66 against a
+//! food craving of 80 after ten hours of fasting). The needs share it by
+//! the weights a move's ties already hold, by its sociability. One who
+//! holds nobody expects nothing, and nothing rises.
 //!
 //! **Where each of its own is today** (D85 amended, lot 2 of « être
 //! ensemble », 28 December 2026, in shadow; the project lead's yes: « Allez,
@@ -43,9 +64,10 @@
 //! another's body out of its sight, nor of another's mind.
 //!
 //! **What a list costs of company** ([`Reader::price`]): the signal's own
-//! law read forward over the list's hours, each stretch answered by those
-//! believed where it is spent: an outing with its own costs no company, a
-//! lone one costs its hours. No number added.
+//! law read forward over the list's hours, each hour by what it expects of
+//! that hour of the journée, each stretch answered by those believed where
+//! it is spent: an outing with those it expected costs no company, a lone
+//! one costs what its hours expected. No number added.
 //!
 //! **In shadow**: read by no choice; told to the measure when asked
 //! ([`super::Brains::trace_company`]: [`super::News::CompanyDay`], and
@@ -56,7 +78,7 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 
 use super::circle::Close;
-use super::lack::Level;
+use super::lack::{Awaited, Level};
 use super::presence;
 use super::shadow::Kind;
 use super::soi::At;
@@ -70,6 +92,9 @@ use crate::{Body, BodyId, Content, Pos, World};
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(super) struct Held {
     levels: [Level; 4],
+    /// The chance each of its notebook is with it at each hour of the
+    /// journée, as it lived it.
+    awaited: Awaited<(u8, BodyId)>,
     /// Its set-offs home since the last tick, for the measure.
     set_offs: Vec<SetOff>,
     /// Where it heard each of its own say it goes, and the journée said.
@@ -221,7 +246,7 @@ pub struct CompanyOuting {
 /// millionths of a day of need (the fire ranks its places by the hour);
 /// `chose`, the place it said; `said`, whether it heard one say it goes
 /// to a place. A place is worth what it nets an hour less what its
-/// outing costs of company an hour.
+/// outing costs of company an hour, read from the journée's first hour.
 pub(super) fn outing(
     world: &World,
     rules: &Content,
@@ -236,7 +261,7 @@ pub(super) fn outing(
         .iter()
         .map(|&(key, minutes, net)| {
             let filled = reader.filled_by(&|b| b != id && said(b, key));
-            let price = reader.price_by(&[(minutes, filled)]);
+            let price = reader.price_by(0, &[(minutes, filled)]);
             let an_hour = price * 60 / i64::try_from(minutes.max(1)).unwrap_or(i64::MAX);
             let with = filled.iter().sum::<i64>() > 0;
             (key, with, net - an_hour, price, minutes)
@@ -255,14 +280,18 @@ pub(super) fn outing(
     })
 }
 
-/// A head's company read forward at a thought (in shadow): what its own
-/// would fill, and what those believed at a place fill of it.
+/// A head's company read forward at a thought (in shadow): what it
+/// expects of each hour of the journée, and what those believed at a
+/// place fill of it.
 pub(super) struct Reader<'a> {
     world: &'a World,
     rules: &'a Content,
     body: &'a Body,
     mind: &'a Mind,
-    whole: [i64; 4],
+    /// What it expects of each hour of the journée, once read.
+    expected: RefCell<[Option<[i64; 4]>; 24]>,
+    /// The minute of the journée now.
+    minute: u64,
     at: At,
     today: u32,
     /// The first tick of this journée.
@@ -312,7 +341,8 @@ impl<'a> Reader<'a> {
             rules,
             body,
             mind,
-            whole,
+            expected: RefCell::new([None; 24]),
+            minute: world.tick().0 % per_day * 1440 / per_day,
             at: At::of(world, rules),
             today: today_u32(world),
             dawn: world.tick().0 / per_day * per_day,
@@ -389,23 +419,50 @@ impl<'a> Reader<'a> {
             .sum()
     }
 
-    /// What `stretches` cost of company, each its minutes and what those
-    /// with it then fill: its level after them less its level now, by the
-    /// hour's law ([`hour`]) read hour after hour and of the part of an
+    /// What it expects of the hour `hour` of the journée: what those of
+    /// its notebook would fill, each near by the chance it lived of it at
+    /// that hour.
+    fn expected_at(&self, hour: u8) -> [i64; 4] {
+        let slot = usize::from(hour % 24);
+        if let Some(known) = self.expected.borrow()[slot] {
+            return known;
+        }
+        let awaited = &self.mind.company_day.awaited;
+        let expected = presence::filled(
+            self.world,
+            self.rules,
+            (self.body, self.mind),
+            &|b| awaited.chance((hour % 24, b), self.at),
+            &|_| true,
+        );
+        self.expected.borrow_mut()[slot] = Some(expected);
+        expected
+    }
+
+    /// What `stretches` cost of company from the minute `from` of a
+    /// journée, each its minutes and what those with it then fill: its
+    /// level after them less its level now, by the hour's law
+    /// ([`Held::lived`]) read hour after hour, each by what it expects of
+    /// that hour of the journée as it holds it now, and of the part of an
     /// hour left (its fade over the stretches left out: half at a season).
-    pub(super) fn price_by(&self, stretches: &[(u64, [i64; 4])]) -> i64 {
+    pub(super) fn price_by(&self, from: u64, stretches: &[(u64, [i64; 4])]) -> i64 {
         let mut levels = self.mind.company_day.levels;
+        let mut minute = from;
         for &(minutes, filled) in stretches {
-            for (i, l) in levels.iter_mut().enumerate() {
-                let (wanted, received) =
-                    (rise(self.rules, self.whole[i]), rise(self.rules, filled[i]));
-                for _ in 0..minutes / 60 {
-                    l.occasion(wanted, received, self.at);
+            for step in 0..minutes.div_ceil(60) {
+                let part = i64::try_from((minutes - step * 60).min(60) * 1000 / 60).unwrap_or(0);
+                let hour = u8::try_from(minute / 60 % 24).unwrap_or(0);
+                let expected = self.expected_at(hour);
+                for (i, l) in levels.iter_mut().enumerate() {
+                    let (expected, received) =
+                        (rise(self.rules, expected[i]), rise(self.rules, filled[i]));
+                    if part == 1000 {
+                        l.occasion(expected, received, self.at);
+                    } else {
+                        l.part(expected, received, self.at, part);
+                    }
                 }
-                let part = i64::try_from(minutes % 60 * 1000 / 60).unwrap_or(0);
-                if part > 0 {
-                    l.part(wanted, received, self.at, part);
-                }
+                minute += 60;
             }
         }
         let after: i64 = levels
@@ -422,7 +479,7 @@ impl<'a> Reader<'a> {
             .iter()
             .map(|&(p, minutes)| (minutes, self.filled(p)))
             .collect();
-        self.price_by(&by)
+        self.price_by(self.minute, &by)
     }
 
     /// Where it believes today the one of its own that would fill the
@@ -455,8 +512,9 @@ impl<'a> Reader<'a> {
 pub struct CompanyHour {
     /// The level after the hour, in millionths of a day of need.
     pub level: [i64; 4],
-    /// What all of its own near would fill, per mille of a day of need.
-    pub whole: [i64; 4],
+    /// What it expected of this hour of the journée, per mille of a day
+    /// of need.
+    pub expected: [i64; 4],
     /// What those within earshot fill.
     pub filled: [i64; 4],
     /// Whether it stands within a voice's reach of its home (the measure).
@@ -477,9 +535,58 @@ fn reach(rules: &Content) -> i32 {
     i32::try_from(rules.needs.trials.imitate_tiles).unwrap_or(i32::MAX)
 }
 
+/// What those of its notebook fill of its needs, each near by what the
+/// reader given says, per mille ([`presence::filled`]).
+type Fills<'a> = &'a dyn Fn(&dyn Fn(BodyId) -> i64) -> [i64; 4];
+
+/// The hour of the journée now, 0 to 23.
+fn hour_of(world: &World) -> u8 {
+    let per_day = world.calendar().ticks_per_day().max(1);
+    u8::try_from(world.tick().0 % per_day * 24 / per_day).unwrap_or(0)
+}
+
+impl Held {
+    /// One hour of the journée lived (the law, D79's with the occasion
+    /// « this hour of the journée »): `own`, those of its notebook, each
+    /// with it or not. What it expected of this hour, each of them near
+    /// by the chance it lived of it at this same hour; what it received,
+    /// those with it, whole; its level in each need answered and raised
+    /// by them ([`Level::occasion`], by `rise`); then each expectation of
+    /// this hour moved by the hour itself. The level after, what was
+    /// expected and what was received.
+    fn lived(
+        &mut self,
+        hour: u8,
+        own: &[(BodyId, bool)],
+        (fills, rise): (Fills, &dyn Fn(i64) -> i64),
+        at: At,
+    ) -> [[i64; 4]; 3] {
+        let awaited = &self.awaited;
+        let expected = fills(&|b| awaited.chance((hour, b), at));
+        let received = fills(&|b| {
+            if own.iter().any(|o| o.0 == b && o.1) {
+                1000
+            } else {
+                0
+            }
+        });
+        let mut level = [0; 4];
+        for (i, l) in self.levels.iter_mut().enumerate() {
+            level[i] = l.occasion(rise(expected[i]), rise(received[i]), at);
+        }
+        for &(who, came) in own {
+            self.awaited.occasion((hour, who), came, at);
+        }
+        self.awaited
+            .retain(&|(_, who)| own.iter().any(|o| o.0 == who));
+        [level, expected, received]
+    }
+}
+
 /// `body`'s hour: its level in each need answered by those `with` it and
-/// raised by what its own would fill and they do not. `alive` says whom
-/// it believes alive.
+/// raised by what it expected of this hour of the journée and they do not
+/// fill ([`Held::lived`]). `alive` says whom it believes alive: one it
+/// believes dead is expected no more.
 pub(super) fn hour(
     world: &World,
     rules: &Content,
@@ -487,22 +594,27 @@ pub(super) fn hour(
     with: &dyn Fn(BodyId) -> bool,
     alive: &dyn Fn(BodyId) -> bool,
 ) -> CompanyHour {
-    let at = At::of(world, rules);
-    let whole = presence::filled(world, rules, (body, mind), &|_| 1000, alive);
-    let filled = presence::filled(
-        world,
-        rules,
-        (body, mind),
-        &|b| if with(b) { 1000 } else { 0 },
-        alive,
+    let id = body.id();
+    let own: Vec<(BodyId, bool)> = mind
+        .circle(rules)
+        .filter(|c| c.who != id && alive(c.who))
+        .map(|c| (c.who, with(c.who)))
+        .collect();
+    let mut held = std::mem::take(&mut mind.company_day);
+    let read = &*mind;
+    let [level, expected, filled] = held.lived(
+        hour_of(world),
+        &own,
+        (
+            &|near| presence::filled(world, rules, (body, read), near, alive),
+            &|need| rise(rules, need),
+        ),
+        At::of(world, rules),
     );
-    let mut level = [0; 4];
-    for (i, l) in mind.company_day.levels.iter_mut().enumerate() {
-        level[i] = l.occasion(rise(rules, whole[i]), rise(rules, filled[i]), at);
-    }
+    mind.company_day = held;
     CompanyHour {
         level,
-        whole,
+        expected,
         filled,
         home: within(body.pos(), mind.ways.home, reach(rules)),
     }
@@ -510,7 +622,8 @@ pub(super) fn hour(
 
 /// What `body`'s level would be answered, in millionths of a day of
 /// need, were those of its notebook `there` with it: each need's level
-/// in the share they fill of what its own would ([`hour`]'s answer).
+/// in the share they fill of what it expects of this hour of the journée
+/// ([`hour`]'s answer).
 pub(super) fn answered(
     world: &World,
     rules: &Content,
@@ -519,7 +632,14 @@ pub(super) fn answered(
     alive: &dyn Fn(BodyId) -> bool,
 ) -> (i64, i64) {
     let at = At::of(world, rules);
-    let whole = presence::filled(world, rules, (body, mind), &|_| 1000, alive);
+    let (hour, awaited) = (hour_of(world), &mind.company_day.awaited);
+    let expected = presence::filled(
+        world,
+        rules,
+        (body, mind),
+        &|b| awaited.chance((hour, b), at),
+        alive,
+    );
     let filled = presence::filled(
         world,
         rules,
@@ -531,8 +651,8 @@ pub(super) fn answered(
     for (i, l) in mind.company_day.levels.iter().enumerate() {
         let kept = l.read(at.milli, at.day.1);
         level += kept;
-        if whole[i] > 0 {
-            answered += kept * filled[i].clamp(0, whole[i]) / whole[i];
+        if expected[i] > 0 {
+            answered += kept * filled[i].clamp(0, expected[i]) / expected[i];
         }
     }
     (level, answered)
@@ -635,6 +755,146 @@ pub(super) fn set_off(
 mod tests {
     use super::super::lack::Level;
     use super::super::soi::At;
+    use super::Held;
+    use crate::BodyId;
+
+    /// A body of the law's test: its spouse (1) and three others of its
+    /// own (2, 3, 4), what each near fills of one need, summed and capped
+    /// at the whole (the union law taken as proportional), by its
+    /// sociability; an hour's rise a full liver's stretch (667 thousandths
+    /// in 22 hours, at 100 %).
+    struct Lives {
+        held: Held,
+        sociable: i64,
+        journee: u32,
+    }
+
+    impl Lives {
+        const OWN: [(u32, i64); 4] = [(1, 400), (2, 200), (3, 200), (4, 200)];
+
+        fn new(sociable: i64) -> Self {
+            Lives {
+                held: Held::default(),
+                sociable,
+                journee: 0,
+            }
+        }
+
+        /// One hour lived with those `with` says; the level after, in
+        /// millionths of a day of need.
+        fn hour(&mut self, hour: u8, with: &dyn Fn(u32) -> bool) -> i64 {
+            let own: Vec<(BodyId, bool)> = Self::OWN
+                .iter()
+                .map(|&(who, _)| (BodyId(who), with(who)))
+                .collect();
+            let sociable = self.sociable;
+            let at = At {
+                day: (self.journee, 16),
+                milli: u64::from(self.journee) * 1000 + u64::from(hour) * 1000 / 24,
+                share: 250,
+            };
+            let [level, ..] = self.held.lived(
+                hour,
+                &own,
+                (
+                    &|near| {
+                        let sum: i64 = Self::OWN
+                            .iter()
+                            .map(|&(who, fills)| fills * near(BodyId(who)) / 1000)
+                            .sum();
+                        [sum.min(1000) * sociable / 100, 0, 0, 0]
+                    },
+                    &|need| need * (667_000 * 24 / 22 / 24) / 1000,
+                ),
+                at,
+            );
+            level[0]
+        }
+
+        /// `journees` journées lived, each hour with those `with` says of
+        /// it; the level at the end of each.
+        fn live(&mut self, journees: u32, with: &dyn Fn(u8, u32) -> bool) -> Vec<i64> {
+            (0..journees)
+                .map(|_| {
+                    let mut level = 0;
+                    for hour in 0..24 {
+                        level = self.hour(hour, &|who| with(hour, who));
+                    }
+                    self.journee += 1;
+                    level
+                })
+                .collect()
+        }
+
+        /// One who lived a season among all of its own at every hour.
+        fn settled(sociable: i64) -> Self {
+            let mut lives = Lives::new(sociable);
+            let levels = lives.live(16, &|_, _| true);
+            assert!(levels.iter().all(|l| *l == 0), "{levels:?}");
+            lives
+        }
+    }
+
+    /// The project lead's test of the form (28 December 2026: « les
+    /// chasseurs qui vont chasser 3-4 jours, les explorateurs qui partent
+    /// 5-6 jours… les guerriers »; « les guerriers et les chasseurs soient
+    /// en groupe et ça va, manquent quand même leur conjoint à la maison…
+    /// Pour l'explorateur seul, ça sera beaucoup plus acceptable si… la
+    /// compagnie ne le touche pas trop »), computed by the law alone.
+    /// Orders, no tuned value: away with three of its own the lack stays
+    /// small and does not grow from the third journée to the sixth; alone
+    /// it rises, peaks, then falls (lower at 16 journées, lower again at
+    /// 32); the less sociable pays less; a lone morning that is its habit
+    /// costs less than a first one.
+    #[test]
+    fn away_in_a_group_stays_small_and_alone_rises_then_falls() {
+        // The hunters and the warriors: three of its own, the spouse home.
+        let mut group = Lives::settled(100);
+        let group = group.live(6, &|_, who| who != 1);
+        // The lone explorer.
+        let mut alone = Lives::settled(100);
+        let alone = alone.live(32, &|_, _| false);
+        assert!(group[0] > 0, "its spouse is lacked all the same: {group:?}");
+        for day in 0..6 {
+            assert!(group[day] * 2 < alone[day], "{group:?} / {alone:?}");
+        }
+        assert!(group[5] <= group[2], "no growth from 3 to 6: {group:?}");
+        let peak = (0..32).max_by_key(|&d| alone[d]).unwrap();
+        assert!(peak > 0 && peak < 15, "it rises to a peak: {alone:?}");
+        assert!(
+            alone.windows(2).take(peak).all(|w| w[1] > w[0]),
+            "{alone:?}"
+        );
+        assert!(alone[15] < alone[peak], "lower at 16: {alone:?}");
+        assert!(alone[31] < alone[15], "lower again at 32: {alone:?}");
+        // The one company touches less pays less, the least nothing.
+        let mut cool = Lives::settled(20);
+        let cool = cool.live(32, &|_, _| false);
+        for day in 0..32 {
+            assert!(cool[day] < alone[day], "{cool:?} / {alone:?}");
+        }
+        let mut loner = Lives::settled(0);
+        assert!(loner.live(6, &|_, _| false).iter().all(|l| *l == 0));
+        // A morning of four hours alone, its own there the rest of the
+        // journée: a first one, one journée in two, every journée.
+        let morning = |alone_every: u32| {
+            let mut lives = Lives::new(100);
+            for journee in 0..16u32 {
+                let lone = alone_every > 0 && journee % alone_every == 0;
+                lives.live(1, &|hour, _| hour >= 4 || !lone);
+            }
+            lives
+        };
+        let lone_morning =
+            |mut lives: Lives| (0..4).fold(0, |_, hour| lives.hour(hour, &|_| false));
+        let (first, half, usual) = (
+            lone_morning(morning(0)),
+            lone_morning(morning(2)),
+            lone_morning(morning(1)),
+        );
+        assert!(first > half && half > usual, "{first} / {half} / {usual}");
+        assert_eq!(usual, 0, "nothing expected of its lone hours");
+    }
 
     /// A list's hours read forward (D85 amended): a part of an hour moves
     /// the level by that part of what the hour would, alone as among its

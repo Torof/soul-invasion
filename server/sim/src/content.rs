@@ -4533,9 +4533,12 @@ pub struct Company {
     /// the two, in a straight line.
     pub enough_sociable: u32,
     /// Company as a signal of the body that runs all day (D85, in
-    /// shadow): what an hour with none of its own raises it, at its
-    /// emptiest, in percent of what an hour of a fast raises the pressing
-    /// hunger ([`Needs::liver_stretch`] of a full liver). 0: no signal.
+    /// shadow): what an hour with none of those it expected of that hour
+    /// of the journée raises it, at its emptiest, in percent of what an
+    /// hour of a fast raises the pressing hunger ([`Needs::liver_stretch`]
+    /// of a full liver). Réglé: its source shows a signal of the same
+    /// kind as hunger, not of the same strength (Tomova et al. 2020).
+    /// 0: no signal.
     #[serde(default)]
     pub alone_hour_percent: u32,
 }
