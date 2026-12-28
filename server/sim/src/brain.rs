@@ -23595,7 +23595,7 @@ fn projected_ties(
         if seen.contains(&b) {
             return Some(Lives::With);
         }
-        let at = mind.close(b)?.at?;
+        let at = mind.close(b)?.believed_at()?;
         Some(if within(at, home, chain) {
             Lives::With
         } else {
@@ -40903,6 +40903,22 @@ mod tests {
                 alive: &|_| true,
             },
         )
+    }
+
+    #[test]
+    fn one_seen_gone_from_where_it_was_believed_weighs_nothing() {
+        // A verified fact corrects the belief: stood in sight of where it
+        // believed one of its notebook lived, not seeing it, the mind no
+        // longer believes it there, and knows no other place of it.
+        let (world, rules, mut brains, _, to) = notebook_camp();
+        let none = |_: BodyId| None;
+        let believed = ties_of((&world, &rules, &brains), to, &[], &none);
+        assert!(believed.mine < 0, "{believed:?}");
+        for c in &mut brains.minds.get_mut(&BodyId(1)).unwrap().own {
+            c.gone_from = c.at;
+        }
+        let gone = ties_of((&world, &rules, &brains), to, &[], &none);
+        assert_eq!((gone.mine, gone.per_day), (0, 0), "{gone:?}");
     }
 
     #[test]
