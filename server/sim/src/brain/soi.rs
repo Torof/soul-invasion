@@ -984,6 +984,14 @@ impl Soi {
         u64::try_from(self.v(rules, TIRES + 1).max(0)).unwrap_or(0)
     }
 
+    /// The two beliefs the cost of a rested body's walk reads
+    /// ([`super::worth::walk_cost`]): the pace its need for sleep rises
+    /// at awake, and what tires it deep (what an answer kept is kept
+    /// under, [`super::asks::WalkReads`]).
+    pub(super) fn walk_beliefs(&self, rules: &Content) -> (i64, u64) {
+        (self.v(rules, SLEEP_UP), self.tires_deep(rules))
+    }
+
     /// It ate `grams` giving `kj` (an event of the tick).
     fn ate(&mut self, grams: u64, kj: u64) {
         self.ate.0 += grams;

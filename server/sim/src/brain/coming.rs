@@ -175,6 +175,57 @@ fn price(
     (cost * 1000 / asks_permille).min(1000)
 }
 
+/// All a price reads ([`price`]): where from, what is asked, the spots
+/// that answer, the drink beside, the light, and what its walks read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Priced {
+    home: crate::Pos,
+    asks_permille: u64,
+    answers: Vec<dwell::Answer>,
+    water: dwell::Asked,
+    light: u64,
+    walks: asks::WalkReads,
+}
+
+/// What [`price`] answered the last times it was asked, by all it read
+/// (the lightening pass, 28 December 2026: a head's moments are read
+/// again at each of its thoughts and at each step of a load, and the
+/// same journées were priced again from the same point with the same
+/// spots and the same walks; on seed 611 over 32 journées, a twentieth
+/// of the run). A cache: two minds are the same whatever they keep here.
+#[derive(Debug, Clone, Default)]
+pub(super) struct Prices(std::cell::RefCell<Vec<(Priced, u64)>>);
+
+/// The answers [`Prices`] keeps, the oldest dropped first (« réglé »).
+const PRICES_KEPT: usize = 16;
+
+impl PartialEq for Prices {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+impl Eq for Prices {}
+
+impl Prices {
+    /// [`price`] of `asked` on `land`, kept: worked out only for what
+    /// was not asked before.
+    fn of(&self, asked: Priced, land: &Land<'_>) -> u64 {
+        let fresh = |a: &Priced| price(a.home, a.asks_permille, a.answers.clone(), land);
+        let mut kept = self.0.borrow_mut();
+        if let Some((_, known)) = kept.iter().find(|(a, _)| *a == asked) {
+            debug_assert_eq!(*known, fresh(&asked), "a price kept is the price");
+            return *known;
+        }
+        let found = fresh(&asked);
+        if kept.len() >= PRICES_KEPT {
+            kept.remove(0);
+        }
+        kept.push((asked, found));
+        found
+    }
+}
+
 /// The land as the reading of a point is handed it, and the drink a
 /// journée asks beside.
 struct Land<'a> {
@@ -298,10 +349,14 @@ fn lots(world: &World, rules: &Content, (here, mind): (crate::Pos, &Mind), arms:
             (kj, u32::try_from(last).unwrap_or(u32::MAX))
         })
     };
-    let laid = pooling::laid_lots(world, rules, here, mind)
-        .into_iter()
-        .filter(|_| !arms)
-        .filter_map(|(kj, ends)| lot(kj, ends));
+    // Its heaps are read only when asked for (the lightening pass, 28
+    // December 2026: read and thrown away for what it carries).
+    let laid = if arms {
+        Vec::new()
+    } else {
+        pooling::laid_lots(world, rules, here, mind)
+    };
+    let laid = laid.into_iter().filter_map(|(kj, ends)| lot(kj, ends));
     let carried = mind.arms.items.iter().filter(|_| arms).filter_map(|c| {
         let food = c.food?;
         let days = u64::from(mind.stores.keep(food)?.days);
@@ -358,6 +413,7 @@ fn read(
     // One price while the same spots answer: read again only past a
     // journée one of them ends at.
     let mut held: Option<(u32, u64)> = None;
+    let mut walks: Option<asks::WalkReads> = None;
     for d in 1..=far {
         let until = spots
             .iter()
@@ -368,8 +424,17 @@ fn read(
         let price = match held {
             Some((upto, price)) if upto == until => price,
             _ => {
-                let answers = spots.iter().filter(|s| s.0 >= d).map(|s| s.1).collect();
-                price(mind.ways.home, asks_permille, answers, &land)
+                let asked = Priced {
+                    home: mind.ways.home,
+                    asks_permille,
+                    answers: spots.iter().filter(|s| s.0 >= d).map(|s| s.1).collect(),
+                    water: land.water.clone(),
+                    light: land.ground.light,
+                    walks: walks
+                        .get_or_insert_with(|| asks::walk_reads(world, rules, mind))
+                        .clone(),
+                };
+                mind.coming_prices.of(asked, &land)
             }
         };
         held = Some((until, price));
@@ -779,8 +844,9 @@ mod tests {
         let whole = brain.split("\nmod tests {").next().expect("the module");
         assert_eq!(
             whole.matches("coming::").count(),
-            5,
-            "the mind's and the run's fields, each one's start, the close"
+            7,
+            "the mind's and the run's fields, each one's start, the close; \
+             the prices a mind keeps (a cache) and their start"
         );
     }
 

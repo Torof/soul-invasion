@@ -4274,6 +4274,9 @@ pub struct Mind {
     /// What its weighings counted of its journées to come since its last
     /// close (in shadow, a measure: no choice reads it).
     coming: coming::Run,
+    /// The prices of its journées to come as it last read them: a
+    /// cache, two minds being the same whatever they keep here.
+    coming_prices: coming::Prices,
     /// What it found again of what it left, since its birth (« what I
     /// left, I find again », [`heap`], in shadow: read by no choice).
     left_found: heap::Found,
@@ -4821,6 +4824,7 @@ impl Mind {
             far_weighed: [0; 3],
             store_won: false,
             coming: coming::Run::default(),
+            coming_prices: coming::Prices::default(),
             left_found: heap::Found::default(),
             heap_shadow: heap::Shadow::default(),
             load_weighed: heap::LoadWeighed::default(),
