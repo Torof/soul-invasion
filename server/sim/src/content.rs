@@ -4532,6 +4532,12 @@ pub struct Company {
     /// How many others are enough for the most sociable (100); between
     /// the two, in a straight line.
     pub enough_sociable: u32,
+    /// Company as a signal of the body that runs all day (D85, in
+    /// shadow): what an hour with none of its own raises it, at its
+    /// emptiest, in percent of what an hour of a fast raises the pressing
+    /// hunger ([`Needs::liver_stretch`] of a full liver). 0: no signal.
+    #[serde(default)]
+    pub alone_hour_percent: u32,
 }
 
 /// The dependence count (the children's lot, decided by the project lead
@@ -4614,6 +4620,7 @@ impl Default for Company {
     fn default() -> Self {
         Self {
             alone_permille: 0,
+            alone_hour_percent: 0,
             enough_loner: 2,
             enough_sociable: 6,
         }
@@ -4628,6 +4635,7 @@ impl Company {
             alone_permille: 1000,
             enough_loner: 2,
             enough_sociable: 6,
+            alone_hour_percent: 100,
         }
     }
 

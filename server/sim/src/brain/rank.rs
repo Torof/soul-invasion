@@ -2605,6 +2605,11 @@ fn home_by_day(t: &mut Thought<'_>, mind: &mut Mind) -> Option<Offer> {
         return Some(sleep_or_idle(t, Offer::of(None).doing(Doing::Nothing)));
     };
     setting_off(world, rules, (id, here, camp), mind, t.news);
+    if mind.doing != Doing::Home {
+        // Its company's level as it sets off, what its home would answer
+        // of it and what the walk costs (D85, in shadow: a measure).
+        super::company_day::set_off(world, rules, (t.body, mind), (camp, t.night));
+    }
     if by_way {
         way_remembered(world, (id, here, camp), t.news);
     }

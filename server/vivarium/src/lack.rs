@@ -3,6 +3,11 @@
 //! head's reading of its night ([`News::Lack`]): what it expected of
 //! those of its notebook, what it received, its level in each need
 //! after, and who fed it. Read by no choice; nothing here is recomputed.
+//!
+//! Its `by_day` part: company as a signal of the body that runs all day
+//! (D85, 28 December 2026, in shadow): each head's reading at each hour
+//! of the clock ([`News::CompanyDay`]) and at each set-off home by the
+//! rank's rule ([`News::CompanyHome`]).
 
 use std::collections::BTreeMap;
 
@@ -15,17 +20,64 @@ use sim::brain::{LACK_NEEDS, LackNight, News};
 pub struct LackProbe {
     /// Each head's nights, in order.
     heads: BTreeMap<BodyId, Vec<(u32, LackNight)>>,
+    /// Each head's hours by day (D85): the tick, its level in each need,
+    /// what its own would fill and what those near fill (the needs
+    /// together), its pressing hunger.
+    hours: BTreeMap<BodyId, Vec<[i64; 8]>>,
+    /// Each set-off home (D85): the body, the tick, the night come, its
+    /// level, what its home would answer, what the walk costs, its
+    /// minutes.
+    set_offs: Vec<[i64; 7]>,
 }
 
 impl LackProbe {
     /// The brain's news: each head's night at dawn.
     pub fn news(&mut self, news: &[News]) {
         for n in news {
-            if let News::Lack { body, day, night } = n {
-                self.heads
-                    .entry(*body)
-                    .or_default()
-                    .push((*day, night.clone()));
+            let int = |x: u64| i64::try_from(x).unwrap_or(i64::MAX);
+            match n {
+                News::Lack { body, day, night } => {
+                    self.heads
+                        .entry(*body)
+                        .or_default()
+                        .push((*day, night.clone()));
+                }
+                News::CompanyDay {
+                    body,
+                    at,
+                    hour,
+                    hunger,
+                } => {
+                    let [a, b, c, d] = hour.level;
+                    self.hours.entry(*body).or_default().push([
+                        int(*at),
+                        a,
+                        b,
+                        c,
+                        d,
+                        hour.whole.iter().sum(),
+                        hour.filled.iter().sum(),
+                        int(*hunger),
+                    ]);
+                }
+                News::CompanyHome {
+                    body,
+                    at,
+                    night,
+                    level,
+                    answered,
+                    walk,
+                    minutes,
+                } => self.set_offs.push([
+                    i64::from(body.0),
+                    int(*at),
+                    i64::from(*night),
+                    *level,
+                    *answered,
+                    *walk,
+                    int(*minutes),
+                ]),
+                _ => {}
             }
         }
     }
@@ -74,6 +126,18 @@ impl LackProbe {
                 "body": b.0, "day": d, "level_permille": level,
             })),
             "heads": heads,
+            "by_day": {
+                "hours_columns": [
+                    "tick", "intimate_ppm", "relational_ppm", "collective_ppm", "care_ppm",
+                    "own_would_fill_permille", "near_fill_permille", "hunger_felt_milli_points",
+                ],
+                "hours": self.hours.iter().map(|(b, h)| json!([b.0, h])).collect::<Vec<_>>(),
+                "set_offs_columns": [
+                    "body", "tick", "night", "level_ppm", "home_would_answer_ppm",
+                    "walk_permille", "walk_minutes",
+                ],
+                "set_offs": self.set_offs,
+            },
         })
     }
 }
