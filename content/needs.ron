@@ -1188,6 +1188,12 @@
     //                         craving of 80 after ten hours of fasting
     //                         (Tomova et al. 2020); nothing measured
     //                         among foragers. 0: no signal.
+    // Its ground (D85 amended, lot 4, in shadow) has no figure here: at
+    // each hour a body wants at least a share of what all its own would
+    // fill, the share at which the ground alone settles at alone_permille
+    // (a day of need for the most sociable), computed from
+    // alone_hour_percent and the season; réglé by analogy with hunger's
+    // ceiling (liver_empties), no source gives it.
     company: (
         alone_permille: 1000, // réglé (no source)
         enough_loner: 2, // réglé (no source)
