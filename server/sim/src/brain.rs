@@ -300,8 +300,16 @@ pub fn hungry_by(
     let loss = mind.map_or(i64::from(n.temperament.loss_median_percent), |m| {
         m.loss_percent(rules)
     });
-    let species = soi::Soi::innate(world, rules);
-    let soi = mind.map_or(&species, |m| &m.soi);
+    // The species' form is made only for a body with no mind at hand
+    // (the lightening pass, 28 December 2026: made and dropped at every
+    // call, 45 million times a run of 48 journées).
+    let species;
+    let soi = if let Some(m) = mind {
+        &m.soi
+    } else {
+        species = soi::Soi::innate(world, rules);
+        &species
+    };
     day + i128::from(
         shadow::FoodLaw::of(world, rules, (judge, soi), loss).felt_per_minute(felt.fat),
     ) >= minute
