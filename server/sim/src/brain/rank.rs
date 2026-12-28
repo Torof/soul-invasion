@@ -797,7 +797,7 @@ fn weighed(t: &mut Thought<'_>, mind: &mut Mind) -> Option<Offer> {
         mind.far_decided.extend(weighed.far_decided);
         mind.load_weighed.note(weighed.loaded);
         mind.load_weighed.owner(weighed.owner);
-        mind.far_weighed[0] += u32::from(!mind.far.is_empty());
+        mind.far_weighed[0] += u32::from(mind.far.nearest().is_some());
         // In shadow: what its journées to come would give an hour left
         // for later, counted and read by nothing.
         super::coming::count(t.world, t.rules, t.body, mind);
@@ -1539,6 +1539,12 @@ fn rivals(t: &mut Thought<'_>, mind: &mut Mind) -> (Vec<(i64, Rival)>, Option<i6
     // [`super::far`]); it can lose. Before, no gathering for later was
     // ever offered to the weighing: the rank's own step alone set one
     // off, up to what tonight asks (`gather_store`).
+    //
+    // Holding a moment (28 December 2026, the journées to come): a
+    // journée to come is a moment as a far moment is, so every head that
+    // eats and knows of a thing that keeps holds some, and this
+    // gathering and the laying below are rivals in its weighing. Before,
+    // only a head holding a far moment was offered them.
     let later = !t.fed
         && !t.night
         && !t.going_home

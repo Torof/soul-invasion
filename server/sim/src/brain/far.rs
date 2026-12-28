@@ -148,9 +148,14 @@ fn capped(lots: &[Lot], cap: u64, into: &mut Vec<Lot>) {
 }
 
 impl Fars {
-    /// Whether it holds no far moment.
+    /// Whether it holds no moment: no far moment and no journée to come
+    /// (it eats nothing of its own, or nothing it holds or knows of
+    /// keeps a journée). Before (28 December 2026): whether it held no
+    /// far moment, the gate of the gathering for later and of laying in
+    /// the weighing; a journée to come is a moment, so every head that
+    /// eats holds some.
     pub(super) fn is_empty(&self) -> bool {
-        self.list.is_empty()
+        self.moments.is_empty()
     }
 
     /// How many far moments it holds.
@@ -321,14 +326,6 @@ pub(super) fn refresh(world: &World, rules: &Content, body: &Body, mind: &mut Mi
     mind.far = Fars::default();
     // In shadow: what it had counted for a moment it holds no more.
     super::heap::moments_gone(world, rules, body, mind);
-    if mind
-        .sequels
-        .held()
-        .iter()
-        .all(|m| !relieved_by_food(m.thing.touch))
-    {
-        return;
-    }
     let day = today_u32(world);
     let per_day = world.calendar().ticks_per_day();
     let eats = mind.stores.need_kj() + super::eaten::asks(world, rules, body, mind).0;
