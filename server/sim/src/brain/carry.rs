@@ -220,6 +220,7 @@ mod tests {
         let at = world.body(id).unwrap().pos();
         brains.minds.get_mut(&id).unwrap().hunger_called = Some(Pos::new(at.x + tiles, at.y));
         let event = Event::BodyAte {
+            made: crate::Tick(0),
             body: id,
             item: crate::ItemId(77),
             material: "berries".to_owned(),

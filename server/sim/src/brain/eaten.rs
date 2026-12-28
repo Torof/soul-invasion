@@ -366,6 +366,7 @@ mod tests {
 
     fn meal(who: BodyId, kj: u32) -> Event {
         Event::BodyAte {
+            made: crate::Tick(0),
             body: who,
             item: crate::ItemId(77),
             material: "berries".to_owned(),
