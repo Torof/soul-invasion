@@ -142,6 +142,56 @@ fn place_answer(
     })
 }
 
+/// The drink as a journée asks it of `mind` and the waters it saw.
+pub(super) fn water(rules: &Content, mind: &Mind) -> dwell::Asked {
+    dwell::Asked {
+        asks: mind.water_trips(rules).unwrap_or(1000),
+        worth: 1000,
+        answers: mind
+            .water
+            .values()
+            .map(|p| dwell::Answer {
+                at: p.stand,
+                gives: 1000,
+                minutes: 0,
+                effort: 0,
+            })
+            .collect(),
+    }
+}
+
+/// Every place of `mind`'s notebook as a spot that answers a gathering
+/// now, once for each kind it saw holding there, believed in season and
+/// not found bare ([`super::Place::bearing`]'s reading, kind by kind),
+/// with that kind: what is handed to one who asks which of them a later
+/// journée would still have. Priced as [`asked`] prices them.
+pub(super) fn spots(
+    rules: &Content,
+    (body, mind): (&Body, &Mind),
+    today: u32,
+) -> Vec<(u16, dwell::Answer)> {
+    let size = (
+        (need_kj_per_day(rules, body), body.arms_g(&rules.movement)),
+        today,
+    );
+    mind.places
+        .iter()
+        .filter(|(_, place)| !place.closed_now(&mind.seasons))
+        .flat_map(|(key, place)| place.kinds.iter().map(move |seen| (*key, place, *seen)))
+        .filter(|(_, place, seen)| {
+            seen.holding > 0
+                && mind
+                    .seasons
+                    .now(seen.kind)
+                    .is_some_and(|bears| !place.is_spent(seen.kind, bears.year))
+        })
+        .filter_map(|(key, _, seen)| {
+            let answer = place_answer(rules, mind, size, (key, seen.kind, seen.best_kj))?;
+            Some((seen.kind, answer))
+        })
+        .collect()
+}
+
 /// What `body` asks every journée and the spots `mind` keeps that answer
 /// it (the module's text), each with its kind: `want` per mille of a day
 /// of need of food for each of the `mouths` (heads, the young among them
@@ -161,20 +211,7 @@ pub(super) fn asked(
         .into_iter()
         .filter_map(|kind| {
             let asked = match kind.remembered()? {
-                Remembered::Water => dwell::Asked {
-                    asks: mind.water_trips(rules).unwrap_or(1000),
-                    worth: 1000,
-                    answers: mind
-                        .water
-                        .values()
-                        .map(|p| dwell::Answer {
-                            at: p.stand,
-                            gives: 1000,
-                            minutes: 0,
-                            effort: 0,
-                        })
-                        .collect(),
-                },
+                Remembered::Water => water(rules, mind),
                 Remembered::Place => {
                     let heads = heads.max(1);
                     let gatherers = heads - young.min(heads - 1);
