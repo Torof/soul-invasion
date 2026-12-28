@@ -518,7 +518,16 @@ fn corner(
                 .map_or(0, |kind| super::shadow::keeps_of(rules, mind, kind, None)),
             _ => 0,
         };
-        let full = full && mind.far.lacking(keeps) == 0;
+        // The journées to come are read by a gathering its weighing
+        // chose; one the rank's order sent ends as before they were
+        // read, on its far moments alone (28 December 2026; PROVISIONAL
+        // with that order: one written piece leaves at a time).
+        let lacks = if mind.store_won {
+            mind.far.lacking(keeps)
+        } else {
+            mind.far.lacking_far(keeps)
+        };
+        let full = full && lacks == 0;
         if full && !on_the_way(world, land.groups, id, mind) {
             return ended(mind, CornerEnd::StoreMet);
         }

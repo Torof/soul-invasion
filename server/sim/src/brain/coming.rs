@@ -1,13 +1,16 @@
-//! The coming journées as moments, IN SHADOW (D76 amended, 28 December
-//! 2026; the model
+//! The coming journées as moments (D76 amended, 28 December 2026; the
+//! model
 //! `content/ai-reserve/review/plan/cerveau/modele-prevoir-et-garder-2026-12-25.md`,
-//! its § 2 and its step 1; the project lead, 25 December 2026: « un ratio
-//! entre la connaissance du besoin du stock et combien le stock que j'ai
-//! va durer, sans oublier le pourrissement »).
+//! its § 2 and its steps 1 and 3; the project lead, 25 December 2026:
+//! « un ratio entre la connaissance du besoin du stock et combien le
+//! stock que j'ai va durer, sans oublier le pourrissement »).
 //!
-//! **Read by no choice.** This file computes and counts; no weighing, no
-//! list and no act reads what it holds. A guard test fails if a file of
-//! the weighing names it beyond the one line that has it counted.
+//! **Read by the weighing in one place** (step 3, 28 December 2026): the
+//! moments at a list's end (`super::far`) take the journées to come from
+//! `ahead`: what each asks and its next answer's price. The outing and
+//! the counts below stay a measure, read by no choice: the weighing
+//! prices a list's walks and effort itself. A guard test fails if a file
+//! of the weighing names this module anywhere else.
 //!
 //! **The law.** A head lived a need every journée it lived: each journée
 //! to come is a moment as a far moment is (`super::far`), nearer and
@@ -283,9 +286,10 @@ fn outings(
     cheapest(visits, super::need_kj_per_day(rules, body))
 }
 
-/// What `mind` laid and, with `arms`, what it carries, as lots: each
-/// with the last journée to come it believes it good at.
-fn lots(world: &World, rules: &Content, mind: &Mind, arms: bool) -> Vec<Lot> {
+/// What `mind` laid as it knows it from `here`, or with `arms` what it
+/// carries, as lots: each with the last journée to come it believes it
+/// good at.
+fn lots(world: &World, rules: &Content, (here, mind): (crate::Pos, &Mind), arms: bool) -> Vec<Lot> {
     let per_day = world.calendar().ticks_per_day().max(1);
     let (now, today) = (world.tick().0, u64::from(today_u32(world)));
     let lot = |kj: u64, ends: u64| {
@@ -294,8 +298,9 @@ fn lots(world: &World, rules: &Content, mind: &Mind, arms: bool) -> Vec<Lot> {
             (kj, u32::try_from(last).unwrap_or(u32::MAX))
         })
     };
-    let laid = pooling::laid_lots(world, rules, mind.ways.home, mind)
+    let laid = pooling::laid_lots(world, rules, here, mind)
         .into_iter()
+        .filter(|_| !arms)
         .filter_map(|(kj, ends)| lot(kj, ends));
     let carried = mind.arms.items.iter().filter(|_| arms).filter_map(|c| {
         let food = c.food?;
@@ -379,6 +384,46 @@ fn read(
         });
     }
     (Coming { moments }, eats)
+}
+
+/// The journées to come as a weighing reads them ([`super::far`]): what
+/// tonight still asks, kJ; each journée after it, the nearest first, with
+/// what it asks, kJ, and its next answer's price per mille of the need
+/// itself; and what the head laid and what it carries, as lots.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(super) struct Ahead {
+    pub(super) tonight: u64,
+    pub(super) days: Vec<(u64, u64)>,
+    pub(super) laid: Vec<Lot>,
+    pub(super) carried: Vec<Lot>,
+}
+
+/// The journées to come of `mind` as its weighing reads them, its heaps
+/// as it knows them from where it stands: read as far as anything it
+/// laid or carries, or the food of a spot its memory keeps, is believed
+/// to keep (the module's text).
+pub(super) fn ahead(world: &World, rules: &Content, body: &Body, mind: &Mind) -> Ahead {
+    let laid = lots(world, rules, (body.pos(), mind), false);
+    let carried = lots(world, rules, (body.pos(), mind), true);
+    let spots = asks::spots(rules, (body, mind), today_u32(world));
+    let far = spots
+        .iter()
+        .filter_map(|&(kind, _)| {
+            let food = super::store::crop_food(rules, mind.seasons.now(kind)?.crop)?;
+            Some(mind.stores.keep(food)?.days)
+        })
+        .chain(laid.iter().chain(&carried).map(|l| l.1))
+        .max()
+        .unwrap_or(0);
+    let walks = Walks::new(world, rules, mind);
+    let (coming, _) = read((world, rules), (body, mind), far, (&spots, &walks));
+    let mut moments = coming.moments.iter();
+    Ahead {
+        tonight: moments.next().map_or(0, |m| m.need_kj),
+        days: moments.map(|m| (m.need_kj, m.price)).collect(),
+        laid,
+        carried,
+    }
 }
 
 /// What one food's hour was counted as (a measure).
@@ -489,7 +534,8 @@ pub(super) fn count(world: &World, rules: &Content, body: &Body, mind: &mut Mind
         let walks = Walks::new(world, rules, mind);
         let spots = asks::spots(rules, (body, mind), today_u32(world));
         let outings = outings(rules, (body, mind), &spots, &walks);
-        let held = lots(world, rules, mind, true);
+        let mut held = lots(world, rules, (mind.ways.home, mind), false);
+        held.extend(lots(world, rules, (mind.ways.home, mind), true));
         let far = outings
             .iter()
             .map(|o| o.keeps)
@@ -559,7 +605,7 @@ pub(super) fn close(world: &World, rules: &Content, body: &Body, mind: &mut Mind
     if grown(world, body) {
         let (laid, (coming, eats)) = {
             let mind = &*mind;
-            let laid = lots(world, rules, mind, false);
+            let laid = lots(world, rules, (mind.ways.home, mind), false);
             let far = laid.iter().map(|l| l.1).max().unwrap_or(0);
             let walks = Walks::new(world, rules, mind);
             let spots = asks::spots(rules, (body, mind), today_u32(world));
@@ -693,13 +739,18 @@ mod tests {
         assert_eq!(none, vec![]);
     }
 
-    /// No choice reads the coming journées: the files of the weighing
-    /// never name the module beyond the one line that has it counted, and
-    /// the mind and the run hold it in one place each.
+    /// The weighing reads the coming journées in one place, the moments
+    /// at a list's end (`far.rs`, by [`ahead`]): no other file of the
+    /// weighing names the module beyond the one line that has it counted,
+    /// and the mind and the run hold the measure in one place each.
     #[test]
-    fn no_weighing_reads_the_coming_journees() {
+    fn the_weighing_reads_the_coming_journees_in_one_place() {
+        let far = include_str!("far.rs");
+        let law = far.split("\nmod tests {").next().expect("the module");
+        assert_eq!(law.matches("coming::").count(), 1, "read in one line");
+        assert_eq!(law.matches("coming::ahead(").count(), 1);
         for (file, text) in [
-            ("far.rs", include_str!("far.rs")),
+            ("far.rs", far),
             ("shadow.rs", include_str!("shadow.rs")),
             ("weigh.rs", include_str!("weigh.rs")),
             ("worth.rs", include_str!("worth.rs")),
@@ -712,12 +763,12 @@ mod tests {
             ("course.rs", include_str!("course.rs")),
         ] {
             assert!(
-                !text.contains("coming::"),
+                file == "far.rs" || !text.contains("coming::"),
                 "{file} reads the coming journées"
             );
             assert!(
                 !text.contains(".coming.") && !text.contains("coming_run"),
-                "{file} reads the coming journées"
+                "{file} reads the measure of the coming journées"
             );
         }
         let rank = include_str!("rank.rs");
