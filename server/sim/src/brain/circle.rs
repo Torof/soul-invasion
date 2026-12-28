@@ -109,6 +109,15 @@ pub(super) struct Bed {
 }
 
 impl Close {
+    /// Where the mind believes it lives ([`Close::at`]), a fact it
+    /// verified correcting the belief: stood in sight of that place and
+    /// not seeing it there ([`Close::gone_from`], [`super::others::see_own`]),
+    /// it no longer believes it there, and knows no other place of it
+    /// till it sees it again or hears where it goes to live.
+    pub(super) fn believed_at(&self) -> Option<Pos> {
+        self.at.filter(|&at| self.gone_from != Some(at))
+    }
+
     /// One newly in its notebook: `hours` and `help` lived, nothing else.
     fn new(who: BodyId, (hours, help): (i32, i32), (kin, child): (bool, bool), born: i64) -> Self {
         Self {
