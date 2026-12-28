@@ -214,3 +214,55 @@ pub(crate) fn sequels_json(brains: &Brains, m: &SequelsMeasure) -> Value {
         "days": days,
     })
 }
+
+/// `sequels` with what the run counted of the coming journées under
+/// `coming` (D76 amended, 28 December 2026: in shadow, read by no
+/// choice), by season, the foods by their material's id.
+pub(crate) fn with_coming(
+    mut sequels: Value,
+    run: &sim::brain::coming::Run,
+    content: &sim::content::Content,
+) -> Value {
+    let hist = |h: &std::collections::BTreeMap<u32, u64>| -> Vec<Value> {
+        h.iter().map(|(&k, &n)| json!([k, n])).collect()
+    };
+    let seasons: Vec<Value> = ["spring", "summer", "autumn", "winter"]
+        .iter()
+        .zip(&run.seasons)
+        .map(|(name, r)| {
+            let foods: Vec<Value> = r
+                .foods
+                .iter()
+                .map(|(&food, f)| {
+                    json!({
+                        "food": content.materials.get(usize::from(food)).map(|m| m.id.as_str()),
+                        "offered": f.offered,
+                        "worth_more": f.worth_more,
+                        "covered": f.covered,
+                        "ahead": hist(&f.ahead),
+                        "farthest": f.farthest,
+                        "worth": f.worth,
+                    })
+                })
+                .collect();
+            json!({
+                "season": name,
+                "weighings": r.weighings,
+                "offered": r.offered,
+                "worth_more": r.worth_more,
+                "covered": r.covered,
+                "ahead": hist(&r.ahead),
+                "cost": r.cost,
+                "tomorrow_price": r.tomorrow.0,
+                "tomorrow_bare": r.tomorrow.1,
+                "closes": r.closes,
+                "days_tenths": hist(&r.days),
+                "foods": foods,
+            })
+        })
+        .collect();
+    if let Some(map) = sequels.as_object_mut() {
+        map.insert("coming".to_owned(), Value::Array(seasons));
+    }
+    sequels
+}

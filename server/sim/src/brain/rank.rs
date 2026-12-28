@@ -798,6 +798,9 @@ fn weighed(t: &mut Thought<'_>, mind: &mut Mind) -> Option<Offer> {
         mind.load_weighed.note(weighed.loaded);
         mind.load_weighed.owner(weighed.owner);
         mind.far_weighed[0] += u32::from(!mind.far.is_empty());
+        // In shadow: what its journées to come would give an hour left
+        // for later, counted and read by nothing.
+        super::coming::count(t.world, t.rules, t.body, mind);
         mind.far_weighed[2] += u32::from(weighed.first == First::Rival(Step::GatherStore));
         mind.need_glance = weighed.glance;
         if weighed.recall_dead

@@ -4804,7 +4804,11 @@ pub fn run_watched(
         ties_deaths: ties_deaths_json(&brains, world.calendar().ticks_per_day()),
         fatigue: fatigue_probe,
         stores: stores_json(&brains.stores_measure(&world, content)),
-        sequels: sequel::sequels_json(&brains, &brains.sequels_measure(&world)),
+        sequels: sequel::with_coming(
+            sequel::sequels_json(&brains, &brains.sequels_measure(&world)),
+            &brains.coming_measure(),
+            content,
+        ),
         effort: effort_json(&brains.effort_measure(&world)),
         soi: soi_json(&brains.soi_measure(&world, content)),
         children: children_probe,

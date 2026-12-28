@@ -309,6 +309,24 @@ pub(super) fn kept_kj(world: &World, rules: &Content, here: Pos, mind: &Mind, by
         .sum()
 }
 
+/// [`laid_kj`] heap by heap: what each holds and the tick `mind` believes
+/// it spoils at ([`Heap::believed_end`]), in the heaps' order.
+pub(super) fn laid_lots(world: &World, rules: &Content, here: Pos, mind: &Mind) -> Vec<(u64, u64)> {
+    if !on(rules) {
+        return Vec::new();
+    }
+    let per_day = world.calendar().ticks_per_day();
+    own_heaps(world, rules, here, mind)
+        .iter()
+        .filter_map(|h| {
+            Some((
+                mind.stores.kj_of(h.material?, h.grams),
+                h.believed_end(mind, per_day),
+            ))
+        })
+        .collect()
+}
+
 /// [`laid_kj`] of the heaps its eyes reach from `here` alone, as they lie
 /// now: its store as it is seen where it stands (21 December 2026, the
 /// project lead: « On calcule pas dans sa tête ce qu'il y a à la réserve
