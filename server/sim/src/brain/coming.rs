@@ -33,16 +33,29 @@
 //! believes as it last saw it. With no spot left on a journée there is no
 //! next answer: the moment costs the need itself.
 //!
-//! **How far it reads**: as far as anything left, or anything an hour of
-//! its hands would leave, is believed to keep; past that nothing left
-//! relieves anything and there is nothing to read.
+//! **A thing made ready for later costs an outing** (amended 28 December
+//! 2026, the lot after the first measure: priced at the hands, with no
+//! walk and no load, an hour of a food that keeps was worth more than it
+//! cost whatever was laid). What its hands could leave today is what one
+//! visit to a spot its memory keeps brings: the load its arms take there,
+//! an hour of the plant at most (`super::load`, the daily choice's own,
+//! as `super::asks::spots` reads it), at the cost of that visit, the walk
+//! there and back and the effort at the spot (`super::dwell::visit`). It
+//! is **the very reading that prices the next answer** on a later
+//! journée: the outing today and the answer then are one price. Of
+//! several spots giving one food, the cheapest for what it gives, as the
+//! reading of a point takes its best answer.
+//!
+//! **How far it reads**: as far as anything left, or anything an outing
+//! would leave, is believed to keep; past that nothing left relieves
+//! anything and there is nothing to read.
 //!
 //! **No number of ours.** Every quantity is one the brain already holds:
 //! its usual day's eating and its mouths' (`super::eaten::asks`), what
 //! each food keeps ([`super::store::Stores::keep`]), what it laid as it
 //! knows it (`super::pooling::laid_lots`), what it carries, its
-//! patience (`super::Mind::half_days`), the hour's cost as the far
-//! moment's measure counts it (`super::sequel::hour_cost`).
+//! patience (`super::Mind::half_days`), the walk as it learnt it
+//! (`super::asks::walk`).
 //!
 //! Simplifications, named: a journée that falls within a far moment held
 //! is counted here as any other (« a need is counted once » is the lot
@@ -50,7 +63,14 @@
 //! (nothing it holds says when one comes: the period, in shadow, its own
 //! lot); what tonight still asks is eaten first from what is left and is
 //! given no worth here (the weighing's own, until « tonight » is the
-//! nearest moment); journée by journée, never by doubling lengths.
+//! nearest moment); journée by journée, never by doubling lengths. Of
+//! the outing (the main session's rulings, 28 December 2026, not the
+//! project lead's): the fatigue its hands feel is not in its cost (the
+//! reading of a point holds the effort's energy and the walk's
+//! tiredness only); its arms are read empty, a hollow carried and the
+//! food already in them not counted; the walk home is paid whole a
+//! visit, not by the share of the arms the load fills; the light left
+//! today is not read.
 
 use std::collections::BTreeMap;
 
@@ -159,39 +179,108 @@ struct Land<'a> {
     water: dwell::Asked,
 }
 
-/// What an hour of its hands would leave of one food, as it believes it.
+/// A walk's two ends.
+type Leg = (i32, i32, i32, i32);
+
+/// The walks of one head from point to point, each read once
+/// (`super::asks::walk`).
+struct Walks<'a> {
+    world: &'a World,
+    rules: &'a Content,
+    mind: &'a Mind,
+    known: std::cell::RefCell<BTreeMap<Leg, (u64, i64)>>,
+}
+
+impl<'a> Walks<'a> {
+    fn new(world: &'a World, rules: &'a Content, mind: &'a Mind) -> Self {
+        Walks {
+            world,
+            rules,
+            mind,
+            known: std::cell::RefCell::default(),
+        }
+    }
+
+    /// The walk one way from `a` to `b`: its minutes and its cost.
+    fn walk(&self, a: crate::Pos, b: crate::Pos) -> (u64, i64) {
+        *self
+            .known
+            .borrow_mut()
+            .entry((a.x, a.y, b.x, b.y))
+            .or_insert_with(|| asks::walk(self.world, self.rules, self.mind, (a, b)))
+    }
+}
+
+/// What an outing of its hands would leave of one food, as it believes
+/// it (the module's text).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Hour {
+struct Outing {
     /// The food, its place in the content.
     food: u16,
-    /// What the hour gives, kJ.
+    /// The load one visit brings, kJ.
     kj: u64,
     /// The journées it believes it keeps.
     keeps: u32,
+    /// What the visit costs, in millionths of a day of need: the walk
+    /// there and back and the effort at the spot.
+    cost: u64,
 }
 
-/// The hours its hands could give now: each food a kind it believes
-/// bearing gives, that it believes keeps a journée at least, at the most
-/// an hour of it gives.
-fn hours(rules: &Content, mind: &Mind) -> Vec<Hour> {
-    let mut by: BTreeMap<u16, Hour> = BTreeMap::new();
-    for bears in mind.seasons.kinds.iter().filter_map(|k| k.1) {
-        let Some(food) = super::store::crop_food(rules, bears.crop) else {
-            continue;
-        };
-        let Some(keeps) = mind.stores.keep(food).map(|k| k.days) else {
-            continue;
-        };
-        let Some(kj) = mind.stores.yield_kj(bears.crop) else {
-            continue;
-        };
+/// A spot as an outing is read from it: the food it gives and the
+/// journées that food keeps, the spot, and what the walk to it costs one
+/// way, per mille of a day of need.
+type Visit = ((u16, u32), dwell::Answer, i64);
+
+/// The outing for each food of `visits`, for a body needing `need_kj` a
+/// journée: the visit that costs the least for what it gives (the
+/// module's text), of two as cheap the one the reading of a point takes.
+fn cheapest(visits: impl IntoIterator<Item = Visit>, need_kj: u64) -> Vec<Outing> {
+    let mut by: BTreeMap<u16, ((u128, i32, i32), Outing)> = BTreeMap::new();
+    for ((food, keeps), spot, walk) in visits {
+        let kj = spot.gives * need_kj / 1000;
         if keeps == 0 || kj == 0 {
             continue;
         }
-        let hour = by.entry(food).or_insert(Hour { food, kj, keeps });
-        hour.kj = hour.kj.max(kj);
+        let cost = u64::try_from(dwell::visit(walk, &spot)).unwrap_or(0);
+        let key = (
+            u128::from(cost) * 1_000_000 / u128::from(spot.gives),
+            spot.at.y,
+            spot.at.x,
+        );
+        let outing = Outing {
+            food,
+            kj,
+            keeps,
+            cost,
+        };
+        match by.get_mut(&food) {
+            Some(held) if held.0 <= key => {}
+            Some(held) => *held = (key, outing),
+            None => {
+                by.insert(food, (key, outing));
+            }
+        }
     }
-    by.into_values().collect()
+    by.into_values().map(|(_, outing)| outing).collect()
+}
+
+/// The outings its hands could make now: for each food a spot of `spots`
+/// gives, that it believes keeps a journée at least, its cheapest visit.
+fn outings(
+    rules: &Content,
+    (body, mind): (&Body, &Mind),
+    spots: &[(u16, dwell::Answer)],
+    walks: &Walks<'_>,
+) -> Vec<Outing> {
+    let visits = spots.iter().filter_map(|&(kind, spot)| {
+        let food = super::store::crop_food(rules, mind.seasons.now(kind)?.crop)?;
+        let keeps = mind.stores.keep(food)?.days;
+        (keeps > 0).then(|| {
+            let walk = walks.walk(mind.ways.home, spot.at).1;
+            ((food, keeps), spot, walk)
+        })
+    });
+    cheapest(visits, super::need_kj_per_day(rules, body))
 }
 
 /// What `mind` laid and, with `arms`, what it carries, as lots: each
@@ -221,7 +310,13 @@ fn lots(world: &World, rules: &Content, mind: &Mind, arms: bool) -> Vec<Lot> {
 
 /// The moments to come of `mind`, read as far as `far` journées: tonight,
 /// then each journée (the module's law), with what a journée asks, kJ.
-fn read(world: &World, rules: &Content, body: &Body, mind: &Mind, far: u32) -> (Coming, u64) {
+/// `known`: the spots that answer today, and its walks.
+fn read(
+    (world, rules): (&World, &Content),
+    (body, mind): (&Body, &Mind),
+    far: u32,
+    known: (&[(u16, dwell::Answer)], &Walks<'_>),
+) -> (Coming, u64) {
     let today = today_u32(world);
     let own = mind.stores.need_kj();
     let (whole, tonight) = super::eaten::asks(world, rules, body, mind);
@@ -236,21 +331,16 @@ fn read(world: &World, rules: &Content, body: &Body, mind: &Mind, far: u32) -> (
     }
     // The spots that answer today, each with the journées its head
     // believes its kind bears still (none believed: no end).
-    let spots: Vec<(u32, dwell::Answer)> = asks::spots(rules, (body, mind), today)
-        .into_iter()
-        .filter_map(|(kind, answer)| {
+    let spots: Vec<(u32, dwell::Answer)> = known
+        .0
+        .iter()
+        .filter_map(|&(kind, answer)| {
             let bears = mind.seasons.now(kind)?;
             let left = mind.seasons.bears_for(kind, bears, today);
             Some((left.unwrap_or(u32::MAX), answer))
         })
         .collect();
-    let walks = std::cell::RefCell::new(BTreeMap::new());
-    let walk = |a: crate::Pos, b: crate::Pos| {
-        *walks
-            .borrow_mut()
-            .entry((a.x, a.y, b.x, b.y))
-            .or_insert_with(|| asks::walk(world, rules, mind, (a, b)))
-    };
+    let walk = |a: crate::Pos, b: crate::Pos| known.1.walk(a, b);
     let land = Land {
         ground: dwell::Ground {
             walk: &walk,
@@ -294,19 +384,20 @@ fn read(world: &World, rules: &Content, body: &Body, mind: &Mind, far: u32) -> (
 /// What one food's hour was counted as (a measure).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct FoodRow {
-    /// The weighings an hour of it could be given at.
+    /// The weighings an outing for it could be made at.
     pub offered: u64,
-    /// Those where the hour left for later is worth more than it costs.
+    /// Those where the outing's load left for later is worth more than
+    /// the outing costs.
     pub worth_more: u64,
     /// Those where every journée it reaches is relieved whole already.
     pub covered: u64,
-    /// The farthest journée relieved more with the hour, over
+    /// The farthest journée relieved more with the load, over
     /// `worth_more`: where its food is eaten, or where an older thing it
     /// spared is.
     pub ahead: BTreeMap<u32, u64>,
-    /// The farthest journée ever relieved more with an hour of it.
+    /// The farthest journée ever relieved more with a load of it.
     pub farthest: u32,
-    /// The hour's worth summed over `offered`, per mille of a day of
+    /// The load's worth summed over `offered`, per mille of a day of
     /// need.
     pub worth: u64,
 }
@@ -316,18 +407,21 @@ pub struct FoodRow {
 pub struct Row {
     /// The grown people's weighings.
     pub weighings: u64,
-    /// Those an hour of a food that keeps could be given at.
+    /// Those an outing for a food that keeps could be made at: a spot
+    /// its memory keeps gives one today.
     pub offered: u64,
-    /// Those where the best such hour is worth more than it costs.
+    /// Those where the best such outing (the most its load is worth above
+    /// its cost) is worth more than it costs.
     pub worth_more: u64,
-    /// Those where every food's hour reaches only journées relieved whole
+    /// Those where every food's load reaches only journées relieved whole
     /// already.
     pub covered: u64,
-    /// The farthest journée the best hour relieves, over `worth_more`.
+    /// The farthest journée the best outing relieves, over `worth_more`.
     pub ahead: BTreeMap<u32, u64>,
     /// By food.
     pub foods: BTreeMap<u16, FoodRow>,
-    /// The hour's cost summed over `offered`, per mille of a day of need.
+    /// The best outing's cost summed over `offered`, per mille of a day
+    /// of need.
     pub cost: u64,
     /// Tomorrow's price summed over the weighings, per mille of the need
     /// itself, and the weighings where tomorrow has no next answer.
@@ -383,39 +477,44 @@ fn grown(world: &World, body: &Body) -> bool {
     world.age_milli(body) >= super::sequel::ADULT_YEARS * 1000
 }
 
-/// `mind` weighed: what an hour of its hands left for later would be
-/// worth at its journées to come, counted. Read by nothing.
+/// `mind` weighed: what an outing of its hands left for later would be
+/// worth at its journées to come, against what it costs, counted. Read
+/// by nothing.
 pub(super) fn count(world: &World, rules: &Content, body: &Body, mind: &mut Mind) {
     if !grown(world, body) {
         return;
     }
-    let hours = hours(rules, mind);
-    let held = lots(world, rules, mind, true);
-    let far = hours
-        .iter()
-        .map(|h| h.keeps)
-        .chain(held.iter().map(|l| l.1))
-        .max()
-        .unwrap_or(0)
-        .max(1);
-    let (coming, eats) = read(world, rules, body, mind, far);
+    let (outings, held, (coming, eats)) = {
+        let mind = &*mind;
+        let walks = Walks::new(world, rules, mind);
+        let spots = asks::spots(rules, (body, mind), today_u32(world));
+        let outings = outings(rules, (body, mind), &spots, &walks);
+        let held = lots(world, rules, mind, true);
+        let far = outings
+            .iter()
+            .map(|o| o.keeps)
+            .chain(held.iter().map(|l| l.1))
+            .max()
+            .unwrap_or(0)
+            .max(1);
+        let read = read((world, rules), (body, mind), far, (&spots, &walks));
+        (outings, held, read)
+    };
     let need = mind.stores.need_kj().max(1);
-    let cost = super::sequel::hour_cost(rules, body, mind);
     let row = &mut mind.coming.seasons[world.time().season as usize];
     row.weighings += 1;
     if let Some(m) = coming.moments.get(1) {
         row.tomorrow.0 += m.price;
         row.tomorrow.1 += u64::from(m.price >= 1000);
     }
-    if eats == 0 || hours.is_empty() {
+    if eats == 0 || outings.is_empty() {
         return;
     }
     let before = coming.relieved(&held);
     let base = coming.worth(need, &before);
     row.offered += 1;
-    row.cost += cost;
-    let (mut best, mut all_covered) = ((0, 0), true);
-    for h in hours {
+    let (mut best, mut all_covered) = ((i128::MIN, 0, 0), true);
+    for h in outings {
         let mut with = held.clone();
         with.push((h.kj, h.keeps));
         let after = coming.relieved(&with);
@@ -439,14 +538,15 @@ pub(super) fn count(world: &World, rules: &Content, body: &Body, mind: &mut Mind
         f.covered += u64::from(covered);
         f.farthest = f.farthest.max(ahead);
         f.worth += worth / 1000;
-        if worth > cost * 1000 {
+        if worth > h.cost {
             f.worth_more += 1;
             *f.ahead.entry(ahead).or_default() += 1;
         }
-        best = best.max((worth, ahead));
+        best = best.max((i128::from(worth) - i128::from(h.cost), ahead, h.cost));
     }
     row.covered += u64::from(all_covered);
-    if best.0 > cost * 1000 {
+    row.cost += best.2 / 1000;
+    if best.0 > 0 {
         row.worth_more += 1;
         *row.ahead.entry(best.1).or_default() += 1;
     }
@@ -457,9 +557,15 @@ pub(super) fn count(world: &World, rules: &Content, body: &Body, mind: &mut Mind
 /// Read by nothing.
 pub(super) fn close(world: &World, rules: &Content, body: &Body, mind: &mut Mind, run: &mut Run) {
     if grown(world, body) {
-        let laid = lots(world, rules, mind, false);
-        let far = laid.iter().map(|l| l.1).max().unwrap_or(0);
-        let (coming, eats) = read(world, rules, body, mind, far);
+        let (laid, (coming, eats)) = {
+            let mind = &*mind;
+            let laid = lots(world, rules, mind, false);
+            let far = laid.iter().map(|l| l.1).max().unwrap_or(0);
+            let walks = Walks::new(world, rules, mind);
+            let spots = asks::spots(rules, (body, mind), today_u32(world));
+            let read = read((world, rules), (body, mind), far, (&spots, &walks));
+            (laid, read)
+        };
         let row = &mut mind.coming.seasons[world.time().season as usize];
         row.closes += 1;
         let kj: u64 = coming.relieved(&laid).iter().skip(1).sum();
@@ -535,6 +641,56 @@ mod tests {
         // Patience fades the far.
         let f = coming(&[(need, 1000, 500)]);
         assert_eq!(f.worth(need, &f.relieved(&[(10_000, 1)])), 500_000);
+    }
+
+    /// The outing's law: what a visit leaves is the load the spot gives,
+    /// never the plant's whole hour beyond it; it costs the walk there
+    /// and back and the effort at the spot, so the same spot farther
+    /// costs more; of two spots giving one food the cheapest for what it
+    /// gives is taken, each food apart; a food that keeps no journée is
+    /// no outing.
+    #[test]
+    fn a_thing_made_ready_costs_the_walk_there_and_back_and_brings_one_load() {
+        let spot = |x: i32, gives: u64| dwell::Answer {
+            at: crate::Pos::new(x, 0),
+            gives,
+            minutes: 60,
+            effort: 20_000,
+        };
+        let need = 10_000;
+        // One spot a walk of 15 per mille away, its load a fifth of a day.
+        let one = cheapest([((7, 64), spot(100, 200), 15)], need);
+        assert_eq!(
+            one,
+            vec![Outing {
+                food: 7,
+                kj: 2_000,
+                keeps: 64,
+                cost: 2 * 15_000 + 20_000,
+            }]
+        );
+        // At the hands, no walk: the effort alone; the same spot farther
+        // costs its walk more, for the same load.
+        assert_eq!(cheapest([((7, 64), spot(0, 200), 0)], need)[0].cost, 20_000);
+        let far = cheapest([((7, 64), spot(900, 200), 150)], need);
+        assert_eq!((far[0].kj, far[0].cost), (2_000, 320_000));
+        // Two spots of one food: the far one with the fuller load is the
+        // cheaper for what it gives (70 for 400 against 50 for 200), and
+        // another food keeps its own.
+        let both = cheapest(
+            [
+                ((7, 64), spot(100, 200), 15),
+                ((7, 64), spot(200, 400), 25),
+                ((9, 2), spot(100, 100), 15),
+            ],
+            need,
+        );
+        assert_eq!(both.len(), 2);
+        assert_eq!((both[0].food, both[0].kj, both[0].cost), (7, 4_000, 70_000));
+        assert_eq!((both[1].food, both[1].kj, both[1].keeps), (9, 1_000, 2));
+        // What keeps no journée, or a spot giving nothing, is no outing.
+        let none = cheapest([((7, 0), spot(1, 200), 1), ((8, 5), spot(1, 0), 1)], need);
+        assert_eq!(none, vec![]);
     }
 
     /// No choice reads the coming journées: the files of the weighing
