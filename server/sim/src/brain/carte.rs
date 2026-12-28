@@ -595,6 +595,8 @@ pub struct Carte {
     next_water: u32,
     /// Where its landmarks saw what they lie on ([`Seeds`]).
     seeds: Seeds,
+    /// What it saw run on from where, the last times asked ([`Runs`]).
+    runs: Runs,
     /// What its room and its shortest ways cost (a measure, [`MapCost`]).
     pub(super) cost: MapCost,
 }
@@ -791,6 +793,104 @@ impl Seeds {
             self.0.clear();
         }
         self.0.insert(key, found);
+        found
+    }
+}
+
+/// What [`seen_run`] answered the last times it was asked, by what was
+/// asked (the lightening pass, 28 December 2026: of 74,705 runs followed
+/// in a run of 48 journées, nearly half asked again what one before had,
+/// the same water from the same tile under the same looks, a body
+/// arriving again where it stood): the land's water and rock never
+/// change (terrain is made from the seed and nothing edits it outside
+/// tests), the answer holds. Two maps are the same whatever they keep
+/// here.
+#[derive(Debug, Clone, Default)]
+struct Runs(Vec<RunKept>);
+
+/// One question asked of [`seen_run`] and what it answered.
+#[derive(Debug, Clone)]
+struct RunKept {
+    /// Water, or rock.
+    water: bool,
+    /// The tile it ran from.
+    from: Pos,
+    /// The looks it ran under, in order, each once: a run is the same
+    /// whatever the order its looks are given in.
+    eyes: Vec<(Pos, i32)>,
+    /// The tiles asked about, and whether each is of the run.
+    spots: Vec<(Pos, bool)>,
+}
+
+/// The questions [`Runs`] keeps, the oldest dropped first (« réglé »).
+const RUNS_KEPT: usize = 16;
+
+impl PartialEq for Runs {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+impl Eq for Runs {}
+
+impl Runs {
+    /// Whether each of `spots` is of the run of `thing` from `from`
+    /// under the looks `region` ([`seen_run`] and [`Run::has`]; none for
+    /// no spot), kept: the run is followed only for a question not asked
+    /// before, or a spot not asked about.
+    fn has(
+        &mut self,
+        map: &Map,
+        thing: Blockage,
+        from: Pos,
+        region: &[(Pos, i32)],
+        spots: &[Option<Pos>],
+    ) -> Vec<bool> {
+        let water = thing == Blockage::Water;
+        let mut eyes = region.to_vec();
+        eyes.sort_unstable();
+        eyes.dedup();
+        let at = self
+            .0
+            .iter()
+            .position(|r| r.water == water && r.from == from && r.eyes == eyes);
+        if let Some(kept) = at.map(|i| &self.0[i]) {
+            let known: Option<Vec<bool>> = spots
+                .iter()
+                .map(|spot| match spot {
+                    None => Some(false),
+                    Some(p) => kept.spots.iter().find(|(q, _)| q == p).map(|&(_, of)| of),
+                })
+                .collect();
+            if let Some(known) = known {
+                return known;
+            }
+        }
+        let run = seen_run(map, thing, from, &eyes);
+        let found: Vec<bool> = spots
+            .iter()
+            .map(|spot| spot.is_some_and(|p| run.has(p)))
+            .collect();
+        let at = at.unwrap_or_else(|| {
+            if self.0.len() >= RUNS_KEPT {
+                self.0.remove(0);
+            }
+            self.0.push(RunKept {
+                water,
+                from,
+                eyes,
+                spots: Vec::new(),
+            });
+            self.0.len() - 1
+        });
+        let kept = &mut self.0[at];
+        for (spot, &of) in spots.iter().zip(&found) {
+            if let Some(p) = *spot
+                && !kept.spots.iter().any(|&(q, _)| q == p)
+            {
+                kept.spots.push((p, of));
+            }
+        }
         found
     }
 }
@@ -2804,10 +2904,16 @@ impl Carte {
             for &k in &others {
                 region.extend(self.marks[k].looks());
             }
-            let run = seen_run(map, thing, from_tile, &region);
+            let spots: Vec<Option<Pos>> = others
+                .iter()
+                .map(|&k| seed_of(&self.marks, thing, k))
+                .collect();
+            let of_run = self.runs.has(map, thing, from_tile, &region, &spots);
             let mut one: Vec<usize> = others
                 .into_iter()
-                .filter(|&k| seed_of(&self.marks, thing, k).is_some_and(|p| run.has(p)))
+                .zip(of_run)
+                .filter(|&(_, of)| of)
+                .map(|(k, _)| k)
                 .collect();
             if one.is_empty() {
                 continue;

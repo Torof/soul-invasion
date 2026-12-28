@@ -3008,7 +3008,13 @@ fn trip_way(
     }
     let here = body.pos();
     let free = body.capacity_g(movement).saturating_sub(body.load_g());
-    let carried = body.inventory().map(|i| (i, 0));
+    // Only a hollow is a way of carrying: what lies in each thing is
+    // counted for the hollows alone (the lightening pass, 28 December
+    // 2026: counted for every thing it carried, each time through all it
+    // carried, it was a twentieth of a run; the same ways, in the same
+    // order).
+    let hollow = |i: ItemId| world.item(i).is_some_and(|t| t.hollow_ml() > 0);
+    let carried = body.inventory().filter(|&i| hollow(i)).map(|i| (i, 0));
     let laid = mind
         .handwork
         .laid
@@ -3019,6 +3025,7 @@ fn trip_way(
                 .item(l.item)
                 .is_some_and(|t| t.place() == (crate::Place::Ground { pos: l.at }))
         })
+        .filter(|l| hollow(l.item))
         .map(|l| {
             let inside: Vec<&crate::Item> = world
                 .inside_on_ground(l.item, l.at)
