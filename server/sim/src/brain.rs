@@ -4254,7 +4254,7 @@ pub struct Mind {
     room_g: u32,
     /// What home held for it at its last thought: its hearth's share it
     /// knows, and what its store still wants.
-    home_seen: (u64, u64),
+    home_seen: u64,
     /// The far moments it holds, as its weighing reads them at its last
     /// thought ([`far::refresh`]).
     far: far::Fars,
@@ -4815,7 +4815,7 @@ impl Mind {
             effort: effort::Effort::default(),
             soi: soi::Soi::default(),
             room_g: 0,
-            home_seen: (0, 0),
+            home_seen: 0,
             far: far::Fars::default(),
             far_decided: Vec::new(),
             far_weighed: [0; 3],
@@ -5002,6 +5002,12 @@ impl Mind {
     #[must_use]
     pub fn stores(&self) -> &Stores {
         &self.stores
+    }
+
+    /// What tonight still asks of it, kJ: its nearest moment (D76).
+    #[must_use]
+    pub fn tonight_kj(&self) -> u64 {
+        self.far.tonight()
     }
 
     /// What it holds of the place whose square holds `tile` (D53), as its
@@ -13327,7 +13333,11 @@ impl Brains {
             let here = world.body(id).map_or(mind.ways.home, Body::pos);
             if carried_read(world, rules, id, &mind.stores)
                 + pooling::laid_kj(world, rules, here, mind)
-                >= mind.stores.wanted() + mind.stores.need_kj()
+                >= if carry::holds(rules, mind) {
+                    mind.far.tonight()
+                } else {
+                    0
+                } + mind.stores.need_kj()
             {
                 // It holds what it wants for tomorrow and tomorrow's
                 // meals on top, carried or laid where it sleeps (D58,

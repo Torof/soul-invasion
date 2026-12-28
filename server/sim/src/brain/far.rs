@@ -57,8 +57,28 @@
 //! with the last journée its head believes it good at
 //! ([`super::store::Stores::keep`]): a lot relieves the moments up to
 //! that journée and none past it, the nearest moment first, the lot
-//! ending soonest first, once. What tonight still asks eats first from
-//! what is held and is given no worth here (the weighing's own).
+//! ending soonest first, once.
+//!
+//! **Tonight is the nearest moment** (D76 amended, 28 December 2026, the
+//! model's step 4). What tonight still asks, of itself and of those its
+//! hand feeds ([`super::eaten::asks`]), is the moment at no journée: it
+//! costs the need itself, no next answer being left at the night, where
+//! a list ends, and nothing fades it. What its arms hold relieves it
+//! unlaid (it is with the body tonight); the later moments only once
+//! laid. Before, tonight was a quantity read apart, a written piece: a
+//! field of its own ([`super::store::Stores`], « wanted »), a term of
+//! its own in the weighing (worth a day of need up to it), and a ceiling
+//! eaten first here with no worth. (Rulings of the main session, not the
+//! project lead's: the cost, and what is carried.)
+//!
+//! **One heap, one reading.** For tonight a heap counts as remembered
+//! ([`pooling::laid_kj`]), as for the journées after
+//! ([`pooling::laid_lots`]): the main session's suggestion, accepted by
+//! the project lead on 28 December 2026 (« Je suis d'accord avec ta
+//! question, je suis d'accord avec ta suggestion, on y va. »). Before
+//! (D58 amended 21 December 2026, undone for tonight): for tonight a
+//! heap counted only where it was seen, so out of sight of its camp one
+//! gathered tonight's whole ask again whatever lay at home.
 //!
 //! Before (the written piece removed, 28 December 2026): keeping was yes
 //! or no. A food left counted whole at a far moment if believed to keep
@@ -123,8 +143,11 @@ pub(super) struct Fars {
     list: Vec<Far>,
     /// Its far moments and its journées to come, the nearest first.
     moments: Vec<Moment>,
-    /// What tonight still asks, kJ: eaten first from what it holds.
+    /// The nearest moment: what tonight still asks, kJ, at the need
+    /// itself, unfaded.
     tonight: u64,
+    /// What it holds for tonight, kJ ([`held_tonight`]).
+    held_tonight: u64,
     /// What it laid where it sleeps, and what it carries (left there
     /// only by a list that lays it): lots, the soonest ending first.
     laid: Vec<Lot>,
@@ -155,7 +178,22 @@ impl Fars {
     /// the weighing; a journée to come is a moment, so every head that
     /// eats holds some.
     pub(super) fn is_empty(&self) -> bool {
-        self.moments.is_empty()
+        self.tonight == 0 && self.moments.is_empty()
+    }
+
+    /// What the nearest moment asks, kJ: what tonight still asks.
+    pub(super) fn tonight(&self) -> u64 {
+        self.tonight
+    }
+
+    /// What it holds for tonight, kJ ([`held_tonight`]).
+    pub(super) fn held_tonight(&self) -> u64 {
+        self.held_tonight
+    }
+
+    /// What the nearest moment still lacks of what it holds for it, kJ.
+    pub(super) fn tonight_lacks(&self) -> u64 {
+        self.tonight.saturating_sub(self.held_tonight)
     }
 
     /// How many far moments it holds.
@@ -172,34 +210,48 @@ impl Fars {
     /// carried laid by the list, and `new` kJ more, believed to keep
     /// `keeps` journées, relieve at its moments, in millionths of a day
     /// of `need` kJ; with what each moment still lacks, summed over
-    /// those `new` would reach. `days`: its journées to come read with
-    /// its far moments, tonight eating first; without, its far moments
-    /// alone.
+    /// those `new` would reach. `days`: tonight and its journées to come
+    /// read with its far moments; without, its far moments alone.
+    /// `comes`: the list lays `new` where it sleeps; without, `new` is
+    /// in its arms tonight and left nowhere after.
     fn read(
         &self,
         need: u64,
         (old, laid): (u64, u64),
-        (new, keeps): (u64, u32),
+        (mut new, keeps, comes): (u64, u32, bool),
         days: bool,
     ) -> (i64, u64) {
         let need = need.max(1);
-        let mut lots = Vec::with_capacity(self.laid.len() + self.carried.len() + 1);
-        capped(&self.laid, old, &mut lots);
-        capped(&self.carried, laid, &mut lots);
-        lots.sort_unstable();
-        if days {
-            let mut asks = self.tonight;
-            for lot in &mut lots {
+        let (mut value, mut lack) = (0_u128, 0_u64);
+        let (mut had, mut arms) = (self.laid.clone(), self.carried.clone());
+        if days && self.tonight > 0 {
+            // The nearest moment: what it holds for tonight relieves it
+            // first, out of its arms then out of its heaps, the lot
+            // ending soonest first; then what the list gathers.
+            let held = self.tonight.min(self.held_tonight);
+            let mut asks = held;
+            for lot in arms.iter_mut().chain(&mut had) {
                 let takes = lot.1.min(asks);
                 lot.1 -= takes;
                 asks -= takes;
             }
+            let fresh = new.min(self.tonight - held);
+            new -= fresh;
+            lack = self.tonight - held - fresh;
+            value = u128::from(held + fresh) * 1_000_000 / u128::from(need);
         }
+        if !comes {
+            new = 0;
+        }
+        let mut lots = Vec::with_capacity(had.len() + arms.len() + 1);
+        capped(&had, old, &mut lots);
+        capped(&arms, laid, &mut lots);
+        lots.sort_unstable();
         if new > 0 {
             let at = lots.partition_point(|l| l.0 <= keeps);
             lots.insert(at, (keeps, new));
         }
-        let (mut from, mut value, mut lack) = (0, 0_u128, 0_u64);
+        let mut from = 0;
         for m in self.moments.iter().filter(|m| days || m.far) {
             while lots.get(from).is_some_and(|l| l.0 < m.at) {
                 from += 1;
@@ -234,21 +286,29 @@ impl Fars {
     /// what it carried, and `new` kJ more keeping `keeps` journées is
     /// worth at its moments.
     pub(super) fn worth(&self, need: u64, held: (u64, u64), new: (u64, u32)) -> i64 {
-        self.read(need, held, new, true).0
+        self.read(need, held, (new.0, new.1, true), true).0
+    }
+
+    /// [`Fars::worth`] of a list that sleeps away from where it lays:
+    /// the `new` kJ in its arms relieve tonight and are left nowhere.
+    pub(super) fn worth_unlaid(&self, need: u64, held: (u64, u64), new: u64) -> i64 {
+        self.read(need, held, (new, 0, false), true).0
     }
 
     /// The kilojoules more of a food keeping `keeps` journées that would
     /// still relieve something at its moments: past them, one more is
     /// worth nothing there. What it carries counts as on its way.
     pub(super) fn lacking(&self, keeps: u32) -> u64 {
-        self.read(1, (u64::MAX, u64::MAX), (0, keeps), true).1
+        self.read(1, (u64::MAX, u64::MAX), (0, keeps, true), true).1
     }
 
     /// [`Fars::lacking`] at its far moments alone: the end of a gathering
     /// the rank's order sent, as it was before the journées to come were
-    /// read (PROVISIONAL with that order, `rank::gather_store`).
+    /// read (PROVISIONAL with that order, `rank::gather_store`; what the
+    /// nearest moment lacks ends it beside, [`super::store::to_gather`]).
     pub(super) fn lacking_far(&self, keeps: u32) -> u64 {
-        self.read(1, (u64::MAX, u64::MAX), (0, keeps), false).1
+        self.read(1, (u64::MAX, u64::MAX), (0, keeps, true), false)
+            .1
     }
 
     /// Its moments set from its far moments and the journées to come
@@ -313,11 +373,31 @@ impl Fars {
         fars
     }
 
+    /// Tonight still asking `kj`, nothing held (a test's).
+    pub(in crate::brain) fn asking(kj: u64) -> Self {
+        Fars {
+            tonight: kj,
+            ..Fars::default()
+        }
+    }
+
     /// The same, carrying `kj` that keeps till its moments (a test's).
     pub(in crate::brain) fn carrying(mut self, kj: u64) -> Self {
         self.carried = vec![(u32::MAX, kj)];
         self
     }
+}
+
+/// What `mind` holds for tonight, kJ: what it carries, and its heaps as
+/// it remembers them, as the later moments read them (the module's
+/// text; the one place of that reading).
+fn held_tonight(world: &World, rules: &Content, body: &Body, mind: &mut Mind) -> u64 {
+    super::carried_believed(world, rules, body.id(), mind).saturating_add(pooling::laid_kj(
+        world,
+        rules,
+        body.pos(),
+        mind,
+    ))
 }
 
 /// The moments `mind` holds now, as its weighing reads them: read at
@@ -350,6 +430,7 @@ pub(super) fn refresh(world: &World, rules: &Content, body: &Body, mind: &mut Mi
     };
     let mut far = Fars {
         tonight: ahead.tonight,
+        held_tonight: held_tonight(world, rules, body, mind),
         laid: lots(ahead.laid),
         carried: lots(ahead.carried),
         half: mind.half_days(rules, season_days(world)),
@@ -446,7 +527,7 @@ mod tests {
     /// The new law's edges: a thing left is worth each journée to come
     /// within what it keeps, at that journée's next answer's price, and
     /// nothing past it; the lot ending soonest relieves first; tonight
-    /// eats first of what is held and is given no worth; a need is
+    /// is relieved first by what is held for it; a need is
     /// counted once, the journées a far moment covers being its own; a
     /// gathering the order sent reads its far moments alone.
     #[test]
@@ -472,9 +553,11 @@ mod tests {
             100_000 + 1_000_000
         );
         assert_eq!(held.lacking(3), 20_000);
-        // Tonight eats first of what is held, and is given no worth.
+        // Tonight is the nearest moment: what it holds for tonight
+        // relieves it first, at the need itself, and is spent.
         held.tonight = 10_000;
-        assert_eq!(held.worth(need, (u64::MAX, 0), (0, 0)), 0);
+        held.held_tonight = 10_000;
+        assert_eq!(held.worth(need, (u64::MAX, 0), (0, 0)), 1_000_000);
         assert_eq!(held.lacking(3), 30_000);
         // A far moment three journées ahead, two days of need in size,
         // one chance in two: the journées it covers are its own.
@@ -494,9 +577,56 @@ mod tests {
         );
         // What keeps two journées never reaches it.
         assert_eq!(lean.worth(need, (0, 0), (40_000, 2)), 200_000);
-        // The order's end reads the far moment alone, tonight apart.
+        // The order's end reads the far moment alone, tonight beside.
         lean.tonight = 5_000;
         assert_eq!(lean.lacking_far(64), 20_000);
         assert_eq!(lean.lacking_far(2), 0);
+    }
+
+    /// Tonight is the nearest moment: it costs the need itself, unfaded;
+    /// what is held for it relieves it first and no later moment after;
+    /// what a list gathers relieves it before any journée to come, laid
+    /// or not, and the later moments only laid; met, a kilojoule more is
+    /// worth only what the later moments give.
+    #[test]
+    fn tonight_is_the_nearest_moment_at_the_need_itself_relieved_unlaid() {
+        let need = 10_000;
+        // Tomorrow asks a day at a cheap answer; a patience of one
+        // journée halves it; tonight still asks 6,000 kJ.
+        let mut f = fars(vec![], &[(need, 100)], 1);
+        f.tonight = 6_000;
+        assert!(!f.is_empty());
+        assert!(!Fars::asking(1).is_empty());
+        assert_eq!(f.tonight_lacks(), 6_000);
+        // Nothing held: 4,000 kJ gathered relieve tonight, whole.
+        assert_eq!(f.worth(need, (0, 0), (4_000, 0)), 400_000);
+        assert_eq!(f.worth_unlaid(need, (0, 0), 4_000), 400_000);
+        // Past tonight the rest reaches tomorrow only laid, and only if
+        // it keeps: 10,000 kJ at a tenth, halved.
+        assert_eq!(f.worth_unlaid(need, (0, 0), 20_000), 600_000);
+        assert_eq!(f.worth(need, (0, 0), (20_000, 0)), 600_000);
+        assert_eq!(f.worth(need, (0, 0), (20_000, 1)), 600_000 + 50_000);
+        assert_eq!(f.lacking(0), 6_000);
+        assert_eq!(f.lacking(1), 16_000);
+        // What it holds for tonight, in its arms unlaid, relieves it
+        // first: a gathering is worth what is still lacking alone.
+        f.carried = vec![(1, 5_000)];
+        f.held_tonight = 5_000;
+        assert_eq!(f.tonight_lacks(), 1_000);
+        let base = f.worth(need, (0, 0), (0, 0));
+        assert_eq!(base, 500_000);
+        assert_eq!(f.worth(need, (0, 0), (4_000, 0)) - base, 100_000);
+        // Spent on tonight, what it carries leaves nothing to lay for
+        // tomorrow.
+        assert_eq!(f.worth(need, (0, u64::MAX), (0, 0)), base);
+        // Tonight met and more: laid, the rest is tomorrow's.
+        f.carried = vec![(1, 9_000)];
+        f.held_tonight = 9_000;
+        assert_eq!(f.tonight_lacks(), 0);
+        assert_eq!(f.lacking(0), 0);
+        assert_eq!(
+            f.worth(need, (0, u64::MAX), (0, 0)) - f.worth(need, (0, 0), (0, 0)),
+            15_000
+        );
     }
 }

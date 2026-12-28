@@ -33,15 +33,14 @@ use super::shadow::{self, First, Kind as SKind, Piece, Rival};
 use super::{
     Body, BodyId, Content, DarkFear, Decision, Doing, Food, Goal, GoalEnd, Group, Intention, Land,
     Means, Mind, News, Origin, Placed, Pos, RouteStep, Store, TripChoice, Turn, Wake, Way, Why,
-    World, at_place, barred_food_detour, carer, carried_believed, carried_kj, carte, causes,
-    clear_line, detour_step, end_goal, far, fears, feet_clear, fire, follow_or_wait,
-    food_to_go_for, found_again, go_for, go_looking, goal, goal_ends, group_turn, handwork,
-    hears_camp, hollow_to_drink, home_ground, home_reason, home_walk_stopped, in_the_dark,
-    keep_obstacle, knows_camp, light_left_umin, look_out, lost_in_the_dark, need_kj_per_day,
-    nothing_home, objective, on_the_way, pasts, place_side, planned, point_reached, pooling,
-    problems, ripe_known, search, see_mates_gone, seen_on_line, set_off, setting_off, sight_at,
-    skirted_on_line, stand_on, stopped_short, store, today, too_dark, trip_books, trip_chosen,
-    water_by, way_back, way_remembered, weigh, within,
+    World, at_place, barred_food_detour, carer, carried_kj, carte, causes, clear_line, detour_step,
+    end_goal, far, fears, feet_clear, fire, follow_or_wait, food_to_go_for, found_again, go_for,
+    go_looking, goal, goal_ends, group_turn, handwork, hears_camp, hollow_to_drink, home_ground,
+    home_reason, home_walk_stopped, in_the_dark, keep_obstacle, knows_camp, light_left_umin,
+    look_out, lost_in_the_dark, nothing_home, objective, on_the_way, pasts, place_side, planned,
+    point_reached, pooling, problems, ripe_known, search, see_mates_gone, seen_on_line, set_off,
+    setting_off, sight_at, skirted_on_line, stand_on, stopped_short, store, today, too_dark,
+    trip_books, trip_chosen, water_by, way_back, way_remembered, weigh, within,
 };
 use crate::Condition;
 
@@ -274,7 +273,7 @@ pub(super) struct Thought<'t> {
     can_carry: bool,
     now: u64,
     /// What home holds for it and what it still wants today.
-    home_seen: (u64, u64),
+    home_seen: u64,
     /// Read by [`Step::Trip`].
     day: u64,
     out_today: Option<TripChoice>,
@@ -414,25 +413,10 @@ pub(super) fn decide_own(
     // carries and those heaps): the one weighing reads both (5 December
     // 2026; amended 18 December 2026: before, its share of its hearth's
     // reserve).
-    // What it still wants reads its heaps where it sees them (D58,
-    // amended 21 December 2026, [`pooling::seen_laid_kj`]); the meal home
-    // holds for it, as it remembers them.
-    let home_seen = {
-        let laid_kj = pooling::laid_kj(world, rules, here, mind);
-        let seen_kj = pooling::seen_laid_kj(world, rules, here, mind);
-        let store = if !super::carry::holds(rules, mind) {
-            0
-        } else if mind.stores.need_how().is_none() {
-            need_kj_per_day(rules, body)
-        } else {
-            mind.stores.wanted()
-        };
-        let carried = carried_believed(world, rules, id, mind);
-        (
-            laid_kj,
-            store.saturating_sub(carried.saturating_add(seen_kj)),
-        )
-    };
+    // The meal home holds for it, as it remembers its heaps. (What
+    // tonight still asks was read here too, a quantity of its own; it is
+    // its nearest moment, [`super::far`], 28 December 2026.)
+    let home_seen = pooling::laid_kj(world, rules, here, mind);
     mind.home_seen = home_seen;
     // Its far moments, as its weighing reads them (the far moment's lot,
     // 25 December 2026, [`super::far`]).
@@ -1439,7 +1423,7 @@ fn rivals(t: &mut Thought<'_>, mind: &mut Mind) -> (Vec<(i64, Rival)>, Option<i6
         // can happen, its own conditions read (the study of the reaches,
         // 15 December 2026), at the heap it would eat (18 December 2026).
         if room
-            && t.home_seen.0 > 0
+            && t.home_seen > 0
             && let Some(at) = pooling::hearth_meal_at(world, rules, t.ties, (body, here), mind)
             && !reach(at)
         {
@@ -1447,7 +1431,7 @@ fn rivals(t: &mut Thought<'_>, mind: &mut Mind) -> (Vec<(i64, Rival)>, Option<i6
                 &mut out,
                 mind,
                 Step::EatAtHearth,
-                Piece::at(SKind::EatHearth, at, t.home_seen.0),
+                Piece::at(SKind::EatHearth, at, t.home_seen),
             );
         }
         let lying = food_to_go_for(
@@ -1455,7 +1439,7 @@ fn rivals(t: &mut Thought<'_>, mind: &mut Mind) -> (Vec<(i64, Rival)>, Option<i6
             rules,
             (here, sight),
             mind,
-            t.going_home.then_some(t.home_seen.0),
+            t.going_home.then_some(t.home_seen),
         );
         // Going home by its choice, its hunger is heard as any need:
         // the food it would gather or look for rivals its walk home
@@ -1953,7 +1937,7 @@ fn hunger(t: &mut Thought<'_>, mind: &mut Mind) -> Option<Offer> {
         rules,
         (here, sight),
         mind,
-        going_home.then_some(t.home_seen.0),
+        going_home.then_some(t.home_seen),
     );
     if let Some((item, pos)) = nearest {
         if mind.doing == Doing::ToEat(item, pos) && mind.stopped {
@@ -2067,23 +2051,13 @@ fn hands(t: &mut Thought<'_>, mind: &mut Mind) -> Option<Offer> {
     };
     // Its store counts what is laid at home (D58, amended 25 November
     // 2026, then 18 December 2026): what it carries and what it laid,
-    // read where it is seen (amended 21 December 2026,
-    // [`pooling::seen_laid_kj`]): out of sight of its camp, what it
-    // carries alone.
-    // What tonight asks, by what it believes and saw eaten (weighing step
-    // 6, 24 December 2026; before, the written reserve, O11).
-    store::refresh_store(world, rules, id, mind);
-    // Knowing nothing yet of what it eats in a journée (no start kit, no
-    // journée lived), it has nothing to count by: it gathers what its
-    // arms hold; without the act « carry home and lay », nothing for a
-    // reserve (the store found, 21 December 2026). What it will eat comes
-    // first, its reserve on top: its hunger sends it out, reserve or not
-    // (21 December 2026, [`store::to_gather`]).
-    let store = store::to_gather(rules, t.body, mind);
-    let carried = carried_believed(world, rules, id, mind);
-    t.full = !t.can_carry
-        || carried >= store
-        || carried + pooling::seen_laid_kj(world, rules, here, mind) >= store;
+    // as it remembers it (amended 28 December 2026; from 21 December
+    // 2026, read only where seen).
+    // The order's go and stop: what it will eat and what its nearest
+    // moment asks, tonight, against what it holds for tonight
+    // ([`store::to_gather`], PROVISIONAL with the order; 28 December
+    // 2026: before, a quantity of tonight kept apart).
+    t.full = !t.can_carry || mind.far.held_tonight() >= store::to_gather(rules, t.body, mind);
     // At home by day, its fire in embers: a branch laid on it is weighed
     // with its hands' deeds, before it sets off (block 2, lot L3; by night,
     // at its lying down, [`lie_down`]).
@@ -2140,8 +2114,8 @@ fn fire_plan(t: &mut Thought<'_>, mind: &mut Mind) -> Option<Offer> {
 /// Gathering for its store: the act « carry home and lay » done at its
 /// occasion, while it holds it (the store found, 21 December 2026;
 /// [`super::carry`]): without it, it wants no reserve and nothing here
-/// sends it out. How much: what tonight asks ([`store::refresh_store`],
-/// weighing step 6; before, the written reserve, D58).
+/// sends it out. How much: what its nearest moment asks, tonight
+/// ([`store::to_gather`]; before, a quantity written apart, D58, D76).
 fn gather_store(t: &mut Thought<'_>, mind: &mut Mind, won: bool) -> Option<Offer> {
     // Its weighing chose it (the far moment's lot, 25 December 2026,
     // [`rivals`]): it goes, its arms not full. A walk to gather its

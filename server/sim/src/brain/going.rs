@@ -63,9 +63,9 @@
 use super::cost::CornerEnd;
 use super::{
     Aim, Bears, Decision, Doing, ELBOW_TILES, Land, Mind, PlaceKey, Target, Why, carer,
-    carried_believed, carried_food, carte, clock, far, go_gather, handwork, kj_of_an_hour, load,
-    on_the_way, pays, place_centre, place_of, place_open, place_side, pooling, read_place,
-    seen_at_work, store, today, too_dark, way_back, within,
+    carried_food, carte, clock, far, go_gather, handwork, kj_of_an_hour, load, on_the_way, pays,
+    place_centre, place_of, place_open, place_side, pooling, read_place, seen_at_work, store,
+    today, too_dark, way_back, within,
 };
 use crate::content::Content;
 use crate::{Body, BodyId, Intention, Pos, World};
@@ -497,19 +497,15 @@ fn corner(
     }
     if !to_eat {
         // What it will eat and its store met, it gathers no more (as its
-        // thought reads it, [`store::to_gather`]).
-        store::refresh_store(world, rules, id, mind);
-        let wanted = store::to_gather(rules, body, mind);
-        let carried = carried_believed(world, rules, id, mind);
-        // Its heaps read where it sees them (D58, amended 21 December
-        // 2026, [`pooling::seen_laid_kj`]).
-        let full = carried >= wanted
-            || carried + pooling::seen_laid_kj(world, rules, here, mind) >= wanted;
+        // thought reads it, [`store::to_gather`]): its heaps as it
+        // remembers them (D58 amended 28 December 2026; before, where
+        // it saw them).
+        super::far::refresh(world, rules, body, mind);
+        let full = mind.far.held_tonight() >= store::to_gather(rules, body, mind);
         // What tonight asks met, it gathers on while its far moments
         // still lack of what its hands are on (the far moment's lot, 25
         // December 2026, [`super::far`]): past them a kilojoule more
         // relieves nothing. Before, what tonight asks ended it.
-        super::far::refresh(world, rules, body, mind);
         let keeps = match mind.doing {
             Doing::Gathering(aim) | Doing::ToGather(aim) => land
                 .food

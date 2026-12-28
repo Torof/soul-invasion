@@ -25,8 +25,8 @@
 //! the act, its day's gathering goes on past its hunger, for what it
 //! carries home ([`super::store`]'s reserve); without it, a body gathers
 //! for its hunger only and wants no reserve. **How much** it carries is
-//! still written (`Stores::wanted`, a provisional rule, named in D58,
-//! until lot O3).
+//! what its moments still lack ([`super::far`]; before 28 December 2026
+//! a written quantity, `Stores::wanted`).
 
 use super::causes::{self, Act, Tally};
 use super::{Brains, Mind, News, Way};
@@ -244,8 +244,14 @@ mod tests {
         let line = i32::try_from(rules.needs.problems.walk_tiles).unwrap();
         // Without the act it wants no reserve.
         let mind = brains.minds.get_mut(&id).unwrap();
-        super::super::store::refresh_store(&world, &rules, id, mind);
-        assert_eq!(super::super::store::wanted_now(&rules, mind), 0);
+        let on_top = |world: &crate::World, mind: &mut super::super::Mind| {
+            let body = world.body(id).unwrap();
+            super::super::far::refresh(world, &rules, body, mind);
+            let eat = u64::from(body.condition().hunger.points())
+                * u64::from(rules.needs.kj_per_hunger_point);
+            super::super::store::to_gather(&rules, body, mind) - eat
+        };
+        assert_eq!(on_top(&world, mind), 0);
         // Eaten a few steps from where hunger called: nothing lived.
         ate(&world, &rules, &mut brains, id, line - 1);
         assert!(!brains.minds[&id].carries(hunger));
@@ -261,8 +267,7 @@ mod tests {
         // wants a reserve.
         mind.handwork.carry = Some(false);
         assert!(holds(&rules, mind));
-        super::super::store::refresh_store(&world, &rules, id, mind);
-        assert!(super::super::store::wanted_now(&rules, mind) > 0);
+        assert!(on_top(&world, mind) > 0);
         // Hunger come far from all food it knows, eaten where it stood,
         // before it laid anything: nothing new, nothing judged.
         let _ = brains.news();

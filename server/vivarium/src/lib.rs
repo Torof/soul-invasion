@@ -3732,7 +3732,7 @@ pub fn run_watched(
                         person.thoughts = mind.thoughts();
                         person.will = Some(mind.will());
                         person.ways = Some(*mind.ways());
-                        person.stock_kj = mind.stores().wanted();
+                        person.stock_kj = mind.tonight_kj();
                     }
                 }
                 Event::BodyAte {
@@ -3905,7 +3905,7 @@ pub fn run_watched(
                 person.thoughts = mind.thoughts();
                 person.will = Some(mind.will());
                 person.ways = Some(*mind.ways());
-                person.stock_kj = mind.stores().wanted();
+                person.stock_kj = mind.tonight_kj();
                 // --- the food carried home (25 November 2026) ---
                 carried.dying((&world, &brains, content), body.id());
                 // --- end of the food carried home ---
@@ -4646,7 +4646,7 @@ pub fn run_watched(
             person.will = Some(mind.will());
             person.will_start.get_or_insert(mind.will());
             person.ways = Some(*mind.ways());
-            person.stock_kj = mind.stores().wanted();
+            person.stock_kj = mind.tonight_kj();
             person.believes = mind.believes().collect();
         }
         person.thoughts = brains
@@ -5090,7 +5090,7 @@ fn ways_in_use_of(
             grades[grades.len() - 1],
         ]
     });
-    let mut stocks: Vec<u64> = minds.iter().map(|m| m.stores().wanted()).collect();
+    let mut stocks: Vec<u64> = minds.iter().map(|m| m.tonight_kj()).collect();
     stocks.sort_unstable();
     let ways: Vec<Ways> = minds.iter().map(|m| *m.ways()).collect();
     if ways.is_empty() {

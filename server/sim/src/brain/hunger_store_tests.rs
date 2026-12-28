@@ -61,9 +61,7 @@ fn hunger_sends_one_to_gather_and_to_stay_and_gather_whether_it_wants_a_store_or
         .insert(place_of(bush, place_side(&rules)), place);
     // Without the act « carry home and lay », it wants no reserve: sated,
     // nothing sends it to gather; hungry, what it will eat does.
-    store::refresh_store(&world, &rules, id, &mut mind);
     assert!(!carry::holds(&rules, &mind));
-    assert_eq!(store::wanted_now(&rules, &mind), 0);
     let body = |world: &World| world.body(id).unwrap().clone();
     world.bodies[0].condition.hunger = Gauge::at(0);
     world.bodies[0].condition.press_at(0);
