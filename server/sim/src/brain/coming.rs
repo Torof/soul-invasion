@@ -7,7 +7,7 @@
 //!
 //! **Read by the weighing in one place** (step 3, 28 December 2026): the
 //! moments at a list's end (`super::far`) take the journées to come from
-//! [`ahead`]: what each asks and its next answer's price. The outing and
+//! `ahead`: what each asks and its next answer's price. The outing and
 //! the counts below stay a measure, read by no choice: the weighing
 //! prices a list's walks and effort itself. A guard test fails if a file
 //! of the weighing names this module anywhere else.
