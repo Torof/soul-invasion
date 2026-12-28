@@ -42088,11 +42088,11 @@ mod tests {
                 "{weighed:?}"
             );
         }
-        let files = |a: BodyId, b: BodyId| {
+        let holds = |a: BodyId, b: BodyId| {
             let m = &brains.minds[&a];
             m.knows_kin(b, circle::Kinship::Spouse) || m.close(b).is_some_and(|c| c.kin)
         };
-        let filed = [files(she, he), files(he, she)];
+        let filed = [holds(she, he), holds(he, she)];
         (brains.take_unlinked(), filed, went)
     }
 
