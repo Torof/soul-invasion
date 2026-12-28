@@ -31,13 +31,34 @@
 //! used to spend alone costs nothing. It replaces lot 1's « wanted, what
 //! the whole notebook would fill », which never wore.
 //!
+//! **The ground, a need of one's own that never wears** (D85 amended, lot
+//! 4 of « être ensemble », 28 December 2026, in shadow; the project lead,
+//! asked whether the need of the others never dies out wholly, even in
+//! one used to being alone: « Je suis complètement d'accord. »). One law,
+//! one level, a greater and never a sum: at each hour a body wants of its
+//! own, in each need, the greater of what it expected of this hour and of
+//! its **ground**, a share of what all those of its notebook would fill
+//! (so by its sociability, by the union law). What it receives answers
+//! the level carried in the share it gives of what was wanted; what was
+//! wanted and not received is added ([`Level::occasion`], unchanged). No
+//! hour is counted twice: while the habit stands above the ground the
+//! level is the expectation's alone; once it has worn under it the ground
+//! holds, answered by whoever of its own is near. No ceiling is written:
+//! the level's own fading (half at a season) balances what the ground
+//! raises. **Its size** ([`ground_ppm`]) is réglé by analogy with
+//! hunger's ceiling, computed from figures that exist and no new one:
+//! the share at which the ground alone settles, for the most sociable,
+//! at a day of need (`company.alone_permille`, what the night's law says
+//! being alone costs; where the pressing hunger tops, `liver_empties`),
+//! 86 per mille with a season of sixteen journées. No source gives it.
+//!
 //! **Three readings, the coordinator's, open for the project lead**:
 //! D79's guard of the usual absence ([`super::search::KinSeen::counted_on`])
 //! is not read here, the expectation by the hour already holds the habit;
 //! a presence nothing was expected of answers nothing of the lack carried
-//! at once, it raises that hour's expectation; and the law makes no pull
-//! toward a company never lived: who has grown used to being alone lacks
-//! nothing.
+//! at once, it raises that hour's expectation (above the ground: any of
+//! its own answers the ground's share); and the expectation alone makes
+//! no pull toward a company never lived, which the ground now holds.
 //!
 //! **Its rise** is the one number (`company.alone_hour_percent`, réglé):
 //! an hour with none of those it expected raises it, at its emptiest, as
@@ -288,8 +309,10 @@ pub(super) struct Reader<'a> {
     rules: &'a Content,
     body: &'a Body,
     mind: &'a Mind,
-    /// What it expects of each hour of the journée, once read.
-    expected: RefCell<[Option<[i64; 4]>; 24]>,
+    /// What it wants of each hour of the journée, once read.
+    wanted: RefCell<[Option<[i64; 4]>; 24]>,
+    /// What all those of its notebook would fill.
+    whole: [i64; 4],
     /// The minute of the journée now.
     minute: u64,
     at: At,
@@ -341,7 +364,8 @@ impl<'a> Reader<'a> {
             rules,
             body,
             mind,
-            expected: RefCell::new([None; 24]),
+            wanted: RefCell::new([None; 24]),
+            whole,
             minute: world.tick().0 % per_day * 1440 / per_day,
             at: At::of(world, rules),
             today: today_u32(world),
@@ -419,12 +443,13 @@ impl<'a> Reader<'a> {
             .sum()
     }
 
-    /// What it expects of the hour `hour` of the journée: what those of
+    /// What it wants of the hour `hour` of the journée, in millionths of
+    /// a day of need an hour ([`wanted`]): the greater of what those of
     /// its notebook would fill, each near by the chance it lived of it at
-    /// that hour.
-    fn expected_at(&self, hour: u8) -> [i64; 4] {
+    /// that hour, and of its ground.
+    fn wanted_at(&self, hour: u8) -> [i64; 4] {
         let slot = usize::from(hour % 24);
-        if let Some(known) = self.expected.borrow()[slot] {
+        if let Some(known) = self.wanted.borrow()[slot] {
             return known;
         }
         let awaited = &self.mind.company_day.awaited;
@@ -435,14 +460,24 @@ impl<'a> Reader<'a> {
             &|b| awaited.chance((hour % 24, b), self.at),
             &|_| true,
         );
-        self.expected.borrow_mut()[slot] = Some(expected);
-        expected
+        let ground = ground_of(self.rules, self.at);
+        let mut wants = [0; 4];
+        for (i, w) in wants.iter_mut().enumerate() {
+            *w = wanted(
+                &|need| rise(self.rules, need),
+                ground,
+                expected[i],
+                self.whole[i],
+            );
+        }
+        self.wanted.borrow_mut()[slot] = Some(wants);
+        wants
     }
 
     /// What `stretches` cost of company from the minute `from` of a
     /// journée, each its minutes and what those with it then fill: its
     /// level after them less its level now, by the hour's law
-    /// ([`Held::lived`]) read hour after hour, each by what it expects of
+    /// ([`Held::lived`]) read hour after hour, each by what it wants of
     /// that hour of the journée as it holds it now, and of the part of an
     /// hour left (its fade over the stretches left out: half at a season).
     pub(super) fn price_by(&self, from: u64, stretches: &[(u64, [i64; 4])]) -> i64 {
@@ -452,10 +487,9 @@ impl<'a> Reader<'a> {
             for step in 0..minutes.div_ceil(60) {
                 let part = i64::try_from((minutes - step * 60).min(60) * 1000 / 60).unwrap_or(0);
                 let hour = u8::try_from(minute / 60 % 24).unwrap_or(0);
-                let expected = self.expected_at(hour);
+                let wanted = self.wanted_at(hour);
                 for (i, l) in levels.iter_mut().enumerate() {
-                    let (expected, received) =
-                        (rise(self.rules, expected[i]), rise(self.rules, filled[i]));
+                    let (expected, received) = (wanted[i], rise(self.rules, filled[i]));
                     if part == 1000 {
                         l.occasion(expected, received, self.at);
                     } else {
@@ -530,6 +564,45 @@ fn rise(rules: &Content, need: i64) -> i64 {
     need.max(0) * fast / 1000 * i64::from(rules.needs.company.alone_hour_percent) / 100
 }
 
+/// The ground's share, in millionths of what all its own would fill:
+/// the share at which the ground alone, nothing received, settles at
+/// `ceiling` (millionths of a day of need) for a need wholly empty that
+/// an hour raises `an_hour`. An hour adds the share of `an_hour` and the
+/// level kept fades by an hour of a season ([`super::belief::aged`]), so
+/// it settles at the share of `an_hour` times the hours of a season and
+/// one. Réglé by analogy with hunger's ceiling; no figure of its own.
+fn ground_ppm(ceiling: i64, an_hour: i64, season: u32) -> i64 {
+    let hours = i64::from(season.max(1)) * 24 + 1;
+    if an_hour <= 0 {
+        return 0;
+    }
+    (i128::from(ceiling.max(0)) * 1_000_000 / (i128::from(an_hour) * i128::from(hours)))
+        .min(1_000_000)
+        .try_into()
+        .unwrap_or(0)
+}
+
+/// The ground's share by the content, a season as `at` holds it: the
+/// ceiling a day of need by `company.alone_permille` (what the night's
+/// law says being alone costs the most sociable; where the pressing
+/// hunger tops).
+fn ground_of(rules: &Content, at: At) -> i64 {
+    ground_ppm(
+        i64::from(rules.needs.company.alone_permille) * 1000,
+        rise(rules, 1000),
+        at.day.1,
+    )
+}
+
+/// What a body wants of an hour in one need, in millionths of a day of
+/// need an hour: the greater of what it `expected` of this hour and of
+/// its ground, `ground` millionths of what the `whole` of its notebook
+/// would fill (both per mille of a day of need, raised by `rise`).
+fn wanted(rise: &dyn Fn(i64) -> i64, ground: i64, expected: i64, whole: i64) -> i64 {
+    let floor = i128::from(rise(whole)) * i128::from(ground) / 1_000_000;
+    rise(expected).max(i64::try_from(floor).unwrap_or(0))
+}
+
 /// A voice's reach, in tiles (`trials.imitate_tiles`).
 fn reach(rules: &Content) -> i32 {
     i32::try_from(rules.needs.trials.imitate_tiles).unwrap_or(i32::MAX)
@@ -549,20 +622,23 @@ impl Held {
     /// One hour of the journée lived (the law, D79's with the occasion
     /// « this hour of the journée »): `own`, those of its notebook, each
     /// with it or not. What it expected of this hour, each of them near
-    /// by the chance it lived of it at this same hour; what it received,
-    /// those with it, whole; its level in each need answered and raised
-    /// by them ([`Level::occasion`], by `rise`); then each expectation of
-    /// this hour moved by the hour itself. The level after, what was
-    /// expected and what was received.
+    /// by the chance it lived of it at this same hour; what it wanted,
+    /// the greater of that and of its ground (`ground` millionths of what
+    /// they would all fill, [`wanted`]); what it received, those with it,
+    /// whole; its level in each need answered and raised by them
+    /// ([`Level::occasion`], by `rise`); then each expectation of this
+    /// hour moved by the hour itself. The level after, what was expected
+    /// and what was received.
     fn lived(
         &mut self,
         hour: u8,
         own: &[(BodyId, bool)],
-        (fills, rise): (Fills, &dyn Fn(i64) -> i64),
+        (fills, rise, ground): (Fills, &dyn Fn(i64) -> i64, i64),
         at: At,
     ) -> [[i64; 4]; 3] {
         let awaited = &self.awaited;
         let expected = fills(&|b| awaited.chance((hour, b), at));
+        let whole = fills(&|_| 1000);
         let received = fills(&|b| {
             if own.iter().any(|o| o.0 == b && o.1) {
                 1000
@@ -572,7 +648,8 @@ impl Held {
         });
         let mut level = [0; 4];
         for (i, l) in self.levels.iter_mut().enumerate() {
-            level[i] = l.occasion(rise(expected[i]), rise(received[i]), at);
+            let wants = wanted(rise, ground, expected[i], whole[i]);
+            level[i] = l.occasion(wants, rise(received[i]), at);
         }
         for &(who, came) in own {
             self.awaited.occasion((hour, who), came, at);
@@ -584,8 +661,8 @@ impl Held {
 }
 
 /// `body`'s hour: its level in each need answered by those `with` it and
-/// raised by what it expected of this hour of the journée and they do not
-/// fill ([`Held::lived`]). `alive` says whom it believes alive: one it
+/// raised by what it wanted of this hour of the journée (what it expected
+/// of it, its ground at least) and they do not fill ([`Held::lived`]). `alive` says whom it believes alive: one it
 /// believes dead is expected no more.
 pub(super) fn hour(
     world: &World,
@@ -602,14 +679,16 @@ pub(super) fn hour(
         .collect();
     let mut held = std::mem::take(&mut mind.company_day);
     let read = &*mind;
+    let at = At::of(world, rules);
     let [level, expected, filled] = held.lived(
         hour_of(world),
         &own,
         (
             &|near| presence::filled(world, rules, (body, read), near, alive),
             &|need| rise(rules, need),
+            ground_of(rules, at),
         ),
-        At::of(world, rules),
+        at,
     );
     mind.company_day = held;
     CompanyHour {
@@ -622,7 +701,7 @@ pub(super) fn hour(
 
 /// What `body`'s level would be answered, in millionths of a day of
 /// need, were those of its notebook `there` with it: each need's level
-/// in the share they fill of what it expects of this hour of the journée
+/// in the share they fill of what it wants of this hour of the journée
 /// ([`hour`]'s answer).
 pub(super) fn answered(
     world: &World,
@@ -647,12 +726,16 @@ pub(super) fn answered(
         &|b| if there(b) { 1000 } else { 0 },
         alive,
     );
+    let whole = presence::filled(world, rules, (body, mind), &|_| 1000, alive);
+    let (rise, ground) = (|need| rise(rules, need), ground_of(rules, at));
     let (mut level, mut answered) = (0, 0);
     for (i, l) in mind.company_day.levels.iter().enumerate() {
         let kept = l.read(at.milli, at.day.1);
         level += kept;
-        if expected[i] > 0 {
-            answered += kept * filled[i].clamp(0, expected[i]) / expected[i];
+        let wants = wanted(&rise, ground, expected[i], whole[i]);
+        if wants > 0 {
+            let share = i128::from(rise(filled[i]).clamp(0, wants));
+            answered += i64::try_from(i128::from(kept) * share / i128::from(wants)).unwrap_or(0);
         }
     }
     (level, answered)
@@ -755,7 +838,7 @@ pub(super) fn set_off(
 mod tests {
     use super::super::lack::Level;
     use super::super::soi::At;
-    use super::Held;
+    use super::{Held, ground_ppm};
     use crate::BodyId;
 
     /// A body of the law's test: its spouse (1) and three others of its
@@ -805,6 +888,7 @@ mod tests {
                         [sum.min(1000) * sociable / 100, 0, 0, 0]
                     },
                     &|need| need * (667_000 * 24 / 22 / 24) / 1000,
+                    ground_ppm(1_000_000, 667_000 * 24 / 22 / 24, 16),
                 ),
                 at,
             );
@@ -845,15 +929,19 @@ mod tests {
     /// small and does not grow from the third journée to the sixth; alone
     /// it rises, peaks, then falls (lower at 16 journées, lower again at
     /// 32); the less sociable pays less; a lone morning that is its habit
-    /// costs less than a first one.
+    /// costs less than a first one. And the ground (lot 4; the project
+    /// lead, 28 December 2026, on the need of the others never dying out
+    /// wholly: « Je suis complètement d'accord. »): alone, the level never
+    /// reaches zero for a sociability above zero and stays bounded, at the
+    /// ceiling its size is computed from; in a group it stays small.
     #[test]
     fn away_in_a_group_stays_small_and_alone_rises_then_falls() {
         // The hunters and the warriors: three of its own, the spouse home.
         let mut group = Lives::settled(100);
-        let group = group.live(6, &|_, who| who != 1);
+        let group = group.live(400, &|_, who| who != 1);
         // The lone explorer.
         let mut alone = Lives::settled(100);
-        let alone = alone.live(32, &|_, _| false);
+        let alone = alone.live(400, &|_, _| false);
         assert!(group[0] > 0, "its spouse is lacked all the same: {group:?}");
         for day in 0..6 {
             assert!(group[day] * 2 < alone[day], "{group:?} / {alone:?}");
@@ -869,9 +957,19 @@ mod tests {
         assert!(alone[31] < alone[15], "lower again at 32: {alone:?}");
         // The one company touches less pays less, the least nothing.
         let mut cool = Lives::settled(20);
-        let cool = cool.live(32, &|_, _| false);
-        for day in 0..32 {
+        let cool = cool.live(400, &|_, _| false);
+        for day in 0..400 {
             assert!(cool[day] < alone[day], "{cool:?} / {alone:?}");
+        }
+        // The ground: alone it never reaches zero nor passes its peak,
+        // and settles at a day of need for the most sociable; in a group
+        // it stays small.
+        assert!(alone.iter().chain(&cool).all(|l| *l > 0), "{cool:?}");
+        assert!(alone.iter().all(|l| *l <= alone[peak]), "{alone:?}");
+        assert!((alone[399] - 1_000_000).abs() < 50_000, "{}", alone[399]);
+        assert!((cool[399] - 200_000).abs() < 10_000, "{}", cool[399]);
+        for day in 0..400 {
+            assert!(group[day] * 2 < alone[day], "day {day}: {}", group[day]);
         }
         let mut loner = Lives::settled(0);
         assert!(loner.live(6, &|_, _| false).iter().all(|l| *l == 0));
@@ -893,7 +991,7 @@ mod tests {
             lone_morning(morning(1)),
         );
         assert!(first > half && half > usual, "{first} / {half} / {usual}");
-        assert_eq!(usual, 0, "nothing expected of its lone hours");
+        assert!(usual > 0, "its ground, in its lone hours of habit too");
     }
 
     /// A list's hours read forward (D85 amended): a part of an hour moves
