@@ -102,6 +102,35 @@ pub struct LackNight {
     pub fed: Vec<LackFed>,
 }
 
+/// What those near fill of `body`'s needs ([`LACK_NEEDS`]), each of its
+/// notebook near by `near` per mille, against nobody near, in per mille
+/// of a day of need: the one reading of what a presence fills
+/// ([`worlds::ties`], the union law; a world of presences with no
+/// places, [`Lives::Near`]), the night's ([`night`]) and the hour's
+/// ([`super::company_day`]). `alive` says whom it believes alive.
+pub(super) fn filled(
+    world: &World,
+    rules: &Content,
+    (body, mind): (&Body, &Mind),
+    near: &dyn Fn(BodyId) -> i64,
+    alive: &dyn Fn(BodyId) -> bool,
+) -> [i64; 4] {
+    let here = body.pos();
+    worlds::ties(
+        world,
+        rules,
+        (body, mind),
+        &Worlds {
+            from: here,
+            to: here,
+            seen: &[],
+            lives: &|b| Some(Lives::Near(0, near(b))),
+            alive,
+        },
+    )
+    .needs
+}
+
 /// `body`'s night read at dawn: what it expected of those of its
 /// notebook, what it received of those `with` it, its lack moved by the
 /// difference, then each expectation by the night itself. `alive` says
@@ -164,21 +193,8 @@ pub(super) fn night(
         .collect();
     // What a night fills of its needs, each of its notebook near by
     // `near` per mille, against a night with nobody.
-    let here = body.pos();
     let filled = |near: &dyn Fn(BodyId) -> i64| -> [i64; 4] {
-        worlds::ties(
-            world,
-            rules,
-            (body, &read),
-            &Worlds {
-                from: here,
-                to: here,
-                seen: &[],
-                lives: &|b| Some(Lives::Near(0, near(b))),
-                alive: &|_| true,
-            },
-        )
-        .needs
+        self::filled(world, rules, (body, &read), near, &|_| true)
     };
     let of = |fed: &[LackFed], who: BodyId| fed.iter().find(|f| f.who == who).copied();
     let expected = filled(&|b| of(&fed, b).map_or(0, |f| f.chance));
@@ -217,9 +233,10 @@ pub(super) fn night(
 
 #[cfg(test)]
 mod tests {
-    /// In shadow: outside the mechanism and its first caller, the brain
-    /// names them only where the kit is given and the night is read and
-    /// told; no weighing reads a level.
+    /// In shadow: outside the mechanism and its callers, the brain names
+    /// them only where the kit is given, the night and the hour are read
+    /// and told, and a set-off home is measured; no weighing reads a
+    /// level.
     #[test]
     fn no_weighing_reads_the_level() {
         let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
@@ -234,11 +251,18 @@ mod tests {
             "presence: presence::Held::default(),",
             "mind.presence.kit(o, nights, soi::At::of(world, rules));",
             "let night = presence::night(world, rules, (body, mind), &with, &alive);",
+            "mod company_day;",
+            "pub use company_day::CompanyHour;",
+            "company_day: company_day::Held,",
+            "company_day: company_day::Held::default(),",
+            "let hour = company_day::hour(world, rules, (body, mind), &with, &alive);",
+            "for s in mind.company_day.take_set_offs() {",
+            "super::company_day::set_off(world, rules, (t.body, mind), (camp, t.night));",
         ];
         let mut seen = 0;
         for file in files {
             let name = file.file_name().unwrap().to_string_lossy().into_owned();
-            if name == "lack.rs" || name == "presence.rs" || name == "belong.rs" {
+            if ["lack.rs", "presence.rs", "belong.rs", "company_day.rs"].contains(&name.as_str()) {
                 continue;
             }
             let text = std::fs::read_to_string(&file).unwrap();
@@ -246,7 +270,7 @@ mod tests {
                 if line.starts_with("//") {
                     continue;
                 }
-                let names = ["presence", "lack::", "Level", "Awaited"]
+                let names = ["presence", "lack::", "Level", "Awaited", "company_day"]
                     .iter()
                     .any(|w| line.contains(w));
                 if names {

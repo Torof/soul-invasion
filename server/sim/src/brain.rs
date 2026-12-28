@@ -116,6 +116,7 @@ mod carte;
 mod causes;
 mod circle;
 mod clock;
+mod company_day;
 mod cost;
 pub mod counted;
 mod course;
@@ -200,6 +201,7 @@ pub use carte::{
 };
 pub use causes::{Cause, CountStep, Counted, Counts, Felt, Tally};
 pub use circle::{CirclesHeld, OwnHeld, StandingsHeld};
+pub use company_day::CompanyHour;
 pub use cost::{
     AGES, ARRIVED_DOING, CORNER_ENDS, CORNER_PLANTS_MAX, Chain, Cost, DONE, Expected, LOOKS, NEWS,
     NEWS_KINDS, PIECES, Parts, Wake, age_group,
@@ -3013,6 +3015,41 @@ pub enum News {
         /// The night's reading.
         night: LackNight,
     },
+    /// `body`'s company at an hour of the clock (D85, in shadow): its
+    /// level in each need after the hour, what its own would fill and
+    /// what those within earshot fill; and its pressing hunger then. A
+    /// measure.
+    CompanyDay {
+        /// Who.
+        body: BodyId,
+        /// When.
+        at: u64,
+        /// The hour's reading.
+        hour: CompanyHour,
+        /// Its pressing hunger ([`crate::Condition::hunger_felt`]), in
+        /// thousandths of a point.
+        hunger: u64,
+    },
+    /// `body` set off home by the rank's rule (D85, in shadow): what its
+    /// company's level is, what those it believes at its home would
+    /// answer of it, what the walk costs it now and its minutes. A
+    /// measure.
+    CompanyHome {
+        /// Who.
+        body: BodyId,
+        /// When.
+        at: u64,
+        /// The night come.
+        night: bool,
+        /// Its level, the needs together, in millionths of a day of need.
+        level: i64,
+        /// What those it believes at its home would answer of it.
+        answered: i64,
+        /// What the walk home costs it now, in per mille of a day of need.
+        walk: i64,
+        /// The walk's minutes, by the way its map knows.
+        minutes: u64,
+    },
     /// `body`'s night (D53, amended 24 November 2026): `others` at its
     /// fire the night of `day`, 0 at no fire; its sociability; whether it
     /// was in its camp's circle (D55, 2 December 2026: a measure of who
@@ -4127,6 +4164,9 @@ pub struct Mind {
     /// The presences it expects in its night and what it lacks of them
     /// (D79, the lack of what is expected, in shadow): read by no choice.
     presence: presence::Held,
+    /// Its company by day, a signal of its body ([`company_day`], D85, in
+    /// shadow): read by no choice.
+    company_day: company_day::Held,
     /// Whose the things are by the effort seen, and what it expects of
     /// what each brings (D80, in shadow).
     belong: belong::Held,
@@ -4712,6 +4752,7 @@ impl Mind {
             embrace: desire::Held::default(),
             deaths_seen: Vec::new(),
             presence: presence::Held::default(),
+            company_day: company_day::Held::default(),
             belong: belong::Held::default(),
             own: Vec::new(),
             beds: Vec::new(),
@@ -7888,6 +7929,9 @@ pub struct Brains {
     /// Each weighing of a move told with its shadow readings
     /// ([`News::MoveRead`], [`moved`]): a measure.
     trace_moves: bool,
+    /// Whether each hour's company and each set-off home are told
+    /// ([`Brains::trace_company`]), read by no weighing.
+    trace_company: bool,
     /// The corner's runs ended since last taken, when asked
     /// ([`Brains::trace_corners`]): who, and why ([`cost::CORNER_ENDS`]'s
     /// index). A measure: nothing reads it.
@@ -8994,6 +9038,13 @@ impl Brains {
         self.trace_moves = true;
     }
 
+    /// Asks each body's company by day to be told at each hour of the
+    /// clock and at each set-off home ([`News::CompanyDay`],
+    /// [`News::CompanyHome`]; D85, in shadow). A measure: nothing reads it.
+    pub fn trace_company(&mut self) {
+        self.trace_company = true;
+    }
+
     /// Asks each corner's run ended to be kept, with who ended it and why,
     /// until taken ([`Brains::take_corner_ends`]; the return measured, 26
     /// December 2026). A measure: nothing reads it.
@@ -9069,6 +9120,7 @@ impl Brains {
             goers: Vec::new(),
             groups: BTreeMap::new(),
             measure_stops: false,
+            trace_company: false,
             count_thoughts: None,
             trace_moves: false,
             corners_told: None,
@@ -9742,6 +9794,7 @@ impl Brains {
         let mut due = self.sweep_minds(world, rules, now);
         self.cost.nanos.sweep += cost::since(swept);
         self.live_cold_woken(world, rules);
+        self.company_hours(world, rules, now);
         self.cost.mind_ticks += u64::try_from(self.minds.len()).unwrap_or(u64::MAX);
         self.sync_camps(world, rules);
         if std::mem::take(&mut self.dusk) {
@@ -11529,6 +11582,62 @@ impl Brains {
                 sociable: mind.sociable,
                 at_fire: circle_of.contains_key(&id),
             });
+        }
+    }
+
+    /// Company by day, a signal of the body (D85, in shadow,
+    /// [`company_day`]): at each hour of the clock, each living body past
+    /// infancy reads who is within earshot of where it stands
+    /// (`trials.imitate_tiles`, the night's reach), awake or asleep. Read
+    /// by no choice; told to the measure when asked
+    /// ([`Brains::trace_company`]), with its set-offs home since the last
+    /// tick.
+    fn company_hours(&mut self, world: &World, rules: &Content, now: u64) {
+        let told = self.trace_company;
+        // Its set-offs home since the last tick, told or dropped.
+        for (&id, mind) in &mut self.minds {
+            for s in mind.company_day.take_set_offs() {
+                if told {
+                    self.news.push(News::CompanyHome {
+                        body: id,
+                        at: s.at,
+                        night: s.night,
+                        level: s.level,
+                        answered: s.answered,
+                        walk: s.walk,
+                        minutes: s.minutes,
+                    });
+                }
+            }
+        }
+        if rules.needs.company.alone_hour_percent == 0 || !now.is_multiple_of(hour(world)) {
+            return;
+        }
+        let reach = i32::try_from(rules.needs.trials.imitate_tiles).unwrap_or(i32::MAX);
+        let deaths = &self.deaths;
+        for (&id, mind) in &mut self.minds {
+            let Some(body) = world.body(id) else {
+                continue;
+            };
+            if body.condition().vitality.points() == 0 || world.is_infant(body, rules) {
+                continue;
+            }
+            let here = body.pos();
+            let with = |o: BodyId| {
+                world.body(o).is_some_and(|ob| {
+                    ob.condition().vitality.points() > 0 && within(ob.pos(), here, reach)
+                })
+            };
+            let alive = |b: BodyId| deaths.believed_alive(world, id, b);
+            let hour = company_day::hour(world, rules, (body, mind), &with, &alive);
+            if told {
+                self.news.push(News::CompanyDay {
+                    body: id,
+                    at: now,
+                    hour,
+                    hunger: body.condition().hunger_felt(&rules.needs),
+                });
+            }
         }
     }
 

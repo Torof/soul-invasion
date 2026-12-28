@@ -716,7 +716,7 @@ mod tests {
             "mind.belong.served(*by, *item, At::of(world, rules));",
             "mind.belong.served(by, thing, At::of(world, rules));",
             "let parts = mind.belong.parts(item, hands, At::of(world, rules));",
-            "if name == \"lack.rs\" || name == \"presence.rs\" || name == \"belong.rs\" {",
+            "if [\"lack.rs\", \"presence.rs\", \"belong.rs\", \"company_day.rs\"].contains(&name.as_str()) {",
         ];
         let mut seen = 0;
         for file in files {

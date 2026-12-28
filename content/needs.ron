@@ -1169,10 +1169,26 @@
     //                         straight line between; with fewer, what is
     //                         lacking falls in proportion, and more add
     //                         nothing;
+    // Company as a signal of the body that runs all day as by night (D85,
+    // 28 December 2026, IN SHADOW: read by no choice): it rises while a
+    // body is with none of its own and is answered by those present.
+    // alone_hour_percent: 100 — RÉGLÉ, never tuned on a behaviour: what an
+    //                         hour with none of its own raises the signal,
+    //                         at its emptiest, in percent of what an hour
+    //                         of a fast raises the pressing hunger
+    //                         (liver_empties, a full liver's stretch:
+    //                         667 thousandths in 22 hours). One figure
+    //                         read, a weak source: 40 adults of today, ten
+    //                         hours alone, the same craving response to
+    //                         pictures of people as after ten hours of
+    //                         fasting to pictures of food (Tomova et al.
+    //                         2020); nothing measured among foragers.
+    //                         0: no signal.
     company: (
         alone_permille: 1000, // réglé (no source)
         enough_loner: 2, // réglé (no source)
         enough_sociable: 6, // réglé (no source)
+        alone_hour_percent: 100, // réglé (Tomova et al. 2020, weak)
     ),
     // Moving home, a consequence and never a goal (D50, D53, D56, amended
     // 24 November 2026; the project lead: "le déménagement est une

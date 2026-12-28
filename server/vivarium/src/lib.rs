@@ -2903,6 +2903,7 @@ pub fn run_watched(
     brains.measure_stops();
     // Each weighing of a move traced (25 December 2026): a measure.
     brains.trace_moves();
+    brains.trace_company();
     brains.trace_corners();
     // Each thought told, for the counters of the thought's moments (lot P0
     // of the thought), with the objectives' probe.
@@ -4307,6 +4308,8 @@ pub fn run_watched(
                 | News::Asked { .. }
                 | News::Company { .. }
                 | News::Lack { .. }
+                | News::CompanyDay { .. }
+                | News::CompanyHome { .. }
                 | News::Route { .. }
                 | News::ObstacleKept { .. }
                 | News::Detour { .. }
