@@ -101,7 +101,7 @@ impl LackProbe {
                         b,
                         c,
                         d,
-                        hour.whole.iter().sum(),
+                        hour.expected.iter().sum(),
                         hour.filled.iter().sum(),
                         int(*hunger),
                         i64::from(hour.home),
@@ -213,7 +213,7 @@ impl LackProbe {
             "by_day": {
                 "hours_columns": [
                     "tick", "intimate_ppm", "relational_ppm", "collective_ppm", "care_ppm",
-                    "own_would_fill_permille", "near_fill_permille", "hunger_felt_milli_points",
+                    "expected_permille", "near_fill_permille", "hunger_felt_milli_points",
                     "at_home",
                 ],
                 "hours": self.hours.iter().map(|(b, h)| json!([b.0, h])).collect::<Vec<_>>(),
