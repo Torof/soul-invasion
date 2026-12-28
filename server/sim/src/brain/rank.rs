@@ -442,6 +442,8 @@ pub(super) fn decide_own(
     // Asleep, it sees nobody.
     if !body.condition().asleep {
         super::others::see_own(world, rules, here, mind);
+        // And of where it believed each today (D85 amended, in shadow).
+        super::company_day::look(world, rules, here, mind);
         // Those its hand feeds, seen eating and seen at all (weighing step
         // 6, [`super::eaten`]).
         super::eaten::look(world, rules, (body, here), mind);
@@ -1273,6 +1275,10 @@ fn weigh_now(
     } else {
         shadow::stays_home(world, rules, (id, body), mind, (&dark_of, &beds))
     };
+    // Its lists priced by its company (D85 amended, in shadow: a measure).
+    if let Some(priced) = weighed.as_ref().and_then(|w| w.company) {
+        mind.company_day.weighed(priced);
+    }
     // Its bed at home is its list's last objective: its walk there goes
     // when its hour came, with no weighing ([`super::course`]).
     let bed = (away && sleeps_home)

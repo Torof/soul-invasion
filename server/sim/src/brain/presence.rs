@@ -235,8 +235,10 @@ pub(super) fn night(
 mod tests {
     /// In shadow: outside the mechanism and its callers, the brain names
     /// them only where the kit is given, the night and the hour are read
-    /// and told, and a set-off home is measured; no weighing reads a
-    /// level.
+    /// and told, a set-off home is measured, a word heard at the fire is
+    /// kept, what is seen of where its own were believed is read, and a
+    /// weighing and an outing are priced for the measure; no weighing
+    /// reads a level.
     #[test]
     fn no_weighing_reads_the_level() {
         let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
@@ -252,12 +254,19 @@ mod tests {
             "mind.presence.kit(o, nights, soi::At::of(world, rules));",
             "let night = presence::night(world, rules, (body, mind), &with, &alive);",
             "mod company_day;",
-            "pub use company_day::CompanyHour;",
+            "pub use company_day::{CompanyHour, CompanyOuting, CompanyWeighed};",
             "company_day: company_day::Held,",
             "company_day: company_day::Held::default(),",
             "let hour = company_day::hour(world, rules, (body, mind), &with, &alive);",
             "for s in mind.company_day.take_set_offs() {",
             "super::company_day::set_off(world, rules, (t.body, mind), (camp, t.night));",
+            "use super::company_day::{CompanyWeighed, Reader as CompanyReader};",
+            "super::company_day::look(world, rules, here, mind);",
+            "mind.company_day.weighed(priced);",
+            "for priced in mind.company_day.take_weighings(told) {",
+            "mind.company_day.heard(who, today, key);",
+            "company_day::outing(world, rules, (body, mind), &read, choice.1, &goes)",
+            "words: mind.company_day.words_for(today),",
         ];
         let mut seen = 0;
         for file in files {

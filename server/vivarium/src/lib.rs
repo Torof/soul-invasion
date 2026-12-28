@@ -4310,6 +4310,8 @@ pub fn run_watched(
                 | News::Lack { .. }
                 | News::CompanyDay { .. }
                 | News::CompanyHome { .. }
+                | News::CompanyWeighed { .. }
+                | News::CompanyFire { .. }
                 | News::Route { .. }
                 | News::ObstacleKept { .. }
                 | News::Detour { .. }

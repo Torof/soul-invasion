@@ -71,6 +71,18 @@ impl Level {
         self.moved = at.milli;
         self.level
     }
+
+    /// A share of an occasion, `permille` of it: the level moves by that
+    /// share of what the whole occasion would move it (an hour's law read
+    /// of a part of an hour). The level after.
+    pub(super) fn part(&mut self, expected: i64, received: i64, at: At, permille: i64) -> i64 {
+        let kept = self.read(at.milli, at.day.1);
+        let mut whole = *self;
+        let after = whole.occasion(expected, received, at);
+        self.level = kept + (after - kept) * permille.clamp(0, 1000) / 1000;
+        self.moved = at.milli;
+        self.level
+    }
 }
 
 /// What a mind expects, each thing by its key: the chance it comes at
