@@ -79,6 +79,13 @@ pub(super) struct Ground<'a> {
     pub(super) light: u64,
 }
 
+/// What one visit to `spot` costs from a point whose walk there, one
+/// way, costs `walk` per mille of a day of need: the walk there and back
+/// and the effort at the spot, in millionths of a day of need.
+pub(super) fn visit(walk: i64, spot: &Answer) -> i64 {
+    walk.saturating_mul(2_000).saturating_add(spot.effort)
+}
+
 /// What each thing `asked` costs a journée lived from `point` (the
 /// module's text), in their order.
 pub(super) fn read(point: Pos, asked: &[Asked], ground: &Ground<'_>) -> Vec<Got> {
@@ -93,7 +100,7 @@ pub(super) fn read(point: Pos, asked: &[Asked], ground: &Ground<'_>) -> Vec<Got>
                     let (minutes, cost) = (ground.walk)(point, s.at);
                     let v = i64::try_from(visits).unwrap_or(i64::MAX);
                     (
-                        (cost.saturating_mul(2_000) + s.effort).saturating_mul(v) / 1_000_000,
+                        visit(cost, s).saturating_mul(v) / 1_000_000,
                         (minutes.saturating_mul(2) + s.minutes).saturating_mul(visits) / 1000,
                         (s.at.y, s.at.x),
                     )
