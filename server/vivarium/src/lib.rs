@@ -1016,7 +1016,7 @@ pub struct DecisionYear {
     /// aside, joins weighed by a reputation, questions asked, answered
     /// with a place; and of those who said nothing: carrying their stock,
     /// knowing no place bearing, every place taken whole.
-    pub review: [u32; 9],
+    pub review: [u32; 8],
     /// What was gathered, in per cent of a day of the need, summed over
     /// the days, by act ([`Act::ALL`]'s order).
     pub need_percent: [u64; ACTS],
@@ -5469,7 +5469,6 @@ fn add_review(counts: &mut DecisionYear, review: &sim::brain::EveningReview) {
         review.weighed,
         review.asked,
         review.answered,
-        review.stocked,
         review.no_place,
         review.all_taken,
     ];

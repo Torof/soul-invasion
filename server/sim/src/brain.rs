@@ -2578,9 +2578,6 @@ pub struct EveningReview {
     pub asked: u32,
     /// Of them, answered with a place.
     pub answered: u32,
-    /// Those who said nothing because they carry their stock and a day's
-    /// need (a measure of the « nothing » days).
-    pub stocked: u32,
     /// Those who said nothing knowing no place bearing now.
     pub no_place: u32,
     /// Those who said nothing, every place they weighed taken whole.
@@ -13330,24 +13327,11 @@ impl Brains {
                 said.insert(id, (Act::Alone, Some(spot), None, 0));
                 continue;
             }
-            let here = world.body(id).map_or(mind.ways.home, Body::pos);
-            if carried_read(world, rules, id, &mind.stores)
-                + pooling::laid_kj(world, rules, here, mind)
-                >= if carry::holds(rules, mind) {
-                    mind.far.tonight()
-                } else {
-                    0
-                } + mind.stores.need_kj()
-            {
-                // It holds what it wants for tomorrow and tomorrow's
-                // meals on top, carried or laid where it sleeps (D58,
-                // amended 25 November 2026, then 18 December 2026): it
-                // stays.
-                unreserve(&mut reserved, &mut rooms, id);
-                review.stocked += 1;
-                said.insert(id, (Act::Nothing, None, None, 0));
-                continue;
-            }
+            // (Before, 28 December 2026, D76 amended: one holding what
+            // tonight asks and a day's eating on top, carried or laid,
+            // said nothing here and stayed, a written piece, « I hold
+            // enough: I stay ». Its moments met are worth nothing more
+            // in its weighing; nothing here tells it to stay.)
             // It goes looking when the best it knows is poor against what
             // it hopes of land it does not know (O25, 4 December 2026):
             // the richest hour it believes a crop bearing now gives, at

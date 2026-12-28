@@ -1549,7 +1549,7 @@ fn decisions_json(dec: &DecisionYear) -> Value {
             "weighed_joins": dec.review[3],
             "asked": dec.review[4],
             "answered": dec.review[5],
-            "said_nothing": {"stocked": dec.review[6], "no_place": dec.review[7], "all_taken": dec.review[8]},
+            "said_nothing": {"no_place": dec.review[6], "all_taken": dec.review[7]},
             "set_aside_days": by_act(dec.aside_days),
             "set_aside_fed_days": by_act(dec.aside_fed),
         },
