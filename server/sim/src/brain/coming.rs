@@ -10,7 +10,7 @@
 //! the weighing names it beyond the one line that has it counted.
 //!
 //! **The law.** A head lived a need every journée it lived: each journée
-//! to come is a moment as a far moment is ([`super::far`]), nearer and
+//! to come is a moment as a far moment is (`super::far`), nearer and
 //! sure. It holds four things: in how many journées; what it asks (what
 //! the head believes it and those its hand feeds eat in a journée, the
 //! far moment's own reading); and what it costs with nothing made ready,
@@ -23,13 +23,13 @@
 //! relieved whole is worth nothing more.
 //!
 //! **The next answer's price** is the reading of a point
-//! ([`super::dwell`]) made from where it sleeps, with the spots its
-//! memory keeps today ([`super::asks::spots`]) that it believes will still
+//! (`super::dwell`) made from where it sleeps, with the spots its
+//! memory keeps today (`super::asks::spots`) that it believes will still
 //! answer on that journée: what a journée's asking costs from there, walks
 //! and effort, the share the light leaves unanswered costing the need
 //! itself. A spot still answers on a journée while the head believes its
 //! crop bears: as long as its last crop bore as it lived it
-//! ([`super::Seasons::bears_for`]); one it never lived to its end it
+//! (`super::Seasons::bears_for`); one it never lived to its end it
 //! believes as it last saw it. With no spot left on a journée there is no
 //! next answer: the moment costs the need itself.
 //!
@@ -38,11 +38,11 @@
 //! relieves anything and there is nothing to read.
 //!
 //! **No number of ours.** Every quantity is one the brain already holds:
-//! its usual day's eating and its mouths' ([`super::eaten::asks`]), what
+//! its usual day's eating and its mouths' (`super::eaten::asks`), what
 //! each food keeps ([`super::store::Stores::keep`]), what it laid as it
-//! knows it ([`super::pooling::laid_lots`]), what it carries, its
-//! patience ([`super::Mind::half_days`]), the hour's cost as the far
-//! moment's measure counts it ([`super::sequel::hour_cost`]).
+//! knows it (`super::pooling::laid_lots`), what it carries, its
+//! patience (`super::Mind::half_days`), the hour's cost as the far
+//! moment's measure counts it (`super::sequel::hour_cost`).
 //!
 //! Simplifications, named: a journée that falls within a far moment held
 //! is counted here as any other (« a need is counted once » is the lot
