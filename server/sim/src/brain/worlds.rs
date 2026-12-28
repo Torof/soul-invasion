@@ -24,7 +24,6 @@
 //! going because the other goes). Nothing here names a family, a
 //! campement or a tribe: places, people seen, ties that weigh.
 
-use super::circle::Close;
 use super::place::falls;
 use super::{Mind, far, within};
 use crate::content::Content;
@@ -185,8 +184,8 @@ impl Union {
 /// (decision lot 2, 19 December 2026: a tie is held; before, one
 /// `moving.loss_percent` for all), against the world
 /// it stays in. One with it in both worlds weighs nothing either way;
-/// one whose place it never knew, nothing, as one it saw gone from
-/// where it believed it ([`Close::believed_at`]). Nothing is read from the
+/// one whose place it never knew, nothing, as one whose home it
+/// doubts ([`Mind::lives_at`]). Nothing is read from the
 /// world: who lives where, alive or not, is its notebook, what it saw at
 /// the fire, and the words said there.
 #[allow(
@@ -207,9 +206,8 @@ pub(super) fn ties(
     let reach = mind.reach_tiles(rules);
     let loss = mind.loss_percent(rules);
     let v = |x: i64| if x >= 0 { x } else { x * loss / 100 };
-    let lives = |b: BodyId| {
-        (w.lives)(b).or_else(|| mind.close(b).and_then(Close::believed_at).map(Lives::At))
-    };
+    let today = super::today_u32(world);
+    let lives = |b: BodyId| (w.lives)(b).or_else(|| mind.lives_at(b, today).map(Lives::At));
     let young_days = i64::from(rules.needs.pooling.fed_until_years)
         * i64::from(world.calendar().days_per_age_year().max(1));
     let young = |born: i64| world.today() - born < young_days;
@@ -590,7 +588,7 @@ pub(super) fn one(
         return 0;
     };
     (w.lives)(who)
-        .or(c.believed_at().map(Lives::At))
+        .or(mind.lives_at(who, super::today_u32(world)).map(Lives::At))
         .map_or(0, |l| {
             mind.tie_of(world, rules, body, c) * (l.near(w.to, reach) - l.near(w.from, reach))
                 / 1000

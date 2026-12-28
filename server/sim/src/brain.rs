@@ -23971,7 +23971,7 @@ fn projected_ties(
         if seen.contains(&b) {
             return Some(Lives::With);
         }
-        let at = mind.close(b)?.believed_at()?;
+        let at = mind.lives_at(b, today_u32(world))?;
         Some(if within(at, home, chain) {
             Lives::With
         } else {
@@ -41292,19 +41292,45 @@ mod tests {
     }
 
     #[test]
-    fn one_seen_gone_from_where_it_was_believed_weighs_nothing() {
-        // A verified fact corrects the belief: stood in sight of where it
-        // believed one of its notebook lived, not seeing it, the mind no
-        // longer believes it there, and knows no other place of it.
-        let (world, rules, mut brains, _, to) = notebook_camp();
+    fn an_absence_says_out_only_one_beyond_the_lived_one_doubts_the_home() {
+        // D79 amended (28 December 2026): where one IS now and where one
+        // LIVES are two beliefs. The woman's morning (seed 829): she
+        // stands at their camp, he is out gathering. She no longer
+        // believes him there now; she still believes he lives there, and
+        // he weighs at home as before.
+        let (mut world, rules, mut brains, camp, to) = notebook_camp();
         let none = |_: BodyId| None;
+        let today = today_u32(&world);
         let believed = ties_of((&world, &rules, &brains), to, &[], &none);
         assert!(believed.mine < 0, "{believed:?}");
-        for c in &mut brains.minds.get_mut(&BodyId(1)).unwrap().own {
-            c.gone_from = c.at;
-        }
+        let mind = brains.minds.get_mut(&BodyId(1)).unwrap();
+        mind.kin.insert(
+            BodyId(2),
+            search::KinSeen::sat_with(search::Tie::Spouse, today, camp),
+        );
+        mind.own[0].gone_from = mind.own[0].at;
+        assert_eq!(mind.own[0].believed_at(), None, "not there now");
+        assert_eq!(mind.lives_at(BodyId(2), today), Some(camp), "lives there");
+        let morning = ties_of((&world, &rules, &brains), to, &[], &none);
+        assert_eq!(morning, believed, "one absence moves no tie");
+        // Away from the fire longer than it ever knew him to stay away
+        // and come back (never, here), and still not seen at home: she
+        // doubts he lives there, knows no other place of him, and he
+        // weighs nothing (the spouses who crossed, seed 611).
+        world.tick.0 += 2 * world.calendar().ticks_per_day();
+        let later = today_u32(&world);
+        assert_eq!(brains.minds[&BodyId(1)].lives_at(BodyId(2), later), None);
         let gone = ties_of((&world, &rules, &brains), to, &[], &none);
         assert_eq!((gone.mine, gone.per_day), (0, 0), "{gone:?}");
+        // The next thing learnt of where he lives gives him a place again.
+        let mind = brains.minds.get_mut(&BodyId(1)).unwrap();
+        mind.own_lives_at(BodyId(2), to);
+        assert_eq!(mind.lives_at(BodyId(2), later), Some(to));
+        // One of whom it holds no lived belief of absences is never
+        // doubted by an absence.
+        mind.kin.clear();
+        mind.own[0].gone_from = mind.own[0].at;
+        assert_eq!(mind.lives_at(BodyId(2), later), Some(to));
     }
 
     #[test]

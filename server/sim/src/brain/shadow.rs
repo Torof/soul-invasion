@@ -3475,12 +3475,15 @@ mod tests {
         // Where it believes it: where it knows it lives, from its memory.
         assert_eq!(unseen[0].bed, Some(camp));
         // Standing where it believed it and not seeing it, it believes it
-        // there no more; what it showed last is still what it showed.
+        // there no more now; what it showed last is still what it showed,
+        // and one absence does not say it sleeps there no more (D79
+        // amended, 28 December 2026: where it lives is another belief).
         see_own(&world, &rules, camp, brains.minds.get_mut(&id).unwrap());
         assert_eq!(brains.minds.get(&id).unwrap().own[0].seen, kept);
+        assert_eq!(brains.minds[&id].own[0].believed_at(), None);
         let gone = held(&world, &brains);
         assert_eq!((gone[0].hunger, gone[0].size), (20_000, 450));
-        assert_eq!(gone[0].bed, None, "not where it believed it");
+        assert_eq!(gone[0].bed, Some(camp), "out, not moved away");
         // Seen again, it is held as it shows now.
         world.bodies[1].at = Pos::new(camp.x + 1, camp.y).centre();
         see_own(&world, &rules, camp, brains.minds.get_mut(&id).unwrap());
