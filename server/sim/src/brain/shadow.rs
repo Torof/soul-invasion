@@ -94,6 +94,7 @@
 //! mind, the world or the memory, draws, or searches a way: the thought
 //! ([`super::rank`]) enacts the winner's first step through its proposer.
 
+use super::company_day::{CompanyWeighed, Reader as CompanyReader};
 use super::expect::{self, Expectation, Holder, Holds};
 use super::others::Others;
 use super::rank::Step;
@@ -756,6 +757,9 @@ pub(super) struct Weighed {
     /// An owner's loss weighed against one of its lists, and whether it
     /// decided (a measure, [`super::heap::against`]).
     pub(super) owner: Option<bool>,
+    /// Its lists priced by its company, by day away from its home (D85
+    /// amended, in shadow: a measure, read by no choice).
+    pub(super) company: Option<CompanyWeighed>,
     /// The need its winner serves, if any.
     served: Option<usize>,
 }
@@ -2318,6 +2322,7 @@ impl FoodLaw {
 }
 
 /// A sequence: its moment, its steps and the rival it holds.
+#[derive(Clone, Copy)]
 struct Sequence {
     moment: Moment,
     steps: [(Option<Piece>, Part); 3],
@@ -2749,6 +2754,112 @@ pub(super) fn weigh(
             flips: pick(&true_values).0 != win,
         }
     });
+    // What its lists would be worth priced by its company (D85 amended,
+    // in shadow, [`CompanyReader`]): by day away from its home, the same
+    // lists read again by the same laws, each less what its hours cost of
+    // company with those it believes where they are spent, beside two
+    // walks no list holds, home now and to where it believes one of its
+    // own today. A measure: what the reading touched is put back, and no
+    // choice reads it.
+    let company = (laws.light_min > 0 && !(beds.at_camp)(here))
+        .then(|| CompanyReader::asked(world, rules, (body, mind)))
+        .flatten()
+        .map(|reader| {
+            let (paths, dark) = (mind.carte.cost.paths.get(), laws.dark.borrow().clone());
+            let walk_to = |to: Pos| Sequence {
+                moment: Moment::Take,
+                steps: [(Some(Piece::way(to, 0, 0)), Part::Whole), none, none],
+                lets_h_go: hold.is_some(),
+                rival: None,
+            };
+            let mut all = seqs.clone();
+            let home = beds.home.map(|_| {
+                all.push(walk_to(beds.camp));
+                all.len() - 1
+            });
+            let own = reader.own_elsewhere(&[here, beds.camp]).map(|(to, by)| {
+                all.push(walk_to(to));
+                (all.len() - 1, by)
+            });
+            let ends = project(&all);
+            // Each list's hours and where: its pieces, the light left
+            // where it ends, its walk to its bed.
+            let hours = |q: &Sequence, sleeps_home: bool| -> Vec<(Pos, u64)> {
+                let end = q
+                    .steps
+                    .iter()
+                    .rev()
+                    .find_map(|(p, _)| p.map(|p| p.key.at))
+                    .unwrap_or(here);
+                let night = match beds.home {
+                    Some(night) if sleeps_home => night,
+                    _ => Night {
+                        bed: end,
+                        warmth: (beds.warmth)(end),
+                    },
+                };
+                laws.night.set(night);
+                let mut s = start;
+                let mut out = Vec::with_capacity(5);
+                for (p, part) in &q.steps {
+                    if let Some(p) = p {
+                        let from = s.min;
+                        laws.piece(ctx, &mut s, p, *part);
+                        out.push((s.pos, s.min - from));
+                    }
+                }
+                let walk = if s.pos == night.bed {
+                    0
+                } else {
+                    worth::walk_minutes(world, rules, body, laws.tiles(s.pos, night.bed))
+                };
+                let left = laws.light_min.saturating_sub(s.min);
+                out.push((s.pos, left.saturating_sub(walk)));
+                out.push((night.bed, walk.min(left)));
+                out
+            };
+            let prices: Vec<i64> = all
+                .iter()
+                .zip(&ends)
+                .map(|(q, e)| reader.price(&hours(q, e.1)))
+                .collect();
+            let net: Vec<i64> = ends
+                .iter()
+                .zip(&prices)
+                .map(|(e, p)| e.0.value - p)
+                .collect();
+            let (mut chosen, _) = pick(&net[..seqs.len()]);
+            let mut class = if chosen == win { 0 } else { 3 };
+            for (i, c) in [(home, 1), (own.map(|o| o.0), 2)] {
+                if let Some(i) = i.filter(|&i| net[i] > net[chosen]) {
+                    (chosen, class) = (i, c);
+                }
+            }
+            let first_of = |q: &Sequence| {
+                q.steps[0]
+                    .0
+                    .map_or((Kind::Endure, here), |p| (p.key.kind, p.key.at))
+            };
+            let read = |i: usize| (ends[i].0.value, prices[i]);
+            let home_tiles = mind.walk_home(rules, here);
+            mind.carte.cost.paths.set(paths);
+            *laws.dark.borrow_mut() = dark;
+            CompanyWeighed {
+                at: world.tick().0,
+                real: first_of(&seqs[win]),
+                held: starts_h(&seqs[win]),
+                real_value: ends[win].0.value,
+                real_price: prices[win],
+                pick: class,
+                pick_first: first_of(&all[chosen]),
+                pick_value: ends[chosen].0.value,
+                pick_price: prices[chosen],
+                home: home.map(read),
+                own: own.map(|(i, by)| (by, ends[i].0.value, prices[i])),
+                level: reader.level(),
+                home_minutes: worth::walk_minutes(world, rules, body, home_tiles),
+            }
+        });
     let q = &seqs[win];
     // What follows reads its winner's pieces in its winner's night.
     let sleeps_home = ends[win].1;
@@ -2914,6 +3025,7 @@ pub(super) fn weigh(
         far_decided: far_decided.then(|| mind.far.nearest()).flatten(),
         loaded,
         owner,
+        company,
         served,
     })
 }

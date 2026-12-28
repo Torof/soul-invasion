@@ -201,7 +201,7 @@ pub use carte::{
 };
 pub use causes::{Cause, CountStep, Counted, Counts, Felt, Tally};
 pub use circle::{CirclesHeld, OwnHeld, StandingsHeld};
-pub use company_day::CompanyHour;
+pub use company_day::{CompanyHour, CompanyOuting, CompanyWeighed};
 pub use cost::{
     AGES, ARRIVED_DOING, CORNER_ENDS, CORNER_PLANTS_MAX, Chain, Cost, DONE, Expected, LOOKS, NEWS,
     NEWS_KINDS, PIECES, Parts, Wake, age_group,
@@ -3049,6 +3049,31 @@ pub enum News {
         walk: i64,
         /// The walk's minutes, by the way its map knows.
         minutes: u64,
+    },
+    /// `body`'s weighing by day away from its home, priced by its company
+    /// (D85 amended, in shadow). A measure.
+    CompanyWeighed {
+        /// Who.
+        body: BodyId,
+        /// The reading.
+        priced: CompanyWeighed,
+    },
+    /// What `body` holds after the evening's talk of where its own go on
+    /// the journée `day`, and its own outing said priced by its company
+    /// (D85 amended, in shadow). A measure.
+    CompanyFire {
+        /// Who.
+        body: BodyId,
+        /// The journée the words are for.
+        day: u32,
+        /// Those of its notebook.
+        own: u32,
+        /// Those of them it heard say where they go that journée, each
+        /// with the place said.
+        words: Vec<(BodyId, PlaceKey)>,
+        /// The places it weighed, when it weighed any: see
+        /// [`CompanyOuting`].
+        outing: Option<CompanyOuting>,
     },
     /// `body`'s night (D53, amended 24 November 2026): `others` at its
     /// fire the night of `day`, 0 at no fire; its sociability; whether it
@@ -11610,6 +11635,14 @@ impl Brains {
                 }
             }
         }
+        // Its weighings priced since the last tick, told or dropped.
+        for (&id, mind) in &mut self.minds {
+            for priced in mind.company_day.take_weighings(told) {
+                if told {
+                    self.news.push(News::CompanyWeighed { body: id, priced });
+                }
+            }
+        }
         if rules.needs.company.alone_hour_percent == 0 || !now.is_multiple_of(hour(world)) {
             return;
         }
@@ -13193,6 +13226,8 @@ impl Brains {
         // kept for them.
         let mut reserved: BTreeMap<BodyId, (BodyId, PlaceKey)> = BTreeMap::new();
         let mut asked_of: BTreeMap<BodyId, (BodyId, u8)> = BTreeMap::new();
+        // Each outing said, priced by its company (D85 amended, a measure).
+        let mut outings: BTreeMap<BodyId, CompanyOuting> = BTreeMap::new();
         let mut crowded = 0;
         // The moves tonight: their leaders' new homes, and whose word each
         // who goes followed.
@@ -13321,6 +13356,7 @@ impl Brains {
             }
             let parents = [body.mother(), body.father()];
             let weighed = !list.is_empty();
+            let listed: Vec<(PlaceKey, i64)> = list.iter().map(|l| (l.0, l.3)).collect();
             let mut choice = (Act::Nothing, None, None, 0);
             for (key, room, own, worth) in list {
                 if let Some(&(_, heard_taken, caller)) = heard.get(&key) {
@@ -13428,6 +13464,31 @@ impl Brains {
                     review.all_taken += 1;
                 } else {
                     review.no_place += 1;
+                }
+            }
+            // Its outing priced by its company (D85 amended, in shadow: a
+            // measure, what the reading touched put back).
+            if self.trace_company
+                && let (Some(body), Some(mind)) = (world.body(id), self.minds.get(&id))
+            {
+                let paths = mind.carte.cost.paths.get();
+                let read: Vec<(PlaceKey, u64, i64)> = listed
+                    .iter()
+                    .filter_map(|&(key, worth)| {
+                        let others = heard.get(&key).map_or(0, |g| g.1);
+                        let (minutes, net) =
+                            outing_read(rules, world, (mind, body), camp, (key, others, worth))?;
+                        Some((key, minutes, net))
+                    })
+                    .collect();
+                mind.carte.cost.paths.set(paths);
+                let goes = |b: BodyId, key: PlaceKey| {
+                    self.ears.hears(id, b) && said.get(&b).is_some_and(|s| s.1 == Some(key))
+                };
+                if let Some(o) =
+                    company_day::outing(world, rules, (body, mind), &read, choice.1, &goes)
+                {
+                    outings.insert(id, o);
                 }
             }
             said.insert(id, choice);
@@ -13660,6 +13721,32 @@ impl Brains {
         }
         if !gone.is_empty() {
             self.heard_going.push((present.to_vec(), gone));
+        }
+        // Each present heard who goes where tomorrow (D85 amended, in
+        // shadow): the word of each of its own its ears heard is kept for
+        // that journée, the place said. Read by no choice.
+        for &p in present {
+            let Some(mind) = self.minds.get_mut(&p) else {
+                continue;
+            };
+            for (&who, s) in &said {
+                if let Some(key) = s.1
+                    && self.ears.hears(p, who)
+                    && mind.close(who).is_some()
+                {
+                    mind.company_day.heard(who, today, key);
+                }
+            }
+            if self.trace_company {
+                let own = mind.own.iter().filter(|c| c.who != p).count();
+                self.news.push(News::CompanyFire {
+                    body: p,
+                    day: today,
+                    own: u32::try_from(own).unwrap_or(u32::MAX),
+                    words: mind.company_day.words_for(today),
+                    outing: outings.get(&p).copied(),
+                });
+            }
         }
         self.start_move(
             world,
@@ -19475,6 +19562,41 @@ fn choices(
         .take(usize::try_from(dec.choices).unwrap_or(usize::MAX))
         .map(|(worth, _, key, plants, own)| (key, plants, own, worth))
         .collect()
+}
+
+/// The outing to the place `key` from `camp` as [`choices`] reads it,
+/// `others` heard going there, worth `worth` an hour: its minutes (the
+/// walk there, the gathering while the light lasts, the walk home) and
+/// what it nets an hour, in millionths of a day of its need. A measure
+/// (D85 amended, in shadow).
+fn outing_read(
+    rules: &Content,
+    world: &World,
+    (mind, body): (&Mind, &Body),
+    camp: Pos,
+    (key, others, worth): (PlaceKey, u32, i64),
+) -> Option<(u64, i64)> {
+    let place = mind.places.get(&key)?;
+    let seen = place.bearing(&mind.seasons)?;
+    let bears = mind.seasons.now(seen.kind).map(|b| mind.stores.believed(b));
+    let plants = place.bearing_count(&mind.seasons).max(1);
+    let (_, gathered_umin) = load(bears, share(seen.best_kj, plants, others), mind.room_g);
+    let at = place_centre(key, place_side(rules));
+    let trip = mind.trip();
+    let there_umin = mind
+        .walk_cost(world, rules, (camp, at))
+        .saturating_mul(trip.tile_umin);
+    let window = trip.light_umin.saturating_sub(there_umin);
+    let home_umin = mind.walk_home(rules, at).saturating_mul(trip.tile_umin);
+    let minutes = there_umin
+        .saturating_add(gathered_umin.min(window))
+        .saturating_add(home_umin)
+        / 1_000_000;
+    let need = i64::try_from(need_kj_per_day(rules, body))
+        .unwrap_or(i64::MAX)
+        .max(1);
+    let net = worth.saturating_mul(1_000_000) / need;
+    Some((minutes, net))
 }
 
 /// What one more gatherer gets an hour at a place of `plants` holding
