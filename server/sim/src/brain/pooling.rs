@@ -327,24 +327,6 @@ pub(super) fn laid_lots(world: &World, rules: &Content, here: Pos, mind: &Mind) 
         .collect()
 }
 
-/// [`laid_kj`] of the heaps its eyes reach from `here` alone, as they lie
-/// now: its store as it is seen where it stands (21 December 2026, the
-/// project lead: « On calcule pas dans sa tête ce qu'il y a à la réserve
-/// au préalable quand on est en train de cueillir »). Out of sight of
-/// its camp, none: a trip ends on what it carries, its room, the light
-/// and the places against the walk (the central place, Orians and
-/// Pearson 1979); back at its camp, it sees its heaps and its want, and
-/// sets off again or not.
-pub(super) fn seen_laid_kj(world: &World, rules: &Content, here: Pos, mind: &Mind) -> u64 {
-    if !on(rules) {
-        return 0;
-    }
-    own_heaps_read(world, rules, here, mind, false)
-        .iter()
-        .filter_map(|h| Some(mind.stores.kj_of(h.material?, h.grams)))
-        .sum()
-}
-
 /// [`laid_kj`] of the heaps lying where `at` holds (decision lot 2: what
 /// it would leave going to live elsewhere), with the food lying in the
 /// hollows it laid there as it last saw it (D57, amended 20 December
@@ -945,8 +927,9 @@ pub(super) fn store_short(
 ) -> bool {
     on(rules)
         && !fed_by_hearth(world, rules, ties, body)
+        && super::carry::holds(rules, mind)
         && super::carried_believed(world, rules, id, mind) + laid_kj(world, rules, body.pos(), mind)
-            < mind.stores.wanted()
+            < mind.far.tonight()
 }
 
 impl Brains {
@@ -1238,14 +1221,12 @@ mod tests {
     }
 
     #[test]
-    fn the_store_is_read_where_it_is_seen_and_the_trip_reads_none_out_of_sight() {
-        // D58, amended 21 December 2026 (the project lead: « On calcule
-        // pas dans sa tête ce qu'il y a à la réserve au préalable quand on
-        // est en train de cueillir »): a gatherer lays an armful at her
-        // bed; out gathering beyond her sight of it, her store reads none
-        // of it (her trip ends on what she carries), while the meal she
-        // remembers at home still reads it as she last saw it; back at
-        // her bed, she sees it as it lies: taken while she was away, none.
+    fn a_heap_is_read_as_remembered_out_of_sight_and_as_it_lies_where_seen() {
+        // D58, amended 28 December 2026 (one heap, one reading; before,
+        // from 21 December 2026, a trip read none of it out of sight): a
+        // gatherer lays an armful at her bed; out gathering beyond her
+        // sight of it, she reads it as she last saw it; back at her
+        // bed, she sees it as it lies: taken while she was away, none.
         let rules = laying();
         let bed = Pos::new(5, 5);
         let map = Map::filled(400, 16, Terrain::Grass).with_camp(5, 5);
@@ -1279,14 +1260,8 @@ mod tests {
         let corner = Pos::new(390, 5);
         assert!(super::super::sight_at(&world, &rules, corner) < 385);
         let mind = &brains.minds[&mother];
-        let at_home = seen_laid_kj(&world, &rules, bed, mind);
+        let at_home = laid_kj(&world, &rules, bed, mind);
         assert!(at_home > 0, "at her bed she sees her heap");
-        assert_eq!(at_home, laid_kj(&world, &rules, bed, mind));
-        assert_eq!(
-            seen_laid_kj(&world, &rules, corner, mind),
-            0,
-            "out of sight"
-        );
         assert_eq!(laid_kj(&world, &rules, corner, mind), at_home, "remembered");
         // Taken while she is away (the world's own taking): from the
         // corner she still believes it there; at her bed she sees it gone.
@@ -1294,7 +1269,7 @@ mod tests {
         world.step(&rules, &mut Vec::new());
         let mind = &brains.minds[&mother];
         assert_eq!(laid_kj(&world, &rules, corner, mind), at_home);
-        assert_eq!(seen_laid_kj(&world, &rules, bed, mind), 0, "seen gone");
+        assert_eq!(laid_kj(&world, &rules, bed, mind), 0, "seen gone");
     }
 
     #[test]

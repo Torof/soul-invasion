@@ -171,8 +171,6 @@ pub struct Stores {
     eaten: u64,
     /// What it ate the last journées, the latest last.
     days: Vec<u64>,
-    /// What tonight asks, kJ ([`refresh_store`]; weighing step 6).
-    wanted: u64,
     /// The food it last ate: what it reckons by carrying nothing.
     last_eaten: Option<u16>,
     /// The keeps a food seen rotten taught it since the last journée's
@@ -232,12 +230,6 @@ impl Stores {
     #[must_use]
     pub fn need_how(&self) -> Option<How> {
         self.need.map(|n| n.1)
-    }
-
-    /// What tonight asks, kJ.
-    #[must_use]
-    pub fn wanted(&self) -> u64 {
-        self.wanted
     }
 
     /// What it believes an hour of the crop `crop` gives, kJ (N3): the
@@ -536,7 +528,6 @@ impl Stores {
     pub(super) fn wanting(kj: u64) -> Self {
         Stores {
             need: Some((kj, How::Kit)),
-            wanted: kj,
             ..Stores::default()
         }
     }
@@ -964,7 +955,7 @@ pub struct StoresMeasure {
     /// How far their journée's eating believed is from their need, per
     /// mille, the mean.
     pub need_error_permille: u64,
-    /// The reserve each wants, kJ, sorted.
+    /// What tonight asks of each, kJ, sorted (its nearest moment).
     pub wanted: Vec<u64>,
     /// The lean seasons they know, by how: lived, told; and none known.
     pub lean: [u32; 3],
@@ -1015,7 +1006,7 @@ impl Brains {
                 continue;
             };
             m.minds += 1;
-            m.wanted.push(mind.stores.wanted);
+            m.wanted.push(mind.far.tonight());
             match mind.stores.lean {
                 Some(l) => {
                     m.lean[usize::from(l.how != How::Lived)] += 1;
@@ -1072,74 +1063,39 @@ impl Brains {
     }
 }
 
-/// What tonight asks of `mind` now, kept in its [`Stores`] for the rules
-/// that read it (weighing step 6, 24 December 2026; the project lead:
-/// « ce qu'ils mangent d'ici demain, d'après ce que je les ai vus
-/// manger »): what will still be eaten before tomorrow's dawn by itself
-/// and by those its hand feeds. For itself, its usual day's eating less
-/// what it ate since dawn; for each one its hand gave to lately, what it
-/// believes that one eats in a journée less what it saw it eat since
-/// dawn ([`super::eaten::asked`]). Two subtractions over what it already
-/// remembers: no hunger imagined, nobody passed in review. None while it
-/// does not hold the act « carry home and lay » (the store found, 21
-/// December 2026; [`super::carry`]).
+/// What the order's gathering asks for in hand, kJ: what it will eat,
+/// its hunger felt in kilojoules, and on top what its nearest moment
+/// asks, tonight ([`super::far`], read first: what will still be eaten
+/// before tomorrow's dawn by itself and by those its hand feeds, the
+/// project lead: « ce qu'ils mangent d'ici demain, d'après ce que je
+/// les ai vus manger »). Met by what it holds for tonight
+/// ([`super::far::Fars::held_tonight`]).
 ///
-/// A need, no longer a ceiling (the far moment's lot, 25 December 2026,
-/// D76 amended): it is the nearest moment a gathering for later serves,
-/// worth its whole share of a day of need; past it a gathering is worth
-/// what its far moments give it ([`super::far`]), and ends where one
-/// kilojoule more would relieve nothing (`shadow::want_kj`). Before, the
-/// weighing counted nothing past it and a gathering ended on it (the
-/// « tonight » cap).
+/// PROVISIONAL with the order (`rank::gather_store`, a ruling of the
+/// main session, 28 December 2026): an order needs a go and a stop, and
+/// until every setting off is the weighing's it reads the nearest
+/// moment's. Its conditions stay as they were: nothing on top of its
+/// hunger without the act « carry home and lay » (the store found, 21
+/// December 2026; [`super::carry`]; its hunger sends it out, reserve or
+/// not); knowing nothing yet of what it eats in a journée (no start kit,
+/// no journée lived), what its arms hold.
 ///
-/// Before (O11, D58): its usual day's eating times the journées of the
-/// lean season it knew, at most what the food it carried most of keeps,
-/// a multiplication of ours. Its beliefs of what keeps and of the lean
-/// season stay, memories no rule reads for how much it gathers; nothing
-/// here makes a winter's store (named: a way of doing kept by those who
-/// lived a lean season, step 15 of the weighing's plan).
-pub(super) fn refresh_store(world: &World, rules: &Content, id: BodyId, mind: &mut Mind) {
-    if !super::carry::holds(rules, mind) {
-        mind.stores.wanted = 0;
-        return;
-    }
-    let Some(body) = world.body(id) else {
-        return;
-    };
-    // What it carries as its mind holds it, read again only when its arms
-    // changed (gathering by patch, lot 1, 7 December 2026); the rules
-    // that follow read it.
-    super::read_arms(world, rules, body, mind);
-    let own = mind.stores.need_kj().saturating_sub(mind.stores.eaten);
-    mind.stores.wanted = own + super::eaten::asked(world, rules, body, mind);
-}
-
-/// What `mind` wants to carry for tonight, as its gathering reads it
-/// ([`refresh_store`] first): nothing without the act « carry home and
-/// lay » (the store found, 21 December 2026); knowing nothing yet of what
-/// it eats in a journée (no start kit, no journée lived), what its arms
-/// hold; else what tonight asks.
-pub(super) fn wanted_now(rules: &Content, mind: &Mind) -> u64 {
-    if !super::carry::holds(rules, mind) {
+/// Before (the written piece removed, 28 December 2026, D76 amended):
+/// tonight's quantity was kept apart in its [`Stores`] (« wanted »,
+/// weighing step 6; before that the written reserve, O11, D58) and read
+/// by the order, by the gathering's end and by a term of its own in the
+/// weighing.
+pub(super) fn to_gather(rules: &Content, body: &crate::Body, mind: &Mind) -> u64 {
+    let eat =
+        u64::from(body.condition().hunger.points()) * u64::from(rules.needs.kj_per_hunger_point);
+    let tonight = if !super::carry::holds(rules, mind) {
         0
     } else if mind.stores.need_how().is_none() {
         u64::MAX
     } else {
-        mind.stores.wanted()
-    }
-}
-
-/// What `mind` wants in hand from its gathering now ([`refresh_store`]
-/// first): what it will eat, its hunger felt in kilojoules, and its
-/// reserve wanted on top ([`wanted_now`]). Its hunger sends it to gather
-/// whether it wants a reserve or not (hunger without a reserve, 21
-/// December 2026: before, going out to gather passed through the
-/// reserve's want alone, and one without the act « carry home and lay »
-/// had nothing that sent it out to eat).
-pub(super) fn to_gather(rules: &Content, body: &crate::Body, mind: &Mind) -> u64 {
-    let eat =
-        u64::from(body.condition().hunger.points()) * u64::from(rules.needs.kj_per_hunger_point);
-    eat.saturating_add(wanted_now(rules, mind))
+        mind.far.tonight()
+    };
+    eat.saturating_add(tonight)
 }
 
 #[cfg(test)]

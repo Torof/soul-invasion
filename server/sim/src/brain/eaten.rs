@@ -24,7 +24,7 @@
 //! teaches nothing.
 //!
 //! **What it is for**: what tonight still asks for that one, the belief
-//! less what it saw it eat since dawn ([`asked`]); nothing else reads it.
+//! less what it saw it eat since dawn ([`asks`]); nothing else reads it.
 //!
 //! **Not circular.** It reads what went into the mouth, never the state
 //! its own feeding left: feeding more shows more eaten.
@@ -188,7 +188,7 @@ pub(super) fn look(world: &World, rules: &Content, (body, here): (&Body, Pos), m
 /// and that less what it saw it eat since dawn, by its tie (as the
 /// weighing's pot weighs each of its own). An infant takes the breast;
 /// one it believes dead, or never saw, asks nothing. One reading for
-/// tonight's ask ([`asked`]) and for a far moment's ([`super::far`]).
+/// tonight's ask and for a far moment's ([`super::far`]).
 pub(super) fn asks(world: &World, rules: &Content, body: &Body, mind: &Mind) -> (u64, u64) {
     let today = today_u32(world);
     let (mut whole, mut sum) = (0, 0);
@@ -209,11 +209,6 @@ pub(super) fn asks(world: &World, rules: &Content, body: &Body, mind: &Mind) -> 
         sum += left * tie / 1000;
     }
     (whole, sum)
-}
-
-/// What tonight still asks for those `mind` feeds, kJ ([`asks`]).
-pub(super) fn asked(world: &World, rules: &Content, body: &Body, mind: &Mind) -> u64 {
-    asks(world, rules, body, mind).1
 }
 
 /// A journée closed for `mind`: for each it feeds, what it saw it eat
@@ -389,12 +384,13 @@ mod tests {
         let own = brains.minds[&mother].stores.need_kj();
         assert!(own > 0, "the kit's day's eating");
         let ask = |world: &World, brains: &Brains| {
-            asked(
+            asks(
                 world,
                 &rules,
                 world.body(mother).expect("her body"),
                 &brains.minds[&mother],
             )
+            .1
         };
         // Never seen, nothing to imagine her by.
         assert_eq!(ask(&world, &brains), 0, "never seen");
@@ -412,8 +408,9 @@ mod tests {
         assert_eq!(ask(&world, &brains), whole, "from her own, to its size");
         // And her own: her day's eating less what she ate.
         let mind = brains.minds.get_mut(&mother).unwrap();
-        super::super::store::refresh_store(&world, &rules, mother, mind);
-        assert_eq!(mind.stores.wanted(), own + whole);
+        let body = world.body(mother).unwrap();
+        super::super::far::refresh(&world, &rules, body, mind);
+        assert_eq!(mind.far.tonight(), own + whole);
         // A meal of the child she witnesses: as much less asked.
         let bite = own / 10;
         let bit = u32::try_from(bite).unwrap();

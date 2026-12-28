@@ -901,10 +901,9 @@ struct State {
     fat_owed: i64,
     carried: u64,
     share: u64,
-    store_left: u64,
-    /// What it gathered past what tonight asks, kJ at its chance, and the
+    /// What it gathered for later, tonight first, kJ at its chance, and the
     /// journées it believes it keeps (the least of its gatherings'): what
-    /// the list leaves for its far moments ([`super::far`]).
+    /// the list leaves for its moments ([`super::far`]).
     stored: u64,
     stored_keeps: u32,
     /// What it carried that the list laid, kJ ([`Kind::Lay`]); and
@@ -1058,7 +1057,7 @@ impl Piece {
 /// by us; the far moment's lot removed it.
 pub(super) fn want_kj(rules: &Content, body: &Body, mind: &Mind, store: bool, keeps: u32) -> u64 {
     if store {
-        mind.home_seen.1.saturating_add(mind.far.lacking(keeps))
+        mind.far.lacking(keeps)
     } else {
         u64::from(body.condition().hunger.points()) * u64::from(rules.needs.kj_per_hunger_point)
     }
@@ -1371,7 +1370,7 @@ impl<'a> Laws<'a> {
             carried_kj: small(s.carried),
             seen_kj: small(s.share),
             asked_kj: asked.map(small),
-            wanted_kj: small(self.mind.home_seen.1),
+            wanted_kj: small(self.mind.far.tonight_lacks()),
         }
     }
 
@@ -1826,8 +1825,8 @@ impl<'a> Laws<'a> {
         }
     }
 
-    /// A gathering for its store done for `minutes` at its chance: what
-    /// tonight still asks, and the rest left for its far moments.
+    /// A gathering for its store done for `minutes` at its chance: left
+    /// for its moments, tonight the nearest.
     fn store(&self, s: &mut State, p: &Piece, minutes: u64, chance: i64) {
         let (minutes, rate, place) = self.gathering(s, (minutes, p.kj), p.key.at);
         self.pass(s, minutes, Spend::Gather, place);
@@ -1838,21 +1837,17 @@ impl<'a> Laws<'a> {
             s.carried += kj * u64::try_from(chance.clamp(0, 100)).unwrap_or(0) / 100;
             return;
         }
-        // What tonight still asks of it is worth its share of a
-        // day of need, the nearest moment; the rest is left for
-        // its far moments, worth what they give it at the list's
-        // end ([`Laws::far`]). Before (25 December 2026): past
-        // what tonight asks, worth nothing (the « tonight » cap).
+        // What it gathers is left for its moments, worth what
+        // they give it at the list's end ([`Laws::far`]): tonight
+        // the nearest, at the need itself. Before (28 December
+        // 2026): what tonight still asked was a term of its own,
+        // counted here; and before (25 December 2026) past it a
+        // gathering was worth nothing (the « tonight » cap).
         // The act is « carry home and lay »: what it holds is
         // laid when the list comes to where it sleeps
         // ([`Laws::far`]).
         s.lays = true;
-        let all = rate * minutes / 60;
-        let kj = all.min(s.store_left);
-        s.store_left -= kj;
-        let permille = i64::try_from(kj * 1_000_000 / self.need).unwrap_or(i64::MAX);
-        s.value += permille * chance / 100;
-        let rest = (all - kj) * u64::try_from(chance.clamp(0, 100)).unwrap_or(0) / 100;
+        let rest = rate * minutes / 60 * u64::try_from(chance.clamp(0, 100)).unwrap_or(0) / 100;
         if rest > 0 {
             s.stored_keeps = if s.stored == 0 {
                 p.keeps
@@ -1989,12 +1984,16 @@ impl<'a> Laws<'a> {
         let old = s.share.saturating_sub(s.laid);
         let comes = home && s.lays;
         let laid = s.laid.saturating_add(if comes { s.carried } else { 0 });
-        let new = if comes {
-            (s.stored, s.stored_keeps)
+        // What it gathered is in its arms tonight wherever it sleeps:
+        // it relieves the nearest moment unlaid, the later ones only
+        // laid where it sleeps.
+        let v = if comes {
+            self.mind
+                .far
+                .worth(self.need, (old, laid), (s.stored, s.stored_keeps))
         } else {
-            (0, 0)
-        };
-        let v = self.mind.far.worth(self.need, (old, laid), new) - base;
+            self.mind.far.worth_unlaid(self.need, (old, laid), s.stored)
+        } - base;
         s.value += v;
         s.far += v;
     }
@@ -2045,17 +2044,12 @@ pub(super) fn bound(
         Kind::EatHearth => food(piece.kj),
         Kind::Eat => food(u64::MAX),
         Kind::Store => {
-            // What tonight still asks of it, and what its far moments
-            // give the rest ([`super::far`]).
+            // What its moments give it, tonight the nearest
+            // ([`super::far`]).
             let all = piece.kj.saturating_mul(piece.minutes) / 60;
-            let near = all.min(mind.home_seen.1);
-            let far = mind
-                .far
-                .worth(need, (u64::MAX, u64::MAX), (all - near, piece.keeps))
-                - mind.far.worth(need, (u64::MAX, 0), (0, 0));
-            i64::try_from(near * 1_000_000 / need)
-                .unwrap_or(0)
-                .saturating_add(far)
+            mind.far
+                .worth(need, (u64::MAX, u64::MAX), (all, piece.keeps))
+                - mind.far.worth(need, (u64::MAX, 0), (0, 0))
         }
         // What its far moments give what it carries, once laid.
         Kind::Lay => {
@@ -2409,8 +2403,7 @@ fn start_of(world: &World, rules: &Content, (id, body): (BodyId, &Body), mind: &
         urgency: mind.soi.lean(rules, body) * 1000,
         fat_owed: mind.soi.lean(rules, body) * 1000,
         carried: carried_kj(world, rules, id),
-        share: mind.home_seen.0,
-        store_left: mind.home_seen.1,
+        share: mind.home_seen,
         stored: 0,
         stored_keeps: 0,
         laid: 0,
@@ -3225,8 +3218,8 @@ pub(super) fn open(
     let c = body.condition();
     let hungry = c.felt_hunger(&rules.needs).felt() && !c.full(&rules.needs);
     if let Some(home) = home {
-        let meal = (hungry && mind.home_seen.0 > 0)
-            .then(|| Piece::at(Kind::EatHearth, home, mind.home_seen.0));
+        let meal = (hungry && mind.home_seen > 0)
+            .then(|| Piece::at(Kind::EatHearth, home, mind.home_seen));
         options.push((
             Act::Home,
             [Some(Piece::at(Kind::Endure, home, 0)), meal, None],
@@ -3398,7 +3391,7 @@ mod tests {
         let mut brains = super::super::Brains::new(7);
         let camp = world.bodies[0].pos();
         brains.adopt_at(&world, &rules, id, camp);
-        brains.minds.get_mut(&id).expect("its mind").home_seen = (0, 10_000);
+        brains.minds.get_mut(&id).expect("its mind").far = super::super::far::Fars::asking(10_000);
         (world, rules, brains, id)
     }
 
@@ -3725,7 +3718,7 @@ mod tests {
         let here = world.bodies[0].pos();
         {
             let mind = brains.minds.get_mut(&id).expect("its mind");
-            mind.home_seen = (laid, 0);
+            mind.home_seen = laid;
             mind.far = far.unwrap_or_default();
         }
         let piece = Piece {
@@ -3795,7 +3788,7 @@ mod tests {
         morning(&mut world, &rules, &mut brains, id);
         {
             let mind = brains.minds.get_mut(&id).expect("its mind");
-            mind.home_seen = (0, 0);
+            mind.home_seen = 0;
             mind.far = Fars::one(20, (30_000, 0), 500, 16).carrying(8_000);
             mind.room_g = 500;
         }
@@ -4172,7 +4165,7 @@ mod tests {
         let years = u64::from(world.calendar().days_per_age_year());
         world.set_birth(man, 30 * years, crate::content::Sex::Male);
         brains.adopt_at(&world, &rules, man, camp);
-        brains.minds.get_mut(&man).expect("his mind").home_seen = (0, 10_000);
+        brains.minds.get_mut(&man).expect("his mind").far = super::super::far::Fars::asking(10_000);
         morning(&mut world, &rules, &mut brains, woman);
         morning(&mut world, &rules, &mut brains, man);
         let felt = |w: &World, id| w.desire_permille(&rules, w.body(id).expect("alive"));
@@ -4307,7 +4300,7 @@ mod tests {
         let years = u64::from(world.calendar().days_per_age_year());
         world.set_birth(man, 30 * years, crate::content::Sex::Male);
         brains.adopt_at(&world, &rules, man, from_her);
-        brains.minds.get_mut(&man).expect("his mind").home_seen = (0, 10_000);
+        brains.minds.get_mut(&man).expect("his mind").far = super::super::far::Fars::asking(10_000);
         morning(&mut world, &rules, &mut brains, woman);
         morning(&mut world, &rules, &mut brains, man);
         let at = |w: &World, id| w.body(id).expect("alive").pos();

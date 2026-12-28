@@ -2578,9 +2578,6 @@ pub struct EveningReview {
     pub asked: u32,
     /// Of them, answered with a place.
     pub answered: u32,
-    /// Those who said nothing because they carry their stock and a day's
-    /// need (a measure of the « nothing » days).
-    pub stocked: u32,
     /// Those who said nothing knowing no place bearing now.
     pub no_place: u32,
     /// Those who said nothing, every place they weighed taken whole.
@@ -4254,7 +4251,7 @@ pub struct Mind {
     room_g: u32,
     /// What home held for it at its last thought: its hearth's share it
     /// knows, and what its store still wants.
-    home_seen: (u64, u64),
+    home_seen: u64,
     /// The far moments it holds, as its weighing reads them at its last
     /// thought ([`far::refresh`]).
     far: far::Fars,
@@ -4815,7 +4812,7 @@ impl Mind {
             effort: effort::Effort::default(),
             soi: soi::Soi::default(),
             room_g: 0,
-            home_seen: (0, 0),
+            home_seen: 0,
             far: far::Fars::default(),
             far_decided: Vec::new(),
             far_weighed: [0; 3],
@@ -5002,6 +4999,12 @@ impl Mind {
     #[must_use]
     pub fn stores(&self) -> &Stores {
         &self.stores
+    }
+
+    /// What tonight still asks of it, kJ: its nearest moment (D76).
+    #[must_use]
+    pub fn tonight_kj(&self) -> u64 {
+        self.far.tonight()
     }
 
     /// What it holds of the place whose square holds `tile` (D53), as its
@@ -13324,20 +13327,11 @@ impl Brains {
                 said.insert(id, (Act::Alone, Some(spot), None, 0));
                 continue;
             }
-            let here = world.body(id).map_or(mind.ways.home, Body::pos);
-            if carried_read(world, rules, id, &mind.stores)
-                + pooling::laid_kj(world, rules, here, mind)
-                >= mind.stores.wanted() + mind.stores.need_kj()
-            {
-                // It holds what it wants for tomorrow and tomorrow's
-                // meals on top, carried or laid where it sleeps (D58,
-                // amended 25 November 2026, then 18 December 2026): it
-                // stays.
-                unreserve(&mut reserved, &mut rooms, id);
-                review.stocked += 1;
-                said.insert(id, (Act::Nothing, None, None, 0));
-                continue;
-            }
+            // (Before, 28 December 2026, D76 amended: one holding what
+            // tonight asks and a day's eating on top, carried or laid,
+            // said nothing here and stayed, a written piece, « I hold
+            // enough: I stay ». Its moments met are worth nothing more
+            // in its weighing; nothing here tells it to stay.)
             // It goes looking when the best it knows is poor against what
             // it hopes of land it does not know (O25, 4 December 2026):
             // the richest hour it believes a crop bearing now gives, at
