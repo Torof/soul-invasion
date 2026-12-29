@@ -373,12 +373,11 @@ impl Brains {
                 continue;
             }
             let kin = match dead_body {
-                Some(b) => super::learning::kin_times(world, learning, b, (id, None)) > 0,
-                None => world.body(id).is_some_and(|me| {
-                    me.spouse() == Some(dead)
-                        || me.mother() == Some(dead)
-                        || me.father() == Some(dead)
-                }),
+                Some(b) => super::learning::kin_times(world, learning, b, (id, mind, None)) > 0,
+                None => {
+                    world.body(id).is_some_and(|me| me.spouse() == Some(dead))
+                        || mind.knows_kin(dead, super::circle::Kinship::Parent)
+                }
             };
             if kin && holds_episode_of(mind, dead, kind) {
                 self.unmourned.push((id, dead, kind));
@@ -1310,6 +1309,7 @@ mod tests {
         let years = u64::from(world.calendar().days_per_age_year());
         world.set_birth(child, 8 * years, Sex::Male);
         world.set_parents(child, Some(mother), None);
+        brains.kin_lived(&world);
         ill(&mut world, &mut brains, &rules, child, 1);
         let episode = brains.minds[&child].learner.queue(kind).unwrap().episodes[0].0;
         for seer in [mother, stranger] {
@@ -1355,6 +1355,7 @@ mod tests {
         let years = u64::from(world.calendar().days_per_age_year());
         world.set_birth(child, 8 * years, Sex::Male);
         world.set_parents(child, Some(mother), None);
+        brains.kin_lived(&world);
         ill(&mut world, &mut brains, &rules, child, 1);
         let episode = brains.minds[&child].learner.queue(kind).unwrap().episodes[0].0;
         brains.memory.hold(episode.record);
@@ -1405,6 +1406,7 @@ mod tests {
         let years = u64::from(world.calendar().days_per_age_year());
         world.set_birth(child, 8 * years, Sex::Male);
         world.set_parents(child, Some(mother), None);
+        brains.kin_lived(&world);
         ill(&mut world, &mut brains, &rules, child, 1);
         let episode = brains.minds[&child].learner.queue(kind).unwrap().episodes[0].0;
         for seer in [mother, stranger] {

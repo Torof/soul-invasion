@@ -211,3 +211,91 @@ fn kin_are_known_by_a_birth_lived_and_by_being_told_within_earshot() {
     assert_eq!(e.close(born).map(|c| (c.kin, c.weight)), Some((true, 0)));
     assert_eq!(brains.mind(stranger).unwrap().known_kin, vec![]);
 }
+
+#[test]
+fn the_father_is_a_belief_each_man_counts_back_at_the_birth_and_none_reads_the_register() {
+    // 29 December 2026 (the project lead: « Je crois que c'est mon
+    // enfant, jusqu'à sa naissance, parce qu'à sa naissance, je fais une
+    // pesée. Est-ce que c'est à peu près la durée de quand j'ai couché
+    // avec elle? Si la réponse est oui, alors c'est mon enfant. »). One
+    // mother, three men: one whose act falls where the child must have
+    // begun, one whose act came while she was already with child, one
+    // who made none and whom the world's register writes the father.
+    use super::circle::{Kinship, Shared};
+    let (mut world, mut rules, ids) = camp(4);
+    (
+        rules.needs.life.pregnancy_quarters,
+        rules.needs.life.conceive_window_days,
+    ) = (3, 5);
+    let (mother, early, late, written) = (ids[0], ids[1], ids[2], ids[3]);
+    let per_year = u64::from(world.calendar().days_per_age_year());
+    for &man in &[early, late, written] {
+        world.set_birth(man, 30 * per_year, Sex::Male);
+    }
+    let mut brains = Brains::new(7);
+    for &id in &ids {
+        brains.adopt_at(&world, &rules, id, CAMP);
+    }
+    let life = &rules.needs.life;
+    let pregnancy = i64::from(life.pregnancy_quarters) * i64::try_from(per_year).unwrap() / 4;
+    let window = i64::from(life.conceive_window_days);
+    let today = world.today();
+    // What each lived: an act a pregnancy and a journée ago; an act
+    // yesterday; none.
+    fn mind(brains: &mut Brains, id: BodyId) -> &mut super::Mind {
+        brains.minds.get_mut(&id).unwrap()
+    }
+    mind(&mut brains, early)
+        .pages
+        .act(mother, today - pregnancy - 1);
+    mind(&mut brains, late).pages.act(mother, today - 1);
+    let seen = |who: BodyId| Shared {
+        who,
+        points: 1000,
+        at: None,
+        born: 0,
+        lay: None,
+    };
+    // She is seen with child: who holds an act made with her believes
+    // the child to come his, whenever it was; the third does not, nor a
+    // woman who lay with her.
+    assert!(world.set_pregnant(mother, today - pregnancy, written));
+    for &man in &[early, late, written] {
+        mind(&mut brains, man).note_kin(&world, (None, true), &[seen(mother)], (pregnancy, window));
+    }
+    let waits = |brains: &Brains, id| !brains.mind(id).unwrap().expecting.is_empty();
+    assert_eq!(
+        [early, late, written].map(|m| waits(&brains, m)),
+        [true, true, false]
+    );
+    // The birth seen, the newborn in her arms: each counts back.
+    let born = world.spawn_body(CAMP);
+    world.set_birth(born, 0, Sex::Male);
+    world.set_parents(born, Some(mother), Some(written));
+    brains.adopt_born(&world, &rules, born, mother);
+    assert!(world.carry(mother, born));
+    for &man in &[early, late, written] {
+        mind(&mut brains, man).note_kin(
+            &world,
+            (None, true),
+            &[seen(mother), seen(born)],
+            (pregnancy, window),
+        );
+    }
+    let his = |brains: &Brains, id| brains.mind(id).unwrap().knows_kin(born, Kinship::Child);
+    assert_eq!(
+        [early, late, written].map(|m| his(&brains, m)),
+        [true, false, false],
+        "his act falls where the child began; too late; the register's father, no act"
+    );
+    // The belief of the child to come is dropped at the birth, yes or no.
+    assert!(!waits(&brains, early) && !waits(&brains, late));
+    assert_eq!(brains.hold_theirs(&world, born), vec![early]);
+    // The child holds its father the man who tells it so at the talk,
+    // never the register's.
+    brains.sit_among_ids(&[born, early, late, written]);
+    brains.kin_told(&world);
+    let child = brains.mind(born).unwrap();
+    assert!(child.knows_kin(early, Kinship::Parent));
+    assert!(!child.knows_kin(written, Kinship::Parent) && !child.knows_kin(late, Kinship::Parent));
+}

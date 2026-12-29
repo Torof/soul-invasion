@@ -392,12 +392,35 @@ impl Mind {
 
     /// What one dawn showed it of its kin (D6, amended 12 December 2026:
     /// known by what was lived, never read in the world): its spouse, its
-    /// own wedding lived (`spouse`); a pregnancy of its spouse seen as she
-    /// lay near it or sat at its talk (her belly, a simplification named),
-    /// the child to come its own; a newborn it lay near in the arms of one
-    /// it knows its parent, a brother or a sister; in the arms of the wife
-    /// it saw with child, its own child, and the expecting forgotten.
-    pub(super) fn note_kin(&mut self, world: &World, spouse: Option<BodyId>, lived: &[Shared]) {
+    /// own wedding lived (`spouse`); a newborn it lay near in the arms of
+    /// one it knows its parent, a brother or a sister.
+    ///
+    /// **The father is a belief** (29 December 2026; the project lead:
+    /// « Je crois que c'est mon enfant, jusqu'à sa naissance, parce qu'à
+    /// sa naissance, je fais une pesée. Est-ce que c'est à peu près la
+    /// durée de quand j'ai couché avec elle? Si la réponse est oui, alors
+    /// c'est mon enfant. » Before, the written spouse who saw her with
+    /// child held it his, and the heads read the world's register
+    /// besides). Nobody perceives who fathered a child. **Until the
+    /// birth**, a man (`man`) who sees a woman with child as she lay near
+    /// him or sat at his talk (her belly, seen from its first day, a
+    /// simplification named) believes the child to come his if he still
+    /// holds an act for two made with her ([`super::page::Pages::act`]):
+    /// when the child began is read by no head. **At the birth as he
+    /// sees it** (the newborn in her arms, its age evident), he counts
+    /// back: a child takes `pregnancy` journées to come (what every head
+    /// knows, an inference said as such), so it began about that long
+    /// before it was born, « about » being the body's own `window`; an
+    /// act of his with her there, and the child is his, whole; none, and
+    /// it is not, the belief he held of the child to come dropped.
+    /// Several men may hold one child theirs, or none.
+    pub(super) fn note_kin(
+        &mut self,
+        world: &World,
+        (spouse, man): (Option<BodyId>, bool),
+        lived: &[Shared],
+        (pregnancy, window): (i64, i64),
+    ) {
         if let Some(s) = spouse {
             self.learn_kin(s, Kinship::Spouse, world.body(s).map_or(0, Body::born_day));
         }
@@ -405,11 +428,12 @@ impl Mind {
             let Some(other) = world.body(s.who) else {
                 continue;
             };
-            if spouse == Some(s.who)
-                && let Some(p) = other.pregnant()
+            if man
+                && other.pregnant().is_some()
                 && !self.expecting.iter().any(|e| e.0 == s.who)
+                && self.pages.acts_with(s.who).next().is_some()
             {
-                self.expecting.push((s.who, p.since_day));
+                self.expecting.push((s.who, world.today()));
                 self.sequels.pending.push(Noted::of(Source::Child, 0, true));
             }
             // A newborn seen in the arms of who carries it.
@@ -420,6 +444,14 @@ impl Mind {
             if self.knows_kin(carrier, Kinship::Parent) {
                 self.learn_kin(s.who, Kinship::Sibling, born);
             }
+            // The birth seen: he counts back from the newborn's age.
+            let began = born.saturating_sub(pregnancy);
+            let his = man
+                && !self.known_kin.iter().any(|k| k.0 == s.who)
+                && self
+                    .pages
+                    .acts_with(carrier)
+                    .any(|day| (began.saturating_sub(window)..=began).contains(&day));
             if let Some(at) = self
                 .expecting
                 .iter()
@@ -429,9 +461,24 @@ impl Mind {
                 self.sequels
                     .pending
                     .push(Noted::of(Source::Child, 0, false));
+            }
+            if his {
                 self.learn_kin(s.who, Kinship::Child, born);
             }
         }
+    }
+
+    /// Those it knows as its `kinship`.
+    pub(super) fn kin_known(&self, kinship: Kinship) -> impl Iterator<Item = BodyId> + '_ {
+        self.known_kin
+            .iter()
+            .filter(move |k| k.1 == kinship)
+            .map(|k| k.0)
+    }
+
+    /// Whether it knows `who` as its parent or its child.
+    pub(super) fn knows_lineage(&self, who: BodyId) -> bool {
+        self.knows_kin(who, Kinship::Parent) || self.knows_kin(who, Kinship::Child)
     }
 
     /// Whether it knows `who` as its `kinship`.
@@ -718,6 +765,22 @@ pub type OwnHeld = (BodyId, i32, bool, i64, i64);
 pub type CirclesHeld = Vec<(BodyId, Vec<OwnHeld>)>;
 
 impl Brains {
+    /// The men who hold `child` their child, as their own heads do (a
+    /// measure: never the source of a decision).
+    #[must_use]
+    pub fn hold_theirs(&self, world: &World, child: BodyId) -> Vec<BodyId> {
+        self.minds
+            .iter()
+            .filter(|(id, mind)| {
+                mind.knows_kin(child, Kinship::Child)
+                    && world
+                        .body(**id)
+                        .is_some_and(|b| b.sex() == crate::Sex::Male)
+            })
+            .map(|(&id, _)| id)
+            .collect()
+    }
+
     /// Each mind's own as it keeps them, kin first then the heaviest:
     /// who, the count of the life shared, kin, its weight a journée (the
     /// groups held in minds, lots 0 and 1, 12 December 2026). A reading

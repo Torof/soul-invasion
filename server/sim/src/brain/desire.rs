@@ -306,6 +306,7 @@ impl Brains {
                         // made of anyone else ended unanswered.
                         left(mind, Some(other), day);
                         mind.pages.asked(other, true, day);
+                        mind.pages.act(other, world.today());
                         let gain = i64::from(desire.worth_permille) * i64::from(felt);
                         mind.pages.moved(
                             Need::Desire,

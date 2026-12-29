@@ -4513,7 +4513,8 @@ pub struct Mind {
     hands_seen: Vec<(Pos, Vec<BodyId>)>,
     /// The children of its own it knows are coming or born and has not
     /// seen yet (the groups held in minds, lot 1, 12 December 2026): each
-    /// mother it saw with child by it, and the day she conceived. Such a
+    /// mother he saw with child and believes the child to come his, and
+    /// the day he first saw her so ([`Mind::note_kin`]). Such a
     /// child lives with its mother in its notebook ([`worlds::ties`]),
     /// never « at its home »; forgotten when it sees the child, or learns
     /// the mother dead.
@@ -11790,13 +11791,24 @@ impl Brains {
             lived.insert(id, shared);
         }
         let deaths = &self.deaths;
+        // How long an act for two is held: the body's window and a
+        // pregnancy, the world's own lengths.
+        let life = &rules.needs.life;
+        let window = life.conceive_window_days;
+        let pregnancy = life.pregnancy_quarters * world.calendar().days_per_age_year() / 4;
         for (id, shared) in lived {
             let Some(mind) = self.minds.get_mut(&id) else {
                 continue;
             };
             let alive = |b: BodyId| deaths.believed_alive(world, id, b);
-            let spouse = world.body(id).and_then(Body::spouse);
-            mind.note_kin(world, spouse, &shared);
+            let me = world.body(id);
+            let spouse = me.and_then(Body::spouse);
+            let man = me.is_some_and(|b| b.sex() == crate::Sex::Male);
+            let waiting: Vec<BodyId> = mind.expecting.iter().map(|e| e.0).collect();
+            let (pregnancy, window) = (i64::from(pregnancy), i64::from(window));
+            mind.pages
+                .forget_acts(world.today(), pregnancy + window, &|w| waiting.contains(&w));
+            mind.note_kin(world, (spouse, man), &shared, (pregnancy, window));
             mind.circle_dawn(rules, &shared, &alive);
             mind.pages
                 .dawn(i64::from(moving.circle_keep_permille.min(1000)), &|who| {
@@ -11845,6 +11857,24 @@ impl Brains {
         let at = world.body(id).expect("its body").pos();
         let mind = self.minds.get_mut(&id).expect("its mind");
         look(world, rules, id, at, mind, &mut land);
+    }
+
+    /// The tests' past: each head holds its parents and its children as
+    /// the test wrote them in the world (a kit of the test, as
+    /// [`Brains::founders_raised`] gives the founders theirs).
+    #[cfg(test)]
+    pub(super) fn kin_lived(&mut self, world: &World) {
+        for child in world.bodies() {
+            for parent in [child.mother(), child.father()].into_iter().flatten() {
+                let born = world.body(parent).map_or(0, Body::born_day);
+                if let Some(m) = self.minds.get_mut(&child.id()) {
+                    m.learn_kin(parent, circle::Kinship::Parent, born);
+                }
+                if let Some(m) = self.minds.get_mut(&parent) {
+                    m.learn_kin(child.id(), circle::Kinship::Child, child.born_day());
+                }
+            }
+        }
     }
 
     /// The tests' evening: `ids` lay together, within earshot of each
@@ -11980,7 +12010,12 @@ impl Brains {
                     None if world.age_milli(body) < 16_000 => body
                         .mother()
                         .filter(|m| self.minds.contains_key(m))
-                        .or_else(|| body.father())?,
+                        .or_else(|| {
+                            self.minds
+                                .get(&id)?
+                                .kin_known(circle::Kinship::Parent)
+                                .find(|p| self.minds.contains_key(p))
+                        })?,
                     None => return None,
                 };
                 let home = self.minds.get(&leader)?.ways.home;
@@ -13185,7 +13220,7 @@ impl Brains {
         let side = place_side(rules);
         let near = u64::from(dec.near_camp_minutes).saturating_mul(1000);
         // The review (PR 1 ter): who is called first, who set aside.
-        let (good_of, aside_by) = self.review_at_fire(world, rules, &speakers, (today, now));
+        let (good_of, aside_by) = self.review_at_fire(rules, &speakers, (today, now));
         let mut review = EveningReview {
             aside: count_u32(aside_by.values().flatten()),
             ..EveningReview::default()
@@ -13235,7 +13270,7 @@ impl Brains {
             (&mut said, &mut moves_to, &mut followed),
         );
         for &(_, id) in &speakers {
-            let (Some(body), Some(mind)) = (world.body(id), self.minds.get(&id)) else {
+            let (Some(_), Some(mind)) = (world.body(id), self.minds.get(&id)) else {
                 continue;
             };
             if said.contains_key(&id) {
@@ -13335,7 +13370,10 @@ impl Brains {
                     review.weighed += 1;
                 }
             }
-            let parents = [body.mother(), body.father()];
+            // Those it knows its parents (the father is a belief, 29
+            // December 2026).
+            let parents: Vec<Option<BodyId>> =
+                mind.kin_known(circle::Kinship::Parent).map(Some).collect();
             let weighed = !list.is_empty();
             let listed: Vec<(PlaceKey, i64)> = list.iter().map(|l| (l.0, l.3)).collect();
             let mut choice = (Act::Nothing, None, None, 0);
@@ -14177,7 +14215,6 @@ impl Brains {
     #[allow(clippy::type_complexity, reason = "the review's two lists")]
     fn review_at_fire(
         &mut self,
-        world: &World,
         rules: &Content,
         speakers: &[(std::cmp::Reverse<u8>, BodyId)],
         (today, now): (u32, u64),
@@ -14204,9 +14241,7 @@ impl Brains {
                         good_of.entry(lead).or_default().push(who);
                     }
                     Review::Aside if dec.review_holds("set_aside") => {
-                        let child = world
-                            .body(who)
-                            .is_some_and(|b| b.mother() == Some(lead) || b.father() == Some(lead));
+                        let child = mind.knows_kin(who, circle::Kinship::Child);
                         if !child {
                             aside_by.entry(lead).or_default().insert(who);
                         }
@@ -18734,7 +18769,14 @@ fn kin_fed(
         // The hunger it shows (a cry, a word), not the one in its head:
         // its parent judges it from its own body (lot 1a).
         let shown = child.condition().hunger_shown(&rules.needs);
-        for parent in [child.mother(), child.father()].into_iter().flatten() {
+        // Each who holds it its child (the father is a belief, 29
+        // December 2026: before, the world's register).
+        let parents: Vec<BodyId> = minds
+            .iter()
+            .filter(|(_, m)| m.knows_kin(child.id(), circle::Kinship::Child))
+            .map(|(&p, _)| p)
+            .collect();
+        for parent in parents {
             if seen_only && !sees(parent, child) {
                 continue;
             }
@@ -33788,6 +33830,7 @@ mod tests {
         world.set_parents(orphan, Some(BodyId(99)), Some(father));
         assert!(world.carry(father, infant));
         let mut brains = piloted(&world);
+        brains.kin_lived(&world);
         brains.minds.get_mut(&mother).unwrap().ways.home = Pos::new(20, 20);
         brains.minds.get_mut(&father).unwrap().ways.home = Pos::new(30, 30);
         nightfall(&world, &rules, &mut brains);

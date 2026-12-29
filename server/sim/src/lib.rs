@@ -3037,7 +3037,7 @@ pub enum Event {
         body: BodyId,
         /// Its mother.
         mother: BodyId,
-        /// Its father: her spouse when she conceived.
+        /// Its father: the man of the act (D49, amended 29 December 2026).
         father: BodyId,
         /// Where.
         at: Pos,

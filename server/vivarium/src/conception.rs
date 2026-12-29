@@ -211,6 +211,14 @@ pub struct ConceptionProbe {
     /// (29 December 2026): her written spouse, another man while she has
     /// a written spouse, a man while she has none.
     pub fathers: [u64; 3],
+    /// The children born in the run.
+    pub born: Vec<BodyId>,
+    /// The living children born in the run, at its end, by who holds
+    /// them his in his own head (29 December 2026, the father is a
+    /// belief): the children; those their mother's written spouse holds
+    /// his; those the register's father holds his; those another man
+    /// holds his; those no man holds his.
+    pub held: [u64; 5],
     /// The content's `conceive_gain_days`: the dawns her gain is read over.
     pub gain_days: u32,
     /// The women who met every condition at the dawn being stepped, with
@@ -236,6 +244,29 @@ impl ConceptionProbe {
         ConceptionProbe {
             gain_days: content.needs.life.conceive_gain_days,
             ..ConceptionProbe::default()
+        }
+    }
+
+    /// The run's end: who holds each living child born in the run his
+    /// ([`ConceptionProbe::held`]).
+    pub fn end(&mut self, world: &World, brains: &sim::brain::Brains) {
+        for child in world
+            .bodies()
+            .iter()
+            .filter(|b| self.born.contains(&b.id()))
+        {
+            let men = brains.hold_theirs(world, child.id());
+            let spouse = child
+                .mother()
+                .and_then(|m| world.body(m))
+                .and_then(Body::spouse);
+            let father = child.father();
+            let another = men.iter().any(|&m| Some(m) != spouse && Some(m) != father);
+            self.held[0] += 1;
+            self.held[1] += u64::from(spouse.is_some_and(|s| men.contains(&s)));
+            self.held[2] += u64::from(father.is_some_and(|f| men.contains(&f)));
+            self.held[3] += u64::from(another);
+            self.held[4] += u64::from(men.is_empty());
         }
     }
 
@@ -334,7 +365,10 @@ impl ConceptionProbe {
                     mother: *mother,
                     reserve_percent: world.body(*mother).map_or(0, |b| reserve(b, content)),
                 }),
-                Event::BodyBorn { .. } => self.births.push(day),
+                Event::BodyBorn { body, .. } => {
+                    self.births.push(day);
+                    self.born.push(*body);
+                }
                 _ => {}
             }
         }
@@ -393,6 +427,13 @@ impl ConceptionProbe {
                 "spouse": self.fathers[0],
                 "other": self.fathers[1],
                 "unwed": self.fathers[2],
+            }),
+            "held": json!({
+                "children": self.held[0],
+                "spouse": self.held[1],
+                "register_father": self.held[2],
+                "another": self.held[3],
+                "nobody": self.held[4],
             }),
             "births": self.births.len(),
             "birth_days": self.births,
