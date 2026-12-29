@@ -1,5 +1,5 @@
-//! The lack of what is expected, in shadow (D79, step 1, 26 December
-//! 2026; the model
+//! The lack of what is expected (D79, step 1, 26 December 2026, in
+//! shadow; read by the night's price since 29 December 2026; the model
 //! `content/ai-reserve/review/plan/cerveau/modele-le-manque-de-l-autre-2026-12-26.md`;
 //! the project lead: « ça ne doit pas être une somme, ça doit être un
 //! choix fait à un moment. Qui peut bouger avec le temps… ce genre de
@@ -28,7 +28,10 @@
 //! ([`super::presence`]). No number is new: the share of a surprise and
 //! the season are the counted belief's own.
 //!
-//! **In shadow**: no choice reads a level.
+//! **Read by one choice** (D79 amended, 29 December 2026): the price of a
+//! night reads the level its first caller keeps, as that night would
+//! move it ([`super::presence::ahead`]). The hour's caller
+//! ([`super::company_day`], D85) stays in shadow.
 
 use std::collections::BTreeMap;
 

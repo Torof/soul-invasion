@@ -151,8 +151,8 @@ pub(super) fn night_lack(
     (body, mind): (&Body, &Mind),
     with: &dyn Fn(BodyId) -> bool,
 ) -> u64 {
-    let mine = super::presence::ahead(world, rules, (body, mind), with);
-    u64::try_from(mine).unwrap_or(0) + theirs_apart(world, rules, (body, mind), with)
+    let own = super::presence::ahead(world, rules, (body, mind), with);
+    u64::try_from(own).unwrap_or(0) + theirs_apart(world, rules, (body, mind), with)
 }
 
 /// What `body`'s figure not `with` it tonight lacks of it, as it weighs

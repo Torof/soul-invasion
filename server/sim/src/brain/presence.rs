@@ -1,6 +1,6 @@
 //! The presence of its own in its night: the first caller of the lack of
-//! what is expected ([`super::lack`]; D79, step 1, in shadow, 26
-//! December 2026; the model
+//! what is expected ([`super::lack`]; D79, step 1, 26 December 2026; the
+//! model
 //! `content/ai-reserve/review/plan/cerveau/modele-le-manque-de-l-autre-2026-12-26.md`
 //! § 2).
 //!
@@ -33,7 +33,11 @@
 //! lain against their spouse ([`super::founders_nights`]), each one an
 //! occasion it came.
 //!
-//! **In shadow**: read by no choice; told to the measure
+//! **Read by the night's price** (D79 amended, 29 December 2026, the
+//! appreciation's lot 5; before, in shadow): what a night would leave it
+//! lacking, lain with those a place holds, is the level it carries as
+//! that night would move it ([`ahead`]), read wherever a night is priced
+//! ([`super::worth::night_lack`]). Told to the measure
 //! ([`super::News::Lack`]).
 
 use std::borrow::Cow;
@@ -50,7 +54,7 @@ use crate::{Body, BodyId, Content, World};
 /// part, at its care by the curve at its age, D69).
 pub const LACK_NEEDS: [&str; 4] = ["intimate", "relational", "collective", "care"];
 
-/// What a mind holds of the presences it expects (in shadow).
+/// What a mind holds of the presences it expects.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(super) struct Held {
     /// The chance each of its notebook lies in its night.
@@ -464,7 +468,7 @@ mod tests {
             "presence: presence::Held::default(),",
             "mind.presence.kit(o, nights, soi::At::of(world, rules));",
             "let night = presence::night(world, rules, (body, mind), &with, &alive);",
-            "let mine = super::presence::ahead(world, rules, (body, mind), with);",
+            "let own = super::presence::ahead(world, rules, (body, mind), with);",
             "mod company_day;",
             "pub use company_day::{CompanyHour, CompanyOuting, CompanyWeighed};",
             "company_day: company_day::Held,",
