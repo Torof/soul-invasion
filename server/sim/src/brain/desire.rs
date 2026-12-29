@@ -42,6 +42,20 @@
 //! **In the one weighing** ([`super::shadow::Kind::Embrace`]): the walk
 //! to the person, then the act's minutes by the person, worth the desire
 //! it calms at the content's price (`desire.worth_permille`, réglé). The
+//! **Toward whom, by what the person is worth to it** (the
+//! appreciation's lot « toward whom », 29 December 2026): the act's
+//! minutes are minutes by that person, worth what that presence fills of
+//! its needs, as the one measure of a person says it
+//! ([`Mind::tie_with`]: its refuge, the good held of it on its page, and
+//! its hours, over a journée), for the share of a journée the act lasts,
+//! at the same chance. Nothing names a kind of person, and no number is
+//! added. It is small, said: some hundredths of the act. The weight that
+//! turns a mind to one person is the lack of that one it carries (D79),
+//! read by no choice yet (not built here). Not built either, refused:
+//! the count of answers of one never asked completed by its page, a
+//! belief about the other written by us.
+//!
+//! The
 //! answer is the other's own weighing: yes is the same order, no is going
 //! on with what it held, **and the asker who sees it has its answer in
 //! that moment** ([`Brains::see_answers`]: what a person does in one's
@@ -59,13 +73,17 @@
 //! Nothing is told at the fire: the head holds no counted belief of its
 //! own desire in this lot, and no news of the act.
 
-use super::circle::{Close, Kinship};
+use super::circle::{Attachment, Close, Kinship};
 use super::page::{Cause, Need};
 use super::rank::Step;
 use super::shadow::{self, Piece, Rival};
 use super::soi::At;
 use super::{Brains, Mind, Pos, sight_at, within};
 use crate::{Body, BodyId, Content, Event, World};
+
+/// The minutes of a journée of the body (a minute is the 1440th of a
+/// journée everywhere, the calendar's ticks read by it).
+const MINUTES_A_DAY: i64 = 1440;
 
 /// What a mind holds of its desire between two thoughts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -141,18 +159,40 @@ pub(super) fn wakes(
         && !world.direct_kin(body.id(), other.id())
 }
 
-/// What the act for two with `who` standing at `at` is to `mind` now: its
-/// piece, worth the desire of its body it would calm (`felt`, per mille).
-fn piece(
+/// What the act's minutes by `who` fill of `mind`'s needs, in thousandths
+/// of a per mille of a day of need: what that person fills alone a
+/// journée ([`Mind::tie_with`], its attachment `held` read once), for the
+/// share of a journée the act lasts. One it holds nothing of: nothing.
+fn minutes_by(
+    world: &World,
     rules: &Content,
-    mind: &Mind,
+    (mind, held): (&Mind, &Attachment),
+    who: BodyId,
+) -> i64 {
+    let Some(desire) = rules.needs.desire.as_ref() else {
+        return 0;
+    };
+    mind.close(who).map_or(0, |c| {
+        mind.tie_with(world, rules, held, c).saturating_mul(1000) * i64::from(desire.act_minutes)
+            / MINUTES_A_DAY
+    })
+}
+
+/// What the act for two with `who` standing at `at` is to `mind` now: its
+/// piece, worth the desire of its body it would calm (`felt`, per mille)
+/// and what that person's presence fills of its needs over the act's
+/// minutes ([`minutes_by`]).
+fn piece(
+    (world, rules): (&World, &Content),
+    (mind, held): (&Mind, &Attachment),
     (who, at): (BodyId, Pos),
     (felt, day): (u32, At),
 ) -> Option<Piece> {
     let desire = rules.needs.desire.as_ref()?;
+    let calmed = i64::from(desire.worth_permille) * i64::from(felt);
+    let by = minutes_by(world, rules, (mind, held), who);
     // At the chance that person answers, by what was lived with it.
-    let gain =
-        i64::from(desire.worth_permille) * i64::from(felt) * chance(rules, mind, who, day) / 1000;
+    let gain = calmed.saturating_add(by) * chance(rules, mind, who, day) / 1000;
     Some(Piece::embrace(at, who, u64::from(desire.act_minutes), gain))
 }
 
@@ -171,6 +211,8 @@ pub(super) fn offer(
     }
     let sight = sight_at(world, rules, here);
     let felt = (felt, At::of(world, rules));
+    let held = mind.attachment(world, rules, body, &|_| true);
+    let by = (mind, &held);
     let mut best: Option<(i64, Piece)> = None;
     let mut weigh = |p: Piece| {
         let b = shadow::bound((world, rules), body, mind, &p);
@@ -190,7 +232,7 @@ pub(super) fn offer(
             continue;
         }
         in_sight |= mind.pages.first_of(Need::Desire) == Some(other.id());
-        if let Some(p) = piece(rules, mind, (other.id(), other.pos()), felt) {
+        if let Some(p) = piece((world, rules), by, (other.id(), other.pos()), felt) {
             weigh(p);
         }
     }
@@ -205,7 +247,7 @@ pub(super) fn offer(
             .find(|c| c.who == who)
             .and_then(Close::last_seen)
         && !within(seen.at, here, sight)
-        && let Some(p) = piece(rules, mind, (who, seen.at), felt)
+        && let Some(p) = piece((world, rules), by, (who, seen.at), felt)
     {
         weigh(p);
     }
@@ -371,5 +413,74 @@ mod tests {
         settle(&mut mind, At::on((day, season), 0));
         assert_eq!(mind.embrace.asked, Some(who));
         assert_eq!(chance(&mind, day), before);
+    }
+
+    /// Toward whom: of two persons never asked, the act with the one it
+    /// holds much good of is worth more than with one seen often whose
+    /// page is empty, by what each presence fills over the act's
+    /// minutes; one it holds nothing of adds nothing; and the desire
+    /// calmed stays the greater part.
+    #[test]
+    fn the_act_is_worth_more_by_one_whose_page_is_full() {
+        use crate::time::Calendar;
+        let mut rules = Content::sample();
+        rules.needs = ron::from_str(include_str!("../../../../content/needs.ron")).unwrap();
+        let mut world = World::with_valley(Calendar::new(1, 1440).unwrap(), &rules, 768);
+        let side = i32::try_from(world.map().chunks_wide()).unwrap() * 32;
+        let stand = (0..side)
+            .flat_map(|y| (0..side).map(move |x| Pos::new(x, y)))
+            .find(|&p| world.map().is_passable(p))
+            .unwrap();
+        let id = world.spawn_body(stand);
+        let body = world.body(id).unwrap();
+        let desire = rules
+            .needs
+            .desire
+            .clone()
+            .expect("the sample holds a desire");
+        let (full, often, unknown) = (BodyId(7), BodyId(8), BodyId(9));
+        let mut mind = Mind::new(Pos::new(0, 0));
+        mind.sociable = 50;
+        // As many hours with each; a season of nights lain with one only.
+        for who in [full, often] {
+            mind.own.push(Close {
+                peak: 0,
+                child: false,
+                born: 0,
+                who,
+                weight: 50_000,
+                kin: false,
+                at: None,
+                seen: None,
+                gone_from: None,
+                seen_gone: false,
+            });
+        }
+        mind.lay_with(&rules, full, 16_000);
+        let held = mind.attachment(&world, &rules, body, &|_| true);
+        assert_eq!(held.figure, Some(full));
+        let by = |who| minutes_by(&world, &rules, (&mind, &held), who);
+        assert!(
+            by(full) > by(often) && by(often) > 0,
+            "{} {}",
+            by(full),
+            by(often)
+        );
+        assert_eq!(by(unknown), 0);
+        // What one fills alone a journée, for the act's share of it.
+        let tie = mind.tie_with(&world, &rules, &held, mind.close(full).unwrap());
+        assert_eq!(
+            by(full),
+            tie * 1000 * i64::from(desire.act_minutes) / MINUTES_A_DAY
+        );
+        let at = (500, At::on((10, 16), 0));
+        let gain = |who| {
+            piece((&world, &rules), (&mind, &held), (who, Pos::new(3, 0)), at)
+                .unwrap()
+                .worth()
+        };
+        assert!(gain(full) > gain(often) && gain(often) > gain(unknown));
+        // Small, said: the desire calmed is the greater part.
+        assert!(gain(full) - gain(unknown) < gain(unknown));
     }
 }
