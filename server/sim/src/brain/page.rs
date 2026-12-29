@@ -106,6 +106,10 @@ pub struct Page {
     /// belief of its body is (`soi::Known`): the asks answered, per mille of
     /// the asks it made, and the occasions it rests on, worn as they are.
     pub answers: Known,
+    /// What the act for two with that person calmed of what its body
+    /// signalled, per mille, counted the same way: one occasion an act
+    /// lived (`brain::desire`, « toward whom », 29 December 2026).
+    pub gives: Known,
 }
 
 /// The door's counter, by need: the moves written (a cause seen), those
@@ -270,7 +274,9 @@ impl Pages {
                 page.good.iter_mut().for_each(fade);
                 page.harm.iter_mut().for_each(fade);
             }
-            page.good.iter().chain(&page.harm).any(|&x| x != 0) || page.answers.count != 0
+            page.good.iter().chain(&page.harm).any(|&x| x != 0)
+                || page.answers.count != 0
+                || page.gives.count != 0
         });
     }
 
@@ -314,6 +320,25 @@ impl Pages {
             (
                 p.answers.read(at.milli, at.day.1).clamp(0, 1000),
                 p.answers.occasions(at.day),
+            )
+        })
+    }
+
+    /// An act for two lived with `who` calmed `share` per mille of what
+    /// its body signalled: one occasion more in what it holds the act
+    /// with that person to give.
+    pub(super) fn gave(&mut self, who: BodyId, share: i64, day: At) {
+        self.of.entry(who).or_default().gives.occasion(share, day);
+    }
+
+    /// What it holds the act with `who` to give of what its body signals,
+    /// per mille, and the occasions that rests on now (thousandths).
+    /// Never lived: no occasion.
+    pub(super) fn gives_of(&self, who: BodyId, at: At) -> (i64, u64) {
+        self.of.get(&who).map_or((0, 0), |p| {
+            (
+                p.gives.read(at.milli, at.day.1).clamp(0, 1000),
+                p.gives.occasions(at.day),
             )
         })
     }

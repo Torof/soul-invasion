@@ -71,8 +71,9 @@ pub struct Lived {
     asks: Vec<[u64; 5]>,
     /// Each act for two ended: the tick, who turned first, who answered,
     /// whether the world wrote them spouses then, what it calmed of each
-    /// (per mille), and whether it was night.
-    acts: Vec<[u64; 7]>,
+    /// (per mille), whether it was night, and what each body's signal
+    /// was (per mille).
+    acts: Vec<[u64; 9]>,
 }
 
 /// A body's night: at its own campement, at another's, out, never lain.
@@ -150,7 +151,7 @@ impl Lived {
     }
 
     /// An act for two ended (`sim::desire`).
-    pub fn embraced(&mut self, row: [u64; 7]) {
+    pub fn embraced(&mut self, row: [u64; 9]) {
         self.acts.push(row);
     }
 

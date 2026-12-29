@@ -3551,7 +3551,11 @@ pub fn run_watched(
                     ]);
                 }
                 Event::Embraced {
-                    body, with, calmed, ..
+                    body,
+                    with,
+                    calmed,
+                    signal,
+                    ..
                 } => nights_probe.lived.embraced([
                     tick,
                     u64::from(body.0),
@@ -3560,6 +3564,8 @@ pub fn run_watched(
                     u64::from(calmed.0),
                     u64::from(calmed.1),
                     u64::from(world.is_night(content)),
+                    u64::from(signal.0),
+                    u64::from(signal.1),
                 ]),
                 _ => {}
             }

@@ -3059,7 +3059,12 @@ pub enum Event {
         with: BodyId,
         /// What it calmed of each body's desire, per mille: `body`'s,
         /// then `with`'s; none for a body the other's sex does not wake.
+        /// Each is calmed in the share the other's body is awake too
+        /// (D73, amended 29 December 2026).
         calmed: (u32, u32),
+        /// What each body's signal was as the act ended, per mille:
+        /// `body`'s, then `with`'s.
+        signal: (u32, u32),
         /// Where.
         at: Pos,
     },

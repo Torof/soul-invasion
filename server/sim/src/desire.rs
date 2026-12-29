@@ -35,6 +35,16 @@
 //! says nothing of it. Any other order withdraws it, or cuts the act
 //! under way, which then gives nothing.
 //!
+//! **What both bring** (« toward whom », 29 December 2026, D73 amended):
+//! the act calms a body in the share the other's body is awake too,
+//! never past its own signal (`World::embraces_end`): two whose bodies
+//! are awake alike calm each other whole; one just calmed elsewhere
+//! brings little to the other and loses nothing itself. The same for
+//! every body; nothing reads a spouse, a couple or a kind of person. The
+//! shape (the lesser of the two signals) is ours, with no number; what
+//! was read for it stands beside the content's block. A body calmed in
+//! part keeps the rest of its desire (`World::calmed_at`).
+//!
 //! **Nothing shown, nothing said**: no client asks the act nor is told of
 //! it (two bodies stand side by side); the vivarium's report counts.
 //!
@@ -316,6 +326,32 @@ impl World {
         }
     }
 
+    /// The moment of its last act as the body `i` keeps it after an act
+    /// that calmed `felt` of the `own` per mille its signal was: now when
+    /// it calmed the whole; else the moment a whole calm would have left
+    /// it what desire this one leaves, so that one stored moment still
+    /// tells its calm ([`World::calm_permille`]). Simplified, said: a calm
+    /// in part leaves a man's body no time at nil; and in a world younger
+    /// than a calm's whole return the moment cannot be set before its
+    /// first tick, so a calm in part calms more than its share there.
+    fn calmed_at(&self, rules: &Content, i: usize, (own, felt): (u32, u32)) -> Option<u64> {
+        let now = self.tick.0;
+        let body = &self.bodies[i];
+        let desire = rules.needs.desire.as_ref()?;
+        if felt >= own {
+            return Some(now);
+        }
+        // What is left awake of what it is ready for.
+        let ready = u64::from(self.readiness_permille(rules, body)).max(1);
+        let left = u64::from(own - felt).min(ready);
+        let per_day = self.calendar.ticks_per_day();
+        let ticks = |minutes: u64| (minutes * per_day / 1_440).max(1);
+        let nil = desire.nil_minutes(body.sex, self.age_milli(body));
+        let nil = if nil == 0 { 0 } else { ticks(nil) };
+        let fade = ticks(u64::from(desire.return_minutes));
+        Some(now.saturating_sub(nil + fade * left / ready))
+    }
+
     /// The acts for two whose time is over: both still turned to each
     /// other, within reach, each body the other's sex wakes is calmed
     /// (the one place the direction is read), and both feel it
@@ -348,19 +384,22 @@ impl World {
             if !held {
                 continue;
             }
-            let calmed = |w: &World, i: usize, j: usize| {
+            let signal = |w: &World, i: usize, j: usize| {
                 let (body, with) = (&w.bodies[i], &w.bodies[j]);
                 w.desire_traits(rules, body)
                     .filter(|t| t.toward.wakes(body.sex, with.sex))
                     .map_or(0, |_| w.desire_permille(rules, body))
             };
-            let felt = (calmed(self, a, b), calmed(self, b, a));
-            if felt.0 > 0 {
-                self.bodies[a].embraced_tick = Some(now);
+            // What both bring: each body is calmed in the share the
+            // other's is awake too, never past its own signal.
+            let signal = (signal(self, a, b), signal(self, b, a));
+            let felt = signal.0.min(signal.1);
+            for (i, own) in [(a, signal.0), (b, signal.1)] {
+                if felt > 0 {
+                    self.bodies[i].embraced_tick = self.calmed_at(rules, i, (own, felt));
+                }
             }
-            if felt.1 > 0 {
-                self.bodies[b].embraced_tick = Some(now);
-            }
+            let felt = (felt, felt);
             // What the act of a man and a woman leaves in her body: the
             // one thing of it the direction of desire has no part in.
             for (she, he) in [(a, b), (b, a)] {
@@ -376,6 +415,7 @@ impl World {
                 body: first,
                 with: second,
                 calmed: felt,
+                signal,
                 at: pa,
             });
         }
@@ -504,18 +544,29 @@ mod tests {
     /// lot 4a): a grown body's desire is its readiness, calmed by the act
     /// and coming back; the act is made by two who both turn to the other
     /// and stay so for its minutes; one who does not answer makes none.
+    /// **What both bring** (« toward whom », 29 December 2026): each body
+    /// is calmed in the share the other's is awake too; the one who
+    /// brought less is calmed whole, the other keeps the rest of its own.
     #[test]
-    fn two_who_turn_to_each_other_make_the_act_and_their_desire_is_calmed_for_a_time() {
+    fn two_who_turn_to_each_other_make_the_act_and_each_is_calmed_by_what_both_bring() {
         let rules = rules();
         let desire = rules.needs.desire.clone().expect("the content's");
         let mut w = world();
         let (man, woman) = (
-            person(&mut w, 4, 25, Sex::Male),
+            person(&mut w, 4, 64, Sex::Male),
             person(&mut w, 5, 25, Sex::Female),
         );
         let felt = |w: &World, id| w.desire_permille(&rules, w.body(id).unwrap());
+        // A world older than a calm's whole return (see `calmed_at`).
+        let mut events = Vec::new();
+        for _ in 0..u64::from(desire.return_minutes) + 1_440 {
+            w.step(&rules, &mut events);
+        }
         let (his, hers) = (felt(&w, man), felt(&w, woman));
-        assert!(his > 0 && hers > 0, "grown, fed: each body is ready");
+        assert!(
+            his > 0 && hers > his,
+            "each body is ready, his less by his age"
+        );
         // He alone turns to her: she is told, nothing is made.
         let mut events = Vec::new();
         w.queue(Intention::Embrace {
@@ -534,7 +585,8 @@ mod tests {
             "one who does not answer makes none"
         );
         assert_eq!(felt(&w, man), his, "nothing calmed");
-        // She answers: the act, its minutes later, calms what each felt.
+        // She answers: the act, its minutes later, calms each by what
+        // both brought.
         let events = both_ask(
             &mut w,
             &rules,
@@ -544,19 +596,25 @@ mod tests {
         let made = acts(&events);
         assert_eq!(made.len(), 1, "{events:?}");
         let (_, _, calmed) = made[0];
-        assert!(calmed == (his, hers) || calmed == (hers, his), "{calmed:?}");
-        assert_eq!(felt(&w, man), 0, "calmed");
-        assert_eq!(felt(&w, woman), 0, "calmed");
+        assert_eq!(calmed, (his, his), "what the lesser brought");
+        assert_eq!(felt(&w, man), 0, "calmed whole");
+        let left = felt(&w, woman);
+        assert!(
+            left.abs_diff(hers - his) <= 3,
+            "{left} of {hers} less {his}"
+        );
+        // The seed her body keeps is whole whatever was calmed.
+        assert_eq!(w.body(woman).unwrap().seed().map(|s| s.man), Some(man));
         // A man's body has a time at nil after the act; none is
         // established for a woman: hers comes back from the first minute.
         let mut events = Vec::new();
-        let nil = desire.nil_minutes(Sex::Male, 25_000);
+        let nil = desire.nil_minutes(Sex::Male, 64_000);
         assert!(nil >= 10 && desire.nil_minutes(Sex::Female, 25_000) == 0);
         for _ in 0..nil - 1 {
             w.step(&rules, &mut events);
         }
         assert_eq!(felt(&w, man), 0, "at nil");
-        assert!(felt(&w, woman) > 0, "hers is coming back");
+        assert!(felt(&w, woman) > left, "hers is coming back");
         // It comes back with time, whole after the content's minutes.
         for _ in 0..1_440 {
             w.step(&rules, &mut events);
@@ -598,7 +656,8 @@ mod tests {
             acts(&both_ask(&mut w, &rules, (man, woman), ticks)).len(),
             1
         );
-        assert_eq!(w.desire_permille(&rules, w.body(man).unwrap()), 0);
+        let felt = |w: &World, id| w.desire_permille(&rules, w.body(id).unwrap());
+        assert_eq!(felt(&w, man).min(felt(&w, woman)), 0);
         assert_eq!(
             acts(&both_ask(&mut w, &rules, (man, woman), ticks)).len(),
             1
