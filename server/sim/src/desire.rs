@@ -494,7 +494,10 @@ mod tests {
         let child = w.bodies().iter().find(|b| b.mother() == Some(woman));
         assert_eq!(child.and_then(Body::father), Some(man));
         assert_eq!(w.body(woman).unwrap().spouse(), Some(husband));
-        assert!(w.body(wife).unwrap().pregnant().is_none(), "no act, no child");
+        assert!(
+            w.body(wife).unwrap().pregnant().is_none(),
+            "no act, no child"
+        );
     }
 
     /// The lot's laws together, on the world's side (the appreciation's

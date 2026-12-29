@@ -37,7 +37,6 @@ use sim::content::Content;
 use sim::time::{GameTime, Season, Tick};
 use sim::{Body, BodyId, Event, Sex, World};
 
-
 /// What first barred a woman at a check, in the rule's order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Block {
@@ -135,7 +134,7 @@ impl Gain {
 /// `None` when all are met (the draw then decides). `weak`: her reserve
 /// leaves her no chance (D49, amended 25 November 2026).
 #[must_use]
-pub fn first_block(pregnant: bool, weak: bool, infant: bool, act: bool) -> Option<Block> {
+pub fn first_block(pregnant: bool, weak: bool, infant: bool, act: Option<BodyId>) -> Option<Block> {
     if pregnant {
         return Some(Block::Pregnant);
     }
@@ -145,7 +144,7 @@ pub fn first_block(pregnant: bool, weak: bool, infant: bool, act: bool) -> Optio
     if infant {
         return Some(Block::Infant);
     }
-    (!act).then_some(Block::NoAct)
+    act.is_none().then_some(Block::NoAct)
 }
 
 /// A woman's quarter: what barred her at each of its checks.
@@ -270,7 +269,7 @@ impl ConceptionProbe {
                 season.free += 1;
                 season.free_rising += u64::from(rising);
             }
-            let act = world.seed_held(life, woman).is_some();
+            let act = world.seed_held(life, woman).map(|s| s.man);
             let quarter = self
                 .quarters
                 .entry((woman.id(), next.age_year, next.age_quarter))
@@ -522,41 +521,17 @@ mod tests {
 
     #[test]
     fn the_first_bar_follows_the_rules_order() {
-        let near = Spouse::Alive { near: true };
-        assert_eq!(
-            first_block(true, true, true, Spouse::NeverWed),
-            Some(Block::Pregnant)
-        );
-        assert_eq!(first_block(false, true, true, near), Some(Block::Weak));
-        assert_eq!(
-            first_block(false, false, true, Spouse::Parted),
-            Some(Block::Infant)
-        );
-        assert_eq!(
-            first_block(false, false, false, Spouse::NeverWed),
-            Some(Block::NeverWed)
-        );
-        assert_eq!(
-            first_block(false, false, false, Spouse::Widowed),
-            Some(Block::Widowed)
-        );
-        assert_eq!(
-            first_block(false, false, false, Spouse::Parted),
-            Some(Block::Parted)
-        );
-        assert_eq!(
-            first_block(false, false, false, Spouse::Alive { near: false }),
-            Some(Block::SpouseFar)
-        );
-        assert_eq!(first_block(false, false, false, near), None);
+        let man = Some(BodyId(7));
+        assert_eq!(first_block(true, true, true, None), Some(Block::Pregnant));
+        assert_eq!(first_block(false, true, true, man), Some(Block::Weak));
+        assert_eq!(first_block(false, false, true, None), Some(Block::Infant));
+        assert_eq!(first_block(false, false, false, None), Some(Block::NoAct));
+        assert_eq!(first_block(false, false, false, man), None);
         let mut seen: Vec<usize> = [
             Block::Pregnant,
             Block::Weak,
             Block::Infant,
-            Block::NeverWed,
-            Block::Widowed,
-            Block::Parted,
-            Block::SpouseFar,
+            Block::NoAct,
             Block::DrawNo,
             Block::Conceived,
         ]
@@ -572,10 +547,10 @@ mod tests {
         let q = |checks: &[Block]| Quarter {
             checks: checks.to_vec(),
         };
-        assert_eq!(q(&[Block::SpouseFar; 4]).verdict(), Some(Block::SpouseFar));
+        assert_eq!(q(&[Block::NoAct; 4]).verdict(), Some(Block::NoAct));
         assert_eq!(
             q(&[
-                Block::SpouseFar,
+                Block::NoAct,
                 Block::Conceived,
                 Block::Pregnant,
                 Block::Pregnant
@@ -583,7 +558,7 @@ mod tests {
             .verdict(),
             Some(Block::Conceived)
         );
-        assert_eq!(q(&[Block::SpouseFar, Block::DrawNo]).verdict(), None);
+        assert_eq!(q(&[Block::NoAct, Block::DrawNo]).verdict(), None);
         assert_eq!(q(&[Block::Weak, Block::Weak]).verdict(), Some(Block::Weak));
         assert_eq!(q(&[]).verdict(), None);
     }
@@ -603,19 +578,5 @@ mod tests {
             .map(Gain::index)
             .collect();
         assert_eq!(bands, (0..GAINS.len()).collect::<Vec<_>>());
-    }
-
-    #[test]
-    fn no_spouse_is_told_from_her_record() {
-        let mut p = Person::default();
-        assert_eq!(unwed(Some(&p), false), Spouse::NeverWed);
-        assert_eq!(unwed(None, false), Spouse::NeverWed);
-        p.couplings.push((1, BodyId(7)));
-        assert_eq!(unwed(Some(&p), false), Spouse::Widowed);
-        p.partings.push((20, BodyId(7)));
-        assert_eq!(unwed(Some(&p), false), Spouse::Parted);
-        p.couplings.push((30, BodyId(9)));
-        assert_eq!(unwed(Some(&p), false), Spouse::Widowed);
-        assert_eq!(unwed(Some(&p), true), Spouse::Widowed);
     }
 }

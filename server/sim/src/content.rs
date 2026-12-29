@@ -6061,8 +6061,9 @@ pub enum Sex {
 pub struct Life {
     /// A woman conceives from the first age to the last, both included.
     pub fertile_years: (u32, u32),
-    /// Her spouse must be alive within this many tiles; a body takes a
-    /// spouse within as many.
+    /// A body takes a spouse within this many tiles (until 29 December
+    /// 2026 a woman also conceived only with her spouse alive within as
+    /// many: the child comes from the act since).
     pub mate_within_tiles: u32,
     /// The journées a man's act leaves in a woman's body what can give a
     /// child (D49, amended 29 December 2026: the child comes from the
