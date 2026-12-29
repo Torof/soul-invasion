@@ -491,19 +491,13 @@ pub(super) fn against(
     if hands.is_empty() || eaten == 0 {
         return 0;
     }
-    let keeps = rules
-        .materials
-        .iter()
-        .position(|m| m.id == thing.material())
-        .and_then(|i| u16::try_from(i).ok())
-        .and_then(|m| mind.stores.keep(m))
-        .map_or(0, |k| u64::from(k.days));
-    let per_day = world.calendar().ticks_per_day().max(1);
-    let end = thing.made().0.saturating_add(keeps.saturating_mul(per_day)) / per_day;
-    let keeps = u32::try_from(end.saturating_sub(u64::from(today_u32(world)))).unwrap_or(u32::MAX);
-    let need = super::need_kj_per_day(rules, body).max(1);
-    let left = |kj: u64| mind.far.worth(need, (0, 0), (kj, keeps));
-    let loss = (left(before) - left(before - eaten.min(before))).max(0);
+    let loss = far_loss(
+        world,
+        rules,
+        (body, mind),
+        (thing.material(), thing.made()),
+        (before, eaten),
+    );
     if loss == 0 {
         return 0;
     }
@@ -520,6 +514,35 @@ pub(super) fn against(
             whose::owner_loss(rules, mind, theirs, true).saturating_mul(tie) / 1000
         })
         .sum()
+}
+
+/// What `mind`'s own moments lose when `eaten` kJ leave a thing of food
+/// it held to hold `before` kJ: what the thing would leave to its far
+/// moments and its journées to come before, less after
+/// ([`super::far::Fars::worth`]), the food keeping as it believes it
+/// keeps. Nothing while what is left still covers them. A
+/// simplification, named: the thing alone is read against its moments,
+/// what else it has laid is not counted beside.
+pub(super) fn far_loss(
+    world: &World,
+    rules: &Content,
+    (body, mind): (&Body, &Mind),
+    (material, made): (&str, crate::Tick),
+    (before, eaten): (u64, u64),
+) -> i64 {
+    let keeps = rules
+        .materials
+        .iter()
+        .position(|m| m.id == material)
+        .and_then(|i| u16::try_from(i).ok())
+        .and_then(|m| mind.stores.keep(m))
+        .map_or(0, |k| u64::from(k.days));
+    let per_day = world.calendar().ticks_per_day().max(1);
+    let end = made.0.saturating_add(keeps.saturating_mul(per_day)) / per_day;
+    let keeps = u32::try_from(end.saturating_sub(u64::from(today_u32(world)))).unwrap_or(u32::MAX);
+    let need = super::need_kj_per_day(rules, body).max(1);
+    let left = |kj: u64| mind.far.worth(need, (0, 0), (kj, keeps));
+    (left(before) - left(before - eaten.min(before))).max(0)
 }
 
 impl Brains {
