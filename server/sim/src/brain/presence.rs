@@ -30,7 +30,7 @@
 //! needs with it put back. Nothing is written in the notebook.
 //!
 //! **The founders** hold the memory their kit already gives: the nights
-//! lain against their spouse ([`super::founders_help`]), each one an
+//! lain against their spouse ([`super::founders_nights`]), each one an
 //! occasion it came.
 //!
 //! **In shadow**: read by no choice; told to the measure

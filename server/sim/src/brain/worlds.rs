@@ -169,7 +169,7 @@ impl Union {
 /// home trial's judge (food per mouth and belonging, 12 December 2026;
 /// the synthesis § 5 and 6). **Four lacks**, each filled by the union law
 /// `1 - Π(1 - input × near ÷ scale)`, never a sum: the **intimate** need
-/// by the refuge of each (the help seen from it) and the attachment to
+/// by the refuge of each (the good it holds of it) and the attachment to
 /// its figure (D69), at the scale of one; the **relational** by the
 /// strength of each tie (its recent hours, Hall's curve), at
 /// `moving.relational_scale`; the **collective**, the night's safety, by
@@ -277,7 +277,11 @@ pub(super) fn ties(
         if fig {
             figure_near = (h, t);
         }
-        let refuge = if fig { 0 } else { i128::from(c.refuge(rules)) };
+        let refuge = if fig {
+            0
+        } else {
+            i128::from(mind.refuge(rules, c.who))
+        };
         let s = i128::from(c.strength(rules));
         let us = c.us();
         if us {

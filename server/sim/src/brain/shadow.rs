@@ -3490,8 +3490,6 @@ mod tests {
                 who: child,
                 weight: 200_000,
                 peak: 200_000,
-                help: 0,
-                help_peak: 0,
                 kin: true,
                 child: true,
                 born,

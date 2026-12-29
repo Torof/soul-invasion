@@ -134,8 +134,6 @@ fn a_hungry_body_eats_what_is_under_its_hand_and_its_head_holds_it_back_only_for
         who: layer,
         weight: 500_000,
         peak: 500_000,
-        help: 0,
-        help_peak: 0,
         kin: false,
         child: false,
         born,

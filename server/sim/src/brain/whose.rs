@@ -442,8 +442,6 @@ mod tests {
             who: layer,
             weight: 50_000,
             peak: 50_000,
-            help: 0,
-            help_peak: 0,
             kin: false,
             child: false,
             born,

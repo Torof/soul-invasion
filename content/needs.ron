@@ -1343,10 +1343,10 @@
     //                    strength, h / (h + 50) (Hall 2019: about 50 hours
     //                    make a casual friend, 90 a friend, 200 a close
     //                    one; the project lead's curve towards 100 %);
-    // help_near_tiles:     1 — a night lying against another (one tile):
-    //                    an act of help seen (B, « refuge »);
-    // help_half:          16 — the acts of help at which one is half a
-    //                    refuge (a season of nights against it);
+    // help_half:          16 — the nights with one companion at which
+    //                    one is half a refuge, each at what it fills of
+    //                    the head's own need of company (a season of
+    //                    nights: Hazan and Zeifman 1994);
     // intimate_permille: 500 — RÉGLÉ (study B, 12 December 2026, from
     //                    attachment theory, Hazan and Shaver 1987, Bowlby
     //                    1969): the intimate need whole, half a day of need
@@ -1391,8 +1391,7 @@
         circle_fire_points: 1, // réglé (no source)
         friend_points: 50,
         talk_size: 4,
-        help_near_tiles: 1, // réglé (no source)
-        help_half: 16, // réglé (no source)
+        help_half: 16,
         intimate_permille: 500,
         relational_permille: 330,
         collective_permille: 170,

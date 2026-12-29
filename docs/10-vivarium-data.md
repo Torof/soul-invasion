@@ -1817,7 +1817,7 @@ same to the bit.
 | `circles[]` | One a season's end, the first season's first, one a line | list of objects |
 | `circles[].day` | Journées elapsed by then | journées |
 | `circles[].minds[]` | Each mind, by id: `[body, own]` | list of pairs |
-| `circles[].minds[][1][]` | Each of its own, `[who, count, kin, tie, help]` (food per mouth and belonging, 12 December 2026: `count` in thousandths of an hour awake within earshot, an hour among more than four shared, a night near its waking hour; `tie` what it fills alone of the mind's needs a journée, `Mind::tie_of`; `help` the acts of help seen from it, in thousandths, its refuge): whom; the life shared in points, about hours (nights near, walks, the evening talk heard); since the « nothing read from a register » lot (12 December 2026) faded only at the dawns spent apart, never for kin; 1 for kin the mind knows by what it lived (its wedding, a birth lived or seen, being told at the talk; spouse, parent, child, brother or sister), else 0; since lot 1 of the groups held in minds (12 December 2026), what the notebook weighs it a journée (`Mind::tie_of`: the learnt tie, the care for its child and the attachment to its figure by the curve) | list of quintuples; the tie in per mille of a day of need |
+| `circles[].minds[][1][]` | Each of its own, `[who, count, kin, tie, refuge]` (food per mouth and belonging, 12 December 2026: `count` in thousandths of an hour awake within earshot, an hour among more than four shared, a night near its waking hour; `tie` what it fills alone of the mind's needs a journée, `Mind::tie_of`; `refuge` the refuge it is to the mind, per mille, read since 29 December 2026 from the good the mind holds of it on its page, `Mind::refuge`; before, the acts of help seen from it, in thousandths): whom; the life shared in points, about hours (nights near, walks, the evening talk heard); since the « nothing read from a register » lot (12 December 2026) faded only at the dawns spent apart, never for kin; 1 for kin the mind knows by what it lived (its wedding, a birth lived or seen, being told at the talk; spouse, parent, child, brother or sister), else 0; since lot 1 of the groups held in minds (12 December 2026), what the notebook weighs it a journée (`Mind::tie_of`: the learnt tie, the care for its child and the attachment to its figure by the curve) | list of quintuples; the tie in per mille of a day of need |
 
 ## The moves traced
 
@@ -1892,7 +1892,7 @@ are marked, never used to choose what is counted.
 | `couples_lived.bodies[]` | Each grown body, `[id, nights]`: one letter a night of `days`, by its last lay: `c` in its own campement (by the chain, `camps.chain_tiles`, D64), `o` in another's, `x` beyond every campement, `-` never lain down, `_` not in the measure that night (not grown yet, dead) | list of pairs |
 | `couples_lived.pairs[]` | Each pair of grown bodies ever written spouses or ever lain within voice, `[a, b, nights]`, the lower id first: one letter a night of `days`, the nearest scale that holds between their last lays: `s` side by side, `n` near, `v` within voice, `h` in one campement by the chain, `a` apart, `z` one of them never lay down, `_` one of them not in the measure. **Upper case when the world wrote them spouses that night** (either's `spouse` names the other: a man's first wife keeps naming him after he took a second). The pairs never written and never within voice are left out | list of triples |
 | `couples_lived.standings[]` | One a season's end, as `circles[]` | list of objects |
-| `couples_lived.standings[].day` | Journées elapsed by then; the hours and the help of each page are `circles[]`'s at the same `day` | journées |
+| `couples_lived.standings[].day` | Journées elapsed by then; the hours and the refuge of each page are `circles[]`'s at the same `day` | journées |
 | `couples_lived.standings[].minds[]` | Each mind, `[body, figure, own]`: the one it turns to (`Mind::attachment`, the greatest refuge; `null` with none) and its own from the heaviest tie (`Mind::ranks`, nobody held dead, as the night's reading does) | list of triples |
 | `couples_lived.pages[]` | One a season's end (the appreciation's lot 2, 24 December 2026, in shadow: the pages of `sim::brain`, the good and the harm each mind saw of each person; read by no rule, the run the same to the bit) | list of objects |
 | `couples_lived.pages[].day` | Journées elapsed by then | journées |
@@ -1909,7 +1909,7 @@ are marked, never used to choose what is counted.
 The tool that reads it is the chantier's one measuring script (`bilan.py`, kept beside the
 runs): the written couples' nights by nearness against the other grown pairs not kin, the
 nights in a row, each woman of fertile years' nights with no spouse lying near, the two pages
-of each written couple (hours, help, rank, figure), the partings and reunions read from the
+of each written couple (hours, refuge, rank, figure), the partings and reunions read from the
 nights, and those with two written spouses.
 
 ## Trust counted (`--count-trust`)
