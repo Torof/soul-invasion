@@ -23363,8 +23363,9 @@ struct AtFire<'a> {
     up: &'a BTreeMap<BodyId, usize>,
     places: &'a [Pos],
     said: &'a BTreeMap<BodyId, BodyId>,
-    /// Who kept its hand down weighed with the one it said « je viens si
-    /// tu viens » to already up: `(speaker, hearer)`.
+    /// The words answered: `(speaker, hearer)` whose two hands differed
+    /// when a round ended. Such a word says no longer where its speaker
+    /// lives: its own hand does.
     refused: &'a BTreeSet<(BodyId, BodyId)>,
     there: &'a dyn Fn(BodyId) -> bool,
     follows: Follows<'a>,
@@ -23379,7 +23380,10 @@ impl AtFire<'_> {
     /// is with it unless its own hand is up; a hand up lives at the place
     /// it is up for, one already there at the place weighed; one who
     /// follows another lives where that one does; one present, at its
-    /// home; else as its circle saw it.
+    /// home; else as its circle saw it. A word answered (`refused`) is
+    /// read by no one: its speaker lives where its own hand says (D56,
+    /// amended 28 December 2026: at the fire, the other's answer is an
+    /// answer).
     fn lives(
         &self,
         me: BodyId,
@@ -23392,7 +23396,11 @@ impl AtFire<'_> {
             if let Some((_, l)) = pin.filter(|p| p.0 == x) {
                 return Some(l);
             }
-            let word = self.said.get(&x).copied();
+            let word = self
+                .said
+                .get(&x)
+                .copied()
+                .filter(|&h| !self.refused.contains(&(x, h)));
             if word == Some(me) {
                 // It said « je viens si tu viens » to the mind: it lives
                 // where its word says, with it, while its hand is up for
@@ -23400,17 +23408,14 @@ impl AtFire<'_> {
                 // December 2026: its hand up beside the mind's is up
                 // because the mind goes; read as its going whatever, each
                 // of two counted the other's going as a tie gained there,
-                // before the other had gone). Its hand kept down once it
-                // weighed the mind's hand up: it does not come, the world
-                // the word was said in is gone (food per mouth and
-                // belonging, 12 December 2026, the kept word gone), and it
-                // lives where its own hand says; so too its hand up for a
-                // place the mind's is not: it goes whatever.
+                // before the other had gone). Its hand up for a place the
+                // mind's is not: it goes whatever. Once its hand and the
+                // mind's differed at a round's end the word is answered
+                // (`refused`, filtered above) and it lives where its own
+                // hand says.
                 let mine = self.up.get(&me);
-                let refused = mine.is_some() && self.refused.contains(&(x, me));
                 return Some(match self.up.get(&x) {
-                    Some(&j) if refused || mine != Some(&j) => Lives::At(self.places[j]),
-                    None if refused => Lives::At(home),
+                    Some(&j) if mine != Some(&j) => Lives::At(self.places[j]),
                     _ => Lives::With,
                 });
             }
@@ -23456,7 +23461,7 @@ struct Proposal<'a> {
 }
 
 /// The hands seen at a fire: who is up and for which place, the words
-/// said (speaker to hearer), and the words that no longer bind
+/// said (speaker to hearer), and the words answered
 /// (`AtFire::refused`).
 type Hands<'a> = (
     &'a BTreeMap<BodyId, usize>,
@@ -23490,7 +23495,13 @@ type Hands<'a> = (
 /// balance is the best to it, until none rises; then those who have not
 /// said it may say the sentence, and the rounds go on while one is said;
 /// a couple who both like a place weigh it once, as « we ». Each its own
-/// balance, no vote. The child kept by another says nothing: it follows
+/// balance, no vote. **The other's answer is an answer** (amended 28
+/// December 2026): a word is a condition on its speaker's hand; when a
+/// round ends, a word whose speaker's hand and hearer's hand differ is
+/// answered, and its speaker lives where its own hand says, to everyone.
+/// So when the hands settle, each agrees with its own weighing read with
+/// the hands the others hold. The order within a round (lowering, then
+/// raising) and the bound on rounds are those that stood. The child kept by another says nothing: it follows
 /// the one it keeps to (`mother_of`, D69). Everyone hears every call
 /// (decision lot 4; before, one under a trial of its home weighed none
 /// unless bound to one who went). By proposal, the
@@ -23617,6 +23628,21 @@ fn weigh_in_rounds(
                 goes && stays
             })
     };
+    // The hand `b` answers with: its own if it weighs, else that of the
+    // one it keeps to (a child's is its figure's).
+    let hand_of = |b: BodyId, up: &BTreeMap<BodyId, usize>| -> Option<usize> {
+        let mut x = b;
+        for _ in 0..8 {
+            if listeners.contains(&x) {
+                break;
+            }
+            match follows(x) {
+                Some(n) if n != b => x = n,
+                _ => break,
+            }
+        }
+        up.get(&x).copied()
+    };
     let mut said: BTreeMap<BodyId, BodyId> = BTreeMap::new();
     let mut refused: BTreeSet<(BodyId, BodyId)> = BTreeSet::new();
     let none = BTreeMap::new();
@@ -23701,12 +23727,19 @@ fn weigh_in_rounds(
             up.extend(more);
             raised = true;
         }
-        // Who kept its hand down weighed with the one it said the word to
-        // up: its word no longer binds it (the world it was said in is
-        // gone).
+        // The words answered (D56, amended 28 December 2026: at the
+        // fire, the other's answer is an answer): a word is a condition
+        // on its speaker's hand, and holds while that hand and its
+        // hearer's agree. The hands have answered each other (lowered,
+        // then raised, until none moved): a word whose two hands differ,
+        // either way, is answered, and its speaker lives from now on
+        // where its own hand says, to its hearer and to everyone. The
+        // hearer's hand is that of the one it keeps to when it has none
+        // (a child). The set only grows, one word a head at most. Before,
+        // only a speaker's hand down with its direct hearer's up.
         let before = refused.len();
-        for &b in listeners.iter().filter(|b| !up.contains_key(b)) {
-            if let Some(&x) = said.get(&b).filter(|x| up.contains_key(x)) {
+        for (&b, &x) in &said {
+            if up.get(&b).copied() != hand_of(x, &up) {
                 refused.insert((b, x));
             }
         }
@@ -36520,6 +36553,51 @@ mod tests {
         assert!(whole > 1000, "its own needs at his care: {whole}");
         assert_eq!(left(father, true), whole);
         assert_eq!(left(father, false), -whole);
+    }
+
+    #[test]
+    fn at_the_fire_the_others_answer_is_an_answer() {
+        // D56, amended 28 December 2026 (seed 829, journée 10): a couple
+        // alone at a fire with its child of four. She calls a place worth
+        // going to her alone and not to him. She says « je viens si tu
+        // viens » to him, he to the child, who keeps to her. Before, each
+        // read the other as with it in both worlds: her hand stayed up,
+        // his down, and his own weighing read with her hand up said go.
+        // His hand down is his answer: she weighs him staying, and stays.
+        let (mut world, rules, mut brains, mother, child) = attached(4);
+        let father = BodyId(3);
+        world.set_parents(child, Some(mother), Some(father));
+        wed(&mut world, mother, father);
+        knows_kin(&mut brains, &world);
+        let camp = brains.minds[&father].ways.home;
+        let present = [mother, child, father];
+        let w = weigh_in_rounds(
+            &world,
+            &rules,
+            (&brains.memory, 7, 3),
+            &brains.minds,
+            &[Proposal {
+                teller: &|_| mother,
+                told: told(120),
+                to: Pos::new(camp.x + 600, camp.y),
+                spot: None,
+                present: &present,
+                listeners: &[father, mother],
+                there: &|_| false,
+            }],
+            &|b| (b == child).then_some(mother),
+            None,
+        )
+        .pop()
+        .unwrap();
+        let (he, she) = (w[0], w[1]);
+        assert_eq!((he.body, she.body), (father, mother));
+        assert_eq!((he.with, she.with), (Some(child), Some(father)), "{w:?}");
+        assert!(she.worth > 0 && he.worth < 0, "{w:?}");
+        // Each hand agrees with its weighing read with the other's hand:
+        // both down, each knowing the other stays.
+        assert!(!she.joined && she.balance < 0, "she stays, he stays: {w:?}");
+        assert!(!he.joined && he.balance < 0, "he stays, she stays: {w:?}");
     }
 
     #[test]
