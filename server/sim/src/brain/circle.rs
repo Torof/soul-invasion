@@ -168,6 +168,23 @@ impl Close {
         });
     }
 
+    /// The members of the notebook `own` that count ([`Mind::circle`]),
+    /// `own` in a notebook's order ([`Close::rank`]).
+    pub(super) fn circle<'a>(
+        own: &'a [Close],
+        rules: &Content,
+    ) -> impl Iterator<Item = &'a Close> + 'a {
+        let size = usize::try_from(rules.needs.moving.circle_size).unwrap_or(usize::MAX);
+        let mut others = 0;
+        own.iter().filter(move |c| {
+            if c.kin {
+                return true;
+            }
+            others += 1;
+            others <= size
+        })
+    }
+
     /// Whether anything is held of it: kin, or a count not forgotten.
     pub(super) fn held(&self) -> bool {
         self.kin || self.weight != 0
@@ -379,15 +396,7 @@ impl Mind {
     /// The members of its notebook that count: all its kin and the
     /// `moving.circle_size` heaviest others.
     pub(super) fn circle<'a>(&'a self, rules: &Content) -> impl Iterator<Item = &'a Close> + 'a {
-        let size = usize::try_from(rules.needs.moving.circle_size).unwrap_or(usize::MAX);
-        let mut others = 0;
-        self.own.iter().filter(move |c| {
-            if c.kin {
-                return true;
-            }
-            others += 1;
-            others <= size
-        })
+        Close::circle(&self.own, rules)
     }
 
     /// What one dawn showed it of its kin (D6, amended 12 December 2026:
@@ -560,7 +569,12 @@ impl Mind {
     /// heard), unless it doubts it ([`Mind::home_doubted`]): then it knows
     /// no place of it, till it sees it again or learns where it lives.
     pub(super) fn lives_at(&self, who: BodyId, day: u32) -> Option<Pos> {
-        let c = self.close(who)?;
+        self.lives_at_in(&self.own, who, day)
+    }
+
+    /// [`Mind::lives_at`], its notebook read as `own`.
+    pub(super) fn lives_at_in(&self, own: &[Close], who: BodyId, day: u32) -> Option<Pos> {
+        let c = own.iter().find(|c| c.who == who)?;
         c.at.filter(|&at| !self.home_doubted(c, at, day))
     }
 
@@ -632,13 +646,22 @@ impl Mind {
         body: &Body,
         alive: &dyn Fn(BodyId) -> bool,
     ) -> Attachment {
+        self.attachment_in(&self.own, world, rules, body, alive)
+    }
+
+    /// [`Mind::attachment`], its notebook read as `own`.
+    pub(super) fn attachment_in(
+        &self,
+        own: &[Close],
+        world: &World,
+        rules: &Content,
+        body: &Body,
+        alive: &dyn Fn(BodyId) -> bool,
+    ) -> Attachment {
         let child = figure_permille(world, rules, (body, self));
         let social = i64::from(self.sociable.min(100));
         let mut best: Option<(i64, BodyId)> = None;
-        for c in self
-            .circle(rules)
-            .filter(|c| c.who != body.id() && alive(c.who))
-        {
+        for c in Close::circle(own, rules).filter(|c| c.who != body.id() && alive(c.who)) {
             let mut r = self.refuge(rules, c.who);
             if self.figure == Some(c.who) {
                 r = r.max(child);
