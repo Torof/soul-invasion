@@ -157,7 +157,12 @@ pub(super) fn carer_of(
                 .is_some_and(|b| b.condition().vitality.points() > 0)
         })
     };
-    alive(body.mother()).or_else(|| alive(body.father()))
+    alive(body.mother()).or_else(|| {
+        // Else one it knows its parent (the father is a belief, 29
+        // December 2026: before, the register's father).
+        mind.kin_known(super::circle::Kinship::Parent)
+            .find_map(|p| alive(Some(p)))
+    })
 }
 
 /// The carer by the law of attachment (D69, amended 8 December 2026, the

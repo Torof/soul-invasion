@@ -178,14 +178,15 @@ pub(super) fn close_one_dead(mind: &mut Mind, dead: BodyId, day: u32) {
     }
 }
 
-/// Whether `b` is `a`'s spouse, parent or child, or `a` is `b`'s: the
-/// dead read as they were.
-fn close(world: &World, a: BodyId, b: BodyId) -> bool {
+/// Whether `b` is `a`'s spouse (the dead read as they were), or one
+/// `a`, with `mind`, knows its parent or its child (the father is a
+/// belief, 29 December 2026: before, read in the world's register).
+fn close(world: &World, (a, mind): (BodyId, Option<&Mind>), b: BodyId) -> bool {
     let of = |id: BodyId| world.body(id).or_else(|| world.fallen(id));
-    let holds = |x: &Body, y: BodyId| {
-        x.spouse() == Some(y) || x.mother() == Some(y) || x.father() == Some(y)
-    };
-    of(a).is_some_and(|x| holds(x, b)) || of(b).is_some_and(|y| holds(y, a))
+    let holds = |x: &Body, y: BodyId| x.spouse() == Some(y);
+    of(a).is_some_and(|x| holds(x, b))
+        || of(b).is_some_and(|y| holds(y, a))
+        || mind.is_some_and(|m| m.knows_lineage(b))
 }
 
 /// A close one `p` now believes dead: who, its tie, the nights since it
@@ -347,7 +348,7 @@ impl Brains {
                     self.ears.hears(l, teller)
                         && l != tale.who
                         && self.minds.contains_key(&l)
-                        && !close(world, l, tale.who)
+                        && !close(world, (l, self.minds.get(&l)), tale.who)
                 })
                 .collect();
             if hearers.is_empty() {

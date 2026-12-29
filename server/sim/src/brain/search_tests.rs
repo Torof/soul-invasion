@@ -256,6 +256,7 @@ fn by_her_body_it_takes_up_her_infant_carries_it_home_and_gives_it_to_a_nursing_
     world.set_birth(aunt, 40 * per_year, Sex::Female);
     world.set_birth(infant, 20, Sex::Female);
     world.set_parents(infant, Some(wife), Some(husband));
+    brains.kin_lived(&world);
     assert!(world.carry(wife, infant));
     brains.adopt_at(&world, &rules, aunt, CAMP);
     let said = Pos::new(150, 5);
@@ -353,6 +354,7 @@ fn she_died_out_there() -> (World, Content, Brains, BodyId, BodyId, BodyId) {
     let infant = world.spawn_body(Pos::new(6, 6));
     world.set_birth(infant, 20, Sex::Female);
     world.set_parents(infant, Some(wife), Some(husband));
+    brains.kin_lived(&world);
     assert!(world.carry(wife, infant));
     says(
         &world,
@@ -426,6 +428,7 @@ fn a_woman_who_finds_it_keeps_and_nurses_it() {
     world.set_birth(infant, 20, Sex::Female);
     // The wife searches for her husband, who carried their infant.
     world.set_parents(infant, Some(BodyId(99)), Some(husband));
+    brains.kin_lived(&world);
     assert!(world.carry(husband, infant));
     let said = Pos::new(150, 5);
     says(
@@ -517,6 +520,7 @@ fn kin_of(
     world.set_birth(id, years * per_year, Sex::Female);
     world.set_parents(id, Some(mother), father);
     brains.adopt_at(world, rules, id, CAMP);
+    brains.kin_lived(world);
     id
 }
 
@@ -987,6 +991,7 @@ fn an_infant_carried_keeps_the_water_its_carrier_drinks_at_by_either_way_of_thir
         let infant = world.spawn_body(Pos::new(6, 5));
         world.set_birth(infant, 20, Sex::Female);
         world.set_parents(infant, Some(wife), Some(husband));
+        brains.kin_lived(&world);
         brains.adopt_at(&world, &rules, infant, CAMP);
         assert!(world.carry(wife, infant));
         brains.children_follow(&world, &rules, &[husband, wife, infant]);
@@ -1023,6 +1028,7 @@ fn a_drink_from_a_hollow_is_no_water_place_for_the_infant_nor_its_carrier() {
         let infant = world.spawn_body(Pos::new(6, 5));
         world.set_birth(infant, 20, Sex::Female);
         world.set_parents(infant, Some(wife), Some(husband));
+        brains.kin_lived(&world);
         brains.adopt_at(&world, &rules, infant, CAMP);
         assert!(world.carry(wife, infant));
         brains.children_follow(&world, &rules, &[husband, wife, infant]);
@@ -1208,6 +1214,7 @@ fn an_infant_it_cannot_feed_is_taken_to_a_woman_it_sees_nursing_else_to_her_fire
     world.set_birth(own, 20, Sex::Male);
     world.set_birth(orphan, 20, Sex::Female);
     world.set_parents(orphan, Some(wife), Some(husband));
+    brains.kin_lived(&world);
     assert!(world.carry(aunt, own));
     world.nursing(aunt);
     brains.adopt_at(&world, &rules, aunt, CAMP);

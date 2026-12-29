@@ -1315,19 +1315,17 @@ pub(super) fn kin_times(
     world: &World,
     learning: &Learning,
     sick: &Body,
-    (seer, young): (BodyId, Option<bool>),
+    (seer, mind, young): (BodyId, &Mind, Option<bool>),
 ) -> u32 {
-    let parent_of_sick = sick.mother() == Some(seer) || sick.father() == Some(seer);
+    use super::circle::Kinship;
+    let parent_of_sick = mind.knows_kin(sick.id(), Kinship::Child);
     if parent_of_sick && young.unwrap_or_else(|| world.age_milli(sick) < 16_000) {
         return learning.child_times.max(1);
     }
     if sick.spouse() == Some(seer) {
         return 1;
     }
-    let seer_child_of_sick = world
-        .body(seer)
-        .is_some_and(|b| b.mother() == Some(sick.id()) || b.father() == Some(sick.id()));
-    u32::from(seer_child_of_sick)
+    u32::from(mind.knows_kin(sick.id(), Kinship::Parent))
 }
 
 impl Brains {
@@ -1792,10 +1790,10 @@ impl Brains {
             };
             let young = young_by_count(world, rules, sick_body, sick_mind);
             for &seer in present.iter().filter(|&&b| b != s) {
-                let times = kin_times(world, learning, sick_body, (seer, young));
                 let (Some(mind), Some(body)) = (self.minds.get_mut(&seer), world.body(seer)) else {
                     continue;
                 };
+                let times = kin_times(world, learning, sick_body, (seer, mind, young));
                 // The sick's illness seen: one ill perceived, however many
                 // dawns it is seen.
                 acting::perceived(learning, mind, (kind, dawn, episode));
@@ -1906,7 +1904,12 @@ impl Brains {
             {
                 continue;
             }
-            for parent in [child.mother(), child.father()].into_iter().flatten() {
+            // Those it knows its parents (the father is a belief, 29
+            // December 2026: before, the world's register).
+            let parents: Vec<BodyId> = self.minds.get(&child.id()).map_or_else(Vec::new, |m| {
+                m.kin_known(super::circle::Kinship::Parent).collect()
+            });
+            for parent in parents {
                 let Some(p) = world.body(parent).filter(|p| awake(p)) else {
                     continue;
                 };
@@ -2715,6 +2718,7 @@ pub(super) mod tests {
             brains.minds.get_mut(&id).unwrap().will = 0;
         }
         world.set_parents(child, Some(mother), None);
+        brains.kin_lived(&world);
         let kind = gut(&rules);
         let record = belief(&mut brains, mother, (kind, 0));
         let learning = rules.needs.learning.clone().unwrap();
@@ -2956,6 +2960,7 @@ pub(super) mod tests {
         let days = u64::from(world.calendar().days_per_age_year());
         world.set_birth(infant, days / 2, Sex::Male);
         world.set_parents(infant, Some(mother), Some(father));
+        brains.kin_lived(&world);
         ill(&mut world, &mut brains, &rules, infant, 1);
         let _ = brains.news();
         for b in &mut world.bodies {
@@ -2998,11 +3003,24 @@ pub(super) mod tests {
         let body = world.body(infant).unwrap();
         for parent in [mother, father] {
             assert_eq!(
-                kin_times(&world, &learning, body, (parent, None)),
+                kin_times(
+                    &world,
+                    &learning,
+                    body,
+                    (parent, &brains.minds[&parent], None)
+                ),
                 learning.child_times
             );
         }
-        assert_eq!(kin_times(&world, &learning, body, (stranger, None)), 0);
+        assert_eq!(
+            kin_times(
+                &world,
+                &learning,
+                body,
+                (stranger, &brains.minds[&stranger], None)
+            ),
+            0
+        );
     }
 
     /// The problem of getting lost in the dark.

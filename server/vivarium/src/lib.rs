@@ -4693,6 +4693,7 @@ pub fn run_watched(
     let wall_s = started.elapsed().as_secs_f64();
     cost.loop_ns = elapsed_ns(looping);
     brains.take_map_costs();
+    conception.end(&world, &brains);
     cost.brain = brains.cost().clone();
     cost.path_ns = world.path_nanos();
     // --- learning causes (27 November 2026) ---

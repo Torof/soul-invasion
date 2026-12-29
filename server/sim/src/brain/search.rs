@@ -366,8 +366,8 @@ fn nursing(world: &World, rules: &Content, woman: &Body) -> bool {
 /// in hundredths of a day of need: by the law of attachment for its own
 /// child ([`own_child_moved`]); else its care for the young, raised by
 /// `pooling.own_care_percent` for one of its close ones, at most whole.
-fn care_for(world: &World, rules: &Content, mind: &Mind, p: BodyId, who: BodyId) -> u64 {
-    own_child_moved(world, rules, mind, p, who).unwrap_or_else(|| {
+fn care_for(world: &World, rules: &Content, mind: &Mind, who: BodyId) -> u64 {
+    own_child_moved(world, rules, mind, who).unwrap_or_else(|| {
         let care = u64::from(mind.care);
         if mind.kin.contains_key(&who) {
             (care * u64::from(rules.needs.pooling.own_care_percent) / 100).min(100)
@@ -630,7 +630,7 @@ impl Brains {
             } else {
                 continue;
             };
-            let moved = care_for(world, rules, mind, id, infant.id()) * want / 100;
+            let moved = care_for(world, rules, mind, infant.id()) * want / 100;
             let walk = u64::from(tiles(here, to));
             let cost = super::walk_permille(world, rules, carrier, &mind.effort, walk) / 10;
             if moved <= cost || (to != here && mind.barred(world, rules, (here, to))) {
@@ -735,10 +735,18 @@ impl Brains {
             let Some(body) = world.body(p) else {
                 continue;
             };
-            for k in [body.mother(), body.father()].into_iter().flatten() {
-                if self.ears.hears(p, k) {
-                    ties.push((p, k, Tie::Parent));
-                    ties.push((k, p, Tie::Child));
+            // Each by what its own head holds (the father is a belief,
+            // 29 December 2026: before, the world's register): those it
+            // knows its parents, those it knows its children.
+            if let Some(mind) = self.minds.get(&p) {
+                use super::circle::Kinship;
+                for (kinship, tie) in [(Kinship::Parent, Tie::Parent), (Kinship::Child, Tie::Child)]
+                {
+                    for k in mind.kin_known(kinship) {
+                        if self.ears.hears(p, k) {
+                            ties.push((p, k, tie));
+                        }
+                    }
                 }
             }
             if let Some(k) = body.spouse().filter(|k| self.ears.hears(p, *k)) {
@@ -1084,7 +1092,7 @@ impl Brains {
             .filter_map(|&p| {
                 let mind = self.minds.get(&p)?;
                 let care = u64::from(mind.care);
-                let care = own_child_moved(world, rules, mind, p, who).unwrap_or(
+                let care = own_child_moved(world, rules, mind, who).unwrap_or(
                     if mind.kin.contains_key(&who) {
                         (care * own / 100).min(100)
                     } else {
@@ -1158,7 +1166,7 @@ impl Brains {
                 // against its hunger today.
                 let moved = |brains: &Self, p: BodyId| -> (u64, u64) {
                     let care = brains.minds.get(&p).map_or(0, |m| {
-                        own_child_moved(world, rules, m, p, who).unwrap_or_else(|| {
+                        own_child_moved(world, rules, m, who).unwrap_or_else(|| {
                             (u64::from(m.care) * u64::from(rules.needs.pooling.own_care_percent)
                                 / 100)
                                 .min(100)
@@ -1722,19 +1730,15 @@ pub(super) fn halts_at_night(mind: &Mind) -> bool {
 /// before. Before, a parent weighed a child of three absent by its care
 /// alone, at most a day's hunger, and often stayed (seed 611: a boy of
 /// three and a half, never searched, believed dead after 17 nights).
-fn own_child_moved(
-    world: &World,
-    rules: &Content,
-    mind: &Mind,
-    p: BodyId,
-    who: BodyId,
-) -> Option<u64> {
+fn own_child_moved(world: &World, rules: &Content, mind: &Mind, who: BodyId) -> Option<u64> {
     let dep = &rules.needs.dependence;
     if !dep.decides() || dep.attachment_permille == 0 {
         return None;
     }
     let child = world.body(who)?;
-    (child.mother() == Some(p) || child.father() == Some(p))
+    // Its child as its own head holds it (the father is a belief, 29
+    // December 2026: before, the world's register).
+    mind.knows_kin(who, super::circle::Kinship::Child)
         .then(|| super::child_weight(world, rules, mind, child) / 10)
 }
 

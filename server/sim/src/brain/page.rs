@@ -141,6 +141,10 @@ pub struct Tally {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(super) struct Pages {
     of: BTreeMap<BodyId, Page>,
+    /// The acts for two it lived with each person, by their journée (the
+    /// father is a belief, 29 December 2026): its own acts and when, held
+    /// until [`Pages::forget_acts`] lets them go.
+    acts: BTreeMap<BodyId, Vec<i64>>,
     /// The warmth it felt since its last reading, per mille minutes.
     warm: u64,
 }
@@ -267,6 +271,30 @@ impl Pages {
                 page.harm.iter_mut().for_each(fade);
             }
             page.good.iter().chain(&page.harm).any(|&x| x != 0) || page.answers.count != 0
+        });
+    }
+
+    /// It lived the act for two with `who` on the journée `day`.
+    pub(super) fn act(&mut self, who: BodyId, day: i64) {
+        self.acts.entry(who).or_default().push(day);
+    }
+
+    /// The journées of the acts it still holds made with `who`.
+    pub(super) fn acts_with(&self, who: BodyId) -> impl Iterator<Item = i64> + '_ {
+        self.acts.get(&who).into_iter().flatten().copied()
+    }
+
+    /// A dawn: an act older than `span` journées is held no more (the
+    /// body's window and a pregnancy, the world's own lengths: past
+    /// them it tells nothing of a child to come), but those made with
+    /// one it is `waiting` a child of: what it noted when a thing began
+    /// stays with the thing until its end.
+    pub(super) fn forget_acts(&mut self, today: i64, span: i64, waiting: &dyn Fn(BodyId) -> bool) {
+        self.acts.retain(|&who, days| {
+            if !waiting(who) {
+                days.retain(|&d| today - d <= span);
+            }
+            !days.is_empty()
         });
     }
 

@@ -317,7 +317,7 @@ fn a_young_one_within_reach_eats_what_it_is_handed() {
 
 #[test]
 fn a_parent_judges_its_day_at_the_camp_by_the_children_it_sees() {
-    let (mut world, mut rules, brains) = field(3);
+    let (mut world, mut rules, mut brains) = field(3);
     let (mother, near, away) = (
         world.bodies()[0].id(),
         world.bodies()[1].id(),
@@ -327,6 +327,7 @@ fn a_parent_judges_its_day_at_the_camp_by_the_children_it_sees() {
     for (child, at) in [(near, Pos::new(6, 6)), (away, Pos::new(50, 50))] {
         world.set_birth(child, 5 * year, crate::Sex::Female);
         world.set_parents(child, Some(mother), None);
+        brains.kin_lived(&world);
         world
             .bodies
             .iter_mut()
