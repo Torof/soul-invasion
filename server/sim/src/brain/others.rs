@@ -110,7 +110,7 @@ impl Others {
                 born: c.born,
                 bed: mind
                     .bed_of(c.who, today, season)
-                    .or((in_sight.is_some() || c.gone_from != Some(at)).then_some(at)),
+                    .or((in_sight.is_some() || !mind.home_doubted(c, at, today)).then_some(at)),
             });
         }
         out

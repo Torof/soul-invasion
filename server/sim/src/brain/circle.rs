@@ -113,11 +113,13 @@ pub(super) struct Bed {
 }
 
 impl Close {
-    /// Where the mind believes it lives ([`Close::at`]), a fact it
-    /// verified correcting the belief: stood in sight of that place and
-    /// not seeing it there ([`Close::gone_from`], [`super::others::see_own`]),
-    /// it no longer believes it there, and knows no other place of it
-    /// till it sees it again or hears where it goes to live.
+    /// Where the mind believes it is now, by where it lives
+    /// ([`Close::at`]), a fact it verified correcting the belief: stood in
+    /// sight of that place and not seeing it there ([`Close::gone_from`],
+    /// [`super::others::see_own`]), it no longer believes it there now,
+    /// till it sees it again or learns where it lives. Where it believes
+    /// it LIVES is another belief, which one absence does not strike
+    /// ([`Mind::lives_at`]).
     pub(super) fn believed_at(&self) -> Option<Pos> {
         self.at.filter(|&at| self.gone_from != Some(at))
     }
@@ -308,6 +310,7 @@ impl Mind {
                 c.help = c.help.saturating_add(points(s.help));
                 if s.at.is_some() {
                     c.at = s.at;
+                    c.gone_from = None;
                 }
             } else {
                 let kin = self
@@ -493,11 +496,37 @@ impl Mind {
         }
     }
 
+    /// Whether the mind doubts that `c` lives at `at` (D79 amended, 28
+    /// December 2026): it stood in sight of that place and did not see it
+    /// there ([`Close::gone_from`]), AND it has been away from the fire
+    /// longer than the mind has known it to stay away and come back
+    /// ([`super::search::KinSeen::away_beyond_usual`], the lived belief of
+    /// its absences). One absence says « it is out », never « it lives
+    /// here no more ». One of which the mind holds no such lived belief
+    /// is never doubted by an absence.
+    pub(super) fn home_doubted(&self, c: &Close, at: Pos, day: u32) -> bool {
+        c.gone_from == Some(at)
+            && self
+                .kin
+                .get(&c.who)
+                .is_some_and(|k| k.away_beyond_usual(day))
+    }
+
+    /// Where the mind believes `who` LIVES on `day` ([`Close::at`]: a
+    /// night lain near, a fire's talk shared, « I go to live there »
+    /// heard), unless it doubts it ([`Mind::home_doubted`]): then it knows
+    /// no place of it, till it sees it again or learns where it lives.
+    pub(super) fn lives_at(&self, who: BodyId, day: u32) -> Option<Pos> {
+        let c = self.close(who)?;
+        c.at.filter(|&at| !self.home_doubted(c, at, day))
+    }
+
     /// One of its own said at a fire it goes to live at `to` (lot D2):
     /// the mind knows it lives there now.
     pub(super) fn own_lives_at(&mut self, who: BodyId, to: Pos) {
         if let Some(c) = self.own.iter_mut().find(|c| c.who == who) {
             c.at = Some(to);
+            c.gone_from = None;
         }
     }
 

@@ -1347,7 +1347,34 @@ impl KinSeen {
     /// (`usual`); at once when its absence is settled (searched, or it
     /// said it goes to live elsewhere) or it is known to live elsewhere.
     pub(super) fn counted_on(&self, day: u32) -> bool {
-        self.settled || self.lives.is_some() || day.saturating_sub(self.fire_day) > self.usual
+        self.settled || self.lives.is_some() || self.away_beyond_usual(day)
+    }
+
+    /// Whether, on `day`, it has been away from the fire longer than the
+    /// mind has known it to stay away and come back (`usual`, the lived
+    /// belief of its absences): the one absence that says more than « it
+    /// is out » ([`Mind::lives_at`]).
+    pub(super) fn away_beyond_usual(&self, day: u32) -> bool {
+        day.saturating_sub(self.fire_day) > self.usual
+    }
+
+    /// One it sat with at the fire `fire` on `day`, never known away.
+    #[cfg(test)]
+    pub(super) fn sat_with(tie: Tie, day: u32, fire: Pos) -> Self {
+        Self {
+            tie,
+            day,
+            at: fire,
+            going: None,
+            settled: false,
+            fire_day: day,
+            fire,
+            usual: 0,
+            usual_day: day,
+            lives: None,
+            quiet: false,
+            out: 0,
+        }
     }
 
     /// Where the mind believes it lives (lot 1 of the moves): where it
