@@ -133,7 +133,7 @@ pub struct Tally {
     /// The harm written, summed, in the page's unit, unweighed.
     pub taken: [i64; 5],
     /// The let-downs written: a good counted on and not received
-    /// ([`Pages::let_down`]).
+    /// (the second door).
     pub downs: [u64; 5],
     /// What they took off the pages, summed, in the page's unit.
     pub let_down: [i64; 5],
