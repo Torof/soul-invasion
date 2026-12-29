@@ -400,6 +400,23 @@
         // summary; on the lived clock, as the desire). SIMPLIFIED, said:
         // flat over the window, where the chance fades with the days.
         conceive_window_days: 5,
+        // What is evident of a body is what the body shows (D49 amended,
+        // 29 December 2026; before, a belly was seen from its first
+        // day): a woman is seen with child from 40 % of the pregnancy
+        // on, the third journée of six. The fundus lies midway between
+        // the pubis and the navel at 16 weeks of 40, and others notice a
+        // first pregnancy at 16 to 20 weeks (the fundal height's table,
+        // read SECOND HAND from a search summary, no clinical source
+        // opened).
+        shows_after_permille: 400,
+        // The start kit's memory of what an act between a man and a
+        // woman gives: a child 31 times in a thousand (a single act on a
+        // random day, Wilcox, Dunson, Weinberg, Trussell and Baird 2001,
+        // Contraception 63(4):211-5: 3.1 %, read in the paper's
+        // abstract, first hand, 29 December 2026). Read once, by the founders'
+        // kit; the world's own chance is conceive_* above, and each head
+        // counts its own acts from there on.
+        act_gives_permille: 31,
         // Fertility follows the energy balance, not the fat level (the
         // project lead, 23 December 2026; D49 amended): the ovary answers
         // the energy the body has to spare now. Among Nepali women only

@@ -412,38 +412,48 @@ impl Mind {
     /// child held it his, and the heads read the world's register
     /// besides). Nobody perceives who fathered a child. **Until the
     /// birth**, a man (`man`) who sees a woman with child as she lay near
-    /// him or sat at his talk (her belly, seen from its first day, a
-    /// simplification named) believes the child to come his if he still
-    /// holds an act for two made with her ([`super::page::Pages::act`]):
-    /// when the child began is read by no head. **At the birth as he
-    /// sees it** (the newborn in her arms, its age evident), he counts
-    /// back: a child takes `pregnancy` journées to come (what every head
-    /// knows, an inference said as such), so it began about that long
-    /// before it was born, « about » being the body's own `window`; an
-    /// act of his with her there, and the child is his, whole; none, and
-    /// it is not, the belief he held of the child to come dropped.
-    /// Several men may hold one child theirs, or none.
+    /// him or sat at his talk (her belly, when her body shows it:
+    /// [`World::shows_with_child`]) believes the child to come his if he
+    /// still holds an act for two made with her
+    /// ([`super::page::Pages::act`]) and holds that a child comes of an
+    /// act ([`super::child::Lore::holds`]): when the child began is read
+    /// by no head. **At the birth as he sees it** (the newborn in her
+    /// arms, its age evident), he counts back: a child takes so many
+    /// journées to come, **as his own head holds it**
+    /// ([`super::child::Lore::length`]: lived, told at the fire, or his
+    /// people's word; one who holds none counts nothing back), so it
+    /// began about that long before it was born, « about » being the
+    /// body's own `window`; an act of his with her there, and the child
+    /// is his, whole, one success of what an act gives; none, and it is
+    /// not, the belief he held of the child to come dropped.
+    /// Several men may hold one child theirs, or none. How many children
+    /// to come it began to believe its own.
     pub(super) fn note_kin(
         &mut self,
         world: &World,
+        rules: &Content,
         (spouse, man): (Option<BodyId>, bool),
         lived: &[Shared],
-        (pregnancy, window): (i64, i64),
-    ) {
+        (window, at): (i64, super::soi::At),
+    ) -> u64 {
         if let Some(s) = spouse {
             self.learn_kin(s, Kinship::Spouse, world.body(s).map_or(0, Body::born_day));
         }
+        let mut expected = 0;
+        let pregnancy = self.child.length(at);
         for s in lived {
             let Some(other) = world.body(s.who) else {
                 continue;
             };
             if man
-                && other.pregnant().is_some()
+                && world.shows_with_child(rules, other)
+                && self.child.holds(at)
                 && !self.expecting.iter().any(|e| e.0 == s.who)
                 && self.pages.acts_with(s.who).next().is_some()
             {
                 self.expecting.push((s.who, world.today()));
                 self.sequels.pending.push(Noted::of(Source::Child, 0, true));
+                expected += 1;
             }
             // A newborn seen in the arms of who carries it.
             let Some(carrier) = other.carried_by() else {
@@ -453,14 +463,15 @@ impl Mind {
             if self.knows_kin(carrier, Kinship::Parent) {
                 self.learn_kin(s.who, Kinship::Sibling, born);
             }
-            // The birth seen: he counts back from the newborn's age.
-            let began = born.saturating_sub(pregnancy);
-            let his = man
-                && !self.known_kin.iter().any(|k| k.0 == s.who)
-                && self
-                    .pages
-                    .acts_with(carrier)
-                    .any(|day| (began.saturating_sub(window)..=began).contains(&day));
+            // The birth seen: he counts back from the newborn's age, by
+            // the length he holds.
+            let span = pregnancy
+                .filter(|_| man && !self.known_kin.iter().any(|k| k.0 == s.who))
+                .map(|p| {
+                    let began = born.saturating_sub(p);
+                    (began.saturating_sub(window), began)
+                });
+            let his = span.is_some_and(|span| self.pages.acts_gave(span, &|w| w == carrier));
             if let Some(at) = self
                 .expecting
                 .iter()
@@ -472,9 +483,11 @@ impl Mind {
                     .push(Noted::of(Source::Child, 0, false));
             }
             if his {
+                self.child.act(true, at);
                 self.learn_kin(s.who, Kinship::Child, born);
             }
         }
+        expected
     }
 
     /// Those it knows as its `kinship`.
