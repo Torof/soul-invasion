@@ -694,7 +694,7 @@ clock, the only field no seed decides.
 | `problems.judge.counts.told_listeners` | The listeners the counts told reached, summed | listeners |
 | `problems.judge.counts.heard` | Counts heard by a listener keeping the same deed and newer than the one it held | hearings |
 | `problems.judge.counts.heard_fell` | Of them, told as fallen | hearings |
-| `problems.judge.counts.chosen` | The ways of doing the weighing chose and the hands then did, by deed (D57 amended 16 December 2026) | choices |
+| `problems.judge.counts.chosen.*` | The ways of doing the weighing chose and the hands then did, by deed (D57 amended 16 December 2026) | choices |
 | `problems.judge.counts.looks.looks.*.*` | Far looks made (lot 2 of « apprendre », 17 December 2026; D53's amendment): `leg` at the end of a leg of a search, `chosen` by the weighing, `drawn` in a trial; by the ground where it stood (`rising`, `neither`, `falling`: the land all around) | looks |
 | `problems.judge.counts.looks.gaining.*.*` | Of them, the looks whose outcome was above 0 (a water learnt nearer its home than any it knew), the same split | looks |
 | `problems.judge.counts.looks.gain_permille.*.*` | Their outcomes summed, the same split: the walk spared over the stay, in the weighing's unit (D67's amendment) | per mille of a day of need |
