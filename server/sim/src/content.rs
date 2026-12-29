@@ -4330,14 +4330,6 @@ pub struct Moving {
     /// scale: Dunbar and Spoors 1995, the sympathy group of about 15).
     #[serde(default = "Moving::default_relational_scale")]
     pub relational_scale: u32,
-    /// How fast what one weighs for another falls with its rank among
-    /// one's ties (E1 of the cell, 16 December 2026: a choice weighs those
-    /// it touches), `k` in `1 / (1 + k·N)`, in thousandths (Jones and
-    /// Rachlin 2006: k ≈ 0.05, American students, money not paid; a human
-    /// measure for want of a better one). Absent: one weighs nobody's lot
-    /// but its children's (D69).
-    #[serde(default)]
-    pub others_k_permille: Option<u32>,
 }
 
 impl Default for Moving {
@@ -4367,7 +4359,6 @@ impl Default for Moving {
             relational_permille: 0,
             collective_permille: 0,
             relational_scale: Self::default_relational_scale(),
-            others_k_permille: None,
         }
     }
 }
@@ -4400,7 +4391,6 @@ impl Moving {
             relational_permille: Self::default_relational_permille(),
             collective_permille: Self::default_collective_permille(),
             relational_scale: Self::default_relational_scale(),
-            others_k_permille: Some(50),
         }
     }
 

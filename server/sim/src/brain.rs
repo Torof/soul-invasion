@@ -11594,13 +11594,21 @@ impl Brains {
                 // (amended 29 December 2026: the same level the evening's
                 // price read ahead; before, a night's lack computed
                 // afresh).
-                let theirs = worth::theirs_apart(world, rules, (body, &*mind), &with);
                 let alive = |b: BodyId| deaths.believed_alive(world, id, b);
                 let night = presence::night(world, rules, (body, mind), &with, &alive);
+                // What it counted on of each in its night and did not
+                // receive, on the page of each (the appreciation's lot 6,
+                // D79 with a person as holder): the chance it held that
+                // one lies there, of what its lying there would have
+                // written on its page, the night's company filled with
+                // one more and shared among them all. Only one it counted
+                // on (not through an absence no longer than those it
+                // lived of that one, [`presence::night`]).
+                mind.night_let_down(rules, others, &night.fed, &mut self.pages_tally);
                 let mine = u64::try_from(night.level.iter().sum::<i64>()).unwrap_or(0);
                 let lived = worth::Night {
                     others,
-                    apart: mine + theirs,
+                    apart: mine,
                 };
                 mind.ties_night = worth::night_ties(rules, mind.sociable, lived);
                 self.news.push(News::Lack {
@@ -35748,12 +35756,11 @@ mod tests {
             );
             assert!(w.joined, "{w:?}");
             assert_eq!(brains.minds[&BodyId(b)].ways.home, to);
-            // E1 of the cell: its spouse's own lot, it near her there, is
-            // weighed too, at her rank among its ties.
-            let theirs = w.ties - w.lacks[..4].iter().sum::<i64>();
+            // Its spouse's own lot is not weighed (the appreciation's lot
+            // 6: the other imagined from itself left).
             assert!(
-                spouse > 0 && theirs > 0 && w.ties == spouse + w.safety + theirs,
-                "its spouse goes: it pulls, once for itself, once for her, {w:?}"
+                spouse > 0 && w.ties == spouse + w.safety,
+                "its spouse goes: it pulls, once, for itself, {w:?}"
             );
         }
     }
@@ -36165,24 +36172,21 @@ mod tests {
                 },
             )
         };
-        // The father going alone loses his figure and his child's care,
-        // and weighs what his absence costs her: all three negative.
+        // The father going alone loses his figure and his child's care:
+        // both his own (what she lacks of him is hers to know, never
+        // imagined from him: the appreciation's lot 6).
         let alone = ties(father, &|_| Some(Lives::At(camp)));
-        assert!(alone.mine < 0 && alone.theirs < 0, "{alone:?}");
-        // All three going: nothing parted, his coming a gain for her.
+        assert!(alone.mine < 0, "{alone:?}");
+        // All three going: nothing parted.
         let together = ties(father, &|_| Some(Lives::At(to)));
-        assert!(together.theirs > 0, "{together:?}");
-        assert!(together.per_day > 0 && alone.per_day < -together.per_day);
+        assert!(together.per_day >= 0 && alone.per_day < -together.per_day);
         // He gone ahead, the mother weighs the same law: following him
-        // fills her figure's part and his lack of her, leaving the child
-        // costs her its care, more.
+        // fills her figure's part, leaving the child costs her its care,
+        // more.
         let she = ties(mother, &|b| {
             Some(Lives::At(if b == father { to } else { camp }))
         });
-        assert!(
-            she.there.intimate > she.here.intimate && she.theirs > 0,
-            "{she:?}"
-        );
+        assert!(she.there.intimate > she.here.intimate, "{she:?}");
         assert!(she.mine < 0, "{she:?}");
     }
 
@@ -36752,13 +36756,9 @@ mod tests {
                 .find(|w| w.body == BodyId(2))
                 .expect("it weighs it tonight");
             // Its spouse whole, left at home: a loss, twice (the groups
-            // held in minds, lot 1); and her lot without it, at her rank
-            // among its ties, a loss too (E1 of the cell).
-            let theirs = w.ties - w.lacks[..4].iter().sum::<i64>();
-            assert!(
-                w.mine < 0 && theirs < 0 && w.ties == 2 * w.mine + w.safety + theirs,
-                "{w:?}"
-            );
+            // held in minds, lot 1); her lot without it is not weighed
+            // (the appreciation's lot 6).
+            assert!(w.mine < 0 && w.ties == 2 * w.mine + w.safety, "{w:?}");
             assert_eq!(w.joined, goes, "{w:?}");
             assert_eq!(brains.minds[&BodyId(2)].ways.home == to, goes);
             assert!(brains.minds.values().all(|m| m.calling.is_none()));
@@ -41144,15 +41144,9 @@ mod tests {
         // held in minds, lot 1), saturated past six: going alone it lacks
         // it, a loss counted twice, as each of its own left.
         assert!(alone.safety < 0, "{alone:?}");
-        // And the lot of its own without it, at their ranks (E1 of the
-        // cell): a loss too.
-        let theirs = alone.ties - alone.lacks[..4].iter().sum::<i64>();
-        assert!(theirs < 0, "{alone:?}");
-        assert_eq!(
-            alone.ties,
-            2 * alone.mine + alone.safety + theirs,
-            "{alone:?}"
-        );
+        // Nothing is counted of the lot of its own without it (the
+        // appreciation's lot 6: the other imagined from itself left).
+        assert_eq!(alone.ties, 2 * alone.mine + alone.safety, "{alone:?}");
     }
 
     #[test]
@@ -41316,22 +41310,16 @@ mod tests {
             (unseen.mine, unseen.safety),
             "once"
         );
-        // Its spouse's lot without it, at her rank (E1 of the cell): a loss
-        // twice too; with it there, a gain once.
-        assert!(seen.theirs < 0, "{seen:?}");
+        // Nothing is counted of its spouse's lot without it (the
+        // appreciation's lot 6: the other imagined from itself left).
         assert_eq!(
-            seen.per_day - seen.safety_held - seen.theirs,
+            seen.per_day - seen.safety_held,
             2 * seen.mine,
             "a loss twice"
         );
         let there = ties_of(all, to, &[BodyId(2)], &goes);
         assert_eq!(there.mine, -seen.mine);
-        assert_eq!(there.theirs * 2, -seen.theirs, "theirs: a gain once");
-        assert_eq!(
-            there.per_day - there.safety_held - there.theirs,
-            there.mine,
-            "a gain once"
-        );
+        assert_eq!(there.per_day - there.safety_held, there.mine, "a gain once");
         // The safety too: alone there, a loss twice; joining them, a gain
         // once.
         assert!(
@@ -41828,9 +41816,6 @@ mod tests {
         // here at dawn.
         let (world, mut rules, mut brains, camp) = levels(6, 60);
         rules.needs.moving.circle_size = 8;
-        // Her lot without him aside (E1 of the cell, weighed in its own
-        // test): it would take him with her.
-        rules.needs.moving.others_k_permille = None;
         let to = Pos::new(camp.x + 40, camp.y);
         let caller = brains.minds.get_mut(&BodyId(1)).unwrap();
         (caller.sociable, caller.will) = (0, 90);

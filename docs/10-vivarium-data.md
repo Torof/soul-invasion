@@ -694,7 +694,7 @@ clock, the only field no seed decides.
 | `problems.judge.counts.told_listeners` | The listeners the counts told reached, summed | listeners |
 | `problems.judge.counts.heard` | Counts heard by a listener keeping the same deed and newer than the one it held | hearings |
 | `problems.judge.counts.heard_fell` | Of them, told as fallen | hearings |
-| `problems.judge.counts.chosen` | The ways of doing the weighing chose and the hands then did, by deed (D57 amended 16 December 2026) | choices |
+| `problems.judge.counts.chosen.*` | The ways of doing the weighing chose and the hands then did, by deed (D57 amended 16 December 2026) | choices |
 | `problems.judge.counts.looks.looks.*.*` | Far looks made (lot 2 of « apprendre », 17 December 2026; D53's amendment): `leg` at the end of a leg of a search, `chosen` by the weighing, `drawn` in a trial; by the ground where it stood (`rising`, `neither`, `falling`: the land all around) | looks |
 | `problems.judge.counts.looks.gaining.*.*` | Of them, the looks whose outcome was above 0 (a water learnt nearer its home than any it knew), the same split | looks |
 | `problems.judge.counts.looks.gain_permille.*.*` | Their outcomes summed, the same split: the walk spared over the stay, in the weighing's unit (D67's amendment) | per mille of a day of need |
@@ -1905,6 +1905,11 @@ are marked, never used to choose what is counted.
 | `couples_lived.page_moves.own[]` | The moves of its own deed alone (what it gathered or laid itself) | counts |
 | `couples_lived.page_moves.unseen[]` | The moves with no cause seen: written on nobody | counts |
 | `couples_lived.page_moves.unpriced` | The things of its own taken by another's hand that the weighing has no price for (not food) | count |
+| `couples_lived.page_moves.given[]` | The good written on pages since the start, by need of `page_needs`, summed | thousandths of a per mille of a day of need |
+| `couples_lived.page_moves.taken[]` | The harm written on pages since the start, by need, summed, unweighed by the fear of losing | thousandths of a per mille of a day of need |
+| `couples_lived.page_moves.spared` | The things of its own taken by another's hand that left its moments short of nothing: no harm written (the appreciation's lot 6) | count |
+| `couples_lived.page_moves.downs[]` | The let-downs written (the appreciation's lot 6): a good counted on of a person and not received, which lowered the good held of it | counts |
+| `couples_lived.page_moves.let_down[]` | What the let-downs took off the pages, summed | thousandths of a per mille of a day of need |
 
 The tool that reads it is the chantier's one measuring script (`bilan.py`, kept beside the
 runs): the written couples' nights by nearness against the other grown pairs not kin, the

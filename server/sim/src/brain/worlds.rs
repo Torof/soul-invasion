@@ -110,9 +110,6 @@ pub(super) struct Ties {
     /// The intimate and relational needs and the care, going rather than
     /// staying, unweighed: its own.
     pub(super) mine: i64,
-    /// What those its choice touches gain or lose going rather than
-    /// staying, as it weighs them (E1 of the cell), weighed.
-    pub(super) theirs: i64,
     /// Those near it going, it among them: the mouths the food there is
     /// shared among, as it knows them (the hosts among them).
     pub(super) heads: u64,
@@ -287,27 +284,22 @@ pub(super) fn ties(
         if us {
             seen_us.push(l);
         }
-        let mut cared = false;
         if c.child {
             let days = u64::try_from(world.today() - c.born).unwrap_or(0);
             let age = days * 1000 / u64::from(world.calendar().days_per_age_year().max(1));
             let care = super::care_permille(rules, mind, age);
             if care > 0 {
                 children.push((l, care, age));
-                cared = true;
             }
         }
         people.push(Person {
-            who: c.who,
-            fig,
-            cared,
             intimate: (refuge * h, refuge * t),
             relational: (s * h / scale, s * t / scale),
             collective: us.then(|| (h * 100_000 / enough, t * 100_000 / enough)),
         });
     }
-    let column = |f: &dyn Fn(&Person) -> Option<i128>| -> Without {
-        Without::of(&people.iter().filter_map(f).collect::<Vec<_>>())
+    let column = |f: &dyn Fn(&Person) -> Option<i128>| -> Filled {
+        Filled::of(&people.iter().filter_map(f).collect::<Vec<_>>())
     };
     let i_here = column(&|p| Some(p.intimate.0));
     let i_there = column(&|p| Some(p.intimate.1));
@@ -416,67 +408,12 @@ pub(super) fn ties(
             care_going += super::care_permille(rules, mind, 0);
         }
     }
-    // Those its choice touches (E1 of the cell, 16 December 2026; the
-    // study's L1: Kelley and Thibaut 1978, Aron et al. 1991, Baumeister
-    // et al. 1994): each of its own but its children (their lot is its
-    // care, D69) loses or gains what it fills of their needs, near them
-    // in one world and not the other, and it weighs that by its own
-    // beliefs: it holds what it is to them to be what they are to it (a
-    // simplification, said: what it would lack of them, the union's
-    // margin, is what they would lack of it), at the weight of their rank
-    // among its ties, 1 / (1 + k·N) (Jones and Rachlin 2006), a loss
-    // twice a gain as its own. One with it in both worlds gains or loses
-    // nothing of it.
-    let mut theirs = 0i64;
-    if let Some(k) = m.others_k_permille {
-        let ranks = mind.ranks(world, rules, body, (&held_fig, w.alive));
-        let (mut ii, mut ri, mut ci) = (0usize, 0usize, 0usize);
-        for p in &people {
-            let (i, r) = (ii, ri);
-            ii += 1;
-            ri += 1;
-            let c = p.collective.map(|_| {
-                ci += 1;
-                ci - 1
-            });
-            if p.cared {
-                continue;
-            }
-            let margin = |going: bool| -> i64 {
-                let (iu, ru, cu) = if going {
-                    (&i_there, &r_there, &c_there)
-                } else {
-                    (&i_here, &r_here, &c_here)
-                };
-                let intimate = if p.fig {
-                    figure_value(if going { figure_near.1 } else { figure_near.0 })
-                } else {
-                    rest_value(iu.full) - rest_value(iu.without[i])
-                };
-                let collective = c.map_or(0, |c| {
-                    weigh(m.collective_permille, cu.full)
-                        - weigh(m.collective_permille, cu.without[c])
-                });
-                intimate + weigh(m.relational_permille, ru.full)
-                    - weigh(m.relational_permille, ru.without[r])
-                    + collective
-            };
-            let n = ranks
-                .iter()
-                .find(|x| x.0 == p.who)
-                .map_or(u64::MAX / 2, |x| x.1);
-            let at_rank = 1_000_000 / (1000 + u64::from(k).saturating_mul(n)).max(1);
-            let lot = (margin(true) - margin(false)) * i64::try_from(at_rank).unwrap_or(0) / 1000;
-            theirs += v(lot);
-        }
-    }
     let held = [v(d_intimate), v(d_relational), v(d_collective), d_care];
     Ties {
-        per_day: held.iter().sum::<i64>() + theirs,
+        per_day: held.iter().sum::<i64>(),
         safety: d_collective,
         safety_held: held[2],
         mine: d_intimate + d_relational + d_care,
-        theirs,
         heads,
         young: young_to,
         heads_home,
@@ -489,49 +426,28 @@ pub(super) fn ties(
     }
 }
 
-/// One of a mind's own as a move's weighing reads it (E1 of the cell):
-/// its inputs to the unions of the mind's needs, here and there, in
-/// millionths.
+/// One of a mind's own as a move's weighing reads it: its inputs to the
+/// unions of the mind's needs, here and there, in millionths. Its figure
+/// gives nothing to the intimate union: its part is its own.
 struct Person {
-    who: BodyId,
-    /// Its figure: its part is not of the unions.
-    fig: bool,
-    /// A child of its own it cares for: its lot is the care.
-    cared: bool,
     intimate: (i128, i128),
     relational: (i128, i128),
     /// Held « us »: its input to the night's safety.
     collective: Option<(i128, i128)>,
 }
 
-/// A union's fill, per mille, and its fill without each input in turn
-/// (E1 of the cell: what each one adds).
-struct Without {
+/// A union's fill, per mille.
+struct Filled {
     full: i64,
-    without: Vec<i64>,
 }
 
-impl Without {
+impl Filled {
     fn of(xs: &[i128]) -> Self {
-        let left: Vec<i128> = xs
-            .iter()
-            .map(|&x| (Union::WHOLE - x.min(Union::WHOLE)).max(0))
-            .collect();
-        let n = left.len();
-        let mut pre = vec![Union::WHOLE; n + 1];
-        for i in 0..n {
-            pre[i + 1] = pre[i] * left[i] / Union::WHOLE;
-        }
-        let mut suf = vec![Union::WHOLE; n + 1];
-        for i in (0..n).rev() {
-            suf[i] = suf[i + 1] * left[i] / Union::WHOLE;
-        }
-        let fill = |p: i128| i64::try_from((Union::WHOLE - p) / 1000).unwrap_or(0);
+        let left = xs.iter().fold(Union::WHOLE, |left, &x| {
+            left * (Union::WHOLE - x.min(Union::WHOLE)).max(0) / Union::WHOLE
+        });
         Self {
-            full: fill(pre[n]),
-            without: (0..n)
-                .map(|i| fill(pre[i] * suf[i + 1] / Union::WHOLE))
-                .collect(),
+            full: i64::try_from((Union::WHOLE - left) / 1000).unwrap_or(0),
         }
     }
 }

@@ -1364,14 +1364,9 @@
     // the intimate need is filled first by one's figure (the one of one's
     // notebook whose help one saw most; the child's of D69), its part at
     // one's innate attachment whatever one's sociability, the others
-    // filling only the rest; and each of one's own a move parts from loses
-    // what one fills of its needs, weighed as one's own at the weight of
-    // its rank among one's ties, 1 / (1 + k·N).
-    // others_k_permille:  50 — k (Jones and Rachlin 2006, Rachlin and
-    //                    Jones 2008: k ≈ 0.05, the 1st close one 0.95, the
-    //                    10th 0.67, the 30th 0.40; American students and
-    //                    money not paid, a human measure for want of a
-    //                    better one, not the foragers' truth).
+    // filling only the rest. What one's own lose of one is not weighed
+    // (the appreciation's lot 6, 29 December 2026: it was imagined from
+    // oneself; others_k_permille left with it).
     moving: (
         surprise_permille: 250, // réglé (no source)
         push_permille: 100,
@@ -1396,7 +1391,6 @@
         relational_permille: 330,
         collective_permille: 170,
         relational_scale: 15,
-        others_k_permille: Some(50),
     ),
     // The family weights of a night apart (D56, D61: a spouse a quarter of a
     // day of need, each young child a tenth, a spouse counting three

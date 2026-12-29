@@ -219,6 +219,11 @@ impl Lived {
                 "own": t.own,
                 "unseen": t.unseen,
                 "unpriced": t.unpriced,
+                "given": t.given,
+                "taken": t.taken,
+                "spared": t.spared,
+                "downs": t.downs,
+                "let_down": t.let_down,
             },
             "tiles": {
                 "side": self.scales.side,

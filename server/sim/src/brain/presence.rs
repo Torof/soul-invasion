@@ -78,51 +78,12 @@ struct Scratch(std::cell::RefCell<Option<Expected>>);
 /// The tick, what is expected of the night in each need, the notebook
 /// read (`None`: the mind's own), and what each company already read
 /// this tick gives ([`Received`]).
-type Expected = (
-    u64,
-    [i64; 4],
-    Option<Box<Mind>>,
-    Vec<Received>,
-    Option<Theirs>,
-);
-
-/// Its figure and what that one lacks of it apart
-/// ([`super::worth::theirs_apart`]), kept beside this tick's reading.
-type Theirs = (Option<BodyId>, u64);
+type Expected = (u64, [i64; 4], Option<Box<Mind>>, Vec<Received>);
 
 /// What a company gives of what is expected, kept by all the reading
 /// asked: each one it asked of and whether that one lay there. Two
 /// places where the same ones lie are one reading.
 type Received = (Vec<(BodyId, i64)>, [i64; 4]);
-
-impl Held {
-    /// `read`, made once for the tick `tick` when the night was already
-    /// read ahead at it ([`ahead`]) and kept beside that reading; made
-    /// afresh otherwise, and in every test build to check the one kept.
-    pub(super) fn theirs_once(&self, tick: u64, read: impl Fn() -> Theirs) -> Theirs {
-        let kept = self
-            .scratch
-            .0
-            .borrow()
-            .as_ref()
-            .filter(|s| s.0 == tick)
-            .map(|s| s.4);
-        match kept {
-            Some(Some(known)) => {
-                debug_assert!(known == read(), "what its figure lacks kept is read afresh");
-                known
-            }
-            Some(None) => {
-                let fresh = read();
-                if let Some(s) = self.scratch.0.borrow_mut().as_mut() {
-                    s.4 = Some(fresh);
-                }
-                fresh
-            }
-            None => read(),
-        }
-    }
-}
 
 impl Clone for Scratch {
     fn clone(&self) -> Self {
@@ -314,6 +275,38 @@ pub(super) fn night(
     }
 }
 
+impl Mind {
+    /// Its night read ([`night`]), `others` having lain
+    /// with it: each of its notebook it counted on and who did not lie
+    /// there let it down ([`super::page::Pages::let_down`]) by the chance it held that
+    /// one lies there (`fed`), of what its lying there would have written
+    /// on its page: the night's company filled with one more, shared
+    /// among them all, as the first door shares it.
+    pub(super) fn night_let_down(
+        &mut self,
+        rules: &Content,
+        others: u32,
+        fed: &[LackFed],
+        tally: &mut super::page::Tally,
+    ) {
+        let company = &rules.needs.company;
+        let had_it_come = company
+            .lacking_permille(self.sociable, 0)
+            .saturating_sub(company.lacking_permille(self.sociable, others + 1))
+            .saturating_mul(1000)
+            / (u64::from(others) + 1);
+        let had_it_come = i64::try_from(had_it_come).unwrap_or(i64::MAX);
+        for f in fed.iter().filter(|f| f.counted && !f.came) {
+            self.pages.let_down(
+                super::page::Need::Company,
+                f.who,
+                had_it_come.saturating_mul(f.chance) / 1000,
+                tally,
+            );
+        }
+    }
+}
+
 /// What `body`'s night would leave it lacking were it lain with those
 /// `lies` says lie there, the needs together, in per mille of a day of
 /// need (D79 amended, 29 December 2026, the appreciation's lot 5: the
@@ -362,9 +355,9 @@ pub(super) fn ahead(
             },
             &|_| true,
         );
-        *scratch = Some((tick, expected, read, Vec::new(), None));
+        *scratch = Some((tick, expected, read, Vec::new()));
     }
-    let Some((_, expected, read, kept, _)) = scratch.as_mut() else {
+    let Some((_, expected, read, kept)) = scratch.as_mut() else {
         return 0;
     };
     let (expected, read) = (*expected, read.as_deref().unwrap_or(mind));
@@ -518,12 +511,118 @@ mod tests {
         assert!(curve[63] * 3 < curve[peak], "it falls back: {curve:?}");
     }
 
+    /// The appreciation's lot 6, « the loss seen » (D79 with a person as
+    /// holder): a mind holds a page of sixteen nights with one of its
+    /// notebook and is used to it in its night; that one stops coming. Each
+    /// night counted on and not received lowers the good held of it, by
+    /// the chance it still held: much the first nights, nothing once the
+    /// expectation is worn, a few nights' worth in all, with no length
+    /// written; its refuge falls faster than its memory alone fades. A
+    /// night it did not count on writes nothing, nor a night with it. No
+    /// spouse is written in this world.
+    #[test]
+    fn a_good_counted_on_and_not_received_lowers_the_page_of_the_one_counted_on() {
+        use crate::brain::page::Tally;
+        let mut rules = Content::sample();
+        rules.needs.company = crate::content::Company::placeholders();
+        rules.needs.moving = crate::content::Moving::placeholders();
+        let (home, there) = (Pos::new(10, 10), Pos::new(50, 10));
+        let mut w = World::empty(
+            Calendar::new(1, 2400).unwrap(),
+            Map::filled(64, 64, Terrain::Grass),
+        );
+        let per_day = w.calendar().ticks_per_day();
+        let me = w.spawn_body(home);
+        let other = w.spawn_body(there);
+        assert_eq!(w.body(me).unwrap().spouse(), None);
+        let mut mind = Mind::new(home);
+        mind.attach = 100;
+        mind.own.push(Close {
+            who: other,
+            weight: 50_000,
+            peak: 50_000,
+            kin: false,
+            child: false,
+            born: 0,
+            at: Some(there),
+            seen: None,
+            gone_from: None,
+            seen_gone: false,
+        });
+        mind.lay_with(&rules, other, 16_000);
+        mind.sociable = 50;
+        // The share of a surprise, as the content has it.
+        rules.needs.surprise_share_permille = 250;
+        mind.presence.kit(other, 16_000, At::of(&w, &rules));
+        let one_night = mind.full_night(&rules);
+        let keep = i64::from(rules.needs.moving.circle_keep_permille);
+        let mut tally = Tally::default();
+        // A night with it: nothing is lowered.
+        w.tick.0 = per_day;
+        let seen = night(
+            &w,
+            &rules,
+            (w.body(me).unwrap(), &mut mind),
+            &|_| true,
+            &|_: BodyId| true,
+        );
+        mind.night_let_down(&rules, 1, &seen.fed, &mut tally);
+        assert_eq!(tally.downs, [0; 5], "it came");
+        // A night it did not count on (an absence no longer than those it
+        // lived of that one): nothing is lowered.
+        let mut usual = seen.fed.clone();
+        (usual[0].came, usual[0].counted) = (false, false);
+        mind.night_let_down(&rules, 0, &usual, &mut tally);
+        assert_eq!(tally.downs, [0; 5], "not counted on");
+        // It comes no more.
+        let whole = mind.pages.good(other);
+        let mut faded = whole;
+        let mut downs = Vec::new();
+        let mut refuge = Vec::new();
+        for day in 2..66u64 {
+            w.tick.0 = day * per_day;
+            let seen = night(
+                &w,
+                &rules,
+                (w.body(me).unwrap(), &mut mind),
+                &|_| false,
+                &|_: BodyId| true,
+            );
+            let before = tally.let_down[2];
+            mind.night_let_down(&rules, 0, &seen.fed, &mut tally);
+            downs.push(tally.let_down[2] - before);
+            mind.pages.dawn(keep, &|_| false);
+            faded = faded * keep / 1000;
+            refuge.push(mind.refuge(&rules, other));
+        }
+        assert_eq!(downs[0], one_night, "the first night, whole: {downs:?}");
+        assert!(downs[1] < downs[0] && downs[3] < downs[1], "{downs:?}");
+        assert!(downs[40..].iter().all(|&d| d * 20 < one_night), "{downs:?}");
+        let all: i64 = downs.iter().sum();
+        assert!(
+            all > 2 * one_night && all < 6 * one_night,
+            "a few nights' worth: {all} {one_night}"
+        );
+        assert!(mind.pages.good(other) < faded, "below the memory's fade");
+        assert!(
+            refuge[15] < refuge[0] && refuge[63] < refuge[15],
+            "{refuge:?}"
+        );
+        // A page never goes below nothing.
+        mind.pages.let_down(
+            crate::brain::page::Need::Company,
+            other,
+            i64::MAX,
+            &mut tally,
+        );
+        assert_eq!(mind.pages.good(other), 0);
+    }
+
     /// One reader, the night's price (D79 amended, 29 December 2026:
     /// [`super::ahead`], read by `worth::night_lack`); the hour's signal
     /// (D85) stays in shadow. Outside the mechanism and its callers, the
     /// brain names them only where the kit is given, the night and the
-    /// hour are read and told, the night's price reads the level ahead
-    /// and keeps beside that reading what its figure lacks of it, a
+    /// hour are read and told, the night's price reads the level ahead, a
     /// set-off home is measured, a word heard at the fire is kept, what is
     /// seen of where its own were believed is read, and a weighing and an
     /// outing are priced for the measure.
@@ -540,9 +639,9 @@ mod tests {
             "presence: presence::Held,",
             "presence: presence::Held::default(),",
             "mind.presence.kit(o, nights, soi::At::of(world, rules));",
+            "mind.presence",
             "let night = presence::night(world, rules, (body, mind), &with, &alive);",
             "let own = super::presence::ahead(world, rules, (body, mind), with);",
-            "let (figure, theirs) = mind.presence.theirs_once(world.tick().0, read);",
             "mod company_day;",
             "pub use company_day::{CompanyHour, CompanyOuting, CompanyWeighed};",
             "company_day: company_day::Held,",
