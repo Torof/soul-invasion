@@ -377,6 +377,12 @@ impl Piece {
         Piece { keeps, ..self }
     }
 
+    /// What the piece is worth, as it was priced when made.
+    #[cfg(test)]
+    pub(super) fn worth(&self) -> i64 {
+        self.gain
+    }
+
     /// The act for two with `who`, standing at `at`: the walk there, its
     /// `minutes`, worth `gain` thousandths of a per mille of a day of
     /// need calmed (the appreciation's lot 4a, [`super::desire`]).
