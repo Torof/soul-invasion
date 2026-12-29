@@ -3916,7 +3916,7 @@ pub fn run_watched(
         cost.think_ns += elapsed_ns(thinking);
         // The nights held at the fires, logged now (D55, amended 7
         // December 2026).
-        let (nights_held, batch) = turn::Turn::settle(&mut world, &mut brains);
+        let (nights_held, batch) = turn::Turn::settle(&mut brains);
         hands.nights(&nights_held);
         hearth_log.add(
             &brains,
@@ -4326,7 +4326,6 @@ pub fn run_watched(
                 | News::Recalled { .. }
                 | News::MoveFelt { .. }
                 | News::Surprised { .. }
-                | News::Widowed { .. }
                 | News::SeasonLearnt { .. }
                 | News::GoSee { .. }
                 | News::Verified { .. }

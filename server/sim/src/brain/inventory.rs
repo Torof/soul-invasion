@@ -9,8 +9,8 @@
 //! its stores' yields and energies and its seasons' kinds and spans (one a
 //! kind of food), its learner's queues (one a problem; their episodes are
 //! counted, as asked); the shared lists emptied at every turn (who fell
-//! asleep, the goers, what was told tonight, the deaths learnt and the
-//! widowed of the turn), the caches held least recently used out (the
+//! asleep, the goers, what was told tonight and the deaths learnt), the
+//! caches held least recently used out (the
 //! shores) and the content's food table.
 
 use super::{Brains, Mind};
@@ -75,7 +75,6 @@ impl Brains {
         inv.add("brains/corpses", self.corpses.len());
         inv.add("brains/unmourned", self.unmourned.len());
         inv.add("brains/copied", self.copied.len());
-        inv.add("brains/unwidowed", self.unwidowed.len());
         inv.add("brains/left_lying", self.left_lying.len());
         inv.add("brains/searching", self.searching.len());
         self.deaths.inventory(inv);

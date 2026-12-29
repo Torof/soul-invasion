@@ -519,23 +519,6 @@ impl World {
         events.push(Event::Coupled { a, b });
     }
 
-    /// `id` learns its spouse is dead (D49, amended 1 December 2026: no
-    /// telepathy; the brain tells it when the body sees the corpse or is
-    /// told the death at the fire): widowed. Nothing if its spouse lives or
-    /// it has none.
-    pub fn widow(&mut self, id: BodyId) {
-        let Some(index) = self.index_of(id) else {
-            return;
-        };
-        let Some(dead) = self.bodies[index].spouse else {
-            return;
-        };
-        if self.body(dead).is_some() {
-            return;
-        }
-        self.bodies[index].spouse = None;
-    }
-
     /// `id` believes its spouse `spouse` dead after a long absence, or,
     /// back, finds its spouse no longer holds it (D49, amended 7 December
     /// 2026: the learnt version of « lost long and assumed dead »): its
@@ -1381,10 +1364,14 @@ mod tests {
         w.advance(w_day(), &rules, &mut events);
         assert_eq!(w.body(lone).unwrap().spouse, None);
         assert_eq!(w.body(man).unwrap().spouse, Some(wife));
-        // His wife dies and he learns it: free, he weds her as any two.
+        // His wife dies: the register keeps her, whatever he knows (the
+        // written widowhood left, 29 December 2026). Lost long and
+        // believed dead, his link is undone: free, he weds as any two.
         w.die(wife, Death::Illness, &rules, &mut events);
-        w.widow(man);
-        assert_eq!(w.body(man).unwrap().spouse, None);
+        w.advance(w_day(), &rules, &mut events);
+        assert_eq!(w.body(man).unwrap().spouse, Some(wife));
+        assert_eq!(w.body(lone).unwrap().spouse, None);
+        assert!(w.unlink(man, wife));
         w.advance(w_day(), &rules, &mut events);
         assert_eq!(w.body(lone).unwrap().spouse, Some(man));
         assert_eq!(w.body(man).unwrap().spouse, Some(lone));
@@ -1564,7 +1551,7 @@ mod tests {
         assert_eq!(
             w.body(husband).unwrap().spouse,
             Some(wife),
-            "widowed only once he learns it"
+            "the register keeps her"
         );
     }
 
@@ -1695,16 +1682,15 @@ mod tests {
             assert_eq!(w.body(single).unwrap().spouse, None, "{single:?}");
         }
         assert_eq!(w.body(married).unwrap().spouse, Some(BodyId(901)));
-        // Widowed once she learns it (amended 1 December 2026), she takes
+        // Her link undone (she believes him dead, `unlink`), she takes
         // the next nearest; a hundred tiles is too far.
         w.die(near, Death::Starved, &rules, &mut events);
-        assert_eq!(w.body(her).unwrap().spouse, Some(near), "not known yet");
-        w.widow(her);
-        assert_eq!(w.body(her).unwrap().spouse, None);
+        assert_eq!(w.body(her).unwrap().spouse, Some(near), "the register");
+        assert!(w.unlink(her, near));
         w.advance(w_day(), &rules, &mut events);
         assert_eq!(w.body(her).unwrap().spouse, Some(far));
         w.die(far, Death::Starved, &rules, &mut events);
-        w.widow(her);
+        assert!(w.unlink(her, far));
         w.advance(w_day(), &rules, &mut events);
         assert_eq!(w.body(her).unwrap().spouse, None, "{too_far:?} is too far");
     }
