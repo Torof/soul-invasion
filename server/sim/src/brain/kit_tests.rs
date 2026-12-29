@@ -212,6 +212,10 @@ fn kin_are_known_by_a_birth_lived_and_by_being_told_within_earshot() {
     assert_eq!(brains.mind(stranger).unwrap().known_kin, vec![]);
 }
 
+fn mind(brains: &mut Brains, id: BodyId) -> &mut super::Mind {
+    brains.minds.get_mut(&id).unwrap()
+}
+
 #[test]
 fn the_father_is_a_belief_each_man_counts_back_at_the_birth_and_none_reads_the_register() {
     // 29 December 2026 (the project lead: « Je crois que c'est mon
@@ -242,9 +246,6 @@ fn the_father_is_a_belief_each_man_counts_back_at_the_birth_and_none_reads_the_r
     let today = world.today();
     // What each lived: an act a pregnancy and a journée ago; an act
     // yesterday; none.
-    fn mind(brains: &mut Brains, id: BodyId) -> &mut super::Mind {
-        brains.minds.get_mut(&id).unwrap()
-    }
     mind(&mut brains, early)
         .pages
         .act(mother, today - pregnancy - 1);
