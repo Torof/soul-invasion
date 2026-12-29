@@ -40,8 +40,10 @@
 //! need goes down by it, in the same unit, at no other weight. Its
 //! caller: the night's company ([`super::Brains::feel_company`]: each of
 //! its notebook it counted on in its night and who did not lie there, by
-//! the chance it held of it). The other goods a page
-//! holds have no caller yet (not built, said).
+//! the chance it held of it); and the ask left without the act
+//! ([`super::desire::left`]: the act's worth at the chance it held of an
+//! answer, off the desire calmed it holds of the one asked). The other
+//! goods a page holds have no caller yet (not built, said).
 //!
 //! **Read** (the appreciation's lot « the page is read », 29 December
 //! 2026): the good a mind holds of a person, every need summed, makes
@@ -388,6 +390,14 @@ impl Brains {
     /// warmth of the minute (the readings of hunger, of its own, of the
     /// cold).
     pub(super) fn pages_events(&mut self, events: &[Event], world: &World, rules: &Content) {
+        // The let-downs the asks left without the act wrote since the
+        // last tick, for the door's counter.
+        let n = Need::Desire as usize;
+        for mind in self.minds.values_mut() {
+            let (downs, taken) = std::mem::take(&mut mind.embrace.down);
+            self.pages_tally.downs[n] += downs;
+            self.pages_tally.let_down[n] = self.pages_tally.let_down[n].saturating_add(taken);
+        }
         let food_kj = |material: &str, grams: u32| {
             rules
                 .material(material)

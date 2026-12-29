@@ -76,6 +76,12 @@ pub(super) struct Held {
     pub(super) kept: Option<Piece>,
     /// The person it turned to and waits for, its ask not yet ended.
     pub(super) asked: Option<BodyId>,
+    /// What it counted on of that ask: the act's worth at the chance it
+    /// held of an answer, as its weighing was offered it (`kept`'s gain).
+    pub(super) counted: i64,
+    /// The let-downs its asks left without the act wrote on its pages
+    /// since the measure last took them: how many, and what they took.
+    pub(super) down: (u64, i64),
 }
 
 /// The chance, per mille, that `who` answers `mind`'s ask: what its count
@@ -104,11 +110,28 @@ pub(super) fn settle(mind: &mut Mind, day: At) {
 /// ends there, unanswered, unless it still waits turned to that same
 /// person (one it stopped waiting for, walked after and asks again was
 /// not answered the first time).
+///
+/// **What it counted on and did not receive lowers the page of the one
+/// asked** (the appreciation's lot 6, « the loss seen », D79 with a
+/// person as holder; [`super::page::Pages::let_down`]): the act's worth
+/// at the chance it held of an answer, the very gain its weighing went
+/// for, off the good it holds of that person in its desire calmed.
 pub(super) fn left(mind: &mut Mind, to: Option<BodyId>, day: At) {
     if let Some(who) = mind.embrace.asked
         && (to != Some(who) || mind.doing != super::Doing::Embracing(who))
     {
         mind.pages.asked(who, false, day);
+        let mut tally = super::page::Tally::default();
+        let n = Need::Desire as usize;
+        mind.pages
+            .let_down(Need::Desire, who, mind.embrace.counted, &mut tally);
+        mind.embrace.down.0 += tally.downs[n];
+        mind.embrace.down.1 += tally.let_down[n];
+    }
+    if mind.embrace.asked != to {
+        mind.embrace.counted = to
+            .and_then(|who| mind.embrace.kept.filter(|p| p.who() == Some(who)))
+            .map_or(0, |p| p.gain());
     }
     mind.embrace.asked = to;
 }
@@ -313,7 +336,10 @@ impl Brains {
                             &[Cause::Seen(other)],
                             &mut self.pages_tally,
                         );
-                        mind.embrace = Held::default();
+                        mind.embrace = Held {
+                            down: mind.embrace.down,
+                            ..Held::default()
+                        };
                         if matches!(
                             mind.doing,
                             super::Doing::ToEmbrace(_) | super::Doing::Embracing(_)
@@ -337,6 +363,43 @@ mod tests {
     /// likely as not; each ask left unanswered lowers it, an act raises
     /// it, each its share of all; and a count left to wear goes back to
     /// as likely as not, as every memory does.
+    /// The appreciation's lot 6: an ask left without the act takes what
+    /// the mind counted on of it off the desire calmed it holds of the one
+    /// asked, never below nothing; nothing held of it, nothing lowered.
+    #[test]
+    fn an_ask_left_without_the_act_lowers_the_page_of_the_one_asked_by_what_was_counted_on() {
+        use super::super::page::{Cause, Tally};
+        let (who, day) = (BodyId(7), At::on((10, 16), 0));
+        let mut mind = Mind::new(Pos::new(0, 0));
+        mind.pages.moved(
+            Need::Desire,
+            100_000,
+            &[Cause::Seen(who)],
+            &mut Tally::default(),
+        );
+        mind.embrace.kept = Some(Piece::embrace(Pos::new(1, 0), who, 10, 30_000));
+        super::left(&mut mind, Some(who), day);
+        assert_eq!(mind.embrace.counted, 30_000);
+        settle(&mut mind, day);
+        assert_eq!(mind.pages.good_of(who, Need::Desire), 70_000);
+        assert_eq!(mind.embrace.down, (1, 30_000));
+        // Still turned to it, the ask has not ended: nothing is lowered.
+        mind.doing = super::super::Doing::Embracing(who);
+        super::left(&mut mind, Some(who), day);
+        settle(&mut mind, day);
+        assert_eq!(mind.pages.good_of(who, Need::Desire), 70_000);
+        // It turns to another: that ask ends without the act, once more.
+        let other = BodyId(8);
+        mind.doing = super::super::Doing::Nothing;
+        mind.embrace.kept = Some(Piece::embrace(Pos::new(1, 0), other, 10, 30_000));
+        super::left(&mut mind, Some(other), day);
+        assert_eq!(mind.pages.good_of(who, Need::Desire), 40_000);
+        assert_eq!(mind.embrace.down, (2, 60_000));
+        // Of that other it holds nothing: nothing to lower.
+        settle(&mut mind, day);
+        assert_eq!(mind.embrace.down, (2, 60_000));
+    }
+
     #[test]
     fn what_a_person_is_expected_to_give_falls_by_disappointments_and_rises_by_successes() {
         let rules = Content::sample();

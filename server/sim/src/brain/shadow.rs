@@ -403,6 +403,12 @@ impl Piece {
         self.who
     }
 
+    /// What its act for two was worth to it as offered: the desire
+    /// calmed at the chance of an answer.
+    pub(super) fn gain(&self) -> i64 {
+        self.gain
+    }
+
     /// A piece looked for: where it lies is not known; the walk counted is
     /// the least it can be (out of its sight, `at`), and its chance a
     /// half, as a memory fully doubted (D66: as likely as not).
