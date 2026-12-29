@@ -352,6 +352,9 @@ pub(super) struct Piece {
     /// A meal of a thing lying: the thing, whose it believes it read by
     /// the meal's weighing ([`super::heap::against`]).
     thing: Option<ItemId>,
+    /// An act for two: that person is seen turned to it ([`super::desire`]:
+    /// what is seen is not doubted). No wait is expected of it.
+    turned: bool,
 }
 
 impl Piece {
@@ -369,6 +372,15 @@ impl Piece {
             keeps: 0,
             kg_kj: 0,
             thing: None,
+            turned: false,
+        }
+    }
+
+    /// The same piece, an act for two with one seen turned to it.
+    pub(super) fn turned(self) -> Self {
+        Piece {
+            turned: true,
+            ..self
         }
     }
 
@@ -1035,6 +1047,7 @@ pub(super) fn gather_at(mind: &Mind, kj: u64, (at, store, want_kj): (Pos, bool, 
         keeps: 0,
         kg_kj: 0,
         thing: None,
+        turned: false,
     }
 }
 
@@ -1118,6 +1131,7 @@ pub(super) fn held(
                 keeps: 0,
                 kg_kj: 0,
                 thing: None,
+                turned: false,
             }),
         };
     }
@@ -1849,11 +1863,15 @@ impl<'a> Laws<'a> {
                     return;
                 };
                 let person = (Holder::Person, expect::person(who));
-                let least = self
-                    .mind
-                    .expect
-                    .of(Holder::Person)
-                    .least(person.1, self.today);
+                // One seen turned to it has answered: no wait.
+                let least = if p.turned {
+                    0
+                } else {
+                    self.mind
+                        .expect
+                        .of(Holder::Person)
+                        .least(person.1, self.today)
+                };
                 // Awake all along, the night too: its wait still, the
                 // act at its effort.
                 self.pass(s, least.saturating_sub(minutes), Spend::Awake, person);
@@ -3868,6 +3886,7 @@ mod tests {
             keeps: 0,
             kg_kj: 0,
             thing: None,
+            turned: false,
         }
     }
 
@@ -4130,6 +4149,7 @@ mod tests {
                 keeps: 0,
                 kg_kj: 0,
                 thing: None,
+                turned: false,
             };
             let rival = (
                 1,

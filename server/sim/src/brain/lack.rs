@@ -75,6 +75,31 @@ impl Level {
         self.level
     }
 
+    /// What `received` would answer of the lack carried over `permille`
+    /// of an occasion, and nothing added: the share it gives of what was
+    /// `expected`, of what the level reads now (the first half of
+    /// [`Level::occasion`]; what is expected and not received is the
+    /// occasion's own to add, when it is read). A pure read.
+    pub(super) fn answer(&self, expected: i64, received: i64, at: At, permille: i64) -> i64 {
+        if expected <= 0 {
+            return 0;
+        }
+        let kept = i128::from(self.read(at.milli, at.day.1));
+        let given = i128::from(received.clamp(0, expected));
+        let whole = kept * given / i128::from(expected);
+        i64::try_from(whole * i128::from(permille.clamp(0, 1000)) / 1000).unwrap_or(0)
+    }
+
+    /// The level answered by [`Level::answer`]: what is left of it, moved
+    /// now. What was answered.
+    pub(super) fn answered(&mut self, expected: i64, received: i64, at: At, permille: i64) -> i64 {
+        let kept = self.read(at.milli, at.day.1);
+        let by = self.answer(expected, received, at, permille).min(kept);
+        self.level = kept - by;
+        self.moved = at.milli;
+        by
+    }
+
     /// A share of an occasion, `permille` of it: the level moves by that
     /// share of what the whole occasion would move it (an hour's law read
     /// of a part of an hour). The level after.
