@@ -13,7 +13,7 @@
 //! is counted in days follows the day (the daily death draw, the day a
 //! child is due).
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
@@ -521,9 +521,8 @@ impl World {
 
     /// `id` learns its spouse is dead (D49, amended 1 December 2026: no
     /// telepathy; the brain tells it when the body sees the corpse or is
-    /// told the death at the fire): widowed, and a widower whose second
-    /// wife lives takes her as his own. Nothing if its spouse lives or it
-    /// has none.
+    /// told the death at the fire): widowed. Nothing if its spouse lives or
+    /// it has none.
     pub fn widow(&mut self, id: BodyId) {
         let Some(index) = self.index_of(id) else {
             return;
@@ -535,14 +534,12 @@ impl World {
             return;
         }
         self.bodies[index].spouse = None;
-        self.first_wife_again([id]);
     }
 
     /// `id` believes its spouse `spouse` dead after a long absence, or,
     /// back, finds its spouse no longer holds it (D49, amended 7 December
     /// 2026: the learnt version of « lost long and assumed dead »): its
-    /// link is undone, and a widower whose second wife lives takes her as
-    /// his own. The other's link is its own: it may live on, far away,
+    /// link is undone. The other's link is its own: it may live on, far away,
     /// holding a spouse who holds it no more. Whether `id`'s link was
     /// undone (it held `spouse`).
     pub fn unlink(&mut self, id: BodyId, spouse: BodyId) -> bool {
@@ -552,44 +549,8 @@ impl World {
         if self.bodies[index].spouse != Some(spouse) {
             return false;
         }
-        // A man takes his second wife as his own; never the one he believes
-        // dead, who may hold him still.
-        let wife = (self.bodies[index].sex == Sex::Male)
-            .then(|| {
-                self.bodies
-                    .iter()
-                    .filter(|b| b.spouse == Some(id) && b.sex == Sex::Female && b.id != spouse)
-                    .map(|b| b.id)
-                    .min()
-            })
-            .flatten();
-        self.bodies[index].spouse = wife;
+        self.bodies[index].spouse = None;
         true
-    }
-
-    /// A man among `ids` left with no spouse while a second wife still
-    /// has him (his first wife dead or parted) takes her as his own, the
-    /// lower id first (D49, amended 25 November 2026). A woman never: a
-    /// man who still holds her after she believed him dead is not her
-    /// second wife (amended 7 December 2026).
-    pub(crate) fn first_wife_again(&mut self, ids: impl IntoIterator<Item = BodyId>) {
-        for id in ids {
-            let Some(index) = self.index_of(id) else {
-                continue;
-            };
-            if self.bodies[index].spouse.is_some() || self.bodies[index].sex != Sex::Male {
-                continue;
-            }
-            let wife = self
-                .bodies
-                .iter()
-                .filter(|b| b.spouse == Some(id) && b.sex == Sex::Female)
-                .map(|b| b.id)
-                .min();
-            if wife.is_some() {
-                self.bodies[index].spouse = wife;
-            }
-        }
     }
 
     /// The weddings of a day's start at the hearths (D49, amended 25
@@ -641,70 +602,6 @@ impl World {
         }
         for (a, b) in weds {
             self.wed(a, b, events);
-        }
-        if life.second_wife {
-            self.second_wives(rules, events);
-        }
-    }
-
-    /// A woman's second wives' pass (D49, amended 25 November 2026): each
-    /// woman of the mating years still unwed whose home lies at a hearth
-    /// ([`World::hearth_of`], D64), the lower id first, becomes the second
-    /// wife of a married man
-    /// of that hearth, of the mating years, not her kin, with no second
-    /// wife yet: the nearest in age, the lower id between equals. Her
-    /// spouse is he; his stays his first wife.
-    fn second_wives(&mut self, rules: &Content, events: &mut Vec<Event>) {
-        let life = &rules.needs.life;
-        let mut women = Vec::new();
-        let mut husbands: BTreeMap<crate::illness::Hearth, Vec<usize>> = BTreeMap::new();
-        for (index, body) in self.bodies.iter().enumerate() {
-            if !self.homes.contains_key(&body.id) {
-                continue;
-            }
-            let hearth = self.hearth_of(body, rules);
-            if !life.mates(self.age_milli(body)) {
-                continue;
-            }
-            match (body.sex, body.spouse) {
-                (Sex::Female, None) => women.push((body.id, index, hearth)),
-                (Sex::Male, Some(_)) => husbands.entry(hearth).or_default().push(index),
-                _ => {}
-            }
-        }
-        women.sort_unstable();
-        let mut taken: BTreeSet<BodyId> = self
-            .bodies
-            .iter()
-            .filter_map(|b| {
-                let husband = self.body(b.spouse?)?;
-                (husband.spouse != Some(b.id)).then_some(husband.id)
-            })
-            .collect();
-        let mut weds = Vec::new();
-        for (wife, index, hearth) in women {
-            let me = &self.bodies[index];
-            let Some(men) = husbands.get(&hearth) else {
-                continue;
-            };
-            let pick = men
-                .iter()
-                .map(|&i| &self.bodies[i])
-                .filter(|man| !taken.contains(&man.id) && !Self::are_kin(me, man))
-                .min_by_key(|man| (man.born_day.abs_diff(me.born_day), man.id))
-                .map(|man| man.id);
-            if let Some(man) = pick {
-                taken.insert(man);
-                weds.push((wife, man));
-            }
-        }
-        for (wife, man) in weds {
-            if let Some(index) = self.index_of(wife) {
-                let body = &mut self.bodies[index];
-                body.spouse = Some(man);
-                body.courting = None;
-            }
-            events.push(Event::Coupled { a: wife, b: man });
         }
     }
 
@@ -1465,88 +1362,32 @@ mod tests {
     }
 
     #[test]
-    fn a_woman_left_unwed_at_a_hearth_becomes_a_second_wife_once() {
+    fn a_woman_left_unwed_at_a_hearth_stays_unwed_until_a_man_is_free() {
+        // The second wife left (D49, amended 29 December 2026): the world
+        // gives her no married man.
         let mut rules = fed_rules();
-        assert!(rules.needs.life.second_wife, "the content's rule");
         rules.needs.life.death_by_age = vec![(0, 0)];
         let mut w = world();
         let side = i32::try_from(rules.needs.thought.place_tiles).unwrap();
         let camp = Pos::new(side * 2, 5);
-        // One hearth: a couple of 30 and 28, a man of 40 and his wife of
-        // 38, and three unwed women: 27, 26 and the first man's daughter
-        // of 17. No free man.
-        let (husband, first) = (
+        let (man, wife) = (
             person(&mut w, 10, 5, 30, Sex::Male),
             person(&mut w, 11, 5, 28, Sex::Female),
         );
-        let (elder, elder_wife) = (
-            person(&mut w, 12, 5, 40, Sex::Male),
-            person(&mut w, 13, 5, 38, Sex::Female),
-        );
-        wed(&mut w, husband, first);
-        wed(&mut w, elder, elder_wife);
-        let of_27 = person(&mut w, 14, 5, 27, Sex::Female);
-        let of_26 = person(&mut w, 15, 5, 26, Sex::Female);
-        let daughter = person(&mut w, 16, 5, 17, Sex::Female);
-        set(&mut w, daughter, |d| d.father = Some(husband));
-        w.set_homes(
-            [husband, first, elder, elder_wife, of_27, of_26, daughter].map(|id| (id, camp)),
-        );
+        wed(&mut w, man, wife);
+        let lone = person(&mut w, 12, 5, 27, Sex::Female);
+        w.set_homes([(man, camp), (wife, camp), (lone, camp)]);
         let mut events = Vec::new();
         w.advance(w_day(), &rules, &mut events);
-        // The lower id first: the woman of 27 takes the man nearest her
-        // age, of 30; the woman of 26 the other, of 40; the daughter none,
-        // her father kin and both men taken.
-        assert_eq!(w.body(of_27).unwrap().spouse, Some(husband));
-        assert_eq!(w.body(of_26).unwrap().spouse, Some(elder));
-        assert_eq!(w.body(daughter).unwrap().spouse, None);
-        assert_eq!(
-            w.body(husband).unwrap().spouse,
-            Some(first),
-            "his first wife"
-        );
-        assert_eq!(w.body(elder).unwrap().spouse, Some(elder_wife));
-        // His first wife dies: once he learns it, the second becomes his
-        // own (amended 1 December 2026).
-        w.die(first, Death::Illness, &rules, &mut events);
-        assert_eq!(w.body(husband).unwrap().spouse, Some(first));
-        w.widow(husband);
-        assert_eq!(w.body(husband).unwrap().spouse, Some(of_27));
-        // Off: one wife each.
-        rules.needs.life.second_wife = false;
-        let mut w2 = world();
-        let (man, wife) = (
-            person(&mut w2, 10, 5, 30, Sex::Male),
-            person(&mut w2, 11, 5, 28, Sex::Female),
-        );
-        wed(&mut w2, man, wife);
-        let lone = person(&mut w2, 12, 5, 27, Sex::Female);
-        w2.set_homes([(man, camp), (wife, camp), (lone, camp)]);
-        w2.advance(w_day(), &rules, &mut events);
-        assert_eq!(w2.body(lone).unwrap().spouse, None);
-    }
-
-    #[test]
-    fn a_second_wife_parting_leaves_the_first_wed() {
-        let mut rules = fed_rules();
-        rules.needs.life.death_by_age = vec![(0, 0)];
-        let mut w = world();
-        let side = i32::try_from(rules.needs.thought.place_tiles).unwrap();
-        let (camp, far) = (Pos::new(side * 2, 5), Pos::new(side * 20, 5));
-        let husband = person(&mut w, 10, 5, 30, Sex::Male);
-        let first = person(&mut w, 11, 5, 28, Sex::Female);
-        let second = person(&mut w, 12, 5, 27, Sex::Female);
-        wed(&mut w, husband, first);
-        set(&mut w, second, |b| b.spouse = Some(husband));
-        // She lives far from him and believes him dead: she parts, he
-        // keeps his first wife.
-        w.set_homes([(husband, camp), (first, camp), (second, far)]);
-        assert!(w.unlink(second, husband));
-        let mut events = Vec::new();
+        assert_eq!(w.body(lone).unwrap().spouse, None);
+        assert_eq!(w.body(man).unwrap().spouse, Some(wife));
+        // His wife dies and he learns it: free, he weds her as any two.
+        w.die(wife, Death::Illness, &rules, &mut events);
+        w.widow(man);
+        assert_eq!(w.body(man).unwrap().spouse, None);
         w.advance(w_day(), &rules, &mut events);
-        assert_eq!(w.body(second).unwrap().spouse, None);
-        assert_eq!(w.body(husband).unwrap().spouse, Some(first));
-        assert_eq!(w.body(first).unwrap().spouse, Some(husband));
+        assert_eq!(w.body(lone).unwrap().spouse, Some(man));
+        assert_eq!(w.body(man).unwrap().spouse, Some(lone));
     }
 
     #[test]
@@ -1576,8 +1417,8 @@ mod tests {
                 .collect::<Vec<_>>()
         };
         let first = run();
-        // Four couples, and the fifth woman a second wife (D49).
-        assert_eq!(first.iter().filter(|(_, s)| s.is_some()).count(), 9);
+        // Four couples; the fifth woman stays unwed.
+        assert_eq!(first.iter().filter(|(_, s)| s.is_some()).count(), 8);
         assert_eq!(first, run());
     }
 
@@ -1601,21 +1442,6 @@ mod tests {
         let mut events = Vec::new();
         w.advance(w_day(), &rules, &mut events);
         assert_eq!(w.body(wife).unwrap().spouse, Some(suitor));
-    }
-
-    #[test]
-    fn a_widower_by_belief_takes_his_second_wife_as_his_own() {
-        let mut rules = fed_rules();
-        rules.needs.life.death_by_age = vec![(0, 0)];
-        let mut w = world();
-        let husband = person(&mut w, 10, 5, 30, Sex::Male);
-        let first = person(&mut w, 11, 5, 28, Sex::Female);
-        let second = person(&mut w, 12, 5, 27, Sex::Female);
-        wed(&mut w, husband, first);
-        set(&mut w, second, |b| b.spouse = Some(husband));
-        assert!(w.unlink(husband, first));
-        assert_eq!(w.body(husband).unwrap().spouse, Some(second));
-        assert_eq!(w.body(first).unwrap().spouse, Some(husband), "hers");
     }
 
     #[test]

@@ -431,16 +431,6 @@
         conceive_percent_by_gain: [(-42, 20), (-22, 24), (-8, 40)],
         together_nights: 6, // réglé (no source)
         wed_at_hearth: true,
-        // RÉGLÉ (decision 3, 12 December 2026): second_wife was set on a
-        //   run (« the reference run had 16 fertile women for 8 men », K2),
-        //   an outcome, not a field figure. Unchanged in this lot.
-        // second_wife: true — a woman of a hearth left unwed once its
-        //   unmarried have wed becomes the second wife of a married man
-        //   of that hearth, the nearest in age, one wife at most before
-        //   her, not her kin (the project lead, 25 November 2026: most
-        //   forager peoples allow it, few men do it; the reference run had
-        //   16 fertile women for 8 men of their years on one seed).
-        second_wife: true, // réglé to get an outcome
         pregnancy_quarters: 3,
         pregnant_percent: 110,
         lose_when_weak: true,
