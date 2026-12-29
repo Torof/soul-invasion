@@ -70,7 +70,8 @@ impl Kind {
             | Kind::Endure
             | Kind::Bed
             | Kind::Embrace
-            | Kind::Lay => None,
+            | Kind::Lay
+            | Kind::Beside => None,
         }
     }
 }

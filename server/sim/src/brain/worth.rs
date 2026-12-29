@@ -90,10 +90,22 @@ pub(super) fn night_here(
     (id, mind): (BodyId, &Mind),
     at: Pos,
 ) -> Night {
+    night_read(world, rules, (id, mind), at).0
+}
+
+/// [`night_here`], and whether any of its own would be apart from it
+/// there, a fact ([`own_apart`]: its figure, a child of its own it cares
+/// for), whatever it carries of the nights before.
+fn night_read(
+    world: &World,
+    rules: &Content,
+    (id, mind): (BodyId, &Mind),
+    at: Pos,
+) -> (Night, bool) {
     let reach = i32::try_from(rules.needs.trials.imitate_tiles).unwrap_or(i32::MAX);
     let mut night = Night::default();
     let Some(body) = world.body(id) else {
-        return night;
+        return (night, false);
     };
     let me = body.pos();
     let sight = super::sight_at(world, rules, me);
@@ -118,8 +130,57 @@ pub(super) fn night_here(
     there.sort_unstable();
     there.dedup();
     night.others = u32::try_from(there.len()).unwrap_or(u32::MAX);
-    night.apart = own_apart(world, rules, (body, mind), &lies);
-    night
+    night.apart = night_lack(world, rules, (body, mind), &lies);
+    let apart = own_apart(world, rules, (body, mind), &lies) > 0;
+    (night, apart)
+}
+
+/// What a night with those `with` it would leave `body` lacking of its
+/// own, and its own of it, in per mille of a day of need (D79 amended, 29
+/// December 2026, the appreciation's lot 5): its own lack is the level it
+/// carries from the nights before as that night would move it
+/// ([`super::presence::ahead`]: what it expected and did not receive
+/// accumulates with the absence and falls back as the expectation wears),
+/// and what its figure apart lacks of it, read once, as before
+/// ([`theirs_apart`]). Before, its own lack was computed afresh each
+/// evening with no memory of the night before ([`own_apart`], which
+/// still says whether any of its own is apart, [`with_own`]).
+pub(super) fn night_lack(
+    world: &World,
+    rules: &Content,
+    (body, mind): (&Body, &Mind),
+    with: &dyn Fn(BodyId) -> bool,
+) -> u64 {
+    let mine = super::presence::ahead(world, rules, (body, mind), with);
+    u64::try_from(mine).unwrap_or(0) + theirs_apart(world, rules, (body, mind), with)
+}
+
+/// What `body`'s figure not `with` it tonight lacks of it, as it weighs
+/// it (E1 of the cell): the figure's part of its intimate need at its
+/// attachment, at the figure's rank among its ties.
+pub(super) fn theirs_apart(
+    world: &World,
+    rules: &Content,
+    (body, mind): (&Body, &Mind),
+    with: &dyn Fn(BodyId) -> bool,
+) -> u64 {
+    let m = &rules.needs.moving;
+    let im = u64::from(m.intimate_permille);
+    let held = mind.attachment(world, rules, body, &|_| true);
+    let Some(f) = held.figure.filter(|&f| !with(f)) else {
+        return 0;
+    };
+    let part = u64::try_from(held.part).unwrap_or(0);
+    let weight = u64::try_from(held.weight).unwrap_or(0);
+    let lack = im * part / 1000 * weight / 100;
+    m.others_k_permille.map_or(0, |k| {
+        let n = mind
+            .ranks(world, rules, body, (&held, &|_| true))
+            .iter()
+            .find(|x| x.0 == f)
+            .map_or(u64::MAX / 2, |x| x.1);
+        lack * 1000 / (1000 + u64::from(k).saturating_mul(n)).max(1)
+    })
 }
 
 /// Whether `body` lies with its own tonight, as it knows them now (law 1
@@ -131,7 +192,7 @@ pub(super) fn with_own(world: &World, rules: &Content, (body, mind): (&Body, &Mi
     mind.attachment(world, rules, body, &|_| true)
         .figure
         .is_some()
-        && night_here(world, rules, (body.id(), mind), body.pos()).apart == 0
+        && !night_read(world, rules, (body.id(), mind), body.pos()).1
 }
 
 /// What `body`'s own not `with` it tonight lack it, and it them, in per

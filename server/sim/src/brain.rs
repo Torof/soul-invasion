@@ -4200,6 +4200,9 @@ pub struct Mind {
     tracts: tracts::Tracts,
     /// Its desire between two thoughts ([`desire`]).
     embrace: desire::Held,
+    /// Where the night beside one of its own offered at this thought
+    /// would be lain ([`rank::Step::Beside`]).
+    beside: Option<Pos>,
     /// The deaths of its own it saw, where and how heavy (lot D1, law 3).
     deaths_seen: Vec<place::DeathSeen>,
     /// The presences it expects in its night and what it lacks of them
@@ -4453,11 +4456,6 @@ pub struct Mind {
     /// Where it last saw its figure (E4, 12 December 2026): out of sight,
     /// its figure is believed there, never read in the world.
     figure_seen: Option<Pos>,
-    /// Its innate pair bond, in per cent (D70, amended 4 December 2026):
-    /// the share of its nights apart from its spouse it feels as missing
-    /// the partner's presence; drawn skewed from the seed and its id at
-    /// adoption, never inherited, fixed for life.
-    bond: u8,
     /// What it laid today in the sight of the caller of its group of the
     /// day (D56, amended 1 December 2026): what the caller saw it bring
     /// back, besides what it still carries at nightfall.
@@ -4796,6 +4794,7 @@ impl Mind {
             far_looks: look::Looks::default(),
             tracts: tracts::Tracts::default(),
             embrace: desire::Held::default(),
+            beside: None,
             deaths_seen: Vec::new(),
             presence: presence::Held::default(),
             company_day: company_day::Held::default(),
@@ -4883,7 +4882,6 @@ impl Mind {
             attach: 0,
             figure: None,
             figure_seen: None,
-            bond: 0,
             put_seen_kj: 0,
             stores: store::Stores::default(),
             fire_seen: None,
@@ -9338,12 +9336,6 @@ impl Brains {
             mind.attach = rules.needs.dependence.attachment_at(
                 scatter::roll(run_seed, purpose::ATTACHMENT, &[u64::from(body.0)]) % 1001,
             );
-            // Its pair bond (D70, amended 4 December 2026): skewed on the
-            // content's table, from the run's seed and its id, never
-            // inherited.
-            mind.bond = rules.needs.place.as_ref().map_or(0, |p| {
-                p.bond_at(scatter::roll(run_seed, purpose::BOND, &[u64::from(body.0)]) % 1001)
-            });
             if first > now + 1 {
                 mind.due = false;
                 mind.wake_at = Some(first);
@@ -11392,7 +11384,6 @@ impl Brains {
         }
         let line = rules.needs.problems.cold_woke_points;
         let chain = rules.needs.camps.chain_tiles;
-        let felt_tiles = rules.needs.place.as_ref().map_or(1, |p| p.bond_felt_tiles);
         let day = today_u32(world);
         for b in world.bodies() {
             if b.carried_by().is_some() || b.condition().vitality.points() == 0 {
@@ -11439,27 +11430,8 @@ impl Brains {
                 && ((fire::at_home(mind, b.pos()) && there.is_some_and(|f| Some(f) == known))
                     || (with_own && there.is_some())))
             .then(|| b.pos());
-            // Its spouse's presence, felt or missed (D70, amended 4
-            // December 2026): lying within the felt reach of it; apart, a
-            // night missed at the chance of its innate bond.
-            let mate = b
-                .spouse()
-                .and_then(|s| world.body(s))
-                .filter(|s| s.condition().vitality.points() > 0)
-                .map(|s| {
-                    let by =
-                        b.is_lying() && s.is_lying() && bed::tiles(s.pos(), b.pos()) <= felt_tiles;
-                    let missed = !by
-                        && scatter::roll(
-                            self.seed,
-                            purpose::BOND_NIGHT,
-                            &[u64::from(b.id().0), u64::from(day)],
-                        ) % 100
-                            < u64::from(mind.bond);
-                    bed::Mate { by, missed }
-                });
             let season = usize::from(season_of_day(world, u64::from(day)));
-            if let Some(at) = bed::dawn(rules, mind, (day, season), (cold, showing, lay), mate) {
+            if let Some(at) = bed::dawn(rules, mind, (day, season), (cold, showing, lay)) {
                 // A goal held for its home follows it.
                 if let Some(goal) = mind.goal.as_mut()
                     && goal.to == GoalTo::Home(mind.ways.home)
@@ -11617,15 +11589,20 @@ impl Brains {
                             ob.condition().vitality.points() > 0 && within(ob.pos(), here, reach)
                         })
                 };
-                let lived = worth::Night {
-                    others,
-                    apart: worth::own_apart(world, rules, (body, &*mind), &with),
-                };
-                mind.ties_night = worth::night_ties(rules, mind.sociable, lived);
-                // What it expected of its night and did not receive
-                // (D79, in shadow): read by no choice.
+                // What it expected of its night and did not receive (D79):
+                // the level it carries on, the lack its night left it
+                // (amended 29 December 2026: the same level the evening's
+                // price read ahead; before, a night's lack computed
+                // afresh).
+                let theirs = worth::theirs_apart(world, rules, (body, &*mind), &with);
                 let alive = |b: BodyId| deaths.believed_alive(world, id, b);
                 let night = presence::night(world, rules, (body, mind), &with, &alive);
+                let mine = u64::try_from(night.level.iter().sum::<i64>()).unwrap_or(0);
+                let lived = worth::Night {
+                    others,
+                    apart: mine + theirs,
+                };
+                mind.ties_night = worth::night_ties(rules, mind.sociable, lived);
                 self.news.push(News::Lack {
                     body: id,
                     day,
