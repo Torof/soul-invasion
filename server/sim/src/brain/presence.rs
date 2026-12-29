@@ -78,7 +78,7 @@ struct Scratch(std::cell::RefCell<Option<Expected>>);
 /// The tick, what is expected of the night in each need, the notebook
 /// read (`None`: the mind's own), and what each company already read
 /// this tick gives ([`Received`]).
-type Expected = (u64, [i64; 4], Option<Box<Mind>>, Vec<Received>);
+type Expected = (u64, [i64; 4], Option<Vec<Close>>, Vec<Received>);
 
 /// What a company gives of what is expected, kept by all the reading
 /// asked: each one it asked of and whether that one lay there. Two
@@ -158,11 +158,24 @@ pub(super) fn filled(
     near: &dyn Fn(BodyId) -> i64,
     alive: &dyn Fn(BodyId) -> bool,
 ) -> [i64; 4] {
+    filled_in(world, rules, (body, mind), &mind.own, near, alive)
+}
+
+/// [`filled`], the mind's notebook read as `own` ([`worlds::ties_in`]).
+fn filled_in(
+    world: &World,
+    rules: &Content,
+    (body, mind): (&Body, &Mind),
+    own: &[Close],
+    near: &dyn Fn(BodyId) -> i64,
+    alive: &dyn Fn(BodyId) -> bool,
+) -> [i64; 4] {
     let here = body.pos();
-    worlds::ties(
+    worlds::ties_in(
         world,
         rules,
         (body, mind),
+        own,
         &Worlds {
             from: here,
             to: here,
@@ -332,20 +345,23 @@ pub(super) fn ahead(
     let mut scratch = held.scratch.0.borrow_mut();
     if scratch.as_ref().is_none_or(|s| s.0 != tick) {
         // Its notebook with those it still counts on put back, as the
-        // night reads it.
+        // night reads it: the notebook alone, the mind is not copied.
         let read = (!held.gone.is_empty()).then(|| {
-            let mut with_gone = mind.clone();
-            with_gone
+            let mut with_gone: Vec<Close> = mind
                 .own
-                .retain(|c| held.gone.iter().all(|g| g.who != c.who));
-            with_gone.own.extend(held.gone.iter().copied());
-            Close::rank(&mut with_gone.own);
-            Box::new(with_gone)
+                .iter()
+                .filter(|c| held.gone.iter().all(|g| g.who != c.who))
+                .chain(held.gone.iter())
+                .copied()
+                .collect();
+            Close::rank(&mut with_gone);
+            with_gone
         });
-        let expected = self::filled(
+        let expected = self::filled_in(
             world,
             rules,
-            (body, read.as_deref().unwrap_or(mind)),
+            (body, mind),
+            read.as_deref().unwrap_or(&mind.own),
             &|b| {
                 if b == id {
                     0
@@ -360,7 +376,7 @@ pub(super) fn ahead(
     let Some((_, expected, read, kept)) = scratch.as_mut() else {
         return 0;
     };
-    let (expected, read) = (*expected, read.as_deref().unwrap_or(mind));
+    let (expected, read) = (*expected, read.as_deref().unwrap_or(&mind.own));
     let gone = |b: BodyId| held.gone.iter().any(|g| g.who == b);
     let near = |b: BodyId| {
         if b != id && !gone(b) && lies(b) {
@@ -380,15 +396,18 @@ pub(super) fn ahead(
             .find(|(asked, _)| asked.iter().all(|&(b, n)| near(b) == n))
             .map(|k| k.1);
         debug_assert!(
-            known.is_none_or(|k| k == self::filled(world, rules, (body, read), &near, &|_| true)),
+            known.is_none_or(
+                |k| k == self::filled_in(world, rules, (body, mind), read, &near, &|_| true)
+            ),
             "a company's reading kept is the reading made afresh"
         );
         known.unwrap_or_else(|| {
             let asked = std::cell::RefCell::new(Vec::new());
-            let fresh = self::filled(
+            let fresh = self::filled_in(
                 world,
                 rules,
-                (body, read),
+                (body, mind),
+                read,
                 &|b| {
                     let n = near(b);
                     let mut asked = asked.borrow_mut();

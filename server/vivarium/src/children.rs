@@ -1,6 +1,6 @@
 //! The children under glass (the children's lot, 3 December 2026; the
 //! study `etude-enfants-2026-12-03.md`, § 5 step 1): each dawn, for every
-//! child, near whom it lay, whether its camp is its mother's, its person
+//! child, near whom it lay, whether it lay out of its mother's camp, its person
 //! by the dependence count and the strength of its tie; every child's
 //! death with how far it was from the nearest grown body and from its
 //! mother; and each mother's change of camp, with the children who went
@@ -57,12 +57,14 @@ struct Band {
     mother_alive: u64,
     /// Of those, lying within `NEAR_TILES` of her.
     near_mother: u64,
-    /// Of those, its camp not its mother's.
+    /// Of those, lying beyond a campement's reach (`camps.chain_tiles`)
+    /// of her: where the bodies lie, never the written homes (an infant
+    /// in arms has its home written after its mother's).
     camp_apart: u64,
     /// Its person, by relation.
     person: [u64; 7],
-    /// Its person, by relation, on the dawns its camp is not its
-    /// mother's.
+    /// Its person, by relation, on the dawns it lies beyond a
+    /// campement's reach of its mother.
     apart_person: [u64; 7],
     /// The strength of its tie, summed, in thousandths.
     strength: u64,
@@ -235,6 +237,9 @@ impl ChildrenProbe {
 
     fn dawn(&mut self, world: &World, brains: &Brains, content: &Content) {
         let camp_of = |id: BodyId| brains.mind(id).map(|m| brains.hearth_camp(m.home()));
+        // A campement's reach (D64), as the nights' probe reads a body
+        // lain in company.
+        let chain = i64::from(content.needs.camps.chain_tiles);
         let mut camps = BTreeMap::new();
         for b in world.bodies().iter().filter(|b| alive(b)) {
             if let Some(c) = camp_of(b.id()) {
@@ -280,7 +285,11 @@ impl ChildrenProbe {
                 if tiles(m.pos(), b.pos()) <= i64::from(NEAR_TILES) {
                     band.near_mother += 1;
                 }
-                if camps.get(&b.id()) != camps.get(&m.id()) {
+                let (dx, dy) = (
+                    i64::from(m.pos().x - b.pos().x),
+                    i64::from(m.pos().y - b.pos().y),
+                );
+                if dx * dx + dy * dy > chain * chain {
                     band.camp_apart += 1;
                     band.apart_person[rel] += 1;
                 }

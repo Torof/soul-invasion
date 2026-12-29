@@ -24,6 +24,7 @@
 //! going because the other goes). Nothing here names a family, a
 //! campement or a tribe: places, people seen, ties that weigh.
 
+use super::circle::Close;
 use super::place::falls;
 use super::{Mind, far, within};
 use crate::content::Content;
@@ -197,6 +198,26 @@ pub(super) fn ties(
     (body, mind): (&Body, &Mind),
     w: &Worlds,
 ) -> Ties {
+    ties_in(world, rules, (body, mind), &mind.own, w)
+}
+
+/// [`ties`], the mind's notebook read as `own` (in a notebook's order,
+/// [`Close::rank`]): its own, or its own with those it still counts on
+/// put back ([`super::presence::ahead`]). Nothing else of the mind is
+/// another's.
+#[allow(
+    clippy::too_many_lines,
+    clippy::similar_names,
+    clippy::many_single_char_names,
+    reason = "the four lacks read in one pass over its own, each here and there"
+)]
+pub(super) fn ties_in(
+    world: &World,
+    rules: &Content,
+    (body, mind): (&Body, &Mind),
+    own: &[Close],
+    w: &Worlds,
+) -> Ties {
     let id = body.id();
     let m = &rules.needs.moving;
     let chain = i32::try_from(rules.needs.camps.chain_tiles).unwrap_or(i32::MAX);
@@ -204,7 +225,7 @@ pub(super) fn ties(
     let loss = mind.loss_percent(rules);
     let v = |x: i64| if x >= 0 { x } else { x * loss / 100 };
     let today = super::today_u32(world);
-    let lives = |b: BodyId| (w.lives)(b).or_else(|| mind.lives_at(b, today).map(Lives::At));
+    let lives = |b: BodyId| (w.lives)(b).or_else(|| mind.lives_at_in(own, b, today).map(Lives::At));
     let young_days = i64::from(rules.needs.pooling.fed_until_years)
         * i64::from(world.calendar().days_per_age_year().max(1));
     let young = |born: i64| world.today() - born < young_days;
@@ -223,7 +244,8 @@ pub(super) fn ties(
         young_home += y * u64::from(home);
     };
     let born_of = |b: BodyId| {
-        mind.close(b)
+        own.iter()
+            .find(|c| c.who == b)
             .map(|c| c.born)
             .or_else(|| world.body(b).map(Body::born_day))
             .unwrap_or(0)
@@ -233,8 +255,7 @@ pub(super) fn ties(
             mouth(l, born_of(b));
         }
     }
-    for c in mind
-        .circle(rules)
+    for c in Close::circle(own, rules)
         .filter(|c| c.who != id && !w.seen.contains(&c.who) && (w.alive)(c.who))
     {
         if let Some(l) = lives(c.who) {
@@ -247,7 +268,7 @@ pub(super) fn ties(
     // Its figure (E2 of the cell): the figure's part of its intimate need
     // filled by it alone, at its attachment; the rest by the union of the
     // others, at its sociability.
-    let held_fig = mind.attachment(world, rules, body, w.alive);
+    let held_fig = mind.attachment_in(own, world, rules, body, w.alive);
     let part = i128::from(held_fig.part);
     let near = |l: Lives| match l {
         Lives::Near(here, there) => (i128::from(here), i128::from(there)),
@@ -262,10 +283,7 @@ pub(super) fn ties(
     let mut figure_near = (0i128, 0i128);
     let mut children: Vec<(Lives, u64, u64)> = Vec::new();
     let mut seen_us: Vec<Lives> = Vec::new();
-    for c in mind
-        .circle(rules)
-        .filter(|c| c.who != id && (w.alive)(c.who))
-    {
+    for c in Close::circle(own, rules).filter(|c| c.who != id && (w.alive)(c.who)) {
         let Some(l) = lives(c.who) else {
             continue;
         };
