@@ -415,6 +415,94 @@ pub(super) fn ahead(
         .sum()
 }
 
+/// What `permille` of a night by `who` is to `body`'s lack: what it
+/// expects of its night in each need (each of its notebook near by the
+/// chance it comes) and what `who` alone gives of it ([`filled`]), with
+/// the share. `None` when it carries no lack or `who` is not of its
+/// notebook: nothing to answer.
+fn by_one(
+    world: &World,
+    rules: &Content,
+    (body, mind): (&Body, &Mind),
+    who: BodyId,
+) -> Option<([i64; 4], [i64; 4], At)> {
+    let id = body.id();
+    let at = At::of(world, rules);
+    let held = &mind.presence;
+    if who == id
+        || mind.own.iter().all(|c| c.who != who)
+        || held.levels.iter().all(|l| l.read(at.milli, at.day.1) == 0)
+    {
+        return None;
+    }
+    let expected = self::filled(
+        world,
+        rules,
+        (body, mind),
+        &|b| {
+            if b == id {
+                0
+            } else {
+                held.awaited.chance(b, at)
+            }
+        },
+        &|_| true,
+    );
+    let received = self::filled(
+        world,
+        rules,
+        (body, mind),
+        &|b| if b == who { 1000 } else { 0 },
+        &|_| true,
+    );
+    Some((expected, received, at))
+}
+
+/// What `permille` of a night by `who` would answer of the lack `body`
+/// carries, the needs together, in per mille of a day of need (D79
+/// amended, 29 December 2026, « toward whom »): what is received answers
+/// the lack carried in the share it gives of what was expected, whoever
+/// it comes from ([`Level::answer`]). Nothing names who: one it expects
+/// nothing of answers nothing, and one who carries no lack has none
+/// answered. A pure read.
+pub(super) fn by(
+    world: &World,
+    rules: &Content,
+    (body, mind): (&Body, &Mind),
+    who: BodyId,
+    permille: i64,
+) -> i64 {
+    let Some((expected, received, at)) = by_one(world, rules, (body, mind), who) else {
+        return 0;
+    };
+    mind.presence
+        .levels
+        .iter()
+        .enumerate()
+        .map(|(i, l)| l.answer(expected[i], received[i], at, permille))
+        .sum()
+}
+
+/// `permille` of a night lived by `who`: the lack `body` carries is
+/// answered by it, as [`by`] read it. What was answered.
+pub(super) fn lived_by(
+    world: &World,
+    rules: &Content,
+    (body, mind): (&Body, &mut Mind),
+    who: BodyId,
+    permille: i64,
+) -> i64 {
+    let Some((expected, received, at)) = by_one(world, rules, (body, mind), who) else {
+        return 0;
+    };
+    mind.presence
+        .levels
+        .iter_mut()
+        .enumerate()
+        .map(|(i, l)| l.answered(expected[i], received[i], at, permille))
+        .sum()
+}
+
 #[cfg(test)]
 mod tests {
     use super::{Held, ahead, night};
@@ -618,8 +706,104 @@ mod tests {
         assert_eq!(mind.pages.good(other), 0);
     }
 
-    /// One reader, the night's price (D79 amended, 29 December 2026:
-    /// [`super::ahead`], read by `worth::night_lack`); the hour's signal
+    /// « Toward whom » (D79 and D73 amended, 29 December 2026): what the
+    /// body's signal of desire awakens is weighed by what the person is
+    /// worth to this mind. Two wake a man's desire, neither ever asked:
+    /// one of his notebook, six tiles away, and one he holds nothing of,
+    /// three tiles away. Carrying no lack, the walk decides: the nearer.
+    /// The one of his notebook away from his nights, the lack he carries
+    /// is answered by the act's minutes by her, in the share she gives of
+    /// what he expects and for the share of a night they are: she is the
+    /// one. The act made, the level falls by what was priced. No spouse
+    /// is written in this world: the law names nobody.
+    #[test]
+    fn the_act_s_minutes_by_one_expected_answer_the_lack_carried_and_decide_toward_whom() {
+        use crate::brain::desire;
+        use crate::content::Sex;
+        let mut rules = Content::sample();
+        rules.needs = ron::from_str(include_str!("../../../../content/needs.ron")).unwrap();
+        let calendar = Calendar::new(1, 2400).unwrap().with_cycle(8, 1).unwrap();
+        let mut w = World::empty(calendar, Map::filled(64, 64, Terrain::Grass));
+        let per_day = w.calendar().ticks_per_day();
+        let year = u64::from(w.calendar().days_per_age_year());
+        w.tick.0 = 40 * year * per_day + per_day / 4;
+        let (home, hers, near) = (Pos::new(10, 10), Pos::new(16, 10), Pos::new(10, 13));
+        let me = w.spawn_body(home);
+        let own = w.spawn_body(hers);
+        let stranger = w.spawn_body(near);
+        w.set_birth(me, 30 * year, Sex::Male);
+        w.set_birth(own, 30 * year, Sex::Female);
+        w.set_birth(stranger, 30 * year, Sex::Female);
+        assert_eq!(w.body(me).unwrap().spouse(), None);
+        let mut mind = Mind::new(home);
+        mind.attach = 100;
+        mind.own.push(Close {
+            who: own,
+            weight: 50_000,
+            peak: 50_000,
+            kin: false,
+            child: false,
+            born: 0,
+            at: Some(hers),
+            seen: None,
+            gone_from: None,
+            seen_gone: false,
+        });
+        mind.lay_with(&rules, own, 16_000);
+        // What a walk costs it, as it learns it at a nightfall.
+        mind.walk_kilotile =
+            crate::brain::walk_permille(&w, &rules, w.body(me).unwrap(), &mind.effort, 1000);
+        assert!(mind.walk_kilotile > 0);
+        mind.presence = Held::default();
+        mind.presence.kit(own, 17_000, At::of(&w, &rules));
+        let toward = |w: &World, mind: &Mind| {
+            let body = w.body(me).unwrap();
+            desire::offer(w, &rules, (me, body, home), mind).and_then(|(_, r)| r.piece.who())
+        };
+        let by = |w: &World, mind: &Mind, who| {
+            super::by(w, &rules, (w.body(me).unwrap(), mind), who, 60)
+        };
+        // No lack carried: nothing to answer, the walk decides.
+        assert_eq!(by(&w, &mind, own), 0);
+        assert_eq!(toward(&w, &mind), Some(stranger));
+        // Three nights without her.
+        for _ in 0..3 {
+            w.tick.0 += per_day;
+            night(
+                &w,
+                &rules,
+                (w.body(me).unwrap(), &mut mind),
+                &|_| false,
+                &|_: BodyId| true,
+            );
+        }
+        let carried = ahead(&w, &rules, (w.body(me).unwrap(), &mind), &|_| true);
+        assert_eq!(carried, 0, "a night with her would end it");
+        let answered = by(&w, &mind, own);
+        assert!(answered > 0, "her minutes answer it");
+        assert_eq!(by(&w, &mind, stranger), 0, "nothing expected of her");
+        assert_eq!(toward(&w, &mind), Some(own));
+        // The act made: the level falls by what was priced, and what is
+        // left answers less.
+        let level = |mind: &Mind| -> i64 {
+            let at = At::of(&w, &rules);
+            mind.presence
+                .levels
+                .iter()
+                .map(|l| l.read(at.milli, at.day.1))
+                .sum()
+        };
+        let before = level(&mind);
+        let fell = super::lived_by(&w, &rules, (w.body(me).unwrap(), &mut mind), own, 60);
+        assert_eq!(fell, answered);
+        assert_eq!(level(&mind), before - answered);
+        assert!(by(&w, &mind, own) < answered);
+    }
+
+    /// Two readers, the night's price (D79 amended, 29 December 2026:
+    /// [`super::ahead`], read by `worth::night_lack`) and the act's
+    /// minutes by a person (the same day, « toward whom »: [`super::by`],
+    /// read by `desire`, and moved by the act made); the hour's signal
     /// (D85) stays in shadow. Outside the mechanism and its callers, the
     /// brain names them only where the kit is given, the night and the
     /// hour are read and told, the night's price reads the level ahead, a
@@ -627,7 +811,7 @@ mod tests {
     /// seen of where its own were believed is read, and a weighing and an
     /// outing are priced for the measure.
     #[test]
-    fn only_the_night_s_price_reads_the_level() {
+    fn only_the_night_s_price_and_the_act_read_the_level() {
         let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
         let mut files = vec![src.join("brain.rs")];
         for entry in std::fs::read_dir(src.join("brain")).unwrap() {
@@ -642,6 +826,8 @@ mod tests {
             "mind.presence",
             "let night = presence::night(world, rules, (body, mind), &with, &alive);",
             "let own = super::presence::ahead(world, rules, (body, mind), with);",
+            "let by = |who: BodyId| super::presence::by(world, rules, (body, mind), who, share);",
+            "super::presence::lived_by(world, rules, (b, mind), other, share);",
             "mod company_day;",
             "pub use company_day::{CompanyHour, CompanyOuting, CompanyWeighed};",
             "company_day: company_day::Held,",

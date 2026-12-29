@@ -1708,6 +1708,7 @@ fn rivals(t: &mut Thought<'_>, mind: &mut Mind) -> (Vec<(i64, Rival)>, Option<i6
     // appreciation's lot 4a, [`super::desire`]): weighed as any act, the
     // walk to the person paid by the weighing.
     super::desire::settle(mind, super::soi::At::of(world, rules));
+    super::desire::look(world, rules, here, mind);
     mind.embrace.offered = None;
     if let Some((b, rival)) = super::desire::offer(world, rules, (id, body, here), mind) {
         mind.embrace.offered = Some(rival.piece);
