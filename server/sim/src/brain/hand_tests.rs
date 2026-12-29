@@ -142,6 +142,7 @@ fn a_hungry_body_eats_what_is_under_its_hand_and_its_head_holds_it_back_only_for
         at: None,
         seen: None,
         gone_from: None,
+        seen_gone: false,
     });
     let weighed = |world: &World, brains: &Brains| {
         let body = world.body(me).unwrap();

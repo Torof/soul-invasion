@@ -32421,6 +32421,7 @@ mod tests {
                 at: Some(camp),
                 seen: None,
                 gone_from: None,
+                seen_gone: false,
             })
             .to_vec();
         let mut ignorant = came_from(&world, &rules, camp, id);
@@ -35872,6 +35873,7 @@ mod tests {
             at: Some(camp),
             seen: None,
             gone_from: None,
+            seen_gone: false,
         });
         let both = tie(&brains);
         assert_eq!(both.here.intimate, 0, "no help seen: no refuge");
@@ -36170,6 +36172,7 @@ mod tests {
                     at: Some(homes.get(&b).copied().unwrap_or(o.pos())),
                     seen: None,
                     gone_from: None,
+                    seen_gone: false,
                 });
             }
         }
@@ -41206,6 +41209,7 @@ mod tests {
                 at: Some(Pos::new(5, 5)),
                 seen: None,
                 gone_from: None,
+                seen_gone: false,
             })
             .collect();
         (world, rules, mind)
@@ -41341,6 +41345,7 @@ mod tests {
             at: Some(camp),
             seen: None,
             gone_from: None,
+            seen_gone: false,
         }];
         (world, rules, brains, camp, Pos::new(camp.x + 5000, camp.y))
     }
@@ -41454,6 +41459,7 @@ mod tests {
             at: Some(camp),
             seen: None,
             gone_from: None,
+            seen_gone: false,
         }));
         let known = ties_of((&world, &rules, &brains), to, &all, &stay);
         assert!(known.safety < seen.safety, "« us »: three left, not one");
@@ -41642,6 +41648,7 @@ mod tests {
                         at: Some(camp),
                         seen: None,
                         gone_from: None,
+                        seen_gone: false,
                     });
                 }
             }
@@ -41740,6 +41747,7 @@ mod tests {
                 at: Some(camp),
                 seen: None,
                 gone_from: None,
+                seen_gone: false,
             })
             .collect();
         let worth_of = |brains: &Brains| {
@@ -41801,6 +41809,7 @@ mod tests {
                     at: Some(to),
                     seen: None,
                     gone_from: None,
+                    seen_gone: false,
                 })
                 .chain(std::iter::once(circle::Close {
                     peak: 900_000,
@@ -41814,6 +41823,7 @@ mod tests {
                     at: Some(camp),
                     seen: None,
                     gone_from: None,
+                    seen_gone: false,
                 }))
                 .chain(others.iter().map(|&o| circle::Close {
                     peak: 0,
@@ -41827,6 +41837,7 @@ mod tests {
                     at: Some(camp),
                     seen: None,
                     gone_from: None,
+                    seen_gone: false,
                 }))
                 .collect();
         }
@@ -41940,6 +41951,7 @@ mod tests {
             at: Some(camp),
             seen: None,
             gone_from: None,
+            seen_gone: false,
         }];
         calling_at(&world, &mut brains, BodyId(1), to, 40);
         brains

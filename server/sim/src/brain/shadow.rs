@@ -3498,6 +3498,7 @@ mod tests {
                 at: Some(camp),
                 seen: None,
                 gone_from: None,
+                seen_gone: false,
             });
         (world, rules, brains, id, child)
     }
@@ -3555,6 +3556,51 @@ mod tests {
         assert_eq!((again[0].hunger, again[0].size), (90_000, 900));
         // Imagined since: risen at the pace the mind gives it, its own.
         assert_eq!(again[0].hunger_after(48_000, 30), 91_000);
+    }
+
+    #[test]
+    fn one_not_seen_where_it_was_believed_is_believed_there_no_more_whichever_memory_held_the_place()
+     {
+        // D79 amended (28 December 2026): « un fait vérifié est un fait
+        // avéré ». A mind holds two places of one of its own, where it
+        // lives and where it last saw it; standing in sight of either and
+        // not seeing it strikes that one, and a sighting gives both back.
+        use super::super::others::see_own;
+        let (mut world, rules, mut brains, id, _) = with_child(20);
+        let camp = world.bodies[0].pos();
+        let far = Pos::new(camp.x + 200, camp.y);
+        let look = |world: &World, brains: &mut super::super::Brains, here: Pos| {
+            see_own(world, &rules, here, brains.minds.get_mut(&id).unwrap());
+            let c = &brains.minds[&id].own[0];
+            (
+                c.believed_at(),
+                c.last_seen().map(|s| s.at),
+                c.seen.map(|s| s.at),
+            )
+        };
+        // Seen far from where it lives: both places are believed.
+        world.bodies[1].at = far.centre();
+        assert_eq!(
+            look(&world, &mut brains, far),
+            (Some(camp), Some(far), Some(far))
+        );
+        // It walks off. From the camp, not seen there: the home is struck,
+        // the place last seen, out of sight, still believed.
+        world.bodies[1].at = Pos::new(camp.x, camp.y + 300).centre();
+        assert_eq!(
+            look(&world, &mut brains, camp),
+            (None, Some(far), Some(far))
+        );
+        // Standing where it last saw it, not seen there: struck too, at
+        // the first look and at every later one; what it saw stays.
+        assert_eq!(look(&world, &mut brains, far), (None, None, Some(far)));
+        assert_eq!(look(&world, &mut brains, camp), (None, None, Some(far)));
+        // Seen again, where it now stands: believed again.
+        let now = Pos::new(camp.x, camp.y + 300);
+        assert_eq!(
+            look(&world, &mut brains, now),
+            (Some(camp), Some(now), Some(now))
+        );
     }
 
     #[test]

@@ -351,6 +351,7 @@ mod tests {
             at: Some(CAMP),
             seen: None,
             gone_from: None,
+            seen_gone: false,
         });
         mind.dependence.gave_to(&rules.needs.dependence, child, 500);
         (world, rules, brains, mother, child)

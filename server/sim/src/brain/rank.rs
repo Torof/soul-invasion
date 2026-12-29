@@ -1045,7 +1045,7 @@ fn embrace(t: &mut Thought<'_>, mind: &mut Mind, who: BodyId) -> Option<Offer> {
         .own
         .iter()
         .find(|c| c.who == who)
-        .and_then(|c| c.seen)?;
+        .and_then(super::circle::Close::last_seen)?;
     if within(last.at, here, 1) {
         return None;
     }

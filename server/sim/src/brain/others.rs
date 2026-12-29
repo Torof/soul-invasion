@@ -167,8 +167,9 @@ pub(super) fn tie(
 
 /// What `mind` keeps of each of its own it sees now, standing at `here`
 /// (read at each thought): when and where, its hunger and its size as
-/// they show. One it stands in sight of where it believed it,
-/// not seeing it: it believes it there no more.
+/// they show. One it stands in sight of where it believed it, by
+/// either of its memories of a place of it (where it lives, where it last
+/// saw it), not seeing it: it believes it there no more.
 pub(super) fn see_own(world: &World, rules: &Content, here: Pos, mind: &mut Mind) {
     let sight = sight_at(world, rules, here);
     for i in 0..mind.own.len() {
@@ -177,11 +178,15 @@ pub(super) fn see_own(world: &World, rules: &Content, here: Pos, mind: &mut Mind
             let seen = seen_of(world, rules, b);
             let c = &mut mind.own[i];
             c.gone_from = None;
+            c.seen_gone = false;
             c.seen = Some(seen);
         } else if let Some(seen) = mind.own[i].seen {
             let at = super::worlds::seen_at(mind, who).unwrap_or(seen.at);
             if within(at, here, sight) {
                 mind.own[i].gone_from = Some(at);
+            }
+            if within(seen.at, here, sight) {
+                mind.own[i].seen_gone = true;
             }
         }
     }

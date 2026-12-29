@@ -59,7 +59,7 @@
 //! Nothing is told at the fire: the head holds no counted belief of its
 //! own desire in this lot, and no news of the act.
 
-use super::circle::Kinship;
+use super::circle::{Close, Kinship};
 use super::page::{Cause, Need};
 use super::rank::Step;
 use super::shadow::{self, Piece, Rival};
@@ -194,11 +194,16 @@ pub(super) fn offer(
             weigh(p);
         }
     }
-    // The one its memory gives first, where it last saw it.
+    // The one its memory gives first, where it last saw it and still
+    // believes it (D79 amended: not a place it since saw empty of it).
     if !in_sight
         && let Some(who) = mind.pages.first_of(Need::Desire)
         && !marked(mind, who)
-        && let Some(seen) = mind.own.iter().find(|c| c.who == who).and_then(|c| c.seen)
+        && let Some(seen) = mind
+            .own
+            .iter()
+            .find(|c| c.who == who)
+            .and_then(Close::last_seen)
         && !within(seen.at, here, sight)
         && let Some(p) = piece(rules, mind, (who, seen.at), felt)
     {
