@@ -75,9 +75,54 @@ pub(super) struct Held {
 #[derive(Default)]
 struct Scratch(std::cell::RefCell<Option<Expected>>);
 
-/// The tick, what is expected of the night in each need, and the notebook
-/// read (`None`: the mind's own).
-type Expected = (u64, [i64; 4], Option<Box<Mind>>);
+/// The tick, what is expected of the night in each need, the notebook
+/// read (`None`: the mind's own), and what each company already read
+/// this tick gives ([`Received`]).
+type Expected = (
+    u64,
+    [i64; 4],
+    Option<Box<Mind>>,
+    Vec<Received>,
+    Option<Theirs>,
+);
+
+/// Its figure and what that one lacks of it apart
+/// ([`super::worth::theirs_apart`]), kept beside this tick's reading.
+type Theirs = (Option<BodyId>, u64);
+
+/// What a company gives of what is expected, kept by all the reading
+/// asked: each one it asked of and whether that one lay there. Two
+/// places where the same ones lie are one reading.
+type Received = (Vec<(BodyId, i64)>, [i64; 4]);
+
+impl Held {
+    /// `read`, made once for the tick `tick` when the night was already
+    /// read ahead at it ([`ahead`]) and kept beside that reading; made
+    /// afresh otherwise, and in every test build to check the one kept.
+    pub(super) fn theirs_once(&self, tick: u64, read: impl Fn() -> Theirs) -> Theirs {
+        let kept = self
+            .scratch
+            .0
+            .borrow()
+            .as_ref()
+            .filter(|s| s.0 == tick)
+            .map(|s| s.4);
+        match kept {
+            Some(Some(known)) => {
+                debug_assert!(known == read(), "what its figure lacks kept is read afresh");
+                known
+            }
+            Some(None) => {
+                let fresh = read();
+                if let Some(s) = self.scratch.0.borrow_mut().as_mut() {
+                    s.4 = Some(fresh);
+                }
+                fresh
+            }
+            None => read(),
+        }
+    }
+}
 
 impl Clone for Scratch {
     fn clone(&self) -> Self {
@@ -317,26 +362,53 @@ pub(super) fn ahead(
             },
             &|_| true,
         );
-        *scratch = Some((tick, expected, read));
+        *scratch = Some((tick, expected, read, Vec::new(), None));
     }
-    let Some((_, expected, read)) = scratch.as_ref() else {
+    let Some((_, expected, read, kept, _)) = scratch.as_mut() else {
         return 0;
     };
+    let (expected, read) = (*expected, read.as_deref().unwrap_or(mind));
     let gone = |b: BodyId| held.gone.iter().any(|g| g.who == b);
+    let near = |b: BodyId| {
+        if b != id && !gone(b) && lies(b) {
+            1000
+        } else {
+            0
+        }
+    };
+    // What those there give, read once a tick for each company: the
+    // reading is kept with every one it asked of and the answer it got,
+    // and serves again while each of them answers the same (the cost
+    // study of lot 5, 29 December 2026: the same night priced again for
+    // the same place, or for another where the same ones lie).
     let received = if expected.iter().any(|&e| e > 0) {
-        self::filled(
-            world,
-            rules,
-            (body, read.as_deref().unwrap_or(mind)),
-            &|b| {
-                if b != id && !gone(b) && lies(b) {
-                    1000
-                } else {
-                    0
-                }
-            },
-            &|_| true,
-        )
+        let known = kept
+            .iter()
+            .find(|(asked, _)| asked.iter().all(|&(b, n)| near(b) == n))
+            .map(|k| k.1);
+        debug_assert!(
+            known.is_none_or(|k| k == self::filled(world, rules, (body, read), &near, &|_| true)),
+            "a company's reading kept is the reading made afresh"
+        );
+        known.unwrap_or_else(|| {
+            let asked = std::cell::RefCell::new(Vec::new());
+            let fresh = self::filled(
+                world,
+                rules,
+                (body, read),
+                &|b| {
+                    let n = near(b);
+                    let mut asked = asked.borrow_mut();
+                    if asked.iter().all(|&(a, _)| a != b) {
+                        asked.push((b, n));
+                    }
+                    n
+                },
+                &|_| true,
+            );
+            kept.push((asked.into_inner(), fresh));
+            fresh
+        })
     } else {
         [0; 4]
     };
@@ -450,7 +522,8 @@ mod tests {
     /// [`super::ahead`], read by `worth::night_lack`); the hour's signal
     /// (D85) stays in shadow. Outside the mechanism and its callers, the
     /// brain names them only where the kit is given, the night and the
-    /// hour are read and told, the night's price reads the level ahead, a
+    /// hour are read and told, the night's price reads the level ahead
+    /// and keeps beside that reading what its figure lacks of it, a
     /// set-off home is measured, a word heard at the fire is kept, what is
     /// seen of where its own were believed is read, and a weighing and an
     /// outing are priced for the measure.
@@ -469,6 +542,7 @@ mod tests {
             "mind.presence.kit(o, nights, soi::At::of(world, rules));",
             "let night = presence::night(world, rules, (body, mind), &with, &alive);",
             "let own = super::presence::ahead(world, rules, (body, mind), with);",
+            "let (figure, theirs) = mind.presence.theirs_once(world.tick().0, read);",
             "mod company_day;",
             "pub use company_day::{CompanyHour, CompanyOuting, CompanyWeighed};",
             "company_day: company_day::Held,",
