@@ -4305,13 +4305,11 @@ pub struct Moving {
     /// Nettle 1995: a conversation holds about four). 0: never shared.
     #[serde(default = "Moving::default_talk_size")]
     pub talk_size: u32,
-    /// The tiles within which a night lying is « against » another: an
-    /// act of help seen, slept against (B's refuge, under a metre).
-    #[serde(default = "Moving::default_help_near_tiles")]
-    pub help_near_tiles: u32,
-    /// The acts of help seen that make half a refuge: the refuge of a
-    /// person is `a / (a + help_half)` over the acts `a` held (a season
-    /// of nights against makes half of one, Hazan and Zeifman 1994).
+    /// The nights with one companion that make half a refuge: the refuge
+    /// of a person is `g / (g + half)` over the good `g` held of it on
+    /// its page, the half being `help_half` such nights at what each
+    /// fills of the head's own need of company (a season of nights makes
+    /// half of one, Hazan and Zeifman 1994).
     #[serde(default = "Moving::default_help_half")]
     pub help_half: u32,
     /// What the intimate need weighs a journée at its emptiest, in per
@@ -4364,7 +4362,6 @@ impl Default for Moving {
             circle_fire_points: 0,
             friend_points: Self::default_friend_points(),
             talk_size: 0,
-            help_near_tiles: 0,
             help_half: Self::default_help_half(),
             intimate_permille: 0,
             relational_permille: 0,
@@ -4398,7 +4395,6 @@ impl Moving {
             circle_fire_points: Self::default_circle_fire_points(),
             friend_points: Self::default_friend_points(),
             talk_size: Self::default_talk_size(),
-            help_near_tiles: Self::default_help_near_tiles(),
             help_half: Self::default_help_half(),
             intimate_permille: Self::default_intimate_permille(),
             relational_permille: Self::default_relational_permille(),
@@ -4454,10 +4450,6 @@ impl Moving {
 
     fn default_talk_size() -> u32 {
         4
-    }
-
-    fn default_help_near_tiles() -> u32 {
-        1
     }
 
     fn default_help_half() -> u32 {

@@ -154,7 +154,7 @@ pub(super) fn tie(
     c: &super::circle::Close,
 ) -> i64 {
     let per_year = u64::from(world.calendar().days_per_age_year().max(1));
-    let mut tie = c.strength(rules).max(c.refuge(rules));
+    let mut tie = c.strength(rules).max(mind.refuge(rules, c.who));
     if c.child {
         let age = u64::try_from(world.today() - c.born).unwrap_or(0) * 1000 / per_year;
         tie = tie.max(i64::try_from(care_permille(rules, mind, age)).unwrap_or(0));

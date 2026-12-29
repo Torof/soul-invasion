@@ -31,10 +31,14 @@
 //! its reading and its price; an act added to the world adds nothing
 //! here.
 //!
-//! **In shadow**: the pages are kept beside the notebook
-//! ([`super::circle`]), fade as it does on a dawn apart, kin as anyone,
-//! and are read by nothing but the vivarium's measure
-//! ([`Brains::pages_held`]). Simplified, said: a fire's warmth is read
+//! **Read** (the appreciation's lot « the page is read », 29 December
+//! 2026): the good a mind holds of a person, every need summed, makes
+//! the refuge that person is to it ([`Mind::refuge`]), which its figure,
+//! its ties and the lacks of a move read as before. **The harm is
+//! written and read by no choice yet** (not built, said: the lot of the
+//! loss seen), as is what it expects of one asked. The pages are kept
+//! beside the notebook ([`super::circle`]) and fade as it does on a dawn
+//! apart, kin as anyone. Simplified, said: a fire's warmth is read
 //! once an hour and split among the things burning near then, each
 //! alike; the loss weighs its fear of losing only when read.
 
@@ -152,6 +156,22 @@ impl Pages {
         if seen.len() > 1 {
             tally.several[n] += 1;
         }
+    }
+
+    /// The good it holds of `who`, every need summed: what its refuge
+    /// reads ([`Mind::refuge`]).
+    pub(super) fn good(&self, who: BodyId) -> i64 {
+        self.of
+            .get(&who)
+            .map_or(0, |p| p.good.iter().fold(0i64, |a, &g| a.saturating_add(g)))
+    }
+
+    /// The company of the nights it lay with `who` before the world
+    /// began (the founders' start kit, [`Mind::nights_before`]): at least
+    /// `good` held of it in that need.
+    pub(super) fn before(&mut self, who: BodyId, good: i64) {
+        let held = &mut self.of.entry(who).or_default().good[Need::Company as usize];
+        *held = (*held).max(good);
     }
 
     /// The good it holds of `who` in `need`.

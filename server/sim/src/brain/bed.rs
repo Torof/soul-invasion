@@ -1428,8 +1428,6 @@ mod tests {
             who: spouse,
             weight: 50_000,
             peak: 50_000,
-            help: 16_000,
-            help_peak: 16_000,
             kin: true,
             child: false,
             born: 0,
@@ -1438,6 +1436,7 @@ mod tests {
             gone_from: None,
             seen_gone: false,
         });
+        mind.lay_with(&rules, spouse, 16_000);
         choose_tonight(&w, &rules, (me, home), &mut mind);
         assert_eq!(mind.bed.idea, Some(there), "by its figure");
         assert_eq!(tonight(&mind), (there, 0), "no fire it knows");
@@ -1486,8 +1485,6 @@ mod tests {
             who: figure,
             weight: 50_000,
             peak: 50_000,
-            help: 16_000,
-            help_peak: 16_000,
             kin: true,
             child: false,
             born: 0,
@@ -1496,6 +1493,7 @@ mod tests {
             gone_from: None,
             seen_gone: false,
         });
+        mind.lay_with(&rules, figure, 16_000);
         let with = |w: &World, mind: &Mind| {
             super::super::worth::with_own(w, &rules, (w.body(me).unwrap(), mind))
         };
