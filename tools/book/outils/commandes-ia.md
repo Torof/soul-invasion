@@ -8,7 +8,7 @@ autres.
   sa propre cage de mémoire (8 Go par défaut) : si elle s'emballe, elle est
   tuée seule au lieu d'emporter l'éditeur avec elle.
 - **`soul-run`** : lance un run du vivarium quand une des places est libre
-  (quatre à la fois au plus sur cette machine) ; les autres attendent leur
+  (six à la fois au plus sur cette machine, chacun sur son propre cœur) ; les autres attendent leur
   tour. Chaque run passe par `soul-cap`.
 - **`soul-offscreen`** : lance une fenêtre du jeu sur un écran invisible
   (captures, mesures), jamais sur tes écrans.
