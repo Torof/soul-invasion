@@ -160,30 +160,39 @@ pub(super) fn night_lack(
 
 /// What `body`'s figure not `with` it tonight lacks of it, as it weighs
 /// it (E1 of the cell): the figure's part of its intimate need at its
-/// attachment, at the figure's rank among its ties.
+/// attachment, at the figure's rank among its ties. Who its figure is and
+/// what that one lacks of it are the same wherever the night is priced:
+/// read once a tick beside the night read ahead
+/// ([`super::presence::Held::theirs_once`]; the cost study of lot 5, 29
+/// December 2026: read again for each place priced).
 pub(super) fn theirs_apart(
     world: &World,
     rules: &Content,
     (body, mind): (&Body, &Mind),
     with: &dyn Fn(BodyId) -> bool,
 ) -> u64 {
-    let m = &rules.needs.moving;
-    let im = u64::from(m.intimate_permille);
-    let held = mind.attachment(world, rules, body, &|_| true);
-    let Some(f) = held.figure.filter(|&f| !with(f)) else {
-        return 0;
+    let read = || {
+        let m = &rules.needs.moving;
+        let im = u64::from(m.intimate_permille);
+        let held = mind.attachment(world, rules, body, &|_| true);
+        let Some(f) = held.figure else {
+            return (None, 0);
+        };
+        let part = u64::try_from(held.part).unwrap_or(0);
+        let weight = u64::try_from(held.weight).unwrap_or(0);
+        let lack = im * part / 1000 * weight / 100;
+        let theirs = m.others_k_permille.map_or(0, |k| {
+            let n = mind
+                .ranks(world, rules, body, (&held, &|_| true))
+                .iter()
+                .find(|x| x.0 == f)
+                .map_or(u64::MAX / 2, |x| x.1);
+            lack * 1000 / (1000 + u64::from(k).saturating_mul(n)).max(1)
+        });
+        (Some(f), theirs)
     };
-    let part = u64::try_from(held.part).unwrap_or(0);
-    let weight = u64::try_from(held.weight).unwrap_or(0);
-    let lack = im * part / 1000 * weight / 100;
-    m.others_k_permille.map_or(0, |k| {
-        let n = mind
-            .ranks(world, rules, body, (&held, &|_| true))
-            .iter()
-            .find(|x| x.0 == f)
-            .map_or(u64::MAX / 2, |x| x.1);
-        lack * 1000 / (1000 + u64::from(k).saturating_mul(n)).max(1)
-    })
+    let (figure, theirs) = mind.presence.theirs_once(world.tick().0, read);
+    figure.filter(|&f| !with(f)).map_or(0, |_| theirs)
 }
 
 /// Whether `body` lies with its own tonight, as it knows them now (law 1
