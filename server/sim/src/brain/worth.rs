@@ -37,7 +37,7 @@ use super::{Mind, paced_cm, tile_umin, within};
 pub(super) struct Night {
     /// The others with it.
     pub others: u32,
-    /// What its own lying elsewhere lack it, and it them, tonight, in per
+    /// What it lacks of its own lying elsewhere tonight, in per
     /// mille of a day of need, unweighed by the frame ([`night_here`]).
     pub apart: u64,
 }
@@ -139,13 +139,15 @@ fn night_read(
 }
 
 /// What a night with those `with` it would leave `body` lacking of its
-/// own, and its own of it, in per mille of a day of need (D79 amended, 29
-/// December 2026, the appreciation's lot 5): its own lack is the level it
-/// carries from the nights before as that night would move it
-/// ([`super::presence::ahead`]: what it expected and did not receive
-/// accumulates with the absence and falls back as the expectation wears),
-/// and what its figure apart lacks of it, read once, as before
-/// ([`theirs_apart`]). Before, its own lack was computed afresh each
+/// own, in per mille of a day of need (D79 amended, 29 December 2026, the
+/// appreciation's lot 5): the level it carries from the nights before as
+/// that night would move it ([`super::presence::ahead`]: what it expected
+/// and did not receive accumulates with the absence and falls back as the
+/// expectation wears). **What its own lack of it is not counted** (the
+/// appreciation's lot 6, 29 December 2026: « its figure apart lacks it as
+/// it lacks its figure » was the other imagined from itself, and left;
+/// nothing stands in its place until a mind learns from another's acts
+/// what it is to it). Before, its own lack was computed afresh each
 /// evening with no memory of the night before ([`own_apart`], which
 /// still says whether any of its own is apart, [`with_own`]).
 pub(super) fn night_lack(
@@ -155,44 +157,7 @@ pub(super) fn night_lack(
     with: &dyn Fn(BodyId) -> bool,
 ) -> u64 {
     let own = super::presence::ahead(world, rules, (body, mind), with);
-    u64::try_from(own).unwrap_or(0) + theirs_apart(world, rules, (body, mind), with)
-}
-
-/// What `body`'s figure not `with` it tonight lacks of it, as it weighs
-/// it (E1 of the cell): the figure's part of its intimate need at its
-/// attachment, at the figure's rank among its ties. Who its figure is and
-/// what that one lacks of it are the same wherever the night is priced:
-/// read once a tick beside the night read ahead
-/// ([`super::presence::Held::theirs_once`]; the cost study of lot 5, 29
-/// December 2026: read again for each place priced).
-pub(super) fn theirs_apart(
-    world: &World,
-    rules: &Content,
-    (body, mind): (&Body, &Mind),
-    with: &dyn Fn(BodyId) -> bool,
-) -> u64 {
-    let read = || {
-        let m = &rules.needs.moving;
-        let im = u64::from(m.intimate_permille);
-        let held = mind.attachment(world, rules, body, &|_| true);
-        let Some(f) = held.figure else {
-            return (None, 0);
-        };
-        let part = u64::try_from(held.part).unwrap_or(0);
-        let weight = u64::try_from(held.weight).unwrap_or(0);
-        let lack = im * part / 1000 * weight / 100;
-        let theirs = m.others_k_permille.map_or(0, |k| {
-            let n = mind
-                .ranks(world, rules, body, (&held, &|_| true))
-                .iter()
-                .find(|x| x.0 == f)
-                .map_or(u64::MAX / 2, |x| x.1);
-            lack * 1000 / (1000 + u64::from(k).saturating_mul(n)).max(1)
-        });
-        (Some(f), theirs)
-    };
-    let (figure, theirs) = mind.presence.theirs_once(world.tick().0, read);
-    figure.filter(|&f| !with(f)).map_or(0, |_| theirs)
+    u64::try_from(own).unwrap_or(0)
 }
 
 /// Whether `body` lies with its own tonight, as it knows them now (law 1
@@ -207,10 +172,9 @@ pub(super) fn with_own(world: &World, rules: &Content, (body, mind): (&Body, &Mi
         && !night_read(world, rules, (body.id(), mind), body.pos(), true).1
 }
 
-/// What `body`'s own not `with` it tonight lack it, and it them, in per
-/// mille of a day of need ([`night_here`]; E1 and E2 of the cell): its
-/// figure apart, the figure's part of its intimate need at its attachment,
-/// and as much for its figure without it at its rank among its ties; each
+/// What `body` lacks of its own not `with` it tonight, in per mille of
+/// a day of need ([`night_here`]; E2 of the cell): its figure apart, the
+/// figure's part of its intimate need at its attachment; each
 /// child of its own it cares for apart, the child's figure's part (the
 /// curve at its age) at its care (D69). Its own are its notebook's.
 pub(super) fn own_apart(
@@ -223,19 +187,11 @@ pub(super) fn own_apart(
     let im = u64::from(m.intimate_permille);
     let mut apart = 0;
     let held = mind.attachment(world, rules, body, &|_| true);
-    if let Some(f) = held.figure.filter(|&f| !with(f)) {
+    if held.figure.is_some_and(|f| !with(f)) {
         let part = u64::try_from(held.part).unwrap_or(0);
         let weight = u64::try_from(held.weight).unwrap_or(0);
         let lack = im * part / 1000 * weight / 100;
-        let theirs = m.others_k_permille.map_or(0, |k| {
-            let n = mind
-                .ranks(world, rules, body, (&held, &|_| true))
-                .iter()
-                .find(|x| x.0 == f)
-                .map_or(u64::MAX / 2, |x| x.1);
-            lack * 1000 / (1000 + u64::from(k).saturating_mul(n)).max(1)
-        });
-        apart += lack + theirs;
+        apart += lack;
     }
     let per_year = u64::from(world.calendar().days_per_age_year().max(1));
     for c in mind

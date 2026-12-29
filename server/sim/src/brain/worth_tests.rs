@@ -139,8 +139,8 @@ fn a_walk_costs_its_fatigue_felt_and_nothing_with_no_weight() {
 fn a_night_lacks_the_company_by_sociability_and_its_own_apart() {
     let mut rules = rules(at_zero());
     rules.needs.company = crate::content::Company::placeholders();
-    // Its own apart lack it 450 ‰ ([`worth::own_apart`]: its figure, its
-    // young; E1 and E2 of the cell).
+    // It lacks its own apart 450 ‰ (its figure, its young; E2 of the
+    // cell).
     let alone_apart = Night {
         others: 0,
         apart: 450,
@@ -153,7 +153,7 @@ fn a_night_lacks_the_company_by_sociability_and_its_own_apart() {
     rules.needs.worth.company_percent = 100;
     rules.needs.worth.family_percent = 100;
     // Alone: the whole day's need for the most sociable, nothing for the
-    // loner; its own apart as they lack.
+    // loner; its own apart as it lacks them.
     assert_eq!(worth::night_ties(&rules, 100, alone_apart), 1000 + 450);
     assert_eq!(worth::night_ties(&rules, 0, alone_apart), 450);
     // At the fire with enough, its own there: nothing lacked.

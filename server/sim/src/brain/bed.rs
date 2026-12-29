@@ -1218,6 +1218,10 @@ mod tests {
             seen_gone: false,
         });
         mind.lay_with(&rules, spouse, 16_000);
+        // Those nights are what it expects of its night (D79): a night
+        // without it is a night expected and not received.
+        mind.presence
+            .kit(spouse, 16_000, super::super::soi::At::of(&w, &rules));
         choose_tonight(&w, &rules, (me, home), &mut mind);
         assert_eq!(mind.bed.idea, Some(there), "by its figure");
         assert_eq!(tonight(&mind), (there, 0), "no fire it knows");
