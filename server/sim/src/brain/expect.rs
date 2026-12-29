@@ -445,6 +445,17 @@ impl Beliefs {
         &self.held[by as usize]
     }
 
+    /// What the holder `by` spent at each address without the state
+    /// coming, with its journée, in its order: all [`Holds::least`] reads
+    /// of it (what an answer kept is kept under, [`super::asks::WalkReads`]).
+    pub(super) fn floors(&self, by: Holder) -> Vec<(Address, u64, u32)> {
+        self.held[by as usize]
+            .least
+            .iter()
+            .map(|l| (l.address, l.minutes, l.day))
+            .collect()
+    }
+
     /// The holder `by`, for the one mechanism.
     pub(super) fn of_mut(&mut self, by: Holder) -> &mut impl Holds {
         &mut self.held[by as usize]
