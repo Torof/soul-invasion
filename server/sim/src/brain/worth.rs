@@ -90,17 +90,20 @@ pub(super) fn night_here(
     (id, mind): (BodyId, &Mind),
     at: Pos,
 ) -> Night {
-    night_read(world, rules, (id, mind), at).0
+    night_read(world, rules, (id, mind), at, false).0
 }
 
-/// [`night_here`], and whether any of its own would be apart from it
-/// there, a fact ([`own_apart`]: its figure, a child of its own it cares
-/// for), whatever it carries of the nights before.
+/// [`night_here`], and, when `fact` asks it, whether any of its own would
+/// be apart from it there, a fact ([`own_apart`]: its figure, a child of
+/// its own it cares for), whatever it carries of the nights before. The
+/// fact is read only for who asks it (the cost study of lot 5, 29
+/// December 2026: every night priced read it and threw it away).
 fn night_read(
     world: &World,
     rules: &Content,
     (id, mind): (BodyId, &Mind),
     at: Pos,
+    fact: bool,
 ) -> (Night, bool) {
     let reach = i32::try_from(rules.needs.trials.imitate_tiles).unwrap_or(i32::MAX);
     let mut night = Night::default();
@@ -131,7 +134,7 @@ fn night_read(
     there.dedup();
     night.others = u32::try_from(there.len()).unwrap_or(u32::MAX);
     night.apart = night_lack(world, rules, (body, mind), &lies);
-    let apart = own_apart(world, rules, (body, mind), &lies) > 0;
+    let apart = fact && own_apart(world, rules, (body, mind), &lies) > 0;
     (night, apart)
 }
 
@@ -192,7 +195,7 @@ pub(super) fn with_own(world: &World, rules: &Content, (body, mind): (&Body, &Mi
     mind.attachment(world, rules, body, &|_| true)
         .figure
         .is_some()
-        && !night_read(world, rules, (body.id(), mind), body.pos()).1
+        && !night_read(world, rules, (body.id(), mind), body.pos(), true).1
 }
 
 /// What `body`'s own not `with` it tonight lack it, and it them, in per
