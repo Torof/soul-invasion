@@ -11596,6 +11596,15 @@ impl Brains {
                 // afresh).
                 let alive = |b: BodyId| deaths.believed_alive(world, id, b);
                 let night = presence::night(world, rules, (body, mind), &with, &alive);
+                // What it counted on of each in its night and did not
+                // receive, on the page of each (the appreciation's lot 6,
+                // D79 with a person as holder): the chance it held that
+                // one lies there, of what its lying there would have
+                // written on its page, the night's company filled with
+                // one more and shared among them all. Only one it counted
+                // on (not through an absence no longer than those it
+                // lived of that one, [`presence::night`]).
+                mind.night_let_down(rules, others, &night.fed, &mut self.pages_tally);
                 let mine = u64::try_from(night.level.iter().sum::<i64>()).unwrap_or(0);
                 let lived = worth::Night {
                     others,

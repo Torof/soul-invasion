@@ -31,6 +31,18 @@
 //! its reading and its price; an act added to the world adds nothing
 //! here.
 //!
+//! **The second door** ([`Pages::let_down`], the appreciation's lot 6,
+//! « the loss seen », 29 December 2026; D79 with a person as holder; the
+//! project lead, 22 December 2026: « une déception fait baisser l'espoir
+//! et un succès le fait monter »): what a mind expects of someone is
+//! what that one has usually given it; received, the first door writes
+//! it; counted on and not received, the good held of that person in that
+//! need goes down by it, in the same unit, at no other weight. Its
+//! caller: the night's company ([`super::Brains::feel_company`]: each of
+//! its notebook it counted on in its night and who did not lie there, by
+//! the chance it held of it). The other goods a page
+//! holds have no caller yet (not built, said).
+//!
 //! **Read** (the appreciation's lot « the page is read », 29 December
 //! 2026): the good a mind holds of a person, every need summed, makes
 //! the refuge that person is to it ([`Mind::refuge`]), which its figure,
@@ -108,6 +120,13 @@ pub struct Tally {
     pub unseen: [u64; 5],
     /// Things taken that the weighing has no price for.
     pub unpriced: u64,
+    /// The good written, summed, in the page's unit.
+    pub given: [i64; 5],
+    /// The let-downs written: a good counted on and not received
+    /// ([`Pages::let_down`]).
+    pub downs: [u64; 5],
+    /// What they took off the pages, summed, in the page's unit.
+    pub let_down: [i64; 5],
 }
 
 /// A mind's pages, beside its notebook.
@@ -146,6 +165,7 @@ impl Pages {
             let page = self.of.entry(who).or_default();
             if share > 0 {
                 page.good[n] = page.good[n].saturating_add(share);
+                tally.given[n] = tally.given[n].saturating_add(share);
             } else {
                 page.harm[n] = page.harm[n].saturating_sub(share);
             }
@@ -156,6 +176,30 @@ impl Pages {
         if seen.len() > 1 {
             tally.several[n] += 1;
         }
+    }
+
+    /// The second door (the appreciation's lot 6, « the loss seen », 29
+    /// December 2026; D79 with a person as holder): a good in `need` the
+    /// mind counted on of `who` and did not receive, `short` of it in the
+    /// page's unit, lowers the good it holds of that person in that need,
+    /// never below nothing. The caller says what an occasion is and what
+    /// was counted on: the chance that person gives, as the mind lived it
+    /// (a counted belief: a disappointment lowers it, a success raises
+    /// it), of what the first door would have written had it given. It
+    /// knows no act and no kind of person. Nothing held of that person in
+    /// that need: nothing to lower.
+    pub(super) fn let_down(&mut self, need: Need, who: BodyId, short: i64, tally: &mut Tally) {
+        let n = need as usize;
+        let Some(page) = self.of.get_mut(&who) else {
+            return;
+        };
+        let lowered = short.clamp(0, page.good[n].max(0));
+        if lowered == 0 {
+            return;
+        }
+        page.good[n] -= lowered;
+        tally.downs[n] += 1;
+        tally.let_down[n] = tally.let_down[n].saturating_add(lowered);
     }
 
     /// The good it holds of `who`, every need summed: what its refuge
