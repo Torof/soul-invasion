@@ -3421,7 +3421,7 @@ pub fn run_watched(
         // couple undone, the homes and camps told before each dawn.
         turn.open(&mut world, &mut brains, &mut events);
         // --- the conceptions (25 November 2026) ---
-        conception.before(&world, content, &people);
+        conception.before(&world, content);
         // --- end of the conceptions ---
         // Lightning placed by hand (`--strike`).
         turn.strike(&mut world, &brains, content);

@@ -10,8 +10,9 @@
 //!   (`World::conceive`, every dawn since O63, 4 December 2026), each
 //!   woman of the fertile years, by the first condition that bars her, in
 //!   the rule's own order: with child already; weak; an infant in her
-//!   arms; no spouse (never wed, widowed, parted); her spouse beyond
-//!   `mate_within_tiles`; all met but the quarter's draw said no;
+//!   arms; no act of a man held in her body's window (29 December 2026,
+//!   the child comes from the act: before, no spouse, or her spouse
+//!   beyond `mate_within_tiles`); all met but the quarter's draw said no;
 //!   conceived.
 //! - **By her balance**: the checks that reached the draw and the
 //!   conceptions, by her energy balance (`Body::reserve_gain_percent`), in
@@ -36,7 +37,6 @@ use sim::content::Content;
 use sim::time::{GameTime, Season, Tick};
 use sim::{Body, BodyId, Event, Sex, World};
 
-use crate::Person;
 
 /// What first barred a woman at a check, in the rule's order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -47,14 +47,9 @@ pub enum Block {
     Weak,
     /// An infant in her arms.
     Infant,
-    /// No spouse, never wed.
-    NeverWed,
-    /// No spouse, her last one dead.
-    Widowed,
-    /// No spouse, parted from her last one.
-    Parted,
-    /// Her spouse beyond `mate_within_tiles`.
-    SpouseFar,
+    /// No act of a man held in her body's window
+    /// (`life.conceive_window_days`).
+    NoAct,
     /// Every condition met, the quarter's draw said no.
     DrawNo,
     /// Conceived.
@@ -62,14 +57,11 @@ pub enum Block {
 }
 
 /// The keys of the counts, in order.
-pub const KEYS: [&str; 9] = [
+pub const KEYS: [&str; 6] = [
     "pregnant",
     "weak",
     "infant",
-    "never_wed",
-    "widowed",
-    "parted",
-    "spouse_far",
+    "no_act",
     "draw_no",
     "conceived",
 ];
@@ -82,12 +74,9 @@ impl Block {
             Block::Pregnant => 0,
             Block::Weak => 1,
             Block::Infant => 2,
-            Block::NeverWed => 3,
-            Block::Widowed => 4,
-            Block::Parted => 5,
-            Block::SpouseFar => 6,
-            Block::DrawNo => 7,
-            Block::Conceived => 8,
+            Block::NoAct => 3,
+            Block::DrawNo => 4,
+            Block::Conceived => 5,
         }
     }
 }
@@ -142,27 +131,11 @@ impl Gain {
     }
 }
 
-/// Her spouse as the rule sees it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Spouse {
-    /// None, never wed.
-    NeverWed,
-    /// None, the last one dead.
-    Widowed,
-    /// None, parted from the last one.
-    Parted,
-    /// Alive, within the rule's reach or not.
-    Alive {
-        /// Within `mate_within_tiles`.
-        near: bool,
-    },
-}
-
 /// The first condition that bars a woman, in `World::conceive`'s order;
 /// `None` when all are met (the draw then decides). `weak`: her reserve
 /// leaves her no chance (D49, amended 25 November 2026).
 #[must_use]
-pub fn first_block(pregnant: bool, weak: bool, infant: bool, spouse: Spouse) -> Option<Block> {
+pub fn first_block(pregnant: bool, weak: bool, infant: bool, act: bool) -> Option<Block> {
     if pregnant {
         return Some(Block::Pregnant);
     }
@@ -172,13 +145,7 @@ pub fn first_block(pregnant: bool, weak: bool, infant: bool, spouse: Spouse) -> 
     if infant {
         return Some(Block::Infant);
     }
-    match spouse {
-        Spouse::NeverWed => Some(Block::NeverWed),
-        Spouse::Widowed => Some(Block::Widowed),
-        Spouse::Parted => Some(Block::Parted),
-        Spouse::Alive { near: false } => Some(Block::SpouseFar),
-        Spouse::Alive { near: true } => None,
-    }
+    (!act).then_some(Block::NoAct)
 }
 
 /// A woman's quarter: what barred her at each of its checks.
@@ -241,10 +208,10 @@ pub struct ConceptionProbe {
     pub births: Vec<u64>,
     /// The dawns by (cycle, season).
     pub seasons: BTreeMap<(u64, Season), SeasonDawns>,
-    /// Each check barred by her spouse being far (25 December 2026, the
-    /// moves traced): the day, the woman, her spouse, and the tiles
-    /// between their bodies at that dawn, as the rule reads them.
-    pub far: Vec<(u64, BodyId, BodyId, i32)>,
+    /// The conceptions by who the father is to the mother that dawn
+    /// (29 December 2026): her written spouse, another man while she has
+    /// a written spouse, a man while she has none.
+    pub fathers: [u64; 3],
     /// The content's `conceive_gain_days`: the dawns her gain is read over.
     pub gain_days: u32,
     /// The women who met every condition at the dawn being stepped, with
@@ -276,7 +243,7 @@ impl ConceptionProbe {
     /// Before each tick: when the tick to come is a dawn, the fertile
     /// women's season; when it is a dawn the rule runs at, each fertile
     /// woman's first bar, read on the world as the rule will find it.
-    pub fn before(&mut self, world: &World, content: &Content, people: &BTreeMap<BodyId, Person>) {
+    pub fn before(&mut self, world: &World, content: &Content) {
         if !world.life() {
             return;
         }
@@ -285,7 +252,6 @@ impl ConceptionProbe {
             return;
         }
         let life = &content.needs.life;
-        let reach = i32::try_from(life.mate_within_tiles).unwrap_or(i32::MAX);
         let mut season = SeasonDawns::default();
         for woman in world.bodies() {
             if woman.sex() != Sex::Female || !life.is_fertile(world.age_milli(woman)) {
@@ -304,12 +270,7 @@ impl ConceptionProbe {
                 season.free += 1;
                 season.free_rising += u64::from(rising);
             }
-            let spouse = match woman.spouse().and_then(|s| world.body(s)) {
-                Some(s) => Spouse::Alive {
-                    near: tiles_apart(s, woman) <= reach,
-                },
-                None => unwed(people.get(&woman.id()), woman.spouse().is_some()),
-            };
+            let act = world.seed_held(life, woman).is_some();
             let quarter = self
                 .quarters
                 .entry((woman.id(), next.age_year, next.age_quarter))
@@ -317,13 +278,7 @@ impl ConceptionProbe {
             // The rule's own chance: nil only for a weak woman, or with no
             // table at all.
             let chance = sim::life::conceive_chance(woman, &content.needs);
-            if let Some(block) = first_block(pregnant, chance == 0, infant, spouse) {
-                if let (Block::SpouseFar, Some(s)) =
-                    (block, woman.spouse().and_then(|s| world.body(s)))
-                {
-                    self.far
-                        .push((next.day, woman.id(), s.id(), tiles_apart(s, woman)));
-                }
+            if let Some(block) = first_block(pregnant, chance == 0, infant, act) {
                 self.checks[block.index()] += 1;
                 quarter.checks.push(block);
             } else {
@@ -352,6 +307,15 @@ impl ConceptionProbe {
                 .is_some_and(|p| p.since_day == today);
             let block = if conceived {
                 self.by_gain[band.index()].1 += 1;
+                if let Some(mother) = world.body(woman) {
+                    let father = mother.pregnant().map(|p| p.father);
+                    let which = match mother.spouse() {
+                        Some(s) if Some(s) == father => 0,
+                        Some(_) => 1,
+                        None => 2,
+                    };
+                    self.fathers[which] += 1;
+                }
                 Block::Conceived
             } else {
                 Block::DrawNo
@@ -426,9 +390,11 @@ impl ConceptionProbe {
                 "mother": l.mother.0,
                 "reserve_percent": l.reserve_percent,
             })).collect::<Vec<_>>(),
-            "spouse_far": self.far.iter().map(|&(day, woman, spouse, tiles)| {
-                json!([day, woman.0, spouse.0, tiles])
-            }).collect::<Vec<_>>(),
+            "fathers": json!({
+                "spouse": self.fathers[0],
+                "other": self.fathers[1],
+                "unwed": self.fathers[2],
+            }),
             "births": self.births.len(),
             "birth_days": self.births,
             "seasons": self.seasons.iter().map(|(&(cycle, season), s)| json!({
@@ -440,34 +406,6 @@ impl ConceptionProbe {
                 "free_rising": s.free_rising,
             })).collect::<Vec<_>>(),
         })
-    }
-}
-
-/// The tiles between two bodies, on the longer axis, as the rule counts.
-fn tiles_apart(a: &Body, b: &Body) -> i32 {
-    let (p, q) = (a.pos(), b.pos());
-    (p.x - q.x).abs().max((p.y - q.y).abs())
-}
-
-/// Why a woman has no living spouse, from her record: never wed, parted
-/// from her last spouse, or widowed (her last spouse not parted from, or
-/// a spouse still named but no longer in the world).
-fn unwed(person: Option<&Person>, named: bool) -> Spouse {
-    if named {
-        return Spouse::Widowed;
-    }
-    let Some(last) = person.and_then(|p| p.couplings.last()) else {
-        return Spouse::NeverWed;
-    };
-    let parted = person.is_some_and(|p| {
-        p.partings
-            .iter()
-            .any(|&(day, o)| o == last.1 && day >= last.0)
-    });
-    if parted {
-        Spouse::Parted
-    } else {
-        Spouse::Widowed
     }
 }
 
