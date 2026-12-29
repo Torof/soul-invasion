@@ -134,12 +134,17 @@ pub enum Kind {
     /// Lay where it sleeps what it carries (25 December 2026): the walk
     /// there, then what its arms held is laid, its arms free.
     Lay,
+    /// Its night beside one of its own (D79 amended, 29 December 2026,
+    /// the appreciation's lot 5): the walk to where it believes one of
+    /// its notebook sleeps. Worth nothing by itself: its list ends there,
+    /// and the night it would lie there is priced as every night is.
+    Beside,
 }
 
 impl Kind {
     /// Every kind of objective there is, in the order of the measures
     /// ([`Kind::index`], whose match refuses a kind not listed).
-    pub const ALL: [Kind; 11] = [
+    pub const ALL: [Kind; 12] = [
         Kind::Drink,
         Kind::EatHearth,
         Kind::Eat,
@@ -151,6 +156,7 @@ impl Kind {
         Kind::Bed,
         Kind::Embrace,
         Kind::Lay,
+        Kind::Beside,
     ];
 
     /// Its place in [`Kind::ALL`].
@@ -168,6 +174,7 @@ impl Kind {
             Kind::Bed => 8,
             Kind::Embrace => 9,
             Kind::Lay => 10,
+            Kind::Beside => 11,
         }
     }
 
@@ -186,6 +193,7 @@ impl Kind {
             Kind::Bed => "bed",
             Kind::Embrace => "embrace",
             Kind::Lay => "lay",
+            Kind::Beside => "beside",
         }
     }
 
@@ -414,6 +422,17 @@ impl Piece {
             stop: minutes,
             gain: gain.saturating_mul(1000),
             ..Piece::at(Kind::Way, at, 0)
+        }
+    }
+
+    /// Its night beside one of its own: the walk to `at`, where it
+    /// believes that one sleeps; `gain`, what its night there would lack
+    /// it less than its night at home, per mille of a day of need: its
+    /// bound only ([`bound`]), the list's night being priced by its bed.
+    pub(super) fn beside(at: Pos, gain: i64) -> Self {
+        Piece {
+            gain: gain.saturating_mul(1000),
+            ..Piece::at(Kind::Beside, at, 0)
         }
     }
 
@@ -1853,7 +1872,7 @@ impl<'a> Laws<'a> {
                 s.share = s.share.saturating_add(s.carried);
                 s.carried = 0;
             }
-            Kind::Project | Kind::Endure | Kind::Bed => {}
+            Kind::Project | Kind::Endure | Kind::Bed | Kind::Beside => {}
         }
     }
 
@@ -2093,7 +2112,7 @@ pub(super) fn bound(
             mind.far.worth(need, (u64::MAX, u64::MAX), (0, 0))
                 - mind.far.worth(need, (u64::MAX, 0), (0, 0))
         }
-        Kind::Way | Kind::Project | Kind::Embrace => piece.gain,
+        Kind::Way | Kind::Project | Kind::Embrace | Kind::Beside => piece.gain,
         Kind::Gesture | Kind::Endure | Kind::Bed => 0,
     };
     relief * (100 - i64::from(piece.doubt) / 2) / 100 - walk
@@ -3155,7 +3174,7 @@ impl Act {
             // Laying is of its store: what it brought, left.
             Kind::Store | Kind::Lay => Act::Store,
             Kind::Gesture | Kind::Way => Act::Hands,
-            Kind::Project | Kind::Embrace => Act::Other,
+            Kind::Project | Kind::Embrace | Kind::Beside => Act::Other,
             Kind::Endure => Act::Stay,
             Kind::Bed => Act::Home,
         }
@@ -4256,7 +4275,7 @@ mod tests {
         let start = start_of(&world, &rules, (id, body), mind);
         let ctx = (&world, &rules, body);
         let piece = |kind: Kind, at: Pos| match kind {
-            Kind::Drink | Kind::EatHearth | Kind::Endure | Kind::Bed | Kind::Lay => {
+            Kind::Drink | Kind::EatHearth | Kind::Endure | Kind::Bed | Kind::Lay | Kind::Beside => {
                 Piece::at(kind, at, 0)
             }
             Kind::Eat | Kind::Store => Piece {
@@ -4330,7 +4349,8 @@ mod tests {
                 Kind::Project,
                 Kind::Endure,
                 Kind::Bed,
-                Kind::Lay
+                Kind::Lay,
+                Kind::Beside
             ],
             "the kinds priced at no minute to their state at hand"
         );

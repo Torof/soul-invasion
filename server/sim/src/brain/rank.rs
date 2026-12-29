@@ -84,6 +84,10 @@ pub(super) enum Step {
     /// that turned to it (the appreciation's lot 4a, [`super::desire`]):
     /// a rival of the weighing only, never in the rank.
     Embrace,
+    /// Its night beside one of its own: the walk to where it believes
+    /// one of its notebook sleeps (D79 amended, 29 December 2026): a
+    /// rival of the weighing only, never in the rank.
+    Beside,
     /// The day's plan said at the fire: the move, a group's turn, a look
     /// out.
     FirePlan,
@@ -118,6 +122,7 @@ impl Step {
             Step::Hands => "hands",
             Step::Look => "look",
             Step::Embrace => "embrace",
+            Step::Beside => "beside",
             Step::FirePlan => "fire_plan",
             Step::GatherStore => "gather_store",
             Step::NothingWorth => "nothing_worth",
@@ -587,7 +592,8 @@ fn rank_act(offer: &Offer, mind: &Mind) -> shadow::Act {
         | Step::Hands
         | Step::FirePlan
         // The act for two: an act of its own.
-        | Step::Embrace => Act::Other,
+        | Step::Embrace
+        | Step::Beside => Act::Other,
     }
 }
 
@@ -625,7 +631,7 @@ fn propose(step: Step, t: &mut Thought<'_>, mind: &mut Mind) -> Option<Offer> {
         Step::Hunger => hunger(t, mind),
         Step::SearchKin => search_kin(t, mind),
         Step::Hands => hands(t, mind),
-        Step::Look | Step::Embrace => None,
+        Step::Look | Step::Embrace | Step::Beside => None,
         Step::FirePlan => fire_plan(t, mind),
         Step::GatherStore => gather_store(t, mind, false),
         Step::NothingWorth => nothing_worth(t, mind),
@@ -982,6 +988,21 @@ fn weighed_first(t: &mut Thought<'_>, mind: &mut Mind, kept: Kept, store: bool) 
                 mind.embrace.kept = piece;
                 embrace(t, mind, who)
             }
+            // Its night beside one of its own, of its list or just
+            // offered: its walk to where it was weighed; come within the
+            // fire's reach of there, nothing more to do.
+            Step::Beside => {
+                let to = kept
+                    .entry
+                    .filter(|e| e.key().kind == SKind::Beside)
+                    .map(|e| e.key().at)
+                    .or(mind.beside)?;
+                let reach = i32::try_from(t.rules.needs.trials.imitate_tiles).unwrap_or(i32::MAX);
+                if within(to, t.here, reach) {
+                    return None;
+                }
+                Some(Offer::of(decided(Intention::move_to(t.id, to), Why::Home)))
+            }
             _ => None,
         },
     }
@@ -1115,6 +1136,21 @@ fn bed_chosen(
     );
 }
 
+/// Whether it lives by another's voice (D69, step 3; without the count,
+/// one its hearth feeds by age): it stays not out (a written piece, kept,
+/// A1b).
+fn lives_by_voice(t: &Thought<'_>, mind: &Mind) -> bool {
+    let rules = t.rules;
+    rules.needs.pooling.on()
+        && super::voiced_by_other(
+            t.world,
+            rules,
+            (t.body, mind),
+            0,
+            u64::from(rules.needs.pooling.fed_until_years) * 1000,
+        )
+}
+
 /// Its weighing by sequences now: what it holds, its rivals and the
 /// dark's price ([`shadow::weigh`]).
 #[allow(
@@ -1166,14 +1202,7 @@ fn weigh_now(
     // A child stays not out (D69, step 3: one that lives by another's
     // voice; without the count, one its hearth feeds by age): a written
     // piece, kept (A1b).
-    let child = rules.needs.pooling.on()
-        && super::voiced_by_other(
-            world,
-            rules,
-            (body, mind),
-            0,
-            u64::from(rules.needs.pooling.fed_until_years) * 1000,
-        );
+    let child = lives_by_voice(t, mind);
     let felt_warmth = world.warmth_permille(id);
     let warmth_of = |at: Pos| {
         if at == here {
@@ -1683,6 +1712,56 @@ fn rivals(t: &mut Thought<'_>, mind: &mut Mind) -> (Vec<(i64, Rival)>, Option<i6
     if let Some((b, rival)) = super::desire::offer(world, rules, (id, body, here), mind) {
         mind.embrace.offered = Some(rival.piece);
         out.push((b, rival));
+    }
+    // Its night beside one of its own (D79 amended, 29 December 2026, the
+    // appreciation's lot 5: the lack of what is expected is read by a
+    // choice): a list that ends where it believes one of its notebook
+    // sleeps, offered as any list. Any one of its notebook, by its own
+    // memory of where that one lives ([`Mind::lives_at`]: a place it
+    // doubts gives none); nothing names who. Its bound is what its night
+    // there would lack it less than its night at home, as the night's
+    // price reads both ([`super::worth::night_here`]); the walk, the
+    // dark, the night out and what that night lacks of those it leaves
+    // are the weighing's, as for every list. One who may not lie out is
+    // offered none (a child that lives by another's voice, D69: the
+    // written piece kept).
+    mind.beside = None;
+    if super::worth::weighs_ties(rules) && rules.needs.trips.is_some() && !lives_by_voice(t, mind) {
+        let today = super::today_u32(world);
+        let reach = i32::try_from(rules.needs.trials.imitate_tiles).unwrap_or(i32::MAX);
+        let ties = &*t.ties;
+        let mut places: Vec<Pos> = Vec::new();
+        for c in mind.own.iter().filter(|c| c.who != id) {
+            let Some(at) = mind.lives_at(c.who, today) else {
+                continue;
+            };
+            if within(at, here, reach)
+                || pooling::at_camp(rules, ties, at, mind)
+                || places.iter().any(|&p| within(p, at, reach))
+            {
+                continue;
+            }
+            places.push(at);
+        }
+        if !places.is_empty() {
+            let lack = |at: Pos| {
+                let night = super::worth::night_here(world, rules, (id, mind), at);
+                i64::try_from(super::worth::night_ties(rules, mind.sociable, night)).unwrap_or(0)
+            };
+            let home = lack(mind.ways.home);
+            let mut best: Option<(i64, Piece)> = None;
+            for at in places {
+                let piece = Piece::beside(at, home - lack(at));
+                let b = shadow::bound((world, rules), body, mind, &piece);
+                if b > 0 && best.is_none_or(|(bb, _)| b > bb) {
+                    best = Some((b, piece));
+                }
+            }
+            if let Some((b, piece)) = best {
+                mind.beside = Some(piece.key.at);
+                out.push((b, Rival::of(Step::Beside, piece)));
+            }
+        }
     }
     out.sort_by_key(|(b, _)| std::cmp::Reverse(*b));
     // A drink not among the two weighed lacks what parts its bound from

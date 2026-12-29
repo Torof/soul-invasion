@@ -223,20 +223,12 @@ pub(crate) mod purpose {
     /// 2026): drawn even from the content's range, from the run's seed and
     /// its id, never inherited, fixed for life.
     pub(crate) const ATTACHMENT: u64 = 0x0d68_a77a;
-    /// A body's innate pair bond (D70, amended 4 December 2026): drawn
-    /// skewed from the content's table, from the run's seed and its id,
-    /// never inherited, fixed for life.
-    pub(crate) const BOND: u64 = 0x0d70_b04d;
     /// A body's patience at birth (decision lot 2, 19 December 2026): its
     /// own part, beside the Willpower's lean, from the seed and its id.
     pub(crate) const PATIENCE: u64 = 0x1219_9a71;
     /// A body's fear of losing at birth (decision lot 2): from the seed and
     /// its id, never inherited.
     pub(crate) const LOSS_FEAR: u64 = 0x1219_1055;
-    /// Whether a night apart from its spouse is felt as missing it (D70,
-    /// amended 4 December 2026): from the run's seed, its id and the
-    /// journée, at the chance of its innate bond.
-    pub(crate) const BOND_NIGHT: u64 = 0x0d70_b0a1;
 
     /// The hands (D57): the gesture a body in a trial of its hands tries,
     /// and the thing it tries it on.
@@ -283,7 +275,7 @@ pub(crate) mod purpose {
 
     /// Every purpose, to check that they differ.
     #[cfg(test)]
-    pub(crate) const ALL: [u64; 96] = [
+    pub(crate) const ALL: [u64; 94] = [
         PATIENCE,
         LOSS_FEAR,
         BEAST_NIGHT,
@@ -366,8 +358,6 @@ pub(crate) mod purpose {
         FIRE_LOOK,
         SOCIABILITY,
         ATTACHMENT,
-        BOND,
-        BOND_NIGHT,
         HANDS_GESTURE,
         HANDS_THING,
         TRUNK,

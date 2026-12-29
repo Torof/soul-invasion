@@ -1,6 +1,6 @@
 //! The presence of its own in its night: the first caller of the lack of
-//! what is expected ([`super::lack`]; D79, step 1, in shadow, 26
-//! December 2026; the model
+//! what is expected ([`super::lack`]; D79, step 1, 26 December 2026; the
+//! model
 //! `content/ai-reserve/review/plan/cerveau/modele-le-manque-de-l-autre-2026-12-26.md`
 //! § 2).
 //!
@@ -33,7 +33,11 @@
 //! lain against their spouse ([`super::founders_nights`]), each one an
 //! occasion it came.
 //!
-//! **In shadow**: read by no choice; told to the measure
+//! **Read by the night's price** (D79 amended, 29 December 2026, the
+//! appreciation's lot 5; before, in shadow): what a night would leave it
+//! lacking, lain with those a place holds, is the level it carries as
+//! that night would move it ([`ahead`]), read wherever a night is priced
+//! ([`super::worth::night_lack`]). Told to the measure
 //! ([`super::News::Lack`]).
 
 use std::borrow::Cow;
@@ -50,7 +54,7 @@ use crate::{Body, BodyId, Content, World};
 /// part, at its care by the curve at its age, D69).
 pub const LACK_NEEDS: [&str; 4] = ["intimate", "relational", "collective", "care"];
 
-/// What a mind holds of the presences it expects (in shadow).
+/// What a mind holds of the presences it expects.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(super) struct Held {
     /// The chance each of its notebook lies in its night.
@@ -60,6 +64,39 @@ pub(super) struct Held {
     /// Those it believes dead and still counts on, as its notebook held
     /// them.
     gone: Vec<Close>,
+    /// What it expects of tonight, read once a tick ([`ahead`]).
+    scratch: Scratch,
+}
+
+/// A reading kept for the tick it was made at: what the mind expects of
+/// its night, and its notebook with those it still counts on put back.
+/// Never part of what a mind holds: a copy starts empty, and two minds
+/// are the same whatever they kept here.
+#[derive(Default)]
+struct Scratch(std::cell::RefCell<Option<Expected>>);
+
+/// The tick, what is expected of the night in each need, and the notebook
+/// read (`None`: the mind's own).
+type Expected = (u64, [i64; 4], Option<Box<Mind>>);
+
+impl Clone for Scratch {
+    fn clone(&self) -> Self {
+        Self::default()
+    }
+}
+
+impl PartialEq for Scratch {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+impl Eq for Scratch {}
+
+impl std::fmt::Debug for Scratch {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Scratch")
+    }
 }
 
 impl Held {
@@ -145,6 +182,7 @@ pub(super) fn night(
     let id = body.id();
     let at = At::of(world, rules);
     let mut held = std::mem::take(&mut mind.presence);
+    held.scratch = Scratch::default();
     // Those it believes dead: kept as its notebook held them, faded as
     // one lived apart, while it still counts on them.
     let keep = i64::from(rules.needs.moving.circle_keep_permille.min(1000));
@@ -231,16 +269,193 @@ pub(super) fn night(
     }
 }
 
+/// What `body`'s night would leave it lacking were it lain with those
+/// `lies` says lie there, the needs together, in per mille of a day of
+/// need (D79 amended, 29 December 2026, the appreciation's lot 5: the
+/// lack is read by a choice): the level it carries, answered by what
+/// those there give of what it expects of its night, then raised by what
+/// is expected and not received, as the night itself will move it
+/// ([`night`], [`Level::occasion`]), written nowhere. A night with all it
+/// expects ends the lack carried; a night without one it expects costs
+/// what it carries of the nights before and this one more: the lack
+/// accumulates with the absence, and falls back as the expectation
+/// wears. Nothing names who: each of its notebook by the chance it comes
+/// and by what its presence fills ([`filled`]).
+pub(super) fn ahead(
+    world: &World,
+    rules: &Content,
+    (body, mind): (&Body, &Mind),
+    lies: &dyn Fn(BodyId) -> bool,
+) -> i64 {
+    let id = body.id();
+    let at = At::of(world, rules);
+    let held = &mind.presence;
+    let tick = world.tick().0;
+    let mut scratch = held.scratch.0.borrow_mut();
+    if scratch.as_ref().is_none_or(|s| s.0 != tick) {
+        // Its notebook with those it still counts on put back, as the
+        // night reads it.
+        let read = (!held.gone.is_empty()).then(|| {
+            let mut with_gone = mind.clone();
+            with_gone
+                .own
+                .retain(|c| held.gone.iter().all(|g| g.who != c.who));
+            with_gone.own.extend(held.gone.iter().copied());
+            Close::rank(&mut with_gone.own);
+            Box::new(with_gone)
+        });
+        let expected = self::filled(
+            world,
+            rules,
+            (body, read.as_deref().unwrap_or(mind)),
+            &|b| {
+                if b == id {
+                    0
+                } else {
+                    held.awaited.chance(b, at)
+                }
+            },
+            &|_| true,
+        );
+        *scratch = Some((tick, expected, read));
+    }
+    let Some((_, expected, read)) = scratch.as_ref() else {
+        return 0;
+    };
+    let gone = |b: BodyId| held.gone.iter().any(|g| g.who == b);
+    let received = if expected.iter().any(|&e| e > 0) {
+        self::filled(
+            world,
+            rules,
+            (body, read.as_deref().unwrap_or(mind)),
+            &|b| {
+                if b != id && !gone(b) && lies(b) {
+                    1000
+                } else {
+                    0
+                }
+            },
+            &|_| true,
+        )
+    } else {
+        [0; 4]
+    };
+    held.levels
+        .iter()
+        .enumerate()
+        .map(|(i, l)| {
+            let mut l = *l;
+            l.occasion(expected[i], received[i], at)
+        })
+        .sum()
+}
+
 #[cfg(test)]
 mod tests {
-    /// In shadow: outside the mechanism and its callers, the brain names
-    /// them only where the kit is given, the night and the hour are read
-    /// and told, a set-off home is measured, a word heard at the fire is
-    /// kept, what is seen of where its own were believed is read, and a
-    /// weighing and an outing are priced for the measure; no weighing
-    /// reads a level.
+    use super::{Held, ahead, night};
+    use crate::brain::circle::Close;
+    use crate::brain::soi::At;
+    use crate::brain::{Mind, worth};
+    use crate::content::Content;
+    use crate::map::{Map, Terrain};
+    use crate::time::Calendar;
+    use crate::{BodyId, Pos, World};
+
+    /// The lot's laws together (D79 amended, 29 December 2026): a mind
+    /// used to one of its notebook in its night, that one now living at
+    /// another fire. A night with it lacks nothing and a night without it
+    /// lacks what was expected; the nights without it are carried, the
+    /// lack rising a few nights, peaking and falling back as the
+    /// expectation wears, with no peak nor length written; the price of a
+    /// night reads it, dearer at home than where it believes that one
+    /// sleeps. No spouse is written in this world: the law names nobody.
     #[test]
-    fn no_weighing_reads_the_level() {
+    fn the_lack_of_one_expected_is_carried_peaks_and_falls_and_the_night_s_price_reads_it() {
+        let mut rules = Content::sample();
+        rules.needs.company = crate::content::Company::placeholders();
+        rules.needs.moving = crate::content::Moving::placeholders();
+        let (home, there) = (Pos::new(10, 10), Pos::new(50, 10));
+        let mut w = World::empty(
+            Calendar::new(1, 2400).unwrap(),
+            Map::filled(64, 64, Terrain::Grass),
+        );
+        let per_day = w.calendar().ticks_per_day();
+        w.tick.0 = per_day / 2;
+        let me = w.spawn_body(home);
+        let other = w.spawn_body(there);
+        assert_eq!(w.body(me).unwrap().spouse(), None);
+        let mut mind = Mind::new(home);
+        mind.attach = 100;
+        mind.own.push(Close {
+            who: other,
+            weight: 50_000,
+            peak: 50_000,
+            kin: false,
+            child: false,
+            born: 0,
+            at: Some(there),
+            seen: None,
+            gone_from: None,
+            seen_gone: false,
+        });
+        mind.lay_with(&rules, other, 16_000);
+        // Nothing lived of it in its night: nothing expected, no lack.
+        let lack = |w: &World, mind: &Mind, with: bool| {
+            ahead(w, &rules, (w.body(me).unwrap(), mind), &|_| with)
+        };
+        assert_eq!(lack(&w, &mind, false), 0, "nothing expected");
+        mind.presence = Held::default();
+        mind.presence.kit(other, 17_000, At::of(&w, &rules));
+        assert_eq!(lack(&w, &mind, true), 0, "with it");
+        let first = lack(&w, &mind, false);
+        assert!(first > 0, "without it");
+        // The night's price reads it: its night at home against its
+        // night where it believes that one sleeps.
+        let price = |w: &World, mind: &Mind, at: Pos| worth::night_here(w, &rules, (me, mind), at);
+        assert!(
+            price(&w, &mind, home).apart
+                >= price(&w, &mind, there).apart + u64::try_from(first).unwrap(),
+            "{:?} {:?}",
+            price(&w, &mind, home),
+            price(&w, &mind, there)
+        );
+        // Nights without it: carried, then worn.
+        let mut curve = Vec::new();
+        for day in 0..64u64 {
+            w.tick.0 = day * per_day + per_day / 2;
+            curve.push(lack(&w, &mind, false));
+            if day == 3 {
+                assert_eq!(lack(&w, &mind, true), 0, "one night with it ends it");
+            }
+            w.tick.0 = (day + 1) * per_day;
+            let seen = night(
+                &w,
+                &rules,
+                (w.body(me).unwrap(), &mut mind),
+                &|_| false,
+                &|_: BodyId| true,
+            );
+            // The night moves the level as the evening read it, less
+            // the fading of the hours between.
+            let (read, lived) = (curve[curve.len() - 1], seen.level.iter().sum::<i64>());
+            assert!((read - lived).abs() <= read / 10 + 1, "{read} {lived}");
+        }
+        let peak = (0..64).max_by_key(|&n| curve[n]).unwrap();
+        assert!(curve[1] > curve[0], "carried: {curve:?}");
+        assert!((2..40).contains(&peak), "it peaks: {peak} {curve:?}");
+        assert!(curve[63] * 3 < curve[peak], "it falls back: {curve:?}");
+    }
+
+    /// One reader, the night's price (D79 amended, 29 December 2026:
+    /// [`super::ahead`], read by `worth::night_lack`); the hour's signal
+    /// (D85) stays in shadow. Outside the mechanism and its callers, the
+    /// brain names them only where the kit is given, the night and the
+    /// hour are read and told, the night's price reads the level ahead, a
+    /// set-off home is measured, a word heard at the fire is kept, what is
+    /// seen of where its own were believed is read, and a weighing and an
+    /// outing are priced for the measure.
+    #[test]
+    fn only_the_night_s_price_reads_the_level() {
         let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
         let mut files = vec![src.join("brain.rs")];
         for entry in std::fs::read_dir(src.join("brain")).unwrap() {
@@ -253,6 +468,7 @@ mod tests {
             "presence: presence::Held::default(),",
             "mind.presence.kit(o, nights, soi::At::of(world, rules));",
             "let night = presence::night(world, rules, (body, mind), &with, &alive);",
+            "let own = super::presence::ahead(world, rules, (body, mind), with);",
             "mod company_day;",
             "pub use company_day::{CompanyHour, CompanyOuting, CompanyWeighed};",
             "company_day: company_day::Held,",
