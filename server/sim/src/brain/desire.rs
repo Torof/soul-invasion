@@ -94,10 +94,8 @@ use crate::{Body, BodyId, Content, Event, World};
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct Shown {
     at: Pos,
-    walking: bool,
-    lying: bool,
-    working: bool,
-    making: bool,
+    /// Walking, lying, at work, its hands at a deed.
+    at_what: [bool; 4],
     turned: Option<BodyId>,
 }
 
@@ -105,10 +103,12 @@ impl Shown {
     fn of(body: &Body) -> Self {
         Shown {
             at: body.pos(),
-            walking: body.is_walking(),
-            lying: body.is_lying(),
-            working: body.work().is_some(),
-            making: body.making().is_some(),
+            at_what: [
+                body.is_walking(),
+                body.is_lying(),
+                body.work().is_some(),
+                body.making().is_some(),
+            ],
             turned: body.turned_to(),
         }
     }
@@ -551,7 +551,7 @@ mod tests {
         assert_eq!(offered(&world, &mind), None, "the answer is known");
         // What it sees of her changed (she is turned to it): read again.
         look(&world, &rules, here, &mut mind);
-        assert!(mind.embrace.refused.is_empty());
+        assert_eq!(mind.embrace.refused.len(), 0);
         assert!(offered(&world, &mind).is_some());
         // Seen as she stood then: the fact holds.
         mind.embrace.refused.push((her, shown));
@@ -560,6 +560,6 @@ mod tests {
         // No longer where she stood, a place in its sight: it ends.
         mind.embrace.refused[0].0 = BodyId(99);
         look(&world, &rules, here, &mut mind);
-        assert!(mind.embrace.refused.is_empty());
+        assert_eq!(mind.embrace.refused.len(), 0);
     }
 }
