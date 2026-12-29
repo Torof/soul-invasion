@@ -2722,21 +2722,6 @@ pub enum News {
         /// The tick.
         at: u64,
     },
-    /// `body` learnt its spouse `dead` died (D49, amended 1 December
-    /// 2026: no telepathy), `after` ticks after the death: `told` at the
-    /// fire by one who found the body, else by seeing the body lying.
-    Widowed {
-        /// Who.
-        body: BodyId,
-        /// Its spouse, dead.
-        dead: BodyId,
-        /// Told, else seen.
-        told: bool,
-        /// The ticks since the death.
-        after: u64,
-        /// The tick.
-        at: u64,
-    },
     /// `body` laid `kj` of food where it sleeps (D58, amended 18 December
     /// 2026: before, at its hearth's reserve).
     PutDown {
@@ -8016,15 +8001,9 @@ pub struct Brains {
     /// December 2026): (who copied, its teller, the day). The teller
     /// learns it was listened to when the two sit at a fire again.
     copied: Vec<(BodyId, BodyId, u32)>,
-    /// The spouses who have not learnt their spouse's death yet (D49,
-    /// amended 1 December 2026): (spouse, dead, the tick of the death).
-    unwidowed: Vec<(BodyId, BodyId, u64)>,
     /// The infants lying alone, and the tick each was first seen so by
     /// the brain (a measure of how long they lay).
     left_lying: BTreeMap<BodyId, u64>,
-    /// The spouses who learnt it this turn, for the world to widow
-    /// ([`Brains::take_widowed`]).
-    widowed: Vec<BodyId>,
     /// The links undone this turn, for the world to undo
     /// ([`Brains::take_unlinked`]): (who, the spouse it held).
     unlinked: Vec<(BodyId, BodyId)>,
@@ -9188,10 +9167,8 @@ impl Brains {
             unmourned: Vec::new(),
             told_dead: Vec::new(),
             copied: Vec::new(),
-            unwidowed: Vec::new(),
             deaths: deaths::Deaths::default(),
             left_lying: BTreeMap::new(),
-            widowed: Vec::new(),
             unlinked: Vec::new(),
             searching: BTreeSet::new(),
             search_nanos: 0,
@@ -9633,13 +9610,6 @@ impl Brains {
         }
     }
 
-    /// The bodies that learnt their spouse's death since the last call
-    /// (D49, amended 1 December 2026): the world widows them
-    /// ([`World::widow`]).
-    pub fn take_widowed(&mut self) -> Vec<BodyId> {
-        std::mem::take(&mut self.widowed)
-    }
-
     /// What the trials told since the last call (D50): the vivarium
     /// drains it after each turn.
     pub fn news(&mut self) -> Vec<News> {
@@ -9826,7 +9796,6 @@ impl Brains {
         self.live_problems(events, world, rules);
         self.learn_events(events, world, rules);
         self.search_events(events, rules);
-        self.widows(events, world, rules);
         self.ties_deaths(events, world, rules);
         self.beasts_seen(events, world, rules);
         self.seasons_learnt(world, rules);
@@ -10261,7 +10230,7 @@ impl Brains {
         self.see_answers(world, rules);
         self.pending.extend(pending);
         // Who found a body learnt the death itself (B20, amended 2
-        // December 2026): it grieves, or is widowed, at the next turn.
+        // December 2026): it grieves at the next turn.
         for n in &self.news[told_from..] {
             if let News::Search {
                 body,

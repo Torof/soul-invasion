@@ -10,8 +10,8 @@
 //! - **Who knows it**: who saw the body lying (awake, within its sight,
 //!   at the death or from a fire), who found it, who was told it.
 //! - **How it is learnt**: by seeing the body, by finding it (the search,
-//!   B20), or told at a fire by one who knows it (the channel the
-//!   widowed learn by, #408 and #414, opened to every tie: what is told
+//!   B20), or told at a fire by one who knows it (#408 and #414,
+//!   opened to every tie: what is told
 //!   is heard by all who sit there).
 //!
 //! Lightness: a few dozen deaths a run, each with its knowers; checked at
@@ -254,8 +254,7 @@ impl Brains {
                 .retain(|&(w, d, _)| !(w == id && d == dead));
             self.learnt_close_dead(world, id, dead);
             self.learnt_death(id, dead, (true, now.saturating_sub(died)));
-            // A spouse or a kin told grieves, or is widowed, at the next
-            // turn (D49, D59).
+            // A spouse or a kin told grieves at the next turn (D59).
             self.told_dead.push((id, dead));
             // Who heard it said learns it too (F1): those within earshot
             // of the one told, and the teller.

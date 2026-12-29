@@ -259,7 +259,6 @@ impl Brains {
                 widowed,
             });
             self.deaths.unheard.retain(|&(w, d, _)| !(w == p && d == k));
-            self.unwidowed.retain(|&(w, d, _)| !(w == p && d == k));
             self.unmourned.retain(|&(w, d, _)| !(w == p && d == k));
             if widowed {
                 self.unlinked.push((p, k));

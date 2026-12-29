@@ -493,8 +493,6 @@ enum Fact {
     Lost,
     /// Reads [`News::CarerLost`].
     CarerLost(BodyId),
-    /// Reads [`News::Widowed`].
-    Widowed(BodyId),
     /// Reads [`News::LaidLost`]: a thing it had laid lies there no more.
     TakenFrom(Option<BodyId>),
     /// Reads the absence of any [`News::Thought`] of the person over a
@@ -694,7 +692,6 @@ fn words(fact: &Fact, she: bool, names: &Names) -> String {
         Fact::FearHeard => "entend la peur d'un autre dans la nuit".into(),
         Fact::Lost => "ne retrouve plus son chemin dans le noir".into(),
         Fact::CarerLost(p) => format!("ne voit plus {}, qui le garde", names.name(*p)),
-        Fact::Widowed(p) => format!("apprend la mort {}", names.de(*p)),
         Fact::TakenFrom(Some(p)) => {
             format!("voit que {} a pris ce qu'{il} avait posé", names.name(*p))
         }
@@ -1173,9 +1170,6 @@ impl<'a> Watcher<'a> {
                 News::LostInTheDark { body, .. } if *body == id => ("lost".to_owned(), Fact::Lost),
                 News::CarerLost { body, carer, .. } if *body == id => {
                     ("carer lost".to_owned(), Fact::CarerLost(*carer))
-                }
-                News::Widowed { body, dead, .. } if *body == id => {
-                    ("widowed".to_owned(), Fact::Widowed(*dead))
                 }
                 News::LaidLost { body, by, item, .. } if *body == id => {
                     (format!("taken {}", item.0), Fact::TakenFrom(*by))

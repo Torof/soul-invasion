@@ -6,7 +6,7 @@
 //! believes the other dead, the homes and the camps told to the world
 //! before a dawn, the world's step (with the lightning asked by hand and
 //! the food without limit), the newborn adopted by the minds, the
-//! thought, the widowed told to the world, and the decisions queued. The
+//! thought, and the decisions queued. The
 //! run ([`crate::run_watched`]) and a scene's fork ([`crate::theatre`])
 //! both make them through the functions here, so a fork cannot drift
 //! from the run: what the run adds between them only reads.
@@ -140,13 +140,9 @@ impl Turn {
     }
 
     /// After the thought: the nights held at the fires (D55, amended 7
-    /// December 2026) and the news, drained; a spouse who learnt the death
-    /// widowed in the world (D49, amended 1 December 2026).
-    pub fn settle(world: &mut World, brains: &mut Brains) -> (Vec<NightTold>, Vec<News>) {
+    /// December 2026) and the news, drained.
+    pub fn settle(brains: &mut Brains) -> (Vec<NightTold>, Vec<News>) {
         let nights = brains.take_nights();
-        for id in brains.take_widowed() {
-            world.widow(id);
-        }
         (nights, brains.news())
     }
 
@@ -176,7 +172,7 @@ impl Turn {
             self.born(world, brains, content, event);
         }
         let decisions = brains.think(world, content, events);
-        let (_, news) = Self::settle(world, brains);
+        let (_, news) = Self::settle(brains);
         // The camps' events are a measure the run drains each turn.
         brains.take_camp_events();
         let told = decisions.clone();

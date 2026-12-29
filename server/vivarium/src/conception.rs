@@ -339,7 +339,8 @@ impl ConceptionProbe {
                 self.by_gain[band.index()].1 += 1;
                 if let Some(mother) = world.body(woman) {
                     let father = mother.pregnant().map(|p| p.father);
-                    let which = match mother.spouse() {
+                    // A dead one the register still writes is no spouse.
+                    let which = match mother.spouse().filter(|s| world.body(*s).is_some()) {
                         Some(s) if Some(s) == father => 0,
                         Some(_) => 1,
                         None => 2,

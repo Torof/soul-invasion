@@ -6106,10 +6106,10 @@ impl World {
         self.leave_chunk(id, at.chunk());
         self.orphan(id);
         // The dead leaves the world and keeps nothing of it; its children
-        // keep its id as their parent. Its spouse is widowed when it
-        // learns the death (D49, amended 1 December 2026: no telepathy):
-        // by seeing the body or being told it ([`World::widow`]), or after
-        // as long an absence as parts a couple.
+        // keep its id as their parent. The register keeps it as its
+        // spouse's spouse (D49, amended 29 December 2026: the written
+        // widowhood left); one who believes it dead after a long absence
+        // has its link undone ([`World::unlink`]).
         for item in body.inventory().collect::<Vec<_>>() {
             // The water it carried runs out (amended 29 November 2026).
             if self.is_liquid(item, rules) {
