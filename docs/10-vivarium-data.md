@@ -1476,10 +1476,10 @@ clock, the only field no seed decides.
 | `children.bands[].dawns` | Child-dawns of the band | count |
 | `children.bands[].mother_alive` | Of them, its mother alive | count |
 | `children.bands[].near_mother` | Of those, lying within `near_tiles` of her | count |
-| `children.bands[].camp_apart` | Of those, its camp (its home's hearth camp, D64) not its mother's | count |
+| `children.bands[].camp_apart` | Of those, lying at that dawn beyond a campement's reach of her (`camps.chain_tiles`, D64, the straight distance between the two bodies, as `night_classes` reads a body lain in company). Before 29 December 2026 it compared the written homes (its home's hearth camp not its mother's), which counted an infant in arms the dawn after its mother chose a move, its own home being written later | count |
 | `children.bands[].alone` | Dawns no living body of sixteen or more lay within `near_tiles` of it | count |
 | `children.bands[].person.*` | Its tie by the dependence count (D69): its person, `mother`, `father`, `grandparent`, `sibling`, `other`; `hearth` when its hearth's reserve fed it more than any one person (amended 3 December 2026); `none` | count |
-| `children.bands[].apart_person.*` | The same, on the dawns its camp is not its mother's: with whom it lives apart | count |
+| `children.bands[].apart_person.*` | The same, on the dawns counted in `camp_apart`: with whom it lives apart | count |
 | `children.bands[].strength_permille` | The mean strength of its tie: the share of what it ate that others gave it (D69) | ‰ |
 | `children.bands[].went_with_mother` | At a mother's change of camp (dawn to dawn), her children of the band whose camp is hers after it | count |
 | `children.bands[].stayed_behind` | Those whose camp is not hers after it | count |
