@@ -1906,6 +1906,8 @@ are marked, never used to choose what is counted.
 | `couples_lived.page_moves.unseen[]` | The moves with no cause seen: written on nobody | counts |
 | `couples_lived.page_moves.unpriced` | The things of its own taken by another's hand that the weighing has no price for (not food) | count |
 | `couples_lived.page_moves.given[]` | The good written on pages since the start, by need of `page_needs`, summed | thousandths of a per mille of a day of need |
+| `couples_lived.page_moves.taken[]` | The harm written on pages since the start, by need, summed, unweighed by the fear of losing | thousandths of a per mille of a day of need |
+| `couples_lived.page_moves.spared` | The things of its own taken by another's hand that left its moments short of nothing: no harm written (the appreciation's lot 6) | count |
 | `couples_lived.page_moves.downs[]` | The let-downs written (the appreciation's lot 6): a good counted on of a person and not received, which lowered the good held of it | counts |
 | `couples_lived.page_moves.let_down[]` | What the let-downs took off the pages, summed | thousandths of a per mille of a day of need |
 

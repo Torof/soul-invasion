@@ -24,7 +24,7 @@
 //! fire spares it (the price of [`super::shadow`]'s cold, by what it
 //! believes of its body), the night's company (D53,
 //! [`crate::content::Company::lacking_permille`]) and a thing of its own
-//! lost (food it laid, its kilojoules as days of its need). Its thirst
+//! lost (food it laid, by what its own moments lose of it). Its thirst
 //! has no reading: nobody is the cause of a drink today. The intimate
 //! and the relational lacks ([`super::worlds::ties`]) are read from the
 //! page itself and write nothing on it. A need added to the body adds
@@ -46,9 +46,12 @@
 //! **Read** (the appreciation's lot « the page is read », 29 December
 //! 2026): the good a mind holds of a person, every need summed, makes
 //! the refuge that person is to it ([`Mind::refuge`]), which its figure,
-//! its ties and the lacks of a move read as before. **The harm is
-//! written and read by no choice yet** (not built, said: the lot of the
-//! loss seen), as is what it expects of one asked. The pages are kept
+//! its ties and the lacks of a move read as before. **The harm is read
+//! with it** (the appreciation's lot 6, 29 December 2026): taken off the
+//! good at the mind's fear of losing ([`Pages::net`]). A thing of its
+//! own taken is a harm for what its own moments lose of it, nothing
+//! while what is left still covers them (`Brains::lost`). **Not built,
+//! said**: what it gains when one of its own is fed. The pages are kept
 //! beside the notebook ([`super::circle`]) and fade as it does on a dawn
 //! apart, kin as anyone. Simplified, said: a fire's warmth is read
 //! once an hour and split among the things burning near then, each
@@ -120,8 +123,13 @@ pub struct Tally {
     pub unseen: [u64; 5],
     /// Things taken that the weighing has no price for.
     pub unpriced: u64,
+    /// Things of its own taken that left its moments short of nothing:
+    /// no loss written.
+    pub spared: u64,
     /// The good written, summed, in the page's unit.
     pub given: [i64; 5],
+    /// The harm written, summed, in the page's unit, unweighed.
+    pub taken: [i64; 5],
     /// The let-downs written: a good counted on and not received
     /// ([`Pages::let_down`]).
     pub downs: [u64; 5],
@@ -168,6 +176,7 @@ impl Pages {
                 tally.given[n] = tally.given[n].saturating_add(share);
             } else {
                 page.harm[n] = page.harm[n].saturating_sub(share);
+                tally.taken[n] = tally.taken[n].saturating_sub(share);
             }
         }
         seen.sort_unstable();
@@ -202,12 +211,25 @@ impl Pages {
         tally.let_down[n] = tally.let_down[n].saturating_add(lowered);
     }
 
-    /// The good it holds of `who`, every need summed: what its refuge
-    /// reads ([`Mind::refuge`]).
+    /// The good it holds of `who`, every need summed.
     pub(super) fn good(&self, who: BodyId) -> i64 {
         self.of
             .get(&who)
             .map_or(0, |p| p.good.iter().fold(0i64, |a, &g| a.saturating_add(g)))
+    }
+
+    /// What it holds of `who`, every need summed: the good less the
+    /// harm, a loss weighing its fear of losing times a gain (`loss`
+    /// percent, its own dial), never below nothing: what its refuge reads
+    /// ([`Mind::refuge`]).
+    pub(super) fn net(&self, who: BodyId, loss: i64) -> i64 {
+        let harm = self
+            .of
+            .get(&who)
+            .map_or(0, |p| p.harm.iter().fold(0i64, |a, &h| a.saturating_add(h)));
+        self.good(who)
+            .saturating_sub(harm.saturating_mul(loss.max(0)) / 100)
+            .max(0)
     }
 
     /// The company of the nights it lay with `who` before the world
@@ -338,7 +360,14 @@ impl Brains {
     }
 
     /// A thing of food `kj` left where `owner` laid it, by the hand of
-    /// `by` at `at`: its loss, on the page of `by` if it saw it. No loss
+    /// `by` at `at`: its loss, on the page of `by` if it saw it. **The
+    /// loss is what its own moments lose** (the appreciation's lot 6, 29
+    /// December 2026; [`super::heap::far_loss`]): what that thing
+    /// would have left to its far moments and its journées to come,
+    /// before less after; nothing while what is left still covers them.
+    /// Food laid at a camp is laid to be eaten; one of its own eating of
+    /// it is a loss only where it leaves it short. Before, the whole
+    /// kilojoules taken, as days of its need. No loss
     /// when it saw `by` lay on that heap too: it holds it as of both, and
     /// keeps no shares of it (a simplification, named).
     fn lost(
@@ -347,6 +376,7 @@ impl Brains {
         rules: &Content,
         (thing, kj): (ItemId, u64),
         (by, at): (BodyId, Pos),
+        kind: Option<(&str, crate::Tick)>,
     ) {
         let owners: Vec<BodyId> = self
             .minds
@@ -370,8 +400,17 @@ impl Brains {
                 self.pages_tally.unpriced += 1;
                 continue;
             }
-            let need = need_kj_per_day(rules, body).max(1);
-            let worth = i64::try_from(kj.saturating_mul(1_000_000) / need).unwrap_or(i64::MAX);
+            let (Some(kind), Some(mind)) = (kind, self.minds.get(&owner)) else {
+                self.pages_tally.unpriced += 1;
+                continue;
+            };
+            // What it held the thing to hold, at least what left it.
+            let before = mind.food.get(&thing).map_or(kj, |&(_, held)| held.max(kj));
+            let worth = super::heap::far_loss(world, rules, (body, mind), kind, (before, kj));
+            if worth == 0 {
+                self.pages_tally.spared += 1;
+                continue;
+            }
             let cause = if sees(world, rules, owner, at) {
                 Cause::Seen(by)
             } else {
@@ -400,6 +439,8 @@ impl Brains {
                     body,
                     item,
                     energy_kj,
+                    made,
+                    material,
                     ..
                 } => {
                     let Some(eater) = world.body(*body) else {
@@ -428,7 +469,13 @@ impl Brains {
                                 .moved(Need::Hunger, worth, &causes, &mut self.pages_tally);
                         }
                     }
-                    self.lost(world, rules, (*item, kj), (*body, eater.pos()));
+                    self.lost(
+                        world,
+                        rules,
+                        (*item, kj),
+                        (*body, eater.pos()),
+                        Some((material.as_str(), *made)),
+                    );
                 }
                 Event::ItemRemoved {
                     item,
@@ -436,10 +483,10 @@ impl Brains {
                     by: Some(by),
                     ..
                 } if !eaten(events, *item) => {
-                    let kj = world
-                        .item(*item)
-                        .map_or(0, |i| food_kj(i.material(), i.mass_g()));
-                    self.lost(world, rules, (*item, kj), (*by, *at));
+                    let thing = world.item(*item);
+                    let kj = thing.map_or(0, |i| food_kj(i.material(), i.mass_g()));
+                    let kind = thing.map(|i| (i.material(), i.made()));
+                    self.lost(world, rules, (*item, kj), (*by, *at), kind);
                 }
                 Event::ItemChanged {
                     item,
@@ -449,11 +496,13 @@ impl Brains {
                     by: Some(by),
                     ..
                 } if !eaten(events, *item) => {
+                    let kind = world.item(*item).map(|i| (material.as_str(), i.made()));
                     self.lost(
                         world,
                         rules,
                         (*item, food_kj(material, *lost_g)),
                         (*by, *at),
+                        kind,
                     );
                 }
                 _ => {}

@@ -522,14 +522,17 @@ impl Mind {
     /// 1969; Hazan and Zeifman 1994, a partner of about two years is the
     /// adult's figure), each at what such a night fills of its own need
     /// ([`Mind::full_night`]). Where nobody needs company there is no
-    /// night to count by: no refuge. **The harm it holds is not read
-    /// yet** (not built, said: the lot of the loss seen).
+    /// night to count by: no refuge. **The harm it holds of that person
+    /// is read** (the appreciation's lot 6, 29 December 2026): taken off
+    /// the good at its fear of losing ([`Mind::loss_percent`]: what was
+    /// its own and taken), never below nothing
+    /// ([`super::page::Pages::net`]).
     pub(super) fn refuge(&self, rules: &Content, who: BodyId) -> i64 {
         let half = i64::from(rules.needs.moving.help_half).saturating_mul(self.full_night(rules));
         if half <= 0 {
             return 0;
         }
-        let g = i128::from(self.pages.good(who).max(0));
+        let g = i128::from(self.pages.net(who, self.loss_percent(rules)));
         i64::try_from(g * 1000 / (g + i128::from(half))).unwrap_or(1000)
     }
 
@@ -866,14 +869,21 @@ mod tests {
         mind.pages
             .moved(Need::Company, 16 * lone, &many, &mut tally);
         assert!(mind.refuge(&rules, BodyId(7)) < 500);
-        // A harm seen is written and not read yet (not built, said).
+        // A harm seen is read: taken off the good at its fear of losing,
+        // never below nothing.
         mind.pages
-            .moved(Need::Own, -64 * lone, &[Cause::Seen(BodyId(6))], &mut tally);
-        assert_eq!(mind.refuge(&rules, BodyId(6)), 500);
+            .moved(Need::Own, -lone, &[Cause::Seen(BodyId(6))], &mut tally);
+        let harmed = mind.refuge(&rules, BodyId(6));
+        let lost = 16 * lone - lone * mind.loss_percent(&rules) / 100;
+        assert_eq!(harmed, lost * 1000 / (lost + 16 * lone));
+        assert!(harmed < 500 && harmed > 0, "{harmed}");
+        mind.pages
+            .moved(Need::Own, -64 * lone, &[Cause::Seen(BodyId(8))], &mut tally);
+        assert_eq!(mind.refuge(&rules, BodyId(8)), 0);
         // A dawn apart fades it, kin as anyone.
         mind.learn_kin(BodyId(6), Kinship::Sibling, 0);
         mind.pages.dawn(500, &|_| false);
-        assert!(mind.refuge(&rules, BodyId(6)) < 500);
+        assert!(mind.refuge(&rules, BodyId(6)) < harmed);
         // A head with no need of company counts by a middling head's
         // night; where nobody needs company, no refuge.
         mind.sociable = 0;
