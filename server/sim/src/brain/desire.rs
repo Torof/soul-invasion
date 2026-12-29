@@ -41,7 +41,8 @@
 //!
 //! **In the one weighing** ([`super::shadow::Kind::Embrace`]): the walk
 //! to the person, then the act's minutes by the person, worth the desire
-//! it calms at the content's price (`desire.worth_permille`, réglé). The
+//! it holds that person's act to calm ([`gives`]) at the content's price
+//! (`desire.worth_permille`, réglé). The
 //! answer is the other's own weighing: yes is the same order, no is going
 //! on with what it held, **and the asker who sees it has its answer in
 //! that moment** ([`Brains::see_answers`]: what a person does in one's
@@ -55,6 +56,21 @@
 //! saw by whom, a body within its reach: lot 2's door writes it
 //! ([`super::page::Pages::moved`]), with nothing added to the door but
 //! the need's name and its price.
+//!
+//! **Toward whom: an offer is worth what was lived of it** (29 December
+//! 2026, D73 amended). The world calms a body in the share the other's
+//! body is awake too ([`crate::desire`]); a mind sees nothing of the
+//! other's body and learns what that person brings by what it received:
+//! the share of its own signal each act with that person calmed, one
+//! occasion an act, counted on that person's page as its answers are
+//! ([`super::page::Page::gives`], [`gives`]: a short count as likely as
+//! not). The act with a person is priced at that share of the desire it
+//! feels. No couple, no taste, no kind of person is written.
+//!
+//! **What is seen is not doubted**: one seen turned to it within its
+//! reach has answered, its act priced at no chance and no wait (the
+//! project lead, 22 December 2026: « un fait vérifié est un fait
+//! avéré »).
 //!
 //! Nothing is told at the fire: the head holds no counted belief of its
 //! own desire in this lot, and no news of the act.
@@ -83,11 +99,25 @@ pub(super) struct Held {
 /// count is not short; the short of it as likely as not (D66: a side
 /// under `each_side` occasions is doubted by what it lacks).
 pub(super) fn chance(rules: &Content, mind: &Mind, who: BodyId, day: At) -> i64 {
-    let (answered, occasions) = mind.pages.answers_of(who, day);
+    doubted(rules, mind.pages.answers_of(who, day))
+}
+
+/// What the act with `who` gives `mind` of what its body signals, per
+/// mille: what its count of the acts lived with that person says, read
+/// as [`chance`] reads its answers (the short of a count as likely as
+/// not). The mind sees nothing of the other's body: it learns what that
+/// one brings by what it received.
+pub(super) fn gives(rules: &Content, mind: &Mind, who: BodyId, day: At) -> i64 {
+    doubted(rules, mind.pages.gives_of(who, day))
+}
+
+/// A count of a person read: its value as far as it is not short, the
+/// short of it as likely as not (D66).
+fn doubted(rules: &Content, (value, occasions): (i64, u64)) -> i64 {
     let each_side = rules.needs.causes.as_ref().map_or(3, |c| c.each_side);
     let need = i64::from(each_side.max(1)) * 1000;
     let held = i64::try_from(occasions).unwrap_or(i64::MAX).min(need);
-    (answered * held + 500 * (need - held)) / need
+    (value * held + 500 * (need - held)) / need
 }
 
 /// `mind`'s ask ended without the act (it waits turned to that person no
@@ -142,18 +172,33 @@ pub(super) fn wakes(
 }
 
 /// What the act for two with `who` standing at `at` is to `mind` now: its
-/// piece, worth the desire of its body it would calm (`felt`, per mille).
+/// piece, worth what it holds the act with that person to calm of its
+/// body's desire (`felt`, per mille). `turned`: that person is seen
+/// turned to it.
 fn piece(
     rules: &Content,
     mind: &Mind,
     (who, at): (BodyId, Pos),
     (felt, day): (u32, At),
+    turned: bool,
 ) -> Option<Piece> {
     let desire = rules.needs.desire.as_ref()?;
-    // At the chance that person answers, by what was lived with it.
-    let gain =
-        i64::from(desire.worth_permille) * i64::from(felt) * chance(rules, mind, who, day) / 1000;
-    Some(Piece::embrace(at, who, u64::from(desire.act_minutes), gain))
+    // At the chance that person answers, by what was lived with it; one
+    // seen turned to it has answered.
+    let chance = if turned {
+        1000
+    } else {
+        chance(rules, mind, who, day)
+    };
+    let calmed =
+        i64::from(desire.worth_permille) * i64::from(felt) * gives(rules, mind, who, day) / 1000;
+    let piece = Piece::embrace(
+        at,
+        who,
+        u64::from(desire.act_minutes),
+        calmed * chance / 1000,
+    );
+    Some(if turned { piece.turned() } else { piece })
 }
 
 /// The act for two the body `id` at `here` is offered now, if a person
@@ -190,7 +235,8 @@ pub(super) fn offer(
             continue;
         }
         in_sight |= mind.pages.first_of(Need::Desire) == Some(other.id());
-        if let Some(p) = piece(rules, mind, (other.id(), other.pos()), felt) {
+        let turned = other.turned_to() == Some(id) && within(other.pos(), here, 1);
+        if let Some(p) = piece(rules, mind, (other.id(), other.pos()), felt, turned) {
             weigh(p);
         }
     }
@@ -205,7 +251,7 @@ pub(super) fn offer(
             .find(|c| c.who == who)
             .and_then(Close::last_seen)
         && !within(seen.at, here, sight)
-        && let Some(p) = piece(rules, mind, (who, seen.at), felt)
+        && let Some(p) = piece(rules, mind, (who, seen.at), felt, false)
     {
         weigh(p);
     }
@@ -295,10 +341,17 @@ impl Brains {
                     }
                 }
                 Event::Embraced {
-                    body, with, calmed, ..
+                    body,
+                    with,
+                    calmed,
+                    signal,
+                    ..
                 } => {
                     let day = At::of(world, rules);
-                    for (who, other, felt) in [(body, with, calmed.0), (with, body, calmed.1)] {
+                    for (who, other, felt, own) in [
+                        (body, with, calmed.0, signal.0),
+                        (with, body, calmed.1, signal.1),
+                    ] {
                         let Some(mind) = self.minds.get_mut(&who) else {
                             continue;
                         };
@@ -307,6 +360,12 @@ impl Brains {
                         left(mind, Some(other), day);
                         mind.pages.asked(other, true, day);
                         mind.pages.act(other, world.today());
+                        // What it received of what its body signalled:
+                        // what that person brought, as it lived it.
+                        if own > 0 {
+                            let share = i64::from(felt) * 1000 / i64::from(own);
+                            mind.pages.gave(other, share, day);
+                        }
                         let gain = i64::from(desire.worth_permille) * i64::from(felt);
                         mind.pages.moved(
                             Need::Desire,
@@ -371,5 +430,104 @@ mod tests {
         settle(&mut mind, At::on((day, season), 0));
         assert_eq!(mind.embrace.asked, Some(who));
         assert_eq!(chance(&mind, day), before);
+    }
+    /// The case the runs cannot show apart: two in its sight alike in
+    /// everything but what was lived. What the act with a person gives is
+    /// counted as its answers are: never lived, as likely as not; the
+    /// acts lived say the rest, and the one whose acts calmed the most of
+    /// what its body signalled is the one its weighing is offered.
+    #[test]
+    fn of_two_in_sight_the_act_is_offered_with_the_one_whose_acts_gave_the_most() {
+        use crate::content::Sex;
+        use crate::map::{Map, Terrain};
+        use crate::time::Calendar;
+        let mut rules = Content::sample();
+        rules.needs = ron::from_str(include_str!("../../../../content/needs.ron")).unwrap();
+        let each_side = rules.needs.causes.as_ref().map_or(3, |c| c.each_side);
+        let calendar = Calendar::new(1, 2400).unwrap().with_cycle(8, 1).unwrap();
+        let mut world = World::empty(calendar, Map::filled(64, 64, Terrain::Grass));
+        let per_day = world.calendar().ticks_per_day();
+        let year = u64::from(world.calendar().days_per_age_year());
+        world.tick.0 = 40 * year * per_day + per_day / 4;
+        let here = Pos::new(10, 10);
+        let me = world.spawn_body(here);
+        let one = world.spawn_body(Pos::new(11, 10));
+        let other = world.spawn_body(Pos::new(9, 10));
+        world.set_birth(me, 30 * year, Sex::Male);
+        world.set_birth(one, 30 * year, Sex::Female);
+        world.set_birth(other, 30 * year, Sex::Female);
+        let day = At::of(&world, &rules);
+        let offered = |mind: &Mind| {
+            let body = world.body(me).unwrap();
+            offer(&world, &rules, (me, body, here), mind).and_then(|(_, r)| r.piece.who())
+        };
+        let mut mind = Mind::new(here);
+        assert_eq!(gives(&rules, &mind, one, day), 500, "never lived");
+        // Both answered as often; the acts with `one` calmed the whole
+        // of what its body signalled, those with `other` a fifth.
+        let lived = |mind: &mut Mind, whole: BodyId, fifth: BodyId| {
+            mind.pages = super::super::page::Pages::default();
+            for _ in 0..each_side {
+                for (who, share) in [(whole, 1000), (fifth, 200)] {
+                    mind.pages.asked(who, true, day);
+                    mind.pages.gave(who, share, day);
+                }
+            }
+        };
+        lived(&mut mind, one, other);
+        assert_eq!(gives(&rules, &mind, one, day), 1000);
+        assert_eq!(gives(&rules, &mind, other, day), 200);
+        assert_eq!(offered(&mind), Some(one));
+        lived(&mut mind, other, one);
+        assert_eq!(offered(&mind), Some(other));
+    }
+
+    /// What is seen is not doubted: one seen turned to it has answered,
+    /// its act priced whole whatever its count of that one's answers.
+    #[test]
+    fn one_seen_turned_to_it_has_answered() {
+        use crate::content::Sex;
+        use crate::map::{Map, Terrain};
+        use crate::time::Calendar;
+        use crate::{Event, Intention};
+        let mut rules = Content::sample();
+        rules.needs = ron::from_str(include_str!("../../../../content/needs.ron")).unwrap();
+        let calendar = Calendar::new(1, 2400).unwrap().with_cycle(8, 1).unwrap();
+        let mut world = World::empty(calendar, Map::filled(64, 64, Terrain::Grass));
+        let per_day = world.calendar().ticks_per_day();
+        let year = u64::from(world.calendar().days_per_age_year());
+        world.tick.0 = 40 * year * per_day + per_day / 4;
+        let (here, beside) = (Pos::new(10, 10), Pos::new(11, 10));
+        let me = world.spawn_body(here);
+        let her = world.spawn_body(beside);
+        world.set_birth(me, 30 * year, Sex::Male);
+        world.set_birth(her, 30 * year, Sex::Female);
+        let mut mind = Mind::new(here);
+        let day = At::of(&world, &rules);
+        let offered = |world: &World, mind: &Mind| {
+            let body = world.body(me).unwrap();
+            offer(world, &rules, (me, body, here), mind).map(|(b, _)| b)
+        };
+        let doubted = offered(&world, &mind).expect("as likely as not");
+        // Never answered, by its count: nothing is expected of her.
+        for _ in 0..3 {
+            mind.pages.asked(her, false, day);
+        }
+        assert_eq!(chance(&rules, &mind, her, day), 0);
+        assert_eq!(offered(&world, &mind), None);
+        // She turns to it: seen, she has answered.
+        let mut events = Vec::new();
+        world.queue(Intention::Embrace {
+            body: her,
+            other: me,
+        });
+        world.step(&rules, &mut events);
+        assert!(
+            events
+                .iter()
+                .any(|e| matches!(e, Event::EmbraceAsked { .. }))
+        );
+        let whole = offered(&world, &mind).expect("she is turned to it");
+        assert!(whole > doubted, "{whole} {doubted}");
     }
 }

@@ -352,6 +352,9 @@ pub(super) struct Piece {
     /// A meal of a thing lying: the thing, whose it believes it read by
     /// the meal's weighing ([`super::heap::against`]).
     thing: Option<ItemId>,
+    /// An act for two: that person is seen turned to it ([`super::desire`]:
+    /// what is seen is not doubted). No wait is expected of it.
+    turned: bool,
 }
 
 impl Piece {
@@ -369,6 +372,15 @@ impl Piece {
             keeps: 0,
             kg_kj: 0,
             thing: None,
+            turned: false,
+        }
+    }
+
+    /// The same piece, an act for two with one seen turned to it.
+    pub(super) fn turned(self) -> Self {
+        Piece {
+            turned: true,
+            ..self
         }
     }
 
@@ -1035,6 +1047,7 @@ pub(super) fn gather_at(mind: &Mind, kj: u64, (at, store, want_kj): (Pos, bool, 
         keeps: 0,
         kg_kj: 0,
         thing: None,
+        turned: false,
     }
 }
 
@@ -1118,6 +1131,7 @@ pub(super) fn held(
                 keeps: 0,
                 kg_kj: 0,
                 thing: None,
+                turned: false,
             }),
         };
     }
@@ -1849,11 +1863,15 @@ impl<'a> Laws<'a> {
                     return;
                 };
                 let person = (Holder::Person, expect::person(who));
-                let least = self
-                    .mind
-                    .expect
-                    .of(Holder::Person)
-                    .least(person.1, self.today);
+                // One seen turned to it has answered: no wait.
+                let least = if p.turned {
+                    0
+                } else {
+                    self.mind
+                        .expect
+                        .of(Holder::Person)
+                        .least(person.1, self.today)
+                };
                 // Awake all along, the night too: its wait still, the
                 // act at its effort.
                 self.pass(s, least.saturating_sub(minutes), Spend::Awake, person);
@@ -3868,6 +3886,7 @@ mod tests {
             keeps: 0,
             kg_kj: 0,
             thing: None,
+            turned: false,
         }
     }
 
@@ -4130,6 +4149,7 @@ mod tests {
                 keeps: 0,
                 kg_kj: 0,
                 thing: None,
+                turned: false,
             };
             let rival = (
                 1,
@@ -4468,8 +4488,10 @@ mod tests {
         assert!(asked >= 1, "one turned to the other");
         assert_eq!(made.len(), 1, "the other answered: the act");
         assert!(made[0].0 > 0 && made[0].1 > 0, "{made:?}");
-        assert_eq!(felt(&world, woman), 0, "calmed");
-        assert_eq!(felt(&world, man), 0, "calmed");
+        // Each calmed in the share the other was awake too: the one who
+        // brought less is calmed whole, the other keeps the rest.
+        assert_eq!(made[0].0, made[0].1);
+        assert_eq!(felt(&world, woman).min(felt(&world, man)), 0, "calmed");
         // Lot 2's door wrote the good of the act, and nothing else of it.
         let worth = i64::from(rules.needs.desire.as_ref().unwrap().worth_permille);
         for (who, other, calmed) in [(woman, man, made[0]), (man, woman, made[0])] {
@@ -4480,6 +4502,16 @@ mod tests {
             );
             assert_eq!(brains.minds[&who].pages.first_of(Need::Desire), Some(other));
         }
+        // What each received of what its body signalled is counted on
+        // the page it holds of the other: one occasion, the one who
+        // brought less having received the whole of its own.
+        let at = super::super::soi::At::of(&world, &rules);
+        let shares = [(woman, man), (man, woman)].map(|(who, other)| {
+            let (share, occasions) = brains.minds[&who].pages.gives_of(other, at);
+            assert!(occasions > 0, "one act lived");
+            share
+        });
+        assert_eq!(shares.into_iter().max(), Some(1000), "{shares:?}");
     }
 
     /// The edge the runs cannot show cleanly (24 December 2026,
