@@ -11265,7 +11265,7 @@ impl Brains {
                     mind.learn_kin(o, k, b.born_day());
                     if k == Kinship::Spouse {
                         let nights = founders_nights(world, rules, (a, b));
-                        mind.nights_before(rules, o, nights, lives);
+                        mind.nights_before(rules, (o, b.born_day()), nights, lives);
                         // The same nights, each an occasion it lay in
                         // its night (D79, in shadow).
                         let nights = u64::try_from(nights).unwrap_or(0);

@@ -39,7 +39,9 @@
 //! 1994: a season of nights with one makes half of one). No act is
 //! counted here. The hours fade at a dawn apart, and **kin's hours never
 //! fall below the highest they reached** (Roberts and Dunbar 2011); the
-//! page fades for kin as for anyone. One with an hour held or more is « us »
+//! page fades for kin as for anyone. **A spouse is a companion, not kin**
+//! (the appreciation's lot 7, 29 December 2026): known as its spouse, held
+//! by what was lived with it as anyone is, its hours fading apart. One with an hour held or more is « us »
 //! ([`Close::us`]). Nothing here weighs a move: the four lacks of
 //! [`super::worlds::ties`] read these numbers. Nobody is read in
 //! another's mind, nor in the world: who lives where, alive or not, is
@@ -60,7 +62,9 @@ pub(super) struct Close {
     pub(super) weight: i32,
     /// Kin: the most hours it ever held of it (it never falls below).
     pub(super) peak: i32,
-    /// Kin: its spouse, a parent, a child, a brother or a sister.
+    /// Kin: a parent, a child, a brother or a sister. Never its spouse,
+    /// a companion held by what was lived with it (the appreciation's lot
+    /// 7, 29 December 2026).
     pub(super) kin: bool,
     /// A child of its own (kin), cared for by the curve at its age.
     pub(super) child: bool,
@@ -242,8 +246,19 @@ pub(super) enum Kinship {
     /// told by that parent.
     Sibling,
     /// A child of its child: told by its child. Not of the notebook's kin
-    /// (its spouse, parents, children, brothers and sisters).
+    /// (parents, children, brothers and sisters).
     Grandchild,
+}
+
+impl Kinship {
+    /// Whether one known so is kin in the notebook ([`Close::kin`]): a
+    /// parent, a child, a brother or a sister. A spouse is known as its
+    /// spouse and held as anyone is, by what was lived with it (the
+    /// appreciation's lot 7, 29 December 2026); a grandchild is known,
+    /// nothing more.
+    pub(super) fn of_notebook(self) -> bool {
+        matches!(self, Self::Parent | Self::Child | Self::Sibling)
+    }
 }
 
 impl Mind {
@@ -288,7 +303,7 @@ impl Mind {
                 let kin = self
                     .known_kin
                     .iter()
-                    .any(|k| k.0 == s.who && k.1 != Kinship::Grandchild);
+                    .any(|k| k.0 == s.who && k.1.of_notebook());
                 let child = self
                     .known_kin
                     .iter()
@@ -425,14 +440,16 @@ impl Mind {
     }
 
     /// It learns `who`, born on `born`, is its `kinship` (D6): known from
-    /// now on, in its notebook as kin (never faded nor forgotten), with
-    /// what they lived, nothing more.
+    /// now on; a parent, a child, a brother or a sister in its notebook as
+    /// kin (never faded nor forgotten), with what they lived, nothing
+    /// more. A spouse is known as its spouse and nothing is written in
+    /// the notebook: what was lived with it holds it there, as anyone.
     pub(super) fn learn_kin(&mut self, who: BodyId, kinship: Kinship, born: i64) {
         if self.known_kin.iter().any(|k| k.0 == who) {
             return;
         }
         self.known_kin.push((who, kinship));
-        if kinship == Kinship::Grandchild {
+        if !kinship.of_notebook() {
             return;
         }
         let child = kinship == Kinship::Child;
@@ -445,17 +462,19 @@ impl Mind {
         }
     }
 
-    /// The nights it lay with `who`, one of its kin, before the world
+    /// The nights it lay with `who`, its spouse, before the world
     /// began (the founders' start kit, [`super::founders_nights`]), in
     /// thousandths of a night: written on the page it holds of it as a
     /// night with one companion writes in play, the company of its night
     /// filled ([`Mind::full_night`]); and where `who` lay the last of
     /// those nights, `at`, where it lives as the mind knows (a night lain
-    /// near leaves it so in play, [`Brains::feel_own`]).
+    /// near leaves it so in play, [`Brains::feel_own`]): the memory of one
+    /// it lay near, in its notebook with no hour drawn yet, as a night
+    /// lain near leaves one there.
     pub(super) fn nights_before(
         &mut self,
         rules: &Content,
-        who: BodyId,
+        (who, born): (BodyId, i64),
         nights: i64,
         at: Option<Pos>,
     ) {
@@ -463,10 +482,14 @@ impl Mind {
             return;
         }
         let good = nights.saturating_mul(self.full_night(rules)) / 1000;
-        if let Some(c) = self.own.iter_mut().find(|c| c.who == who && c.kin) {
+        if let Some(c) = self.own.iter_mut().find(|c| c.who == who) {
             c.at = c.at.or(at);
-            self.pages.before(who, good);
+        } else {
+            let mut c = Close::new(who, 0, (false, false), born);
+            c.at = at;
+            self.own.push(c);
         }
+        self.pages.before(who, good);
     }
 
     /// Whether the mind doubts that `c` lives at `at` (D79 amended, 28
@@ -896,6 +919,72 @@ mod tests {
         assert_eq!(mind.refuge(&rules, BodyId(3)), 0);
         assert!(mind.close(BodyId(3)).unwrap().us());
         assert!(!close(4, 0, false).us());
+    }
+
+    #[test]
+    fn a_companion_is_held_by_what_was_lived_fed_it_holds_unfed_it_fades() {
+        // The appreciation's lot 7 (29 December 2026): a tie that is no
+        // longer fed fades, the spouse's as anyone's. A wedding writes
+        // nothing in the notebook; it is known, that is all.
+        let mut rules = rules();
+        rules.needs.company = crate::content::Company::placeholders();
+        let (spouse, friend, sister) = (BodyId(1), BodyId(2), BodyId(3));
+        let mut mind = Mind::new(Pos::new(0, 0));
+        mind.sociable = 60;
+        mind.learn_kin(spouse, Kinship::Spouse, 0);
+        mind.learn_kin(sister, Kinship::Sibling, 0);
+        assert!(mind.knows_kin(spouse, Kinship::Spouse));
+        assert!(mind.close(spouse).is_none(), "nothing lived, not held");
+        assert!(mind.close(sister).is_some_and(|c| c.kin));
+        // The founders' nights: its page, and one it lay near, no hour
+        // drawn; nothing lived at the next dawn, it is held no more.
+        let mut kit = mind.clone();
+        kit.nights_before(&rules, (spouse, 0), 112_000, Some(Pos::new(3, 3)));
+        assert_eq!(kit.refuge(&rules, spouse), 875);
+        let c = kit.close(spouse).copied().unwrap();
+        assert!(!c.kin && c.weight == 0 && c.at == Some(Pos::new(3, 3)));
+        kit.circle_dawn(&rules, &[], &|_| true);
+        assert!(kit.close(spouse).is_none());
+        // Fed, it holds: sixteen dawns lived with the three, the nights
+        // with the spouse and the friend each written on its page.
+        let keep = i64::from(rules.needs.moving.circle_keep_permille);
+        let night = mind.full_night(&rules);
+        let lived = [shared(1, 2), shared(2, 2), shared(3, 2)];
+        for _ in 0..16 {
+            mind.circle_dawn(&rules, &lived, &|_| true);
+        }
+        mind.pages.before(spouse, 16 * night);
+        mind.pages.before(friend, 16 * night);
+        let held = |m: &Mind, who| m.close(who).map(Close::hours);
+        assert_eq!(held(&mind, spouse), Some(32_000));
+        assert!(!mind.close(spouse).unwrap().kin);
+        assert_eq!(mind.refuge(&rules, spouse), 500);
+        // Unfed, it fades: a season of dawns apart, the spouse's hours
+        // and refuge fall as the friend's do, to the same; the sister
+        // holds her highest hours (the blood floor, till its own lot).
+        for _ in 0..16 {
+            mind.circle_dawn(&rules, &[], &|_| true);
+            mind.pages.dawn(keep, &|_| false);
+        }
+        let faded = held(&mind, spouse).unwrap();
+        assert!((14_000..=18_000).contains(&faded), "{faded}");
+        assert_eq!(held(&mind, friend), Some(faded));
+        assert_eq!(held(&mind, sister), Some(32_000));
+        let refuge = mind.refuge(&rules, spouse);
+        assert!((300..=360).contains(&refuge), "{refuge}");
+        assert_eq!(mind.refuge(&rules, friend), refuge);
+        // Fed again, it grows again.
+        mind.circle_dawn(&rules, &[shared(1, 2)], &|_| true);
+        assert_eq!(held(&mind, spouse), Some(faded + 2000));
+        // Long unfed, it is forgotten as anyone is; the sister never.
+        for _ in 0..400 {
+            mind.circle_dawn(&rules, &[], &|_| true);
+            mind.pages.dawn(keep, &|_| false);
+        }
+        assert!(mind.close(spouse).is_none() && mind.close(friend).is_none());
+        assert!(mind.close(sister).is_some());
+        assert_eq!(mind.refuge(&rules, spouse), 0);
+        assert!(mind.knows_kin(spouse, Kinship::Spouse), "still known");
     }
 
     #[test]
