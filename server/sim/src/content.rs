@@ -6071,6 +6071,18 @@ pub struct Life {
     /// when absent: nobody conceives.
     #[serde(default)]
     pub conceive_window_days: u32,
+    /// A woman's belly shows she is with child from this share of the
+    /// pregnancy on, per mille, in whole journées rounded up (D49,
+    /// amended 29 December 2026: what is evident of a body is what the
+    /// body shows). Absent or 0: from its first day, as before.
+    #[serde(default)]
+    pub shows_after_permille: u32,
+    /// The chance an act between a man and a woman gives a child, per
+    /// mille, as the founders' people hold it (the start kit's memory,
+    /// read once at the world's start and by nothing else; D49, amended
+    /// 29 December 2026). The world's own chance is `conceive_*`.
+    #[serde(default)]
+    pub act_gives_permille: u32,
     /// The dawns over which her energy balance is read (D49, amended 23
     /// December 2026, fertility follows the balance): her reserve left now
     /// against its value this many dawns ago, or her oldest dawn kept when
@@ -6139,6 +6151,8 @@ impl Default for Life {
             fertile_years: (0, 0),
             mate_within_tiles: 0,
             conceive_window_days: 0,
+            shows_after_permille: 0,
+            act_gives_permille: 0,
             conceive_gain_days: 1,
             conceive_percent_by_gain: Vec::new(),
             together_nights: 0,
@@ -7646,6 +7660,8 @@ impl Content {
             ("life.pregnancy_quarters", life.pregnancy_quarters),
             ("life.together_nights", life.together_nights),
             ("life.conceive_window_days", life.conceive_window_days),
+            ("life.shows_after_permille", life.shows_after_permille),
+            ("life.act_gives_permille", life.act_gives_permille),
         ] {
             at_most("needs.ron", field, value, THOUSAND)?;
         }

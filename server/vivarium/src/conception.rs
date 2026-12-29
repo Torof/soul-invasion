@@ -219,6 +219,13 @@ pub struct ConceptionProbe {
     /// his; those the register's father holds his; those another man
     /// holds his; those no man holds his.
     pub held: [u64; 5],
+    /// The living heads at the run's end, by what each holds of a child
+    /// to come (29 December 2026, `sim::brain` `child`): the founders
+    /// and those born in the run; of each, those who hold a length a
+    /// child takes, and those who hold that a child comes of an act.
+    pub lore: [[u64; 3]; 2],
+    /// The times a man began to believe a child to come his.
+    pub expecting: u64,
     /// The content's `conceive_gain_days`: the dawns her gain is read over.
     pub gain_days: u32,
     /// The women who met every condition at the dawn being stepped, with
@@ -249,7 +256,15 @@ impl ConceptionProbe {
 
     /// The run's end: who holds each living child born in the run his
     /// ([`ConceptionProbe::held`]).
-    pub fn end(&mut self, world: &World, brains: &sim::brain::Brains) {
+    pub fn end(&mut self, world: &World, content: &Content, brains: &sim::brain::Brains) {
+        for body in world.bodies() {
+            let (length, gives) = brains.child_lore(world, content, body.id());
+            let row = &mut self.lore[usize::from(self.born.contains(&body.id()))];
+            row[0] += 1;
+            row[1] += u64::from(length);
+            row[2] += u64::from(gives);
+        }
+        self.expecting = brains.expecting_begun();
         for child in world
             .bodies()
             .iter()
@@ -435,6 +450,15 @@ impl ConceptionProbe {
                 "register_father": self.held[2],
                 "another": self.held[3],
                 "nobody": self.held[4],
+            }),
+            "lore": json!({
+                "founders": self.lore[0][0],
+                "founders_length": self.lore[0][1],
+                "founders_act_gives": self.lore[0][2],
+                "born": self.lore[1][0],
+                "born_length": self.lore[1][1],
+                "born_act_gives": self.lore[1][2],
+                "expecting_begun": self.expecting,
             }),
             "births": self.births.len(),
             "birth_days": self.births,

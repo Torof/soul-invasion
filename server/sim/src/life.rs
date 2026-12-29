@@ -241,6 +241,19 @@ impl World {
         since_day.saturating_add(i64::try_from(days).unwrap_or(i64::MAX))
     }
 
+    /// Whether `woman` is seen with child (D49, amended 29 December
+    /// 2026): what is evident of a body is what the body shows, her
+    /// belly from `life.shows_after_permille` of the pregnancy on, in
+    /// whole journées rounded up (0: from its first day).
+    #[must_use]
+    pub fn shows_with_child(&self, rules: &Content, woman: &Body) -> bool {
+        woman.pregnant.is_some_and(|p| {
+            let days = self.due_day(rules, p.since_day).saturating_sub(p.since_day);
+            let after = (days * i64::from(rules.needs.life.shows_after_permille) + 999) / 1000;
+            self.today().saturating_sub(p.since_day) >= after
+        })
+    }
+
     /// The life rule's tick (D49), when `life` is on. At the start of a
     /// day: the unmarried of one hearth wed,
     /// the others court, a weak pregnant woman loses her

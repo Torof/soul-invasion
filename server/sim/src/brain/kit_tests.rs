@@ -226,14 +226,19 @@ fn the_father_is_a_belief_each_man_counts_back_at_the_birth_and_none_reads_the_r
     // begun, one whose act came while she was already with child, one
     // who made none and whom the world's register writes the father.
     use super::circle::{Kinship, Shared};
-    let (mut world, mut rules, ids) = camp(4);
+    let (mut world, mut rules, ids) = camp(6);
     (
         rules.needs.life.pregnancy_quarters,
         rules.needs.life.conceive_window_days,
-    ) = (3, 5);
+        rules.needs.life.shows_after_permille,
+    ) = (3, 5, 400);
     let (mother, early, late, written) = (ids[0], ids[1], ids[2], ids[3]);
+    // One more man whose act falls where the child began, who was never
+    // told how long a child takes nor that one comes of an act; and a
+    // woman whose child began this very journée.
+    let (untold, just) = (ids[4], ids[5]);
     let per_year = u64::from(world.calendar().days_per_age_year());
-    for &man in &[early, late, written] {
+    for &man in &[early, late, written, untold] {
         world.set_birth(man, 30 * per_year, Sex::Male);
     }
     let mut brains = Brains::new(7);
@@ -250,6 +255,17 @@ fn the_father_is_a_belief_each_man_counts_back_at_the_birth_and_none_reads_the_r
         .pages
         .act(mother, today - pregnancy - 1);
     mind(&mut brains, late).pages.act(mother, today - 1);
+    mind(&mut brains, untold)
+        .pages
+        .act(mother, today - pregnancy - 1);
+    mind(&mut brains, early).pages.act(just, today - 1);
+    // What their people's word left in each head (the start kit), but
+    // the one never told.
+    brains.founders_lore(&world, &rules);
+    mind(&mut brains, untold).child = super::child::Lore::default();
+    let at = super::soi::At::of(&world, &rules);
+    assert_eq!(mind(&mut brains, early).child.length(at), Some(pregnancy));
+    assert_eq!(mind(&mut brains, untold).child.length(at), None);
     let seen = |who: BodyId| Shared {
         who,
         points: 1000,
@@ -261,13 +277,25 @@ fn the_father_is_a_belief_each_man_counts_back_at_the_birth_and_none_reads_the_r
     // the child to come his, whenever it was; the third does not, nor a
     // woman who lay with her.
     assert!(world.set_pregnant(mother, today - pregnancy, written));
-    for &man in &[early, late, written] {
-        mind(&mut brains, man).note_kin(&world, (None, true), &[seen(mother)], (pregnancy, window));
+    // What is evident of a body is what the body shows: a child begun
+    // today shows nothing, whatever act he holds.
+    assert!(world.set_pregnant(just, today, written));
+    assert!(world.shows_with_child(&rules, world.body(mother).unwrap()));
+    assert!(!world.shows_with_child(&rules, world.body(just).unwrap()));
+    for &man in &[early, late, written, untold] {
+        mind(&mut brains, man).note_kin(
+            &world,
+            &rules,
+            (None, true),
+            &[seen(mother), seen(just)],
+            (window, at),
+        );
     }
-    let waits = |brains: &Brains, id| !brains.mind(id).unwrap().expecting.is_empty();
+    let waits = |brains: &Brains, id| brains.mind(id).unwrap().expecting.len();
     assert_eq!(
-        [early, late, written].map(|m| waits(&brains, m)),
-        [true, true, false]
+        [early, late, written, untold].map(|m| waits(&brains, m)),
+        [1, 1, 0, 0],
+        "an act held and the belly seen; no act; one who does not hold that a child comes of an act"
     );
     // The birth seen, the newborn in her arms: each counts back.
     let born = world.spawn_body(CAMP);
@@ -275,22 +303,24 @@ fn the_father_is_a_belief_each_man_counts_back_at_the_birth_and_none_reads_the_r
     world.set_parents(born, Some(mother), Some(written));
     brains.adopt_born(&world, &rules, born, mother);
     assert!(world.carry(mother, born));
-    for &man in &[early, late, written] {
+    for &man in &[early, late, written, untold] {
         mind(&mut brains, man).note_kin(
             &world,
+            &rules,
             (None, true),
             &[seen(mother), seen(born)],
-            (pregnancy, window),
+            (window, at),
         );
     }
     let his = |brains: &Brains, id| brains.mind(id).unwrap().knows_kin(born, Kinship::Child);
     assert_eq!(
-        [early, late, written].map(|m| his(&brains, m)),
-        [true, false, false],
-        "his act falls where the child began; too late; the register's father, no act"
+        [early, late, written, untold].map(|m| his(&brains, m)),
+        [true, false, false, false],
+        "his act falls where the child began by the length he holds; too late; the register's \
+         father, no act; one who holds no length counts nothing back"
     );
     // The belief of the child to come is dropped at the birth, yes or no.
-    assert!(!waits(&brains, early) && !waits(&brains, late));
+    assert_eq!([waits(&brains, early), waits(&brains, late)], [0, 0]);
     assert_eq!(brains.hold_theirs(&world, born), vec![early]);
     // The child holds its father the man who tells it so at the talk,
     // never the register's.
@@ -299,4 +329,47 @@ fn the_father_is_a_belief_each_man_counts_back_at_the_birth_and_none_reads_the_r
     let child = brains.mind(born).unwrap();
     assert!(child.knows_kin(early, Kinship::Parent));
     assert!(!child.knows_kin(written, Kinship::Parent) && !child.knows_kin(late, Kinship::Parent));
+}
+
+#[test]
+fn how_long_a_child_takes_and_what_an_act_gives_are_lived_and_told_at_the_fire() {
+    // The case no run shows (nobody born in a run is grown at its end): a
+    // head that holds nothing takes both beliefs from the word of one who
+    // lived them, and each occasion lived moves what an act is expected
+    // to give (the project lead, 22 December 2026: « une déception fait
+    // baisser l'espoir et un succès le fait monter »).
+    let (world, rules, ids) = camp(2);
+    let (mother, girl) = (ids[0], ids[1]);
+    let mut brains = Brains::new(7);
+    for &id in &ids {
+        brains.adopt_at(&world, &rules, id, CAMP);
+    }
+    let at = super::soi::At::of(&world, &rules);
+    let holds = |brains: &Brains, id| brains.child_lore(&world, &rules, id);
+    assert_eq!(holds(&brains, mother), (false, false));
+    // She lived it: a child begun in her, an act that gave it, the birth
+    // six journées later.
+    let m = mind(&mut brains, mother);
+    assert!(m.child.began(4) && !m.child.began(5));
+    m.child.act(true, at);
+    let since = m.child.ended().unwrap();
+    m.child.bore(since, 10, at);
+    assert_eq!(m.child.length(at), Some(6));
+    assert_eq!(holds(&brains, mother), (true, true));
+    assert_eq!(holds(&brains, girl), (false, false));
+    // Told at the fire: the girl holds both from then.
+    brains.sit_among_ids(&[mother, girl]);
+    brains.child_told(&world, &rules, &[mother, girl]);
+    assert_eq!(holds(&brains, girl), (true, true));
+    assert_eq!(mind(&mut brains, girl).child.length(at), Some(6));
+    // Told once: nothing new to tell at the next fire.
+    let before = mind(&mut brains, girl).child;
+    brains.child_told(&world, &rules, &[mother, girl]);
+    assert_eq!(mind(&mut brains, girl).child, before);
+    // Acts held no more with no child come: the hope goes down.
+    let chance = |brains: &mut Brains| mind(brains, mother).child.chance(at);
+    let first = chance(&mut brains);
+    mind(&mut brains, mother).child.act(false, at);
+    mind(&mut brains, mother).child.act(false, at);
+    assert!(chance(&mut brains) < first, "{first}");
 }

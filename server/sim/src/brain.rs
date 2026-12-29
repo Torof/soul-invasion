@@ -114,6 +114,7 @@ mod carer_tests;
 mod carry;
 mod carte;
 mod causes;
+mod child;
 mod circle;
 mod clock;
 pub mod coming;
@@ -4504,6 +4505,9 @@ pub struct Mind {
     /// never « at its home »; forgotten when it sees the child, or learns
     /// the mother dead.
     expecting: Vec<(BodyId, i64)>,
+    /// What it holds of a child to come ([`child`]): how long one takes,
+    /// what an act gives.
+    child: child::Lore,
     /// The good and the harm it saw of each person (the appreciation's
     /// law 2, [`page`]): the good makes the refuge each is to it
     /// ([`Mind::refuge`]).
@@ -4883,6 +4887,7 @@ impl Mind {
             joined_left: Vec::new(),
             hands_seen: Vec::new(),
             expecting: Vec::new(),
+            child: child::Lore::default(),
             pages: page::Pages::default(),
             home_share: (0, 0, Pos::new(0, 0)),
             known_kin: Vec::new(),
@@ -7854,6 +7859,8 @@ pub struct Brains {
     /// yet answered by its weighing: who asked, of whom ([`desire`]).
     embrace_asks: Vec<(BodyId, BodyId)>,
     soi_told: u64,
+    /// The times a man began to believe a child to come his (a measure).
+    expecting_begun: u64,
     /// The journées a body learnt what its effort costs from (K13).
     effort_learnt: u64,
     /// What the run counted of the sequels (D76; a measure).
@@ -9121,6 +9128,7 @@ impl Brains {
             belong_tally: belong::Tally::default(),
             embrace_asks: Vec::new(),
             soi_told: 0,
+            expecting_begun: 0,
             effort_learnt: 0,
             sequel_run: sequel::Run::default(),
             coming_run: coming::Run::default(),
@@ -11183,6 +11191,7 @@ impl Brains {
             raised_by_mother(world, rules, id, mind);
         }
         self.founders_kin(world, rules);
+        self.founders_lore(world, rules);
         self.see_dependent(world, rules);
     }
 
@@ -11760,11 +11769,11 @@ impl Brains {
             lived.insert(id, shared);
         }
         let deaths = &self.deaths;
-        // How long an act for two is held: the body's window and a
-        // pregnancy, the world's own lengths.
-        let life = &rules.needs.life;
-        let window = life.conceive_window_days;
-        let pregnancy = life.pregnancy_quarters * world.calendar().days_per_age_year() / 4;
+        // How long an act is held: the body's window and the length a
+        // child takes to come as the head itself holds it ([`child`]).
+        let window = i64::from(rules.needs.life.conceive_window_days);
+        let at = soi::At::of(world, rules);
+        let mut begun = 0;
         for (id, shared) in lived {
             let Some(mind) = self.minds.get_mut(&id) else {
                 continue;
@@ -11773,11 +11782,51 @@ impl Brains {
             let me = world.body(id);
             let spouse = me.and_then(Body::spouse);
             let man = me.is_some_and(|b| b.sex() == crate::Sex::Male);
+            let with_man = |w: BodyId| {
+                me.zip(world.body(w))
+                    .is_some_and(|(a, b)| child::man_and_woman(a, b))
+            };
+            // Her own body: a child begun in her is one success of what
+            // an act gives, of the acts she holds in her body's window
+            // before it, none can tell of which.
+            match me.and_then(Body::pregnant) {
+                Some(p) => {
+                    if mind.child.began(p.since_day) {
+                        mind.pages.acts_gave(
+                            (p.since_day.saturating_sub(window), p.since_day),
+                            &with_man,
+                        );
+                        mind.child.act(true, at);
+                    }
+                }
+                // With child no more: the child born of her since, the
+                // length she lived from the dawn her body told her.
+                None => {
+                    if let Some(since) = mind.child.ended()
+                        && let Some(born) = world
+                            .bodies()
+                            .iter()
+                            .filter(|b| b.mother() == Some(id) && b.born_day() > since)
+                            .map(Body::born_day)
+                            .max()
+                    {
+                        mind.child.bore(since, born, at);
+                    }
+                }
+            }
             let waiting: Vec<BodyId> = mind.expecting.iter().map(|e| e.0).collect();
-            let (pregnancy, window) = (i64::from(pregnancy), i64::from(window));
-            mind.pages
-                .forget_acts(world.today(), pregnancy + window, &|w| waiting.contains(&w));
-            mind.note_kin(world, (spouse, man), &shared, (pregnancy, window));
+            let span = mind.child.length(at).unwrap_or(0) + window;
+            // An act held no more, no child come of it: a
+            // disappointment of what an act gives.
+            for w in mind
+                .pages
+                .forget_acts(world.today(), span, &|w| waiting.contains(&w))
+            {
+                if with_man(w) {
+                    mind.child.act(false, at);
+                }
+            }
+            begun += mind.note_kin(world, rules, (spouse, man), &shared, (window, at));
             mind.circle_dawn(rules, &shared, &alive);
             mind.pages
                 .dawn(i64::from(moving.circle_keep_permille.min(1000)), &|who| {
@@ -11785,6 +11834,7 @@ impl Brains {
                 });
             mind.beds_dawn(&shared, near, today_u32(world));
         }
+        self.expecting_begun += begun;
         self.kin_told(world);
         // What it heard at the fire last evening is newer than the night
         // they still lay near it (lot 1 of the moves).
@@ -12383,6 +12433,7 @@ impl Brains {
             self.copies_told(world, rules, &present);
             self.stores_told(&present);
             self.soi_told(world, rules, &present);
+            self.child_told(world, rules, &present);
             self.deaths_told(world, rules, &present);
             for &id in &present {
                 self.imitate(world, rules, id, &present);

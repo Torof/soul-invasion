@@ -289,13 +289,44 @@ impl Pages {
     /// them it tells nothing of a child to come), but those made with
     /// one it is `waiting` a child of: what it noted when a thing began
     /// stays with the thing until its end.
-    pub(super) fn forget_acts(&mut self, today: i64, span: i64, waiting: &dyn Fn(BodyId) -> bool) {
+    ///
+    /// Whom each act let go was made with: no child came of it.
+    pub(super) fn forget_acts(
+        &mut self,
+        today: i64,
+        span: i64,
+        waiting: &dyn Fn(BodyId) -> bool,
+    ) -> Vec<BodyId> {
+        let mut gone = Vec::new();
         self.acts.retain(|&who, days| {
             if !waiting(who) {
+                let before = days.len();
                 days.retain(|&d| today - d <= span);
+                gone.extend(std::iter::repeat_n(who, before - days.len()));
             }
             !days.is_empty()
         });
+        gone
+    }
+
+    /// The acts it holds made with one `with` lets through, on the
+    /// journées `from` to `to`, are held no more: a child came of them,
+    /// none can tell of which. Whether there was one.
+    pub(super) fn acts_gave(
+        &mut self,
+        (from, to): (i64, i64),
+        with: &dyn Fn(BodyId) -> bool,
+    ) -> bool {
+        let mut any = false;
+        self.acts.retain(|&who, days| {
+            if with(who) {
+                let before = days.len();
+                days.retain(|d| !(from..=to).contains(d));
+                any |= days.len() < before;
+            }
+            !days.is_empty()
+        });
+        any
     }
 
     /// An ask made of `who` ended, `answered` or not: one occasion more
