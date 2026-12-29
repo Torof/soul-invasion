@@ -28,7 +28,7 @@ logs stay, out of the repository.
 | `soul-progress` | prints `~/.soul-progress`, the AI session's current task | « L'avancement » (read by the lab) |
 | `soul-runs PLAN` | the series launcher the lab absorbed (D52), and its `synthese.html` | « Les synthèses » (the pages) |
 | `soul-cap CMD` | runs a heavy command in a memory cage (`SOUL_MEM`, default 8G) | — |
-| `soul-run CMD` | runs a vivarium run when one of the run slots is free (`SOUL_RUN_SLOTS`, default 4) | — |
+| `soul-run CMD` | runs a vivarium run when one of the run slots is free (`SOUL_RUN_SLOTS`, default 6), each slot on its own core (`SOUL_RUN_CORES`, default 8 to 13) | — |
 | `soul-offscreen` | a Godot client on an invisible screen (headless Weston, else Xvfb) | — |
 | `soul-gpu-turn` | waits until no game client is open, and serialises frame-time measures | — |
 | `soul-cr FILE.md` | a markdown report as a styled HTML page beside it (`soul-cr-style.html`) | — |

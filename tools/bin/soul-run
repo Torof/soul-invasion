@@ -1,15 +1,25 @@
 #!/bin/bash
 # soul-run CMD...: runs a vivarium run when one of the run slots is free.
-# At most SOUL_RUN_SLOTS (default 4) runs at once on this machine; the others
+# At most SOUL_RUN_SLOTS (default 6) runs at once on this machine; the others
 # wait their turn. Each run still goes under soul-cap.
-SLOTS=${SOUL_RUN_SLOTS:-4}
+# Each slot has its own core (SOUL_RUN_CORES, default the efficiency cores
+# 8 to 13 of the lead's machine: the four fast cores stay for his desktop,
+# builds and tests), so two agents launching runs never share a core. A
+# command that pins itself (taskset inside CMD) still wins; do not do it.
+SLOTS=${SOUL_RUN_SLOTS:-6}
+read -r -a CORES <<< "${SOUL_RUN_CORES:-8 9 10 11 12 13}"
 DIR=~/.cache/soul-sim/run-slots; mkdir -p "$DIR"
 while true; do
   for i in $(seq 1 "$SLOTS"); do
     exec 9>"$DIR/slot$i"
     if flock -n 9; then
       echo "$(date +%H:%M:%S) slot $i: $*" > "$DIR/slot$i.who"
-      soul-cap "$@"; rc=$?
+      core=${CORES[$((i - 1))]:-}
+      if [ -n "$core" ] && [ "$core" -lt "$(nproc --all)" ]; then
+        taskset -c "$core" soul-cap "$@"; rc=$?
+      else
+        soul-cap "$@"; rc=$?
+      fi
       : > "$DIR/slot$i.who"
       exit $rc
     fi
