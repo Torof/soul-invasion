@@ -61,8 +61,11 @@ impl Lore {
     /// The journées a child takes to come, as it holds it; `None` for a
     /// head that holds no length.
     pub(super) fn length(&self, at: At) -> Option<i64> {
-        (self.takes.occasions(at.day) > 0)
-            .then(|| (self.takes.read(at.milli, at.day.1) + 500) / 1000)
+        if self.takes.occasions(at.day) > 0 {
+            Some((self.takes.read(at.milli, at.day.1) + 500) / 1000)
+        } else {
+            None
+        }
     }
 
     /// Whether it holds that a child comes of an act.
