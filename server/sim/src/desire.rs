@@ -38,13 +38,15 @@
 //! **Nothing shown, nothing said**: no client asks the act nor is told of
 //! it (two bodies stand side by side); the vivarium's report counts.
 //!
-//! **Provisional, named**: the moment of a body's last act is not stored
-//! (as its reserve at its last dawns is not): a world read back finds
-//! every body with no calm left. The field is asked of the project lead
-//! with the lot that changes the snapshot's format (D73).
+//! **What the act leaves**: the moment of a body's last act that calmed
+//! it, and in a woman's body what a man's act left
+//! ([`crate::life::Seed`]), both stored (29 December 2026, D73 amended).
 //!
-//! Conception is untouched in this lot: it stays the spouse within reach
-//! ([`crate::life`]) until the rhythm of the acts is measured (lot 4b).
+//! **The child comes from the act** (lot 3, 29 December 2026, D49
+//! amended): a woman conceives at a dawn of her body's window after an
+//! act with a man made to its end, by her own body's draw
+//! ([`crate::life`]); he is the father. Before, the world's written
+//! spouse within reach.
 
 use crate::content::{Content, Sex};
 use crate::r#gen::scatter::{self, purpose};
@@ -359,6 +361,17 @@ impl World {
             if felt.1 > 0 {
                 self.bodies[b].embraced_tick = Some(now);
             }
+            // What the act of a man and a woman leaves in her body: the
+            // one thing of it the direction of desire has no part in.
+            for (she, he) in [(a, b), (b, a)] {
+                if self.bodies[she].sex == Sex::Female && self.bodies[he].sex == Sex::Male {
+                    self.bodies[she].seed = Some(crate::life::Seed {
+                        man: self.bodies[he].id,
+                        tick: now,
+                        names: self.bodies[he].names,
+                    });
+                }
+            }
             events.push(Event::Embraced {
                 body: first,
                 with: second,
@@ -424,6 +437,67 @@ mod tests {
                 _ => None,
             })
             .collect()
+    }
+
+    /// The child comes from the act (the appreciation's lot 3, 29
+    /// December 2026), the law in a small world: a woman who made the act
+    /// with a man conceives at a dawn of her body's window and bears his
+    /// child, whoever the world wrote her spouse; one whose written
+    /// spouse stands beside her with no act bears none; an act of two
+    /// women leaves nothing.
+    #[test]
+    fn the_child_comes_from_the_act_and_its_father_is_the_man_of_the_act() {
+        let mut rules = rules();
+        rules.needs.life.conceive_percent_by_gain = vec![(0, 100)];
+        rules.needs.life.death_by_age = vec![(0, 0)];
+        rules.needs.life.childbirth_death_percent = 0;
+        let mut w = world();
+        w.set_life(true);
+        let (woman, man) = (
+            person(&mut w, 5, 25, Sex::Female),
+            person(&mut w, 4, 30, Sex::Male),
+        );
+        let husband = person(&mut w, 7, 27, Sex::Male);
+        let (wife, her_husband) = (
+            person(&mut w, 30, 25, Sex::Female),
+            person(&mut w, 31, 27, Sex::Male),
+        );
+        let (first, second) = (
+            person(&mut w, 40, 25, Sex::Female),
+            person(&mut w, 41, 25, Sex::Female),
+        );
+        let mut events = Vec::new();
+        assert!(w.wed_at_start(woman, husband, &mut events));
+        assert!(w.wed_at_start(wife, her_husband, &mut events));
+        let minutes = u64::from(rules.needs.desire.as_ref().unwrap().act_minutes) + 2;
+        events.extend(both_ask(&mut w, &rules, (woman, man), minutes));
+        events.extend(both_ask(&mut w, &rules, (first, second), minutes));
+        assert_eq!(acts(&events).len(), 2, "{events:?}");
+        assert_eq!(w.body(woman).unwrap().seed().map(|s| s.man), Some(man));
+        for id in [man, wife, first, second] {
+            assert_eq!(w.body(id).unwrap().seed(), None, "{id:?}");
+        }
+        // Her own body's draw falls at the next dawn; the child is born
+        // the content's quarters later, the man of the act its father.
+        let days = u64::from(rules.needs.life.pregnancy_quarters) * 2 + 2;
+        for _ in 0..days * 1_440 {
+            w.step(&rules, &mut events);
+        }
+        let born: Vec<(BodyId, BodyId)> = events
+            .iter()
+            .filter_map(|e| match *e {
+                Event::BodyBorn { mother, father, .. } => Some((mother, father)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(born, vec![(woman, man)], "one child, the act's");
+        let child = w.bodies().iter().find(|b| b.mother() == Some(woman));
+        assert_eq!(child.and_then(Body::father), Some(man));
+        assert_eq!(w.body(woman).unwrap().spouse(), Some(husband));
+        assert!(
+            w.body(wife).unwrap().pregnant().is_none(),
+            "no act, no child"
+        );
     }
 
     /// The lot's laws together, on the world's side (the appreciation's

@@ -1540,12 +1540,17 @@ pub struct Body {
     /// other order of its own. Never stored.
     #[serde(skip)]
     asks: Option<BodyId>,
-    /// The tick of its last act that calmed it ([`desire`]).
-    /// PROVISIONAL, named (D73): never stored, as its reserve's dawns
-    /// are not; a world read back finds it with no calm left. The stored
-    /// field is asked with the lot that changes the snapshot's format.
-    #[serde(skip)]
+    /// The tick of its last act that calmed it ([`desire`]). Stored
+    /// since 29 December 2026 (D73 amended; before, a world read back
+    /// found every body with no calm left). Absent from a snapshot when
+    /// none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     embraced_tick: Option<u64>,
+    /// What a man's last act left in a woman's body ([`life::Seed`]; D49,
+    /// amended 29 December 2026: the child comes from the act). Absent
+    /// from a snapshot when none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    seed: Option<life::Seed>,
     /// In an act for two under way ([`desire`]): awake and at its effort.
     /// Never stored, as the acts under way are not.
     #[serde(skip)]
@@ -1893,6 +1898,12 @@ impl Body {
     #[must_use]
     pub fn turned_to(&self) -> Option<BodyId> {
         self.asks
+    }
+
+    /// What a man's last act left in her body, if any ([`life::Seed`]).
+    #[must_use]
+    pub fn seed(&self) -> Option<life::Seed> {
+        self.seed
     }
 
     /// The child it carries unborn, if any (D49).
@@ -5065,6 +5076,7 @@ impl World {
             reserve_dawns: Vec::new(),
             asks: None,
             embraced_tick: None,
+            seed: None,
             acting: false,
             names: Names::default(),
             name_side: NameSide::Father,

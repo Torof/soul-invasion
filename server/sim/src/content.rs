@@ -6061,9 +6061,16 @@ pub enum Sex {
 pub struct Life {
     /// A woman conceives from the first age to the last, both included.
     pub fertile_years: (u32, u32),
-    /// Her spouse must be alive within this many tiles; a body takes a
-    /// spouse within as many.
+    /// A body takes a spouse within this many tiles (until 29 December
+    /// 2026 a woman also conceived only with her spouse alive within as
+    /// many: the child comes from the act since).
     pub mate_within_tiles: u32,
+    /// The journées a man's act leaves in a woman's body what can give a
+    /// child (D49, amended 29 December 2026: the child comes from the
+    /// act): the dawns after it her body's own draw may fall on. None
+    /// when absent: nobody conceives.
+    #[serde(default)]
+    pub conceive_window_days: u32,
     /// The dawns over which her energy balance is read (D49, amended 23
     /// December 2026, fertility follows the balance): her reserve left now
     /// against its value this many dawns ago, or her oldest dawn kept when
@@ -6139,6 +6146,7 @@ impl Default for Life {
         Self {
             fertile_years: (0, 0),
             mate_within_tiles: 0,
+            conceive_window_days: 0,
             conceive_gain_days: 1,
             conceive_percent_by_gain: Vec::new(),
             together_nights: 0,
@@ -7646,6 +7654,7 @@ impl Content {
             ("life.old_age_from_years", life.old_age_from_years),
             ("life.pregnancy_quarters", life.pregnancy_quarters),
             ("life.together_nights", life.together_nights),
+            ("life.conceive_window_days", life.conceive_window_days),
         ] {
             at_most("needs.ron", field, value, THOUSAND)?;
         }

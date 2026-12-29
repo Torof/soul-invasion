@@ -36,6 +36,27 @@ pub struct Pregnancy {
     pub father_names: Names,
 }
 
+/// What a man's act made to its end leaves in a woman's body (D49,
+/// amended 29 December 2026: the child comes from the act): for the
+/// body's window ([`crate::content::Life::conceive_window_days`]) her
+/// own draw of a dawn may give a child, and he is its father.
+///
+/// Simplified, said: only her last act with a man is kept (one who made
+/// the act with two men in the window bears the last one's child), and
+/// the window is flat (an act covers each of its dawns alike, where what
+/// a man leaves fades: Wilcox, Weinberg and Baird 1995).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Seed {
+    /// The man of the act.
+    pub man: BodyId,
+    /// The tick the act ended at.
+    pub tick: u64,
+    /// His names then, his own and his parents' (D72): the child's line
+    /// even if he dies before the birth.
+    #[serde(default, skip_serializing_if = "Names::is_empty")]
+    pub names: Names,
+}
+
 /// Tiles between two positions, the longer way (as a square reach).
 fn tiles_apart(a: Pos, b: Pos) -> i32 {
     (a.x - b.x).abs().max((a.y - b.y).abs())
@@ -111,10 +132,24 @@ impl World {
         parent_of(a, b) || parent_of(b, a) || share(a.mother, b.mother) || share(a.father, b.father)
     }
 
+    /// What a man's act left in `woman`'s body, while her body's window
+    /// lasts (`life.conceive_window_days` journées after the act): the one
+    /// condition of a conception that is not her own body's. The world's
+    /// rule and the vivarium's measures read the same.
+    #[must_use]
+    pub fn seed_held(&self, life: &crate::content::Life, woman: &Body) -> Option<Seed> {
+        let window = u64::from(life.conceive_window_days) * self.calendar.ticks_per_day();
+        woman
+            .seed
+            .filter(|s| self.tick.0.saturating_sub(s.tick) <= window)
+    }
+
     /// The conceptions of a night (D49, amended; O63, 4 December 2026), at
     /// each dawn: every woman of the content's fertile years, not weak,
-    /// carrying no infant and no unborn child, whose spouse is alive
-    /// within its reach that dawn, conceives with a chance a night drawn
+    /// carrying no infant and no unborn child, in whose body a man's act
+    /// is still held that dawn ([`World::seed_held`]; 29 December 2026,
+    /// the child comes from the act: before, her written spouse alive
+    /// within `mate_within_tiles`), conceives with a chance a night drawn
     /// from the seed, her id and the day. That chance is the one her
     /// reserve's gain gives for a quarter of an age-year (amended 25
     /// November 2026, see [`conceive_chance`]) spread over the quarter's
@@ -127,9 +162,8 @@ impl World {
         }
         let life = &rules.needs.life;
         let needs = &rules.needs;
-        let reach = i32::try_from(life.mate_within_tiles).unwrap_or(i32::MAX);
         let today = self.today();
-        let seed = self.life_dice();
+        let dice = self.life_dice();
         let mut conceived = Vec::new();
         let mut nightly = std::collections::BTreeMap::new();
         for woman in &self.bodies {
@@ -146,19 +180,16 @@ impl World {
             if self.bodies.iter().any(|b| b.carried_by == Some(woman.id)) {
                 continue;
             }
-            let Some(spouse) = woman.spouse.and_then(|s| self.body(s)) else {
+            let Some(seed) = self.seed_held(life, woman) else {
                 continue;
             };
-            if tiles_apart(spouse.pos(), woman.pos()) > reach {
-                continue;
-            }
             let ppm = *nightly
                 .entry(chance)
                 .or_insert_with(|| nightly_ppm(chance, nights));
-            if scatter::roll(seed, purpose::LIFE_CONCEIVE, &[u64::from(woman.id.0), day]) % MILLION
+            if scatter::roll(dice, purpose::LIFE_CONCEIVE, &[u64::from(woman.id.0), day]) % MILLION
                 < ppm
             {
-                conceived.push((woman.id, spouse.id, spouse.names));
+                conceived.push((woman.id, seed.man, seed.names));
             }
         }
         for (mother, father, father_names) in conceived {
@@ -871,6 +902,19 @@ mod tests {
         set(w, b, |body| body.spouse = Some(a));
     }
 
+    /// What an act of `man` with `woman` ended now leaves in her body
+    /// (the act itself is the desire's: [`crate::desire`]).
+    fn acted(w: &mut World, woman: BodyId, man: BodyId) {
+        let tick = w.tick.0;
+        set(w, woman, |b| {
+            b.seed = Some(Seed {
+                man,
+                tick,
+                names: Names::default(),
+            });
+        });
+    }
+
     /// A wife of 25 and her husband of 27, two tiles apart.
     fn couple_of(w: &mut World) -> (BodyId, BodyId) {
         let wife = person(w, 10, 5, 25, Sex::Female);
@@ -919,13 +963,20 @@ mod tests {
     }
 
     #[test]
-    fn a_fertile_fed_wife_with_her_husband_near_conceives_on_a_night_together() {
+    fn a_woman_conceives_at_a_dawn_after_an_act_with_a_man_who_is_the_father_and_never_without() {
         // A certain chance: the first dawn is enough (O63, 4 December
-        // 2026: any night, not the season's first ones).
+        // 2026: any night, not the season's first ones). The child comes
+        // from the act (29 December 2026): her husband beside her is
+        // nothing to her body; the man of the act is the father.
         let mut rules = fed_rules();
         certain(&mut rules);
         let mut w = world();
         let (wife, husband) = couple_of(&mut w);
+        let other = person(&mut w, 40, 5, 30, Sex::Male);
+        let lone = person(&mut w, 60, 5, 25, Sex::Female);
+        let lone_husband = person(&mut w, 61, 5, 27, Sex::Male);
+        wed(&mut w, lone, lone_husband);
+        acted(&mut w, wife, other);
         let mut events = Vec::new();
         to_season_start(&mut w, &rules, &mut events);
         to_dawn(&mut w, &rules, &mut events);
@@ -937,11 +988,13 @@ mod tests {
             pregnancy(&w, wife),
             Some(Pregnancy {
                 since_day: conceived,
-                father: husband,
+                father: other,
                 father_names: Names::default(),
             })
         );
-        assert_eq!(pregnancy(&w, husband), None, "a man does not");
+        assert_eq!(w.body(wife).unwrap().spouse, Some(husband));
+        assert_eq!(pregnancy(&w, lone), None, "no act, no child");
+        assert_eq!(pregnancy(&w, other), None, "a man does not");
         to_season_start(&mut w, &rules, &mut events);
         assert_eq!(
             pregnancy(&w, wife).map(|p| p.since_day),
@@ -960,33 +1013,36 @@ mod tests {
     }
 
     #[test]
-    fn a_husband_back_on_any_dawn_of_the_season_is_in_time() {
-        // Seasons of ten days (the tests' calendar has seasons of two).
-        // Away, never; back on the sixth dawn, that night (O63, 4 December
-        // 2026: before, only on the season's first four dawns).
+    fn an_act_is_held_for_the_bodys_window_and_no_longer() {
+        // The edge the runs cannot show: an act a tick older than the
+        // content's window at a dawn gives nothing; at the window, a child.
         let mut rules = fed_rules();
         certain(&mut rules);
-        let calendar = calendar().with_days_per_cycle(40).unwrap();
-        let mut w = World::empty(calendar, Map::filled(128, 16, Terrain::Grass));
-        w.set_life(true);
+        let mut w = world();
         let mut events = Vec::new();
-        let away = Pos::new(110, 5).centre();
         let (wife, husband) = couple_of(&mut w);
-        let home = w.body(husband).unwrap().at;
-        set(&mut w, husband, |b| b.at = away);
-        to_season_start(&mut w, &rules, &mut events);
-        for _ in 0..4 {
+        for _ in 0..8 {
             to_dawn(&mut w, &rules, &mut events);
         }
-        assert_eq!(w.time().day_of_season(), 4);
-        assert_eq!(pregnancy(&w, wife), None, "away every dawn");
-        set(&mut w, husband, |b| b.at = home);
+        let per_day = w.calendar().ticks_per_day();
+        let window = u64::from(rules.needs.life.conceive_window_days) * per_day;
+        assert_eq!(window, 5 * per_day, "the content's five journées");
+        let next_dawn = w.tick.0 + per_day;
+        acted(&mut w, wife, husband);
+        set(&mut w, wife, |b| {
+            b.seed.as_mut().unwrap().tick = next_dawn - window - 1;
+        });
         to_dawn(&mut w, &rules, &mut events);
-        assert_eq!(w.time().day_of_season(), 5);
+        assert_eq!(w.tick.0, next_dawn);
+        assert_eq!(pregnancy(&w, wife), None, "a tick past the window");
+        set(&mut w, wife, |b| {
+            b.seed.as_mut().unwrap().tick = next_dawn + per_day - window;
+        });
+        to_dawn(&mut w, &rules, &mut events);
         assert_eq!(
-            pregnancy(&w, wife).map(|p| p.since_day),
-            Some(w.today()),
-            "back on the sixth dawn: in time"
+            pregnancy(&w, wife).map(|p| p.father),
+            Some(husband),
+            "at the window's last dawn: in time"
         );
     }
 
@@ -1012,19 +1068,21 @@ mod tests {
     }
 
     #[test]
-    fn a_woman_too_old_weak_nursing_or_whose_husband_is_far_or_dead_does_not_conceive() {
+    fn a_woman_too_old_weak_or_nursing_does_not_conceive_and_one_whose_man_died_since_does() {
         let mut rules = fed_rules();
         certain(&mut rules);
         let mut events = Vec::new();
 
         let mut w = world();
-        let (wife, _) = couple_of(&mut w);
+        let (wife, husband) = couple_of(&mut w);
+        acted(&mut w, wife, husband);
         set(&mut w, wife, |b| b.born_day -= 25 * 8);
         to_season_start(&mut w, &rules, &mut events);
         assert_eq!(pregnancy(&w, wife), None, "fifty: past the fertile years");
 
         let mut w = world();
-        let (wife, _) = couple_of(&mut w);
+        let (wife, husband) = couple_of(&mut w);
+        acted(&mut w, wife, husband);
         // Her reserve as these rules size it: a woman's own share (D47).
         w.step(&rules, &mut events);
         let reserve = w.body(wife).unwrap().condition.reserve_j(&rules.needs);
@@ -1037,41 +1095,21 @@ mod tests {
         assert_eq!(pregnancy(&w, wife), None, "weak");
 
         let mut w = world();
-        let (wife, _) = couple_of(&mut w);
+        let (wife, husband) = couple_of(&mut w);
+        acted(&mut w, wife, husband);
         let infant = person(&mut w, 10, 5, 0, Sex::Female);
         assert!(w.carry(wife, infant));
         to_season_start(&mut w, &rules, &mut events);
         assert_eq!(pregnancy(&w, wife), None, "nursing an infant");
 
+        // What the act left is in her body: the man dead since is the
+        // father all the same.
         let mut w = world();
         let (wife, husband) = couple_of(&mut w);
-        set(&mut w, husband, |b| b.at = Pos::new(110, 5).centre());
-        to_season_start(&mut w, &rules, &mut events);
-        assert_eq!(
-            pregnancy(&w, wife),
-            None,
-            "her husband a hundred tiles away"
-        );
-
-        let mut w = world();
-        let (wife, husband) = couple_of(&mut w);
+        acted(&mut w, wife, husband);
         w.die(husband, Death::Starved, &rules, &mut events);
-        assert_eq!(w.body(wife).unwrap().spouse, Some(husband), "not known");
         to_season_start(&mut w, &rules, &mut events);
-        assert_eq!(pregnancy(&w, wife), None, "no husband");
-
-        let mut w = world();
-        let wife = person(&mut w, 10, 5, 25, Sex::Female);
-        let brother = person(&mut w, 11, 5, 25, Sex::Male);
-        set(&mut w, wife, |b| b.mother = Some(BodyId(900)));
-        set(&mut w, brother, |b| b.mother = Some(BodyId(900)));
-        to_season_start(&mut w, &rules, &mut events);
-        assert_eq!(
-            w.body(wife).unwrap().spouse,
-            None,
-            "a brother is no husband"
-        );
-        assert_eq!(pregnancy(&w, wife), None, "no husband, only a brother");
+        assert_eq!(pregnancy(&w, wife).map(|p| p.father), Some(husband));
     }
 
     #[test]
@@ -1109,6 +1147,7 @@ mod tests {
             let wife = person(&mut w, x, y, 25, Sex::Female);
             let husband = person(&mut w, x, y + 1, 27, Sex::Male);
             wed(&mut w, wife, husband);
+            acted(&mut w, wife, husband);
             wives.push(wife);
         }
         w.step(rules, &mut Vec::new());
@@ -1240,6 +1279,7 @@ mod tests {
                 let wife = person(&mut w, x, y, 25, Sex::Female);
                 let husband = person(&mut w, x, y + 1, 27, Sex::Male);
                 wed(&mut w, wife, husband);
+                acted(&mut w, wife, husband);
             }
             let mut events = Vec::new();
             assert!(w.time().is_season_start());

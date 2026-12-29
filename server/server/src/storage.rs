@@ -39,7 +39,7 @@ use sim::{CHUNK_SIZE, ChunkPos, Content, Pos, World};
 
 /// Version of the serialized `World` inside a snapshot. Bump on any change
 /// to `World`'s shape, and add a migration in `decode_world`.
-pub const SNAPSHOT_FORMAT_VERSION: u32 = 32;
+pub const SNAPSHOT_FORMAT_VERSION: u32 = 33;
 
 /// Version of a chunk's changes as stored (`encode_changes`). Bump on any
 /// change to their bytes, and read the old ones in `decode_changes`.
@@ -967,6 +967,7 @@ fn decode_world(format_version: u32, data: &str, content: &Content) -> Result<Wo
             29 => migrate_v29_to_v30(&data)?,
             30 => migrate_v30_to_v31(&data, content)?,
             31 => migrate_v31_to_v32(&data, content)?,
+            32 => migrate_v32_to_v33(data),
             _ => return Err(unsupported()),
         };
         version += 1;
@@ -1327,6 +1328,16 @@ fn migrate_v25_to_v26(data: String) -> String {
 /// points and last contact, each read as 0 when absent. A world saved
 /// before held no wound and no pain: the data is the same.
 fn migrate_v26_to_v27(data: String) -> String {
+    data
+}
+
+/// v33: what the act for two leaves on the bodies (the appreciation's
+/// lot 3, 29 December 2026; D49 and D73 amended): the tick of a body's
+/// last act that calmed it (`embraced_tick`) and, in a woman's body, what
+/// a man's last act left (`seed`: the man, the tick, his names), each
+/// left out when none. A world saved before loads with neither: every
+/// body with no calm left, no woman holding an act.
+fn migrate_v32_to_v33(data: String) -> String {
     data
 }
 
@@ -2829,6 +2840,55 @@ mod tests {
         insert_snapshot(&storage, 0, 27, &data.to_string());
         let back = storage.latest_world().unwrap().unwrap();
         assert_eq!(back.body(id).unwrap().condition().thirst.points(), 20);
+    }
+
+    #[test]
+    fn a_v32_world_holds_no_act_and_what_the_act_leaves_round_trips() {
+        // Lot 3 of the appreciation (29 December 2026): a world saved
+        // before holds nothing of an act; a man's act in a woman's body
+        // and each body's calm are saved and read back.
+        let dir = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../content"));
+        let content = Arc::new(crate::content::load(dir).expect("the repository's content"));
+        let calendar = Calendar::new(1, 1_440).unwrap();
+        let mut world = World::empty(calendar, sim::Map::filled(16, 16, sim::Terrain::Grass));
+        let (woman, man) = (
+            world.spawn_body(sim::Pos::new(4, 4)),
+            world.spawn_body(sim::Pos::new(5, 4)),
+        );
+        let year = u64::from(world.calendar().days_per_age_year());
+        world.set_birth(woman, 25 * year, sim::Sex::Female);
+        world.set_birth(man, 25 * year, sim::Sex::Male);
+        let old = serde_json::to_string(&world).unwrap();
+        assert!(!old.contains("seed") && !old.contains("embraced_tick"));
+        let mut storage = Sqlite::in_memory(content.clone()).unwrap();
+        insert_snapshot(&storage, 0, 32, &old);
+        let back = storage.latest_world().unwrap().unwrap();
+        assert_eq!(back.body(woman).unwrap().seed(), None);
+
+        let mut events = Vec::new();
+        world.queue(sim::Intention::Embrace {
+            body: woman,
+            other: man,
+        });
+        world.queue(sim::Intention::Embrace {
+            body: man,
+            other: woman,
+        });
+        let minutes = u64::from(content.needs.desire.as_ref().unwrap().act_minutes);
+        for _ in 0..minutes + 2 {
+            world.step(&content, &mut events);
+        }
+        let seed = world.body(woman).unwrap().seed().expect("the act's");
+        assert_eq!(seed.man, man);
+        let calm = |w: &World, id| w.calm_permille(&content, w.body(id).unwrap());
+        assert!(calm(&world, man) > 0 && calm(&world, woman) > 0);
+        storage.save_world(&world).unwrap();
+        let back = storage.latest_world().unwrap().unwrap();
+        assert_eq!(back.body(woman).unwrap().seed(), Some(seed));
+        assert_eq!(back.body(man).unwrap().seed(), None);
+        for id in [woman, man] {
+            assert_eq!(calm(&back, id), calm(&world, id), "{id:?}");
+        }
     }
 
     #[test]

@@ -363,8 +363,10 @@
     // Births, background deaths and kinship (lot 3 C, decided by the
     // project lead on 21 November 2026; D49). Placeholders (D30). Played
     // only in a world whose `life` is on: the vivarium's, never the game's.
-    // A woman of 16 to 42, not weak, carrying no infant, whose spouse is
-    // alive within 64 tiles, conceives with a chance by her energy balance
+    // A woman of 16 to 42, not weak, carrying no infant, in whose body a
+    // man's act is still held (conceive_window_days below; 29 December
+    // 2026: before, whose written spouse was alive within 64 tiles),
+    // conceives with a chance by her energy balance
     // (below) a quarter of an age-year, spread over its nights: each night
     // her spouse lies within reach is a draw of its own, the quarter's
     // nights together giving the quarter's chance (O63, 4 December 2026:
@@ -390,6 +392,14 @@
     life: (
         fertile_years: (16, 42), // réglé (no source)
         mate_within_tiles: 64, // réglé (no source)
+        // The child comes from the act (the project lead, 24 and 29
+        // December 2026; D49 amended): what a man's act leaves in a
+        // woman's body can give a child for 5 journées, the dawns her own
+        // body's draw may fall on (the fertile window of six days ending
+        // at ovulation, Wilcox, Weinberg and Baird 1995, read from its
+        // summary; on the lived clock, as the desire). SIMPLIFIED, said:
+        // flat over the window, where the chance fades with the days.
+        conceive_window_days: 5,
         // Fertility follows the energy balance, not the fat level (the
         // project lead, 23 December 2026; D49 amended): the ovary answers
         // the energy the body has to spare now. Among Nepali women only
