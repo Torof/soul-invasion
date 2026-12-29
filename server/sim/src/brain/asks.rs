@@ -274,6 +274,35 @@ pub(super) fn walk(world: &World, rules: &Content, mind: &Mind, (a, b): (Pos, Po
     )
 }
 
+/// All that [`walk`] reads beyond its two points: what an answer kept of
+/// walks is kept under ([`super::coming`]'s prices; the lightening pass,
+/// 28 December 2026). Whoever changes what [`walk`] reads changes this
+/// with it: a kept answer is checked against a fresh one in every test
+/// build.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct WalkReads {
+    detour: u64,
+    tile_umin: u64,
+    kilotile: u64,
+    floors: Vec<(super::expect::Address, u64, u32)>,
+    today: u32,
+    beliefs: (i64, u64),
+    m_per_hour: u32,
+}
+
+/// What [`walk`] reads of `mind` and of `world` now ([`WalkReads`]).
+pub(super) fn walk_reads(world: &World, rules: &Content, mind: &Mind) -> WalkReads {
+    WalkReads {
+        detour: mind.carte.detour_permille(),
+        tile_umin: mind.tile_umin,
+        kilotile: mind.walk(rules).kilotile,
+        floors: mind.expect.floors(Holder::Way),
+        today: today_u32(world),
+        beliefs: mind.soi.walk_beliefs(rules),
+        m_per_hour: super::worth::m_per_hour(world, rules),
+    }
+}
+
 /// The minutes of light of a journée in `world`'s season.
 pub(super) fn light(world: &World, rules: &Content) -> u64 {
     (1_440 * u64::from(rules.needs.night_from_percent.get(world.time().season)) / 100).max(1)

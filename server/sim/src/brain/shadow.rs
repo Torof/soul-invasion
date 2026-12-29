@@ -1405,6 +1405,47 @@ impl<'a> Laws<'a> {
         i64::from(self.needs.worth.felt(s.sleep, deep))
     }
 
+    /// What its thirst costs over `mi` minutes from `at` thousandths of a
+    /// point, `slept_i` of them asleep, no drink in them.
+    fn thirst_over(&self, at: i64, mi: i64, slept_i: i64) -> i128 {
+        let top = 100_000 - at.min(100_000);
+        let to_top = if self.thirst_rate > 0 {
+            top / self.thirst_rate
+        } else if top > 0 {
+            i64::MAX
+        } else {
+            0
+        };
+        let at_top = (mi - to_top.min(mi)).min(slept_i);
+        // Its thirst over the stretch is the area under its body's curve
+        // from its level at the start to its level at the end
+        // ([`ThirstLaw::over`]; 28 December 2026): the same hours without
+        // a drink cost the same however a list cuts them. Before, the
+        // whole stretch at its middle's level: the curve bends upwards
+        // from its threshold, so one long stretch was read under its
+        // pieces (seed 611, 547 minutes of light without a drink: staying
+        // 248,885, the same hours with a gathering and the walk home
+        // 351,500, the area 571,000 for both). At the gauge's top it
+        // rises no more: those minutes at the top's price. Its minutes
+        // awake, in their share of the stretch (a simplification, named:
+        // a stretch is all light or all night but for a walk across the
+        // fall of the night).
+        let from = at.min(100_000);
+        let to = (from + self.thirst_rate * mi).min(100_000);
+        let top = i128::from(self.thirst.per_minute(100_000));
+        let whole = if self.thirst_rate > 0 {
+            // Its minutes rising are its rise over its pace, to the
+            // fraction; the others at the top.
+            let rate = i128::from(self.thirst_rate);
+            (self.thirst.over(from, to, to - from)
+                + (i128::from(mi) * rate - i128::from(to - from)) * top)
+                / rate
+        } else {
+            i128::from(mi) * i128::from(self.thirst.per_minute(from))
+        };
+        whole * i128::from(mi - slept_i) / i128::from(mi.max(1)) + i128::from(at_top) * top
+    }
+
     /// `m` minutes pass: each need it does not serve rises and weighs by
     /// its own curve, the two summed; an effort is paid at the fatigue it
     /// feels, and its fatigues move by its body's law.
@@ -1467,17 +1508,7 @@ impl<'a> Laws<'a> {
         // is that list's cost, a truth of the body; before, the closed
         // form of what a sequence left lacking carried it).
         let awake_min = mi - slept_i;
-        let top = 100_000 - s.thirst.min(100_000);
-        let to_top = if self.thirst_rate > 0 {
-            top / self.thirst_rate
-        } else if top > 0 {
-            i64::MAX
-        } else {
-            0
-        };
-        let at_top = (mi - to_top.min(mi)).min(slept_i);
-        let thirst = i128::from(awake_min) * i128::from(self.thirst.per_minute(thirst_mid))
-            + i128::from(at_top) * i128::from(self.thirst.per_minute(100_000));
+        let thirst = self.thirst_over(s.thirst, mi, slept_i);
         // The pressing hunger, felt (E, 15 December 2026; lot S2, 16
         // December 2026, [`FoodLaw`]; felt hunger, 23 December 2026:
         // before, its appetite): a minute weighs its felt level ×
@@ -2164,6 +2195,43 @@ impl<'a> ThirstLaw<'a> {
             / i128::from(self.road)
             / 1_000_000;
         i64::try_from(w).unwrap_or(i64::MAX)
+    }
+
+    /// The area under its felt weight from an empty gauge to `thirst`
+    /// thousandths of a point: its price share in millionths (without the
+    /// price of death, its felt level), summed over each thousandth of a
+    /// point on the way up. The closed form of its curve: a power from the
+    /// threshold to the intolerable, whole from there.
+    fn area(&self, thirst: i64) -> i128 {
+        let (from, whole) = Self::span(self.worth);
+        let up = i128::from((thirst.min(whole) - from).max(0));
+        let past = i128::from((thirst.min(100_000) - whole).max(0));
+        if self.priced() {
+            up * i128::from(self.share(thirst.min(whole))) * 100 / i128::from(self.power + 100)
+                + past * 1_000_000
+        } else {
+            up * i128::from(self.worth.thirst_felt(thirst.min(whole))) / 2 + past * 100_000
+        }
+    }
+
+    /// What `minutes` of light cost while its thirst rises from `from` to
+    /// `to` thousandths of a point, in thousandths of a per mille of a day
+    /// of need: the area under [`ThirstLaw::per_minute`] along that rise,
+    /// exact, so the same rise cut into pieces sums to the same cost.
+    /// Without a rise, those minutes at its level.
+    pub(super) fn over(&self, from: i64, to: i64, minutes: i64) -> i128 {
+        let m = i128::from(minutes);
+        if to <= from {
+            return m * i128::from(self.per_minute(from));
+        }
+        let mean = |scale: i128| scale * (self.area(to) - self.area(from)) / i128::from(to - from);
+        if self.priced() {
+            mean(m * i128::from(self.death) * i128::from(self.rise))
+                / i128::from(self.road)
+                / 1_000_000
+        } else {
+            mean(m * i128::from(self.minute) * i128::from(self.need_percent)) / 10_000_000
+        }
     }
 
     /// What a drink at `thirst` thousandths of a point relieves, in
@@ -3539,6 +3607,68 @@ mod tests {
     }
 
     #[test]
+    fn the_same_hours_without_a_drink_cost_the_same_thirst_however_a_list_cuts_them() {
+        // 28 December 2026: its thirst over a stretch is the area under
+        // its body's curve, so one long rest and the same minutes cut into
+        // a walk, a gathering and rests sum to the same cost; before, each
+        // stretch at its middle's level, and the one long stretch was
+        // read well under its pieces.
+        use super::super::others::see_own;
+        let (world, rules, mut brains, id, _) = with_child(50);
+        let camp = world.bodies[0].pos();
+        see_own(&world, &rules, camp, brains.minds.get_mut(&id).unwrap());
+        let mind = brains.minds.get(&id).expect("its mind");
+        let body = world.body(id).expect("its body");
+        let night = Night {
+            bed: camp,
+            warmth: 0,
+        };
+        let dark = |_: Pos, _: Night| (0, 0);
+        let laws = Laws::of(&world, &rules, body, mind, None, (&dark, night));
+        let start = start_of(&world, &rules, (id, body), mind);
+        let (law, rate) = (laws.thirst, laws.thirst_rate);
+        assert!(rate > 0);
+        // The law: from below its threshold to the gauge's top and past
+        // it, whole or in pieces of any length.
+        let from = start.thirst.min(5_000);
+        let whole = law.over(from, from + rate * 2_000, 2_000);
+        let mut cut = 0;
+        let mut at = from;
+        for m in [14, 26, 475, 32, 1, 900, 552] {
+            cut += law.over(at, at + rate * m, m);
+            at += rate * m;
+        }
+        assert!(whole > 0);
+        assert!((whole - cut).abs() <= 7, "{whole} whole, {cut} cut");
+        // Not its middle's level: felt for the first time at the very end,
+        // the stretch costs something; never felt, nothing.
+        let line = i64::from(rules.needs.worth.thirst_felt_from) * 1000;
+        assert_eq!(law.over(0, line, 100), 0);
+        assert!(
+            law.over(line, line + rate * 400, 400)
+                > 400 * i128::from(law.per_minute(line + rate * 200))
+        );
+        // The weighing's reading, awake: one stretch and its pieces, to
+        // the gauge's top and past it; asleep, only its minutes at the top.
+        let at = start.thirst.min(5_000);
+        let all = 100_000 / rate + 300;
+        let one = laws.thirst_over(at, all, 0);
+        let (mut pieces, mut level, mut left) = (0, at, all);
+        for m in [14, 26, 475, 32, i64::MAX] {
+            let m = m.min(left);
+            pieces += laws.thirst_over(level, m, 0);
+            level = (level + rate * m).min(100_000);
+            left -= m;
+        }
+        assert!((one - pieces).abs() <= 5, "{one} whole, {pieces} cut");
+        assert_eq!(laws.thirst_over(line, 300, 300), 0);
+        assert_eq!(
+            laws.thirst_over(100_000, 300, 300),
+            300 * i128::from(law.per_minute(100_000))
+        );
+    }
+
+    #[test]
     fn a_stretch_is_cut_where_a_need_of_its_body_crosses_its_line_and_the_pot_fills_its_own() {
         // Weighing step 5 (23 December 2026), the shadow's reading: a
         // stretch ends at the minute its thirst begins to be felt, by the
@@ -3816,10 +3946,13 @@ mod tests {
             ),
             stays
         );
-        // Seen once and with little patience, the same nuts a long walk
-        // off: the weighing says no.
+        // Seen once and with little patience, the same nuts a walk off
+        // that the light does not hold there and back: the weighing says
+        // no. (28 December 2026: before, at 1,500 tiles, an hour's walk;
+        // that no was its thirst on the walk home, read above the same
+        // hours spent at home; the same hours cost the same thirst now.)
         assert_eq!(
-            for_later(Some(Fars::one(20, (30_000, 0), 200, 1)), 64, (0, 1_500)),
+            for_later(Some(Fars::one(20, (30_000, 0), 200, 1)), 64, (0, 9_000)),
             stays
         );
         assert_eq!(
@@ -3924,13 +4057,15 @@ mod tests {
     }
 
     #[test]
-    fn a_gatherer_not_yet_thirsty_drinks_before_two_hours_of_gathering() {
+    fn a_gatherer_not_yet_thirsty_gathers_its_two_hours_before_it_drinks() {
         // Thirst at 7, under the line it is felt from
         // (`worth.thirst_felt_from`, 10), the water a walk away: the same
-        // walk before or after its two hours of gathering, and drunk
-        // first its thirst is not felt through them (the projection, 23
-        // December 2026; before, the drink was kept for after).
-        assert_eq!(gatherer(7, 60), First::Rival(Step::Thirst));
+        // walk before or after its two hours of gathering. Its thirst is
+        // not felt through them either way; drunk after, less of it is
+        // left to rise through the rest of its day (28 December 2026, the
+        // thirst of a stretch its area: before, read at each stretch's
+        // middle, the drink came first).
+        assert_eq!(gatherer(7, 60), First::Held);
     }
 
     #[test]
