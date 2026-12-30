@@ -2464,8 +2464,8 @@ pub struct Report {
     /// The one weighing in shadow (lot 3.0, `--pesee`): written beside the
     /// JSON, not in it.
     pub pesee: Option<serde_json::Value>,
-    /// What is doubted read from what was lived alike, in shadow (30
-    /// December 2026, `sim::brain::alike`): the JSON's `doubt_alike`.
+    /// What is doubted read from what was lived alike (30 December
+    /// 2026, `sim::brain::alike`): the JSON's `doubt_alike`.
     pub doubt_alike: serde_json::Value,
     /// The scene of the theatre played, if one was asked (D74).
     pub scene: Option<theatre::Played>,
@@ -8219,7 +8219,7 @@ fn doubt_alike(world: &World, brains: &Brains, content: &Content) -> serde_json:
         "asks_known_yes": t.asks_known_yes,
         "askers": p.askers,
         "partner_above_stranger_now": p.above_now,
-        "partner_above_stranger_shadow": p.above_shadow,
+        "partner_above_stranger_half": p.above_half,
         "food": food,
     })
 }

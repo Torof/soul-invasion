@@ -12,19 +12,22 @@
 //! « as likely as not » only when it lived nothing alike. By its own
 //! counts only, never the world's truth, and with no new number.
 //!
-//! **Two kinds read**, each beside the present prior:
+//! **Two kinds read:**
 //!
 //! - **a person asked** ([`super::desire::chance`]): alike is its other
 //!   asks, of the other people, each count weighing by its occasions as
-//!   they are now ([`Pages::asks_alike`]);
+//!   they are now ([`Pages::asks_alike`]). **In force** (D66 amended 30
+//!   December 2026): the weighing reads it;
 //! - **a place it gathers at** ([`super::shadow::place_doubt`], the
 //!   doubt of a piece in the weighing): alike is its other places of
 //!   that kind, looked at since it saw this crop come on, bearing or
-//!   found bare ([`places_alike`]).
+//!   found bare ([`places_alike`]). **In shadow only**: this reading
+//!   overshoots on the scarce kinds and is not sound yet; the weighing
+//!   still reads the half.
 //!
-//! **Nothing here is read by a choice**: the counters ([`Tally`]) are
-//! filled where an ask ends and where a place is read standing there,
-//! and go to the measures. D66 is not amended.
+//! The counters ([`Tally`]) are filled where an ask ends and where a
+//! place is read standing there, and go to the measures: no choice
+//! reads them.
 
 use super::page::Pages;
 use super::soi::At;
@@ -32,8 +35,9 @@ use super::{Mind, PlaceKey};
 use crate::{BodyId, Content, World};
 use std::collections::BTreeMap;
 
-/// « As likely as not », per mille: the present prior (D66).
-const HALF: i64 = 500;
+/// « As likely as not », per mille: what is believed of a thing doubted
+/// with nothing lived alike (D66).
+pub(super) const HALF: i64 = 500;
 
 /// The steps of the histogram of the shadow's prior: 10 per mille each.
 pub const STEPS: usize = 101;
@@ -125,18 +129,6 @@ impl Tally {
 /// `prior` between 0 and 1000, as a count.
 fn clamped(prior: i64) -> u64 {
     u64::try_from(prior.clamp(0, 1000)).unwrap_or(0)
-}
-
-/// The chance, per mille, that `who` answers `mind`'s ask, as the shadow
-/// would read it: [`super::desire::chance`] with the short of its count
-/// believed from its other asks, as likely as not with none.
-pub(super) fn chance(rules: &Content, mind: &Mind, who: BodyId, day: At) -> i64 {
-    let (answered, occasions) = mind.pages.answers_of(who, day);
-    let each_side = rules.needs.causes.as_ref().map_or(3, |c| c.each_side);
-    let need = i64::from(each_side.max(1)) * 1000;
-    let held = i64::try_from(occasions).unwrap_or(i64::MAX).min(need);
-    let prior = mind.pages.asks_alike(Some(who), day).unwrap_or(HALF);
-    (answered * held + prior * (need - held)) / need
 }
 
 /// An ask `mind` made of `who` ends, `answered` or not: counted before
@@ -272,15 +264,16 @@ impl Pages {
 /// The askers and their main partner, for the measures: those holding an
 /// act with someone; of them, those whose partner of the most acts
 /// stands above a person never asked, as the weighing reads it and as
-/// the shadow would.
+/// the half read it before.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Partners {
     /// The minds holding an act with someone.
     pub askers: u64,
     /// Their main partner above a stranger, as the weighing reads it.
     pub above_now: u64,
-    /// The same, as the shadow would read it.
-    pub above_shadow: u64,
+    /// The same, the doubt read at the half (D66 before 30 December
+    /// 2026).
+    pub above_half: u64,
 }
 
 impl super::Brains {
@@ -299,6 +292,8 @@ impl super::Brains {
     #[must_use]
     pub fn alike_partners(&self, world: &World, rules: &Content) -> Partners {
         let day = At::of(world, rules);
+        let each_side = rules.needs.causes.as_ref().map_or(3, |c| c.each_side);
+        let need = i64::from(each_side.max(1)) * 1000;
         let mut out = Partners::default();
         for mind in self.minds.values() {
             let main = mind
@@ -311,12 +306,14 @@ impl super::Brains {
                 continue;
             };
             out.askers += 1;
-            if super::desire::chance(rules, mind, main, day) > HALF {
+            let stranger = mind.pages.asks_alike(None, day).unwrap_or(HALF);
+            if super::desire::chance(rules, mind, main, day) > stranger {
                 out.above_now += 1;
             }
-            let stranger = mind.pages.asks_alike(None, day).unwrap_or(HALF);
-            if chance(rules, mind, main, day) > stranger {
-                out.above_shadow += 1;
+            let (answered, occasions) = mind.pages.answers_of(main, day);
+            let held = i64::try_from(occasions).unwrap_or(i64::MAX).min(need);
+            if (answered * held + HALF * (need - held)) / need > HALF {
+                out.above_half += 1;
             }
         }
         out

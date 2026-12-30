@@ -34,8 +34,10 @@
 //! ask left unanswered, its wait ended by anything but the act, is one
 //! disappointment; an act, one success. A short count is doubted as
 //! D66's short counts are (under `each_side` occasions, the content's),
-//! and what is doubted is as likely as not: so is a person never asked,
-//! and one whose refusals have worn away. No threshold, no count of
+//! and what is doubted is believed from what it lived alike (D66 amended
+//! 30 December 2026, [`super::alike`]): a person never asked, and one
+//! whose count has worn away, by its asks of the other people; as likely
+//! as not only for one who has asked nobody else. No threshold, no count of
 //! refusals, no term to the wait: the chance prices the piece, and the
 //! weighing does the rest.
 //!
@@ -80,14 +82,17 @@ pub(super) struct Held {
 
 /// The chance, per mille, that `who` answers `mind`'s ask: what its count
 /// of that person says (asks answered over asks made), as far as the
-/// count is not short; the short of it as likely as not (D66: a side
-/// under `each_side` occasions is doubted by what it lacks).
+/// count is not short; the short of it by what it lived alike, its asks
+/// of the other people ([`super::page::Pages::asks_alike`]), as likely as
+/// not with none (D66: a side under `each_side` occasions is doubted by
+/// what it lacks).
 pub(super) fn chance(rules: &Content, mind: &Mind, who: BodyId, day: At) -> i64 {
     let (answered, occasions) = mind.pages.answers_of(who, day);
     let each_side = rules.needs.causes.as_ref().map_or(3, |c| c.each_side);
     let need = i64::from(each_side.max(1)) * 1000;
     let held = i64::try_from(occasions).unwrap_or(i64::MAX).min(need);
-    (answered * held + 500 * (need - held)) / need
+    let alike = mind.pages.asks_alike(Some(who), day);
+    (answered * held + alike.unwrap_or(super::alike::HALF) * (need - held)) / need
 }
 
 /// `mind`'s ask ended without the act (it waits turned to that person no
@@ -366,6 +371,18 @@ mod tests {
         // A success raises it.
         mind.pages.asked(who, true, At::on((day, season), 0));
         assert!(chance(&mind, day) > 0);
+        // What it doubts, it believes from what it lived alike: its asks
+        // of the other people; as likely as not with none.
+        let (new, at) = (BodyId(9), At::on((day, season), 0));
+        let mut other = Mind::new(Pos::new(0, 0));
+        assert_eq!(super::chance(&rules, &other, new, at), 500, "no other ask");
+        other.pages.asked(BodyId(7), true, at);
+        for _ in 0..3 {
+            other.pages.asked(BodyId(8), false, at);
+        }
+        assert_eq!(other.pages.asks_alike(Some(new), at), Some(250));
+        assert_eq!(super::chance(&rules, &other, new, at), 250, "one in four");
+        assert_eq!(other.pages.asks_alike(Some(BodyId(8)), at), Some(1000));
         // Still turned to that person: the ask has not ended.
         mind.embrace.asked = Some(who);
         mind.doing = super::super::Doing::Embracing(who);
