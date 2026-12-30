@@ -301,6 +301,7 @@ impl Mind {
         let keep = i64::from(moving.circle_keep_permille.min(1000));
         self.own.retain(|c| alive(c.who));
         self.expecting.retain(|&(m, _)| alive(m));
+        self.others.forget(&alive);
         for c in self
             .own
             .iter_mut()
@@ -471,7 +472,8 @@ impl Mind {
                     let began = born.saturating_sub(p);
                     (began.saturating_sub(window), began)
                 });
-            let his = span.is_some_and(|span| self.pages.acts_gave(span, &|w| w == carrier));
+            let his =
+                span.is_some_and(|span| !self.pages.acts_gave(span, &|w| w == carrier).is_empty());
             if let Some(at) = self
                 .expecting
                 .iter()
@@ -485,6 +487,9 @@ impl Mind {
             if his {
                 self.child.act(true, at);
                 self.learn_kin(s.who, Kinship::Child, born);
+                // The one he saw carrying it is its other parent to him
+                // ([`super::child::Others`]).
+                self.others.hold(s.who, carrier);
             }
         }
         expected

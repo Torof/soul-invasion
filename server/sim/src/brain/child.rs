@@ -57,6 +57,61 @@ pub(super) struct Lore {
     with_child: Option<i64>,
 }
 
+/// Who a head believes the other parent of each child of its own (D49,
+/// amended 30 December 2026, step 5 of the marriage label's leaving): the
+/// mother's belief is the mirror of the father's. **She** holds, from the
+/// dawn her body told her a child had begun, the men of the acts she
+/// held in her body's window before it (`to_come`): none can tell of
+/// which the child came, so she may hold several; at the birth she lived
+/// they are the child's father to her. **He** holds, of a child he
+/// counted his, the one he saw carrying it at his count-back. **The
+/// asymmetry, said**: she knows the beginning from her body and counts
+/// nothing back; he counts back at the birth by the length he holds. A
+/// founder holds what the world's past gave it. The register's father is
+/// read by no head.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(super) struct Others {
+    /// The men she believes the father of the child she bears.
+    to_come: Vec<BodyId>,
+    /// Each child of its own, and one it believes its other parent.
+    held: Vec<(BodyId, BodyId)>,
+}
+
+impl Others {
+    /// Her body told her a child had begun: the `men` of the acts she
+    /// held in the window before it.
+    pub(super) fn began(&mut self, men: Vec<BodyId>) {
+        self.to_come = men;
+    }
+
+    /// She bore `child`: those she believed the father of the child to
+    /// come are its father to her.
+    pub(super) fn bore(&mut self, child: BodyId) {
+        for man in self.to_come.clone() {
+            self.hold(child, man);
+        }
+    }
+
+    /// It holds `other` the other parent of its `child`.
+    pub(super) fn hold(&mut self, child: BodyId, other: BodyId) {
+        if !self.held.contains(&(child, other)) {
+            self.held.push((child, other));
+        }
+    }
+
+    /// Those it believes the other parent of its `child`: none, one or
+    /// several.
+    pub(super) fn of(&self, child: BodyId) -> impl Iterator<Item = BodyId> + '_ {
+        self.held.iter().filter(move |h| h.0 == child).map(|h| h.1)
+    }
+
+    /// A dawn: what it held of those it believes dead is held no more.
+    pub(super) fn forget(&mut self, alive: &dyn Fn(BodyId) -> bool) {
+        self.to_come.retain(|&m| alive(m));
+        self.held.retain(|&(c, o)| alive(c) && alive(o));
+    }
+}
+
 impl Lore {
     /// The journées a child takes to come, as it holds it; `None` for a
     /// head that holds no length.
