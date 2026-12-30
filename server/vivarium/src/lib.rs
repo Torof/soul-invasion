@@ -8675,10 +8675,13 @@ mod tests {
         // swing), the draw falls elsewhere on seed 5 and again on seed 1.
         // Seed 1 until 27 December 2026; since its body's signals wake a
         // thought (D84), the draw is missed on seeds 1, 3 and 4 of 1 to 7:
-        // seed 2.
+        // seed 2. Seed 2 until 30 December 2026; since its body eats and
+        // drinks what is at its hand while its hands work (the outing as
+        // lived, D83 amended), the draw is missed on seed 2 and falls
+        // again on seed 1.
         let settings = Settings {
             days: 6,
-            seed: 2,
+            seed: 1,
             ..small()
         };
         // Every body tries from its first dawn, in distress or not: what is
