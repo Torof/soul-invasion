@@ -33,7 +33,9 @@
 //!   the ones it is bound to (Bowlby 1969: the attachment system's set
 //!   goal is nearness, strongest at night; Hazan and Shaver 1987: the
 //!   mate as an attachment figure; the caregiving system answers the
-//!   young's alarm): its spouse, its person by its count (who fed it
+//!   young's alarm): the one it holds as its refuge (its figure as its
+//!   notebook holds it, lot 9 step 3, 30 December 2026; before, its
+//!   spouse by the world's register), its person by its count (who fed it
 //!   most), the ones it fed lately. The nearest of them it sees lying is
 //!   where it seeks its spot, before the flames and its fire. No distance
 //!   is written: the nearest free tile to them.
@@ -132,7 +134,7 @@ pub(super) struct Bed {
     woken: Option<u32>,
     /// The nights lain near one seen sick, not judged yet.
     pending: Vec<Pending>,
-    /// Tonight, the ones it is bound to (its spouse, its person, the
+    /// Tonight, the ones it is bound to (its refuge, its person, the
     /// ones it fed lately), sought in the night's alarm.
     own: Vec<BodyId>,
     /// It showed an illness at the last dawn.
@@ -440,14 +442,23 @@ fn around(
 }
 
 /// The ones `body` is bound to at night (D70, amended 3 December 2026),
-/// its alarm whole (the dark among it, D69): its spouse, its person by
-/// its count, the ones it fed lately; none when its alarm is not whole.
+/// its alarm whole (the dark among it, D69): the one it holds as its
+/// refuge, its person by its count, the ones it fed lately; none when its
+/// alarm is not whole. Its refuge is its figure as its notebook holds it
+/// ([`Mind::attachment`], nobody held dead, as [`choose_tonight`]'s reading;
+/// lot 9 step 3, 30 December 2026: before, its spouse by the world's
+/// register): never itself, and one dead it still holds is not seen
+/// lying, so binds it to nothing.
 fn own_ones(world: &World, rules: &Content, body: &crate::Body, mind: &Mind) -> Vec<BodyId> {
     let dark = world.dark_fear_permille(body.pos(), rules);
     if super::alarm_permille(world, rules, (body, mind), dark) < 1000 {
         return Vec::new();
     }
-    let mut own: Vec<BodyId> = body.spouse().into_iter().collect();
+    let mut own: Vec<BodyId> = mind
+        .attachment(world, rules, body, &|_| true)
+        .figure
+        .into_iter()
+        .collect();
     if rules.needs.dependence.decides() {
         own.extend(
             mind.dependence
@@ -806,6 +817,17 @@ mod tests {
         rules
     }
 
+    /// [`rules`] with the content's company and ties, by which a night
+    /// lain against one makes it a refuge.
+    fn rules_lived() -> Content {
+        let mut rules = rules();
+        let needs: crate::content::Needs =
+            ron::from_str(include_str!("../../../../content/needs.ron")).unwrap();
+        rules.needs.company = needs.company;
+        rules.needs.moving = needs.moving;
+        rules
+    }
+
     fn night() -> Lay {
         Lay {
             room_on: false,
@@ -985,9 +1007,53 @@ mod tests {
         assert!(mind.bed.tonight.is_some_and(|l| l.room_on));
     }
 
+    /// `who` held in `mind` as its refuge: of its own, nights lain
+    /// against it on its page.
+    fn refuge(rules: &Content, mind: &mut Mind, who: BodyId) {
+        mind.own.push(super::super::circle::Close {
+            who,
+            weight: 50_000,
+            peak: 50_000,
+            kin: true,
+            child: false,
+            born: 0,
+            at: None,
+            seen: None,
+            gone_from: None,
+            seen_gone: false,
+        });
+        mind.lay_with(rules, who, 16_000);
+    }
+
+    #[test]
+    fn at_night_it_is_bound_to_the_one_it_holds_as_its_refuge_not_to_its_written_spouse() {
+        // Lot 9 step 3 (30 December 2026): the world's register says Y,
+        // its notebook holds X as its refuge; its alarm whole in the
+        // dark, it is bound to X, and to nobody while it holds no one.
+        let rules = rules_lived();
+        let home = Pos::new(8, 8);
+        let mut w = World::empty(
+            Calendar::new(1, 2400).unwrap(),
+            Map::filled(20, 20, Terrain::Grass),
+        );
+        let me = w.spawn_body(home);
+        let x = w.spawn_body(Pos::new(11, 8));
+        let y = w.spawn_body(Pos::new(8, 11));
+        w.bodies[0].spouse = Some(y);
+        w.bodies[2].spouse = Some(me);
+        let per_day = w.calendar().ticks_per_day();
+        w.tick.0 = per_day - per_day / 50;
+        assert!(super::super::too_dark(&w, &rules, home), "night");
+        let mut mind = Mind::new(home);
+        let body = w.body(me).unwrap();
+        assert_eq!(own_ones(&w, &rules, body, &mind), vec![], "no one held");
+        refuge(&rules, &mut mind, x);
+        assert_eq!(own_ones(&w, &rules, body, &mind), vec![x]);
+    }
+
     #[test]
     fn in_the_dark_it_lies_by_its_spouse_its_room_kept_from_the_others_only() {
-        let rules = rules();
+        let rules = rules_lived();
         let home = Pos::new(8, 8);
         let mut w = World::empty(
             Calendar::new(1, 2400).unwrap(),
@@ -1004,6 +1070,7 @@ mod tests {
         w.tick.0 = per_day - per_day / 50;
         assert!(super::super::too_dark(&w, &rules, home), "night");
         let mut mind = Mind::new(home);
+        refuge(&rules, &mut mind, spouse);
         mind.fire_seen = Some(home);
         mind.bed.room = 2;
         let d = place(
@@ -1048,7 +1115,7 @@ mod tests {
         // choose the other (seed 733: a woman walked 993 times between two
         // tiles in one evening). It remembers who it saw lie down, and
         // where, and keeps its spot till something new is seen there.
-        let mut rules = rules();
+        let mut rules = rules_lived();
         rules.movement.light = Some(crate::content::Light::placeholders());
         let home = Pos::new(10, 10);
         let mut w = World::empty(
@@ -1070,6 +1137,7 @@ mod tests {
         w.bodies[1].spouse = Some(me);
         w.bodies[1].lying = true;
         let mut mind = Mind::new(home);
+        refuge(&rules, &mut mind, spouse);
         mind.fire_seen = Some(Pos::new(home.x - 3, home.y));
         let sleep = || {
             Some(Decision {
