@@ -174,9 +174,7 @@ impl Union {
 /// those it holds « us » ([`super::circle::Close::us`]), at the company's
 /// enough (D53, 2 to 6 by the sociability); and the **care**, its
 /// children's own needs at its care by the curve (their figure near,
-/// their safety; their food with its own, [`Ties::care_going`]), and the
-/// safety of every other young one of its notebook, at its care (the
-/// appreciation's lot 8, 30 December 2026: before, its own only). Each
+/// their safety; their food with its own, [`Ties::care_going`]). Each
 /// need weighs `moving.*_permille` at its emptiest times the sociability
 /// (réglé, B), the intimate raised by its alarm as a child's attachment
 /// is (D69: `dependence.alarm_percent`; B: fear seeks the refuge). Each
@@ -283,7 +281,7 @@ pub(super) fn ties_in(
     // to the unions here and there, in millionths.
     let mut people: Vec<Person> = Vec::new();
     let mut figure_near = (0i128, 0i128);
-    let mut children: Vec<(Lives, u64, u64, bool)> = Vec::new();
+    let mut children: Vec<(Lives, u64, u64)> = Vec::new();
     let mut seen_us: Vec<Lives> = Vec::new();
     for c in Close::circle(own, rules).filter(|c| c.who != id && (w.alive)(c.who)) {
         let Some(l) = lives(c.who) else {
@@ -304,20 +302,13 @@ pub(super) fn ties_in(
         if us {
             seen_us.push(l);
         }
-        // Every young one of its notebook, its own or not (the
-        // appreciation's lot 8, 30 December 2026: before, its own
-        // children only): at its care by the curve at the young one's
-        // age; its own, at its care for its own (`own_care_percent`, a
-        // « réglé » number for one's own, to leave in a later lot).
-        let days = u64::try_from(world.today() - c.born).unwrap_or(0);
-        let age = days * 1000 / u64::from(world.calendar().days_per_age_year().max(1));
-        let care = if c.child {
-            super::care_permille(rules, mind, age)
-        } else {
-            u64::from(mind.care) * u64::from(rules.needs.ages.attachment_percent(age)) / 10
-        };
-        if care > 0 {
-            children.push((l, care, age, c.child));
+        if c.child {
+            let days = u64::try_from(world.today() - c.born).unwrap_or(0);
+            let age = days * 1000 / u64::from(world.calendar().days_per_age_year().max(1));
+            let care = super::care_permille(rules, mind, age);
+            if care > 0 {
+                children.push((l, care, age));
+            }
         }
         people.push(Person {
             intimate: (refuge * h, refuge * t),
@@ -392,15 +383,13 @@ pub(super) fn ties_in(
     let mut care_going = 0u64;
     let mut d_care = 0i64;
     let mut care_plain = 0i64;
-    for &(l, care, age, own) in &children {
-        if own && l == Lives::With {
+    for &(l, care, age) in &children {
+        if l == Lives::With {
             care_going += care;
         }
         let its_part = i128::from(rules.needs.ages.attachment_percent(age).min(100)) * 10;
         let mut needs = [0i64; 2];
-        if let Lives::Near(here, there) = l
-            && own
-        {
+        if let Lives::Near(here, there) = l {
             let part = i64::try_from(its_part).unwrap_or(0);
             needs = [
                 im * part / 1000 * here / 1000,
@@ -415,15 +404,7 @@ pub(super) fn ties_in(
             let me = if going { w.to } else { w.from };
             let mine = i128::from(falls_at(me, at, reach));
             let other = spouse.map_or(0, |s| i128::from(falls_at(place(s, going), at, reach)));
-            // Its figure's part is counted where the mind is that
-            // figure: its own child (a simplification, said). Another's
-            // young one has its own figure; the mind is one of those
-            // near it, its safety.
-            let figure = if own {
-                (its_part * mine + (1000 - its_part) * other) / 1000
-            } else {
-                0
-            };
+            let figure = (its_part * mine + (1000 - its_part) * other) / 1000;
             let mut safe = Union::new();
             safe.add(mine * 100_000 / enough);
             for &u in &seen_us {
