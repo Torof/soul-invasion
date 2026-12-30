@@ -11142,6 +11142,10 @@ impl Brains {
             if let Some(giver) = self.minds.get_mut(&carrier) {
                 giver.dependence.gave_to(dep, b.id(), need);
             }
+            // The journée carried and nursed fills the carrier's need of
+            // care, as a meal handed does ([`Brains::cared`]).
+            let relief = self.day_fed_worth(world, rules, b);
+            self.cared(carrier, b.id(), relief);
         }
         self.attach_figures(world, rules);
         self.see_dependent(world, rules);
@@ -36189,6 +36193,39 @@ mod tests {
         }
         knows_kin(&mut brains, &world, &rules);
         (world, rules, brains, mother, child)
+    }
+
+    #[test]
+    fn care_given_to_a_little_one_fills_the_carer_at_its_care_its_own_child_or_not() {
+        // The appreciation's lot 8 (30 December 2026): caring for a
+        // little one fills a need of the one who cares, at its care,
+        // whether it has a child or not.
+        let (world, _, mut brains, mother, child) = attached(3);
+        let neighbour = BodyId(3);
+        assert!(world.body(neighbour).is_some());
+        assert!(!brains.minds[&neighbour].knows_kin(child, circle::Kinship::Child));
+        let good = |brains: &Brains, who: BodyId| {
+            brains.minds[&who].pages.good_of(child, page::Need::Care)
+        };
+        // Its hand relieves the child's hunger: its own need of care
+        // relieved, at its care, on the page it holds of the child.
+        brains.minds.get_mut(&neighbour).unwrap().care = 0;
+        brains.cared(neighbour, child, 1000);
+        assert_eq!(good(&brains, neighbour), 0, "at a care of nothing");
+        brains.minds.get_mut(&neighbour).unwrap().care = 60;
+        brains.cared(neighbour, child, 1000);
+        assert_eq!(good(&brains, neighbour), 600);
+        assert_eq!(
+            (
+                brains.pages_tally.care_other,
+                brains.pages_tally.care_other_given
+            ),
+            (1, 600)
+        );
+        // Her mother gains by the same law; no raise for one's own.
+        brains.cared(mother, child, 1000);
+        assert_eq!(good(&brains, mother), 1000);
+        assert_eq!(brains.pages_tally.care_other, 1);
     }
 
     #[test]

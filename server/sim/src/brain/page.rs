@@ -50,8 +50,10 @@
 //! with it** (the appreciation's lot 6, 29 December 2026): taken off the
 //! good at the mind's fear of losing ([`Pages::net`]). A thing of its
 //! own taken is a harm for what its own moments lose of it, nothing
-//! while what is left still covers them (`Brains::lost`). **Not built,
-//! said**: what it gains when one of its own is fed. The pages are kept
+//! while what is left still covers them (`Brains::lost`). **What it
+//! gains when its hand feeds a little one** (the appreciation's lot 8,
+//! 30 December 2026, [`Brains::cared`]): the little one's relief, at its
+//! care, in a column of its own. The pages are kept
 //! beside the notebook ([`super::circle`]) and fade as it does on a dawn
 //! apart, kin as anyone. Simplified, said: a fire's warmth is read
 //! once an hour and split among the things burning near then, each
@@ -64,7 +66,7 @@ use super::{Brains, Mind, need_kj_per_day, sight_at, within};
 use crate::{Body, BodyId, Content, Event, ItemId, Place, Pos, World};
 
 /// The needs a page is written in, by their names in the report.
-pub const NEEDS: [&str; 5] = ["hunger", "cold", "company", "own", "desire"];
+pub const NEEDS: [&str; 6] = ["hunger", "cold", "company", "own", "desire", "care"];
 
 /// How far a fire's warmth is read, in tiles (the world's own reach).
 const WARMTH_TILES: i32 = 10;
@@ -81,6 +83,10 @@ pub(super) enum Need {
     /// [`super::desire`]): the one column a mind reads, to remember with
     /// whom ([`Pages::first_of`]).
     Desire = 4,
+    /// A little one's need relieved by its hand, at its care (the
+    /// appreciation's lot 8, 30 December 2026: caring for a little one
+    /// fills a need of the one who cares).
+    Care = 5,
 }
 
 /// Who a mind holds as a cause of a move of its need.
@@ -99,9 +105,9 @@ pub(super) enum Cause {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Page {
     /// What it gained by it.
-    pub good: [i64; 5],
+    pub good: [i64; 6],
     /// What it lost by it, unweighed by its fear of losing.
-    pub harm: [i64; 5],
+    pub harm: [i64; 6],
     /// What it expects that person to give when asked, counted as every
     /// belief of its body is (`soi::Known`): the asks answered, per mille of
     /// the asks it made, and the occasions it rests on, worn as they are.
@@ -114,27 +120,32 @@ pub struct Page {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Tally {
     /// Moves written: a person seen as a cause.
-    pub seen: [u64; 5],
+    pub seen: [u64; 6],
     /// Of those, the moves with several persons seen.
-    pub several: [u64; 5],
+    pub several: [u64; 6],
     /// Moves of its own deed alone.
-    pub own: [u64; 5],
+    pub own: [u64; 6],
     /// Moves with no cause seen: written on nobody.
-    pub unseen: [u64; 5],
+    pub unseen: [u64; 6],
     /// Things taken that the weighing has no price for.
     pub unpriced: u64,
     /// Things of its own taken that left its moments short of nothing:
     /// no loss written.
     pub spared: u64,
     /// The good written, summed, in the page's unit.
-    pub given: [i64; 5],
+    pub given: [i64; 6],
     /// The harm written, summed, in the page's unit, unweighed.
-    pub taken: [i64; 5],
+    pub taken: [i64; 6],
     /// The let-downs written: a good counted on and not received
     /// (the second door).
-    pub downs: [u64; 5],
+    pub downs: [u64; 6],
     /// What they took off the pages, summed, in the page's unit.
-    pub let_down: [i64; 5],
+    pub let_down: [i64; 6],
+    /// The gains of care written on a carer's page of a little one it
+    /// does not hold its own child.
+    pub care_other: u64,
+    /// Those gains, summed, in the page's unit.
+    pub care_other_given: i64,
 }
 
 /// A mind's pages, beside its notebook.
@@ -373,6 +384,44 @@ fn sees(world: &World, rules: &Content, id: BodyId, at: Pos) -> bool {
 }
 
 impl Brains {
+    /// **Caring for a little one fills a need of the one who cares**
+    /// (the appreciation's lot 8, 30 December 2026): `carer`'s hand
+    /// relieved `young`'s need by `relief` (the page's unit, as the
+    /// young one's own weighing prices it); that is the carer's own need
+    /// relieved, at its care (its trait: the share of a young one's need
+    /// it counts in its own, `pooling.care_percent`), written by the
+    /// door on the page it holds of that little one. No number is new,
+    /// and none for one's own child: who gives more gains more.
+    pub(super) fn cared(&mut self, carer: BodyId, young: BodyId, relief: i64) {
+        let Some(mind) = self.minds.get_mut(&carer) else {
+            return;
+        };
+        let gain = relief * i64::from(mind.care) / 100;
+        if gain <= 0 {
+            return;
+        }
+        mind.pages.moved(
+            Need::Care,
+            gain,
+            &[Cause::Seen(young)],
+            &mut self.pages_tally,
+        );
+        if !mind.knows_kin(young, super::circle::Kinship::Child) {
+            self.pages_tally.care_other += 1;
+            self.pages_tally.care_other_given =
+                self.pages_tally.care_other_given.saturating_add(gain);
+        }
+    }
+
+    /// What a journée's need of `young` is worth to it, as its weighing
+    /// prices a meal of it (the infant carried and nursed, a day's need
+    /// a journée carried: the dependence count's own reading).
+    pub(super) fn day_fed_worth(&self, world: &World, rules: &Content, young: &Body) -> i64 {
+        self.minds.get(&young.id()).map_or(0, |mind| {
+            meal_worth(world, rules, (young, mind), need_kj_per_day(rules, young))
+        })
+    }
+
     /// The body whose hand is on `thing` for `body` now, at its touch
     /// (the one reading of « this body acts on mine »): whoever holds it
     /// out to it, alive and a tile away at most.
@@ -526,6 +575,10 @@ impl Brains {
                         if let Some(mind) = self.minds.get_mut(body) {
                             mind.pages
                                 .moved(Need::Hunger, worth, &causes, &mut self.pages_tally);
+                        }
+                        // The hand that fed it: its own need of care.
+                        if let Some(hand) = self.hand_on(world, eater, *item) {
+                            self.cared(hand, *body, worth);
                         }
                     }
                     self.lost(
