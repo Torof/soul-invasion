@@ -3,7 +3,8 @@
 //! § b): the spot as a thing held with its count (D66).
 //!
 //! The world holds the laws: a body does not lie on a tile where another
-//! lies, and a sleeper near one who lies down or gets up may wake
+//! lies, and a sleeper near one who lies down, gets up or takes a step
+//! may wake
 //! (`World::lying_on`, `World::stir`). The mind holds nothing written
 //! about distance: no 4 to 8 m, no hut of a family, no child by its
 //! parents. It lies within its home's reach (the spot it lay on last),
@@ -11,7 +12,8 @@
 //! lays its food (the walk is what a spot costs, the study's § b.3); what
 //! followed its nights moves it:
 //!
-//! - **A bit farther**: woken by one who lay down or got up `d` tiles
+//! - **A bit farther**: woken by one who moved (lay down, got up, took a
+//!   step) `d` tiles
 //!   from it, it keeps from then on a room of `d + 1` tiles around itself
 //!   when it lies down ("doing otherwise" after a bad night, D66). Its
 //!   count: nights it kept its room (done) or could not (not done),

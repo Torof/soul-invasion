@@ -2660,13 +2660,16 @@ pub enum Event {
         /// The tile taken.
         at: Pos,
     },
-    /// A sleeper woke when a body near it lay down or got up (D70).
+    /// A sleeper woke when a body near it lay down, got up or took a step
+    /// (D70).
     WokenBy {
         /// Who woke.
         body: BodyId,
         /// Who moved.
         by: BodyId,
-        /// How far, in tiles (the greater distance on either axis).
+        /// How far, in tiles (the greater distance on either axis; for a
+        /// step, from the nearer of the tile left and the tile stepped
+        /// onto).
         tiles: u32,
     },
     /// Night fell: cold rises until dawn.
@@ -5410,6 +5413,12 @@ impl World {
                 self.leave_chunk(id, before);
                 self.enter_chunk(id, after);
             }
+            // A step onto another tile stirs those asleep near it, as
+            // getting up or lying down there does (D70, amended 30
+            // December 2026).
+            if self.bodies[index].pos() != from.tile() {
+                self.stir(index, from.tile(), rules, events);
+            }
         }
     }
 
@@ -5474,7 +5483,7 @@ impl World {
             {
                 self.bodies[index].lying = false;
                 // Getting up stirs those asleep near it (D70).
-                self.stir(index, rules, events);
+                self.stir(index, self.bodies[index].pos(), rules, events);
             }
             if infant {
                 if let Intention::MoveTo { body, target, .. }
@@ -6308,7 +6317,7 @@ impl World {
         }
         if rising {
             // Lying down stirs those asleep near it (D70).
-            self.stir(index, rules, events);
+            self.stir(index, at, rules, events);
         }
         if rising {
             // The first of a wed couple of the founders to lie down at
@@ -8851,11 +8860,17 @@ impl World {
             .map(|b| b.id)
     }
 
-    /// The body at `index` lay down or got up (D70): each asleep within
-    /// the content's reach of it may wake, by the chance of its distance.
+    /// The body at `index` moved (D70): it lay down, got up, or stepped
+    /// from the tile `from` onto the one it stands on (`from` is its own
+    /// tile when it moved without leaving it). Each asleep within the
+    /// content's reach of the movement may wake, by the chance of its
+    /// distance to the nearer of the movement's two ends: one chance a
+    /// movement, one table for all of them (amended 30 December 2026;
+    /// before, only lying down and getting up stirred, and a body walking
+    /// past a sleeper gave it no chance to wake).
     /// A carried infant does not stir anyone (it moves with its carrier)
     /// nor is woken apart from it.
-    fn stir(&mut self, index: usize, rules: &Content, events: &mut Vec<Event>) {
+    fn stir(&mut self, index: usize, from: Pos, rules: &Content, events: &mut Vec<Event>) {
         let Some(place) = &rules.needs.place else {
             return;
         };
@@ -8875,7 +8890,8 @@ impl World {
                 continue;
             }
             let p = b.pos();
-            let tiles = p.x.abs_diff(at.x).max(p.y.abs_diff(at.y));
+            let away = |q: Pos| p.x.abs_diff(q.x).max(p.y.abs_diff(q.y));
+            let tiles = away(at).min(away(from));
             if tiles > reach {
                 continue;
             }
@@ -11588,6 +11604,93 @@ mod tests {
         assert_eq!(woken, vec![(a, c, 1)], "two tiles away, none");
         // Its pressure high, it fell asleep again in the same tick: a
         // waking costs what the law of sleep says (D34, D61).
+    }
+
+    #[test]
+    fn a_body_stepping_within_reach_of_a_sleeper_may_wake_it_as_one_lying_down_there() {
+        // D70, amended 30 December 2026: a step is a movement as lying
+        // down and getting up are. A sleeper within the table's reach of
+        // either end of a step may wake, by the same table (here, surely);
+        // a step wholly out of reach wakes nobody.
+        let mut rules = rules();
+        rules.needs.sleep = Some(content::Sleep::placeholders());
+        rules.needs.hunger_per_day = 0;
+        rules.needs.thirst_per_day = 0;
+        rules.needs.cold_per_day_at_night = 0;
+        rules.needs.place = Some(content::Place {
+            wake_permille_by_tiles: vec![(1, 1000), (2, 1000)],
+            sick_window_nights: 4,
+            ..content::Place::placeholders()
+        });
+        let mut w = World::empty(
+            Calendar::new(10, 2400).unwrap(),
+            Map::filled(12, 4, Terrain::Grass),
+        );
+        let sleeper = w.spawn_body(Pos::new(1, 1));
+        let walker = w.spawn_body(Pos::new(8, 1));
+        let mut events = Vec::new();
+        w.queue(Intention::Sleep { body: sleeper });
+        w.step(&rules, &mut events);
+        w.bodies[0].condition.fatigue = Gauge::at(90);
+        w.bodies[0].condition.asleep = true;
+        // The steps the walker took to `target`, each with the sleepers it
+        // woke and from how far: (the tile stepped onto, the distances).
+        let mut walk_to = |w: &mut World, target: Pos| -> Vec<(Pos, Vec<u32>)> {
+            let mut steps = Vec::new();
+            w.queue(Intention::move_to(walker, target));
+            for _ in 0..200 {
+                // Its pressure high, a woken sleeper is asleep again for
+                // the next step (D34, D61).
+                w.bodies[0].condition.asleep = true;
+                events.clear();
+                w.step(&rules, &mut events);
+                let onto = events.iter().find_map(|e| match e {
+                    Event::BodyMoved { body, to, .. } if *body == walker => Some(*to),
+                    _ => None,
+                });
+                let woken: Vec<u32> = events
+                    .iter()
+                    .filter_map(|e| match e {
+                        Event::WokenBy { body, by, tiles } => {
+                            assert_eq!((*body, *by), (sleeper, walker));
+                            Some(*tiles)
+                        }
+                        _ => None,
+                    })
+                    .collect();
+                match onto {
+                    Some(to) => steps.push((to, woken)),
+                    None => assert!(woken.is_empty(), "no step, nobody stirred"),
+                }
+                if w.body(walker).unwrap().pos() == target && !w.body(walker).unwrap().is_walking()
+                {
+                    break;
+                }
+            }
+            steps
+        };
+        let at = |x: i32| Pos::new(x, 1);
+        // Out of reach from end to end: four steps, nobody woken.
+        assert_eq!(
+            walk_to(&mut w, at(4)),
+            vec![
+                (at(7), vec![]),
+                (at(6), vec![]),
+                (at(5), vec![]),
+                (at(4), vec![])
+            ]
+        );
+        // Stepping in: by the distance of the tile it steps onto.
+        assert_eq!(
+            walk_to(&mut w, at(2)),
+            vec![(at(3), vec![2]), (at(2), vec![1])]
+        );
+        // Stepping away: by the distance of the tile it leaves, until the
+        // step that starts beyond the reach.
+        assert_eq!(
+            walk_to(&mut w, at(5)),
+            vec![(at(3), vec![1]), (at(4), vec![2]), (at(5), vec![])]
+        );
     }
 
     #[test]

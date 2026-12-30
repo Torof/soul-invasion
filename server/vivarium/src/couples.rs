@@ -224,6 +224,8 @@ impl Lived {
                 "spared": t.spared,
                 "downs": t.downs,
                 "let_down": t.let_down,
+                "care_other": t.care_other,
+                "care_other_given": t.care_other_given,
             },
             "tiles": {
                 "side": self.scales.side,
