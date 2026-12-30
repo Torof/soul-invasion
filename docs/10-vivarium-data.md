@@ -1948,6 +1948,24 @@ bit.
 | `couples_observed.births` | The births of the run | births |
 | `couples_observed.births_of_observed` | Of them, those whose mother and the register's father were an observed pair at the last dawn before the birth | births |
 
+## The doubt read from what was lived alike
+
+`doubt_alike`, after `couples_lived` (30 December 2026, `sim::brain::alike`, D66's amendment of
+that day). What a head doubts, it believes from its own lived rate over the other things of the
+same kind, « as likely as not » (500 per mille) only with nothing lived alike: in force for the
+asks of the act for two; counted in shadow, read by no choice, for the places it gathers at.
+
+| Field | Meaning | Unit |
+|---|---|---|
+| `doubt_alike.asks_by_state_seen[].state`, `.asks`, `.yes` | The asks of the act for two ended, by the state the asked one was seen in when the asker turned to it (one entry a state of `sim::brain::Shown`), and those answered | name, counts |
+| `doubt_alike.asks_new`, `asks_new_yes` | The asks of the act for two ended that were made of a person never asked, and those answered | counts |
+| `doubt_alike.asks_new_none` | Of `asks_new`, those made by a head with no other ask lived: 500 stays | count |
+| `doubt_alike.asks_new_prior_by_10[]` | What it believed at those asks (the head's asks of the other people, answered per mille, each person's count weighing by its occasions now), by steps of 10 per mille, 0 to 1,000 | counts |
+| `doubt_alike.asks_known`, `asks_known_yes` | The asks ended made of a person asked before, and those answered | counts |
+| `doubt_alike.askers` | At the run's end, the minds holding an act with someone | count |
+| `doubt_alike.partner_above_stranger_now`, `partner_above_stranger_half` | Of them, those whose partner of the most acts is believed likelier to answer than a person never asked: as the weighing reads it (both from its other asks), and as the half read it before (against 500) | counts |
+| `doubt_alike.food[].kind`, `.looks`, `.bore`, `.held_sum`, `.shadow_sum`, `.new_looks`, `.new_bore`, `.new_prior_sum`, `.new_none` | By kind: `looks` (the places read standing there, once a place and a journée in a row, believed bearing this kind, the read ending bearing or found bare; mates at it or a crop still coming tell neither) and `bore`; `held_sum` (what the weighing believed, its doubt of the place read at a half) and `shadow_sum` (the doubt read from its other places of the kind looked at since it saw the crop come on, bearing over all), per mille, summed over the looks; `new_looks`, `new_bore`, `new_prior_sum`, `new_none`: the same for the places wholly doubted (never gathered at), the shadow's prior alone, and the looks with nothing lived alike | counts, per mille summed |
+
 ## Trust counted (`--count-trust`)
 
 `trust`, last in the file and only with `--count-trust` (trust's lot 0, 9 December 2026; the

@@ -103,6 +103,7 @@ use worlds::{Lives, Worlds};
 
 mod absences;
 mod acting;
+pub mod alike;
 mod asks;
 mod bed;
 mod belief;
@@ -224,7 +225,7 @@ pub use look::{How as LookHow, LookStep};
 pub use objective::{
     Means, Objective, ObjectiveEnd, ObjectiveStep, Origin, Quenched, Root, Spot, Thing, Want,
 };
-pub use page::{NEEDS as PAGE_NEEDS, Page, PagesHeld, Tally as PagesTally};
+pub use page::{NEEDS as PAGE_NEEDS, Page, PagesHeld, Shown, Tally as PagesTally};
 pub use pooling::FireMoves;
 pub use presence::{LACK_NEEDS, LackFed, LackNight};
 pub use problems::{Problem, ProblemAim, ProblemStep};
@@ -4186,6 +4187,9 @@ pub struct Mind {
     tracts: tracts::Tracts,
     /// Its desire between two thoughts ([`desire`]).
     embrace: desire::Held,
+    /// What it doubts read from what it lived alike, in shadow
+    /// ([`alike`]): a measure, read by no choice.
+    alike: alike::Tally,
     /// Where the night beside one of its own offered at this thought
     /// would be lain ([`rank::Step::Beside`]).
     beside: Option<Pos>,
@@ -4784,6 +4788,7 @@ impl Mind {
             far_looks: look::Looks::default(),
             tracts: tracts::Tracts::default(),
             embrace: desire::Held::default(),
+            alike: alike::Tally::default(),
             beside: None,
             deaths_seen: Vec::new(),
             presence: presence::Held::default(),
@@ -7853,6 +7858,8 @@ pub struct Brains {
     soi_lived: u64,
     /// The counter of the pages' door ([`page::Tally`], a measure).
     pages_tally: page::Tally,
+    /// The shadow's counters of the minds gone ([`alike`]): a measure.
+    alike_gone: alike::Tally,
     /// The layings counted for the belonging (D80, a measure).
     belong_tally: belong::Tally,
     /// The asks for the act for two perceived by the one asked and not
@@ -9125,6 +9132,7 @@ impl Brains {
             stores_learnt: store::StoresLearnt::default(),
             soi_lived: 0,
             pages_tally: page::Tally::default(),
+            alike_gone: alike::Tally::default(),
             belong_tally: belong::Tally::default(),
             embrace_asks: Vec::new(),
             soi_told: 0,
@@ -9627,15 +9635,13 @@ impl Brains {
     /// Who is gone, and who is due, at the tick `now`: the gone forgotten,
     /// each living mind's gauges read, the due by id.
     fn sweep_minds(&mut self, world: &World, rules: &Content, now: u64) -> Vec<BodyId> {
-        // Who is gone, and who is due: the due noted on the way, by their
-        // ids, rather than swept again.
+        // Who is gone, and who is due, noted on the way by their ids.
         let spread = wake_spread(world);
         let per_minute = (world.calendar().ticks_per_day() / 1440).max(1);
         let wake_asleep = rules.needs.thought.wake_asleep;
         let mut due: Vec<BodyId> = Vec::new();
         let memory = &mut self.memory;
-        let groups = &self.groups;
-        let ties = &self.ties;
+        let (groups, ties) = (&self.groups, &self.ties);
         let fell_asleep = &mut self.fell_asleep;
         let woke_cold = &mut self.woke_cold;
         // In the night only: a body the law of sleep wakes before the dawn
@@ -9655,7 +9661,7 @@ impl Brains {
         // of the bodies left for each mind cost a run 1.3 % of its
         // instructions; a mind's body is all but always the next one).
         let (bodies, mut at) = (world.bodies(), 0);
-        let map_cost = &mut self.cost;
+        let (map_cost, alike_gone) = (&mut self.cost, &mut self.alike_gone);
         self.minds.retain(|&id, mind| {
             while bodies.get(at).is_some_and(|b| b.id() < id) {
                 at += 1;
@@ -9668,6 +9674,7 @@ impl Brains {
                 .get(at)
                 .filter(|b| b.id() == id && !b.condition().vitality.is_empty());
             let Some(body) = body else {
+                alike_gone.add(&mind.alike);
                 mind.forget_all(memory);
                 map_cost.take_map(&mind.carte.cost);
                 return false;
@@ -19981,10 +19988,46 @@ type PickRank = (
 /// comes); else found bare for the year, by kind.
 #[allow(
     clippy::too_many_arguments,
-    clippy::too_many_lines,
     reason = "one reading of one place, standing there"
 )]
 fn pick_in_place<'a>(
+    world: &World,
+    rules: &'a Content,
+    food: &Food,
+    bearers: &mut Placed,
+    mind: &mut Mind,
+    taken: &[(ChunkPos, Source)],
+    key: PlaceKey,
+    (id, here): (BodyId, Pos),
+    now: u64,
+) -> Option<(Target<'a>, i64)> {
+    // In shadow: what it doubted of the place, beside what it lived
+    // alike, counted on what the read finds ([`alike`]); read by nothing.
+    let before = alike::before_read(world, rules, mind, key);
+    let found = read_and_pick(
+        world,
+        rules,
+        food,
+        bearers,
+        mind,
+        taken,
+        key,
+        (id, here),
+        now,
+    );
+    if let Some(before) = before {
+        alike::after_read(mind, key, before, found.is_some());
+    }
+    found
+}
+
+/// [`pick_in_place`]'s reading and choice.
+#[allow(
+    clippy::too_many_arguments,
+    clippy::too_many_lines,
+    reason = "one reading of one place, standing there"
+)]
+fn read_and_pick<'a>(
     world: &World,
     rules: &'a Content,
     food: &Food,
