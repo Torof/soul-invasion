@@ -45,10 +45,6 @@ pub struct Lain {
     pub fire: Option<Pos>,
     /// That campement is its own.
     pub own: bool,
-    /// Whom the world wrote its spouse: read by
-    /// [`crate::observed::Observed`]'s comparison only (to delete at lot
-    /// 9's step 6).
-    pub spouse: Option<BodyId>,
 }
 
 /// The couples as they live ([`crate::Report::night_classes`] holds it).
@@ -69,13 +65,12 @@ pub struct Lived {
     /// The counter of the pages' door, since the start.
     tally: PagesTally,
     /// Each turning to another for the act for two (the appreciation's
-    /// lot 4a, `sim::desire`): the tick, who, to whom, whether the world
-    /// wrote them spouses then, and the desire of who turned, per mille.
-    asks: Vec<[u64; 5]>,
+    /// lot 4a, `sim::desire`): the tick, who, to whom, and the desire of
+    /// who turned, per mille.
+    asks: Vec<[u64; 4]>,
     /// Each act for two ended: the tick, who turned first, who answered,
-    /// whether the world wrote them spouses then, what it calmed of each
-    /// (per mille), and whether it was night.
-    acts: Vec<[u64; 7]>,
+    /// what it calmed of each (per mille), and whether it was night.
+    acts: Vec<[u64; 6]>,
 }
 
 /// A body's night: at its own campement, at another's, out, never lain.
@@ -157,12 +152,12 @@ impl Lived {
     }
 
     /// One turned to another for the act for two (`sim::desire`).
-    pub fn asked(&mut self, row: [u64; 5]) {
+    pub fn asked(&mut self, row: [u64; 4]) {
         self.asks.push(row);
     }
 
     /// An act for two ended (`sim::desire`).
-    pub fn embraced(&mut self, row: [u64; 7]) {
+    pub fn embraced(&mut self, row: [u64; 6]) {
         self.acts.push(row);
     }
 
@@ -258,13 +253,12 @@ impl Lived {
 mod tests {
     use super::*;
 
-    fn lain(id: u32, x: Option<i32>, fire: Option<i32>, spouse: Option<u32>) -> Lain {
+    fn lain(id: u32, x: Option<i32>, fire: Option<i32>) -> Lain {
         Lain {
             id: BodyId(id),
             at: x.map(|x| Pos::new(x, 0)),
             fire: fire.map(|f| Pos::new(f, 0)),
             own: fire == Some(0),
-            spouse: spouse.map(BodyId),
         }
     }
 
@@ -275,7 +269,7 @@ mod tests {
             near: 4,
             voice: 12,
         };
-        let a = lain(1, Some(0), Some(0), None);
+        let a = lain(1, Some(0), Some(0));
         let cases = [
             (Some(1), Some(0), b'S'),
             (Some(4), Some(0), b'N'),
@@ -286,7 +280,7 @@ mod tests {
             (None, None, b'Z'),
         ];
         for (x, fire, letter) in cases {
-            let b = lain(2, x, fire, None);
+            let b = lain(2, x, fire);
             assert_eq!(pair_letter(&a, &b, s, true), letter, "{x:?} {fire:?}");
             assert_eq!(pair_letter(&a, &b, s, false), letter.to_ascii_lowercase());
         }
@@ -300,12 +294,9 @@ mod tests {
             voice: 12,
         };
         let mut lived = Lived::default();
-        let (a, b) = (
-            lain(1, Some(0), Some(0), None),
-            lain(2, Some(3), Some(0), None),
-        );
+        let (a, b) = (lain(1, Some(0), Some(0)), lain(2, Some(3), Some(0)));
         lived.dawn(1, s, &[a, b], |_| None);
-        lived.dawn(2, s, &[a, b, lain(3, Some(500), None, None)], |_| None);
+        lived.dawn(2, s, &[a, b, lain(3, Some(500), None)], |_| None);
         let v = lived.json();
         assert_eq!(v["days"], json!([1, 2]));
         assert_eq!(v["bodies"], json!([[1, "cc"], [2, "cc"], [3, "_x"]]));

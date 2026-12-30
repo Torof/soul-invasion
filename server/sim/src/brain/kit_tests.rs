@@ -286,7 +286,7 @@ fn the_father_is_a_belief_each_man_counts_back_at_the_birth_and_none_reads_the_r
         mind(&mut brains, man).note_kin(
             &world,
             &rules,
-            (None, true),
+            true,
             &[seen(mother), seen(just)],
             (window, at),
         );
@@ -307,7 +307,7 @@ fn the_father_is_a_belief_each_man_counts_back_at_the_birth_and_none_reads_the_r
         mind(&mut brains, man).note_kin(
             &world,
             &rules,
-            (None, true),
+            true,
             &[seen(mother), seen(born)],
             (window, at),
         );

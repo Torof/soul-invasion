@@ -21,14 +21,12 @@
 //!   despairs. A mind that never lived nor heard of a death while away
 //!   hopes.
 //! - **What it does then**: it mourns it, the cause unknown (a news: no
-//!   belief is strengthened, nothing of how is known); a spouse is free
-//!   again ([`Brains::take_unlinked`], `World::unlink`); it misses and
+//!   belief is strengthened, nothing of how is known); it misses and
 //!   searches it no more, believes it dead in its ties, and frees its
 //!   record, keeping only who and since when ([`ASSUMED_KEPT`] at most),
 //!   to know it back.
 //! - **Back alive**: seen at a fire, it is alive again; the mind counts a
-//!   return as long as it was out. A spouse whose link was undone by it
-//!   finds itself unlinked too: it may wed again, the other may have.
+//!   return as long as it was out.
 //! - **Told at the fire**: the facts only, never the belief. Who lived
 //!   the end of an absence tells it at its next fire, the longest since it
 //!   last told: « came back after n nights », « found dead after n
@@ -72,8 +70,6 @@ struct Assumed {
     who: BodyId,
     /// The day it last saw it.
     since: u32,
-    /// The mind was its spouse, and undid its link.
-    widowed: bool,
 }
 
 /// An absence ended, to tell at the next fire.
@@ -183,10 +179,13 @@ pub(super) fn close_one_dead(mind: &mut Mind, dead: BodyId, day: u32) {
 /// 9, step 4, 30 December 2026; before, `a`'s spouse in the world), or
 /// knows it its parent or its child (the father is a belief, 29
 /// December 2026: before, read in the world's register). **Stays of the
-/// world's label**: the dead read as they were, whose spouse `a` was;
-/// a head keeps nothing of a dead refuge once its record is freed and
-/// its notebook has dropped it, so the tale of its own dead would be
-/// told to it and counted twice (leaves with the label, step 6).
+/// world's label, reading nothing in a run** (D49, amended 30 December
+/// 2026: the world no longer marries, so no body is written a spouse):
+/// the dead read as they were, whose spouse `a` was. A head keeps
+/// nothing of a dead refuge once its record is freed and its notebook
+/// has dropped it, so the tale of its own dead is told to it and
+/// counted twice; this reader leaves when a head holds its dead, with
+/// the stored field's clean-up.
 fn close(world: &World, (a, mind): (BodyId, Option<&Mind>), b: BodyId) -> bool {
     mind.is_some_and(|m| m.kin.contains_key(&b) || m.knows_lineage(b))
         || world
@@ -246,7 +245,7 @@ impl Brains {
     }
 
     /// Each close one now believed dead: mourned, the cause unknown; its
-    /// record freed; a spouse free again; its death no longer waited for.
+    /// record freed; its death no longer waited for.
     pub(super) fn assume_dead(&mut self, world: &World, lost: Vec<Lost>) {
         let now = world.tick().0;
         for (p, k, tie, nights, since) in lost {
@@ -254,38 +253,25 @@ impl Brains {
                 continue;
             };
             mind.kin.remove(&k);
-            let widowed = world.body(p).is_some_and(|b| b.spouse() == Some(k));
             let assumed = &mut mind.absences.assumed;
             assumed.retain(|a| a.who != k);
             if assumed.len() >= ASSUMED_KEPT {
                 assumed.remove(0);
             }
-            assumed.push(Assumed {
-                who: k,
-                since,
-                widowed,
-            });
+            assumed.push(Assumed { who: k, since });
             self.deaths.unheard.retain(|&(w, d, _)| !(w == p && d == k));
             self.unmourned.retain(|&(w, d, _)| !(w == p && d == k));
-            if widowed {
-                self.unlinked.push((p, k));
-            }
             self.news.push(News::Search {
                 body: p,
                 who: k,
-                step: SearchStep::AssumedDead {
-                    tie,
-                    nights,
-                    widowed,
-                },
+                step: SearchStep::AssumedDead { tie, nights },
                 at: now,
             });
         }
     }
 
     /// Who of `present` sees a close one it believed dead sit at the
-    /// fire: alive again, a return as long as it was out. One whose
-    /// spouse undid its link by it finds itself unlinked too.
+    /// fire: alive again, a return as long as it was out.
     pub(super) fn came_back(&mut self, world: &World, present: &[BodyId]) {
         let (day, now) = (today_u32(world), world.tick().0);
         for &p in present {
@@ -307,12 +293,6 @@ impl Brains {
             for a in back {
                 let nights = day.saturating_sub(a.since).saturating_sub(1).max(1);
                 mind.absences.back_after(a.who, nights);
-                if a.widowed
-                    && world.body(a.who).is_some_and(|b| b.spouse() == Some(p))
-                    && world.body(p).is_none_or(|b| b.spouse() != Some(a.who))
-                {
-                    self.unlinked.push((a.who, p));
-                }
                 self.news.push(News::Search {
                     body: p,
                     who: a.who,
@@ -383,13 +363,6 @@ impl Brains {
             });
         }
     }
-
-    /// The links undone since the last call (D49, amended 7 December
-    /// 2026): (who, the spouse it held), for the world to undo
-    /// (`World::unlink`).
-    pub fn take_unlinked(&mut self) -> Vec<(BodyId, BodyId)> {
-        std::mem::take(&mut self.unlinked)
-    }
 }
 
 #[cfg(test)]
@@ -435,24 +408,20 @@ mod tests {
                 husband,
                 wife,
                 SearchStep::AssumedDead {
-                    tie: Tie::Spouse,
+                    tie: Tie::Refuge,
                     nights: 21,
-                    widowed: true
                 }
             )]
         );
         let mind = &brains.minds[&husband];
         assert!(!mind.kin.contains_key(&wife), "its record freed");
         assert!(mind.absences.assumes(wife));
-        assert_eq!(brains.take_unlinked(), [(husband, wife)]);
-        assert!(world.unlink(husband, wife));
         // Believed dead: no longer missed.
         next_day(&mut world);
         brains.sit_among(&[(CAMP, vec![husband])]);
         brains.fire_absent(&world, &rules, &[(CAMP, vec![husband])]);
         assert_eq!(steps(&mut brains), []);
-        // Back alive at his fire: a return as long, and she finds herself
-        // his spouse no more.
+        // Back alive at his fire: a return as long.
         put(&mut world, &rules, wife, Pos::new(6, 5));
         next_day(&mut world);
         brains.sit_among(&[(CAMP, vec![husband, wife])]);
@@ -464,7 +433,6 @@ mod tests {
         let mind = &brains.minds[&husband];
         assert!(!mind.absences.assumes(wife));
         assert_eq!(mind.absences.back[bucket(22)], 1);
-        assert_eq!(brains.take_unlinked(), [(wife, husband)]);
     }
 
     #[test]

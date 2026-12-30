@@ -666,19 +666,12 @@ pub struct Person {
     pub mother: Option<BodyId>,
     /// See `mother`.
     pub father: Option<BodyId>,
-    /// Its spouses by the world's register in order, with the day each
-    /// was taken (from 1): the chronicle's, read by no measure (to delete
-    /// at lot 9's step 6).
-    pub couplings: Vec<(u64, BodyId)>,
     /// Its partners in order, with the day each became so (from 1): the
     /// one the start paired it with (day 1, the start kit's pairs), then
     /// each change of [`observed::Observed::partner`], the other of its
     /// latest observed pair (lot 9, step 2). The last is its partner,
     /// alive or dead: what the families and the years' tables stand on.
     pub partners: Vec<(u64, BodyId)>,
-    /// The spouses it parted from, apart too long, with the day (D49,
-    /// amended 24 November 2026).
-    pub partings: Vec<(u64, BodyId)>,
     /// Its children: those whose mother or father it is, in birth order.
     pub children: Vec<BodyId>,
     /// The days it lost an unborn child (from 1).
@@ -1354,17 +1347,6 @@ pub struct CoupleDawn {
     pub homes_apart: u32,
 }
 
-/// A parting with the dawns before it (24 November 2026).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Parting {
-    /// The day.
-    pub day: u64,
-    /// The two, the lower id first.
-    pub pair: [BodyId; 2],
-    /// Their dawns as spouses up to the parting's own, the oldest first.
-    pub dawns: Vec<CoupleDawn>,
-}
-
 /// A grown body's home changed between two dawns (24 November 2026, why
 /// daughter villages): where it went against the settlements of the dawn
 /// before (the others' homes, linked as [`Settlement`]s are), and what it
@@ -1477,7 +1459,6 @@ struct WhyProbe {
     homes: BTreeMap<BodyId, (Pos, u8)>,
     /// Each living body's campement at the last dawn.
     camps: BTreeMap<BodyId, u32>,
-    partings: Vec<Parting>,
     changes: Vec<HomeChange>,
     /// The fertile couples' dawns, by age-year from the first.
     nights: Vec<NightsApart>,
@@ -1787,15 +1768,6 @@ impl WhyProbe {
             });
         }
     }
-
-    /// A parting now: the couple's dawns kept, and this one.
-    fn parted(&mut self, world: &World, brains: &Brains, day: u64, a: BodyId, b: BodyId) {
-        let pair = [a.min(b), a.max(b)];
-        let mut dawns = self.couples.remove(&(pair[0], pair[1])).unwrap_or_default();
-        dawns.retain(|d| d.day + 13 > day && d.day != day);
-        dawns.extend(couple_dawn(world, brains, day, pair));
-        self.partings.push(Parting { day, pair, dawns });
-    }
 }
 
 /// One verification (D67), for the data.
@@ -1862,7 +1834,7 @@ pub struct MovingProbe {
     pub felt: Vec<Felt>,
     /// Each surprise lived: (day, body, tribe, gain, stayers, what they
     /// gathered, spouse took the day).
-    pub surprised: Vec<(u64, BodyId, u8, u64, u32, u64, bool)>,
+    pub surprised: Vec<(u64, BodyId, u8, u64, u32, u64)>,
     /// Each day gone to see a surprise told: (day, body, tribe, teller).
     pub go_see: Vec<(u64, BodyId, u8, BodyId)>,
     /// Each verification (D67): its day, who, its tribe, whom it had from,
@@ -2317,13 +2289,12 @@ pub const FULL_LINES_DAYS: u32 = 100;
 /// when the run has more, so twenty years weigh what two do.
 const CURVE_POINTS: usize = 1200;
 
-/// Whether a line of a person's page is one of its life: birth, spouse,
+/// Whether a line of a person's page is one of its life: birth,
 /// children, weaning, loss, death; not a thought, a meal, a drink or a
 /// gather.
 fn is_life_line(what: &str) -> bool {
     [
         "is born",
-        "become spouses",
         "is the child of",
         "is weaned",
         "is taken by",
@@ -2567,8 +2538,6 @@ pub struct Report {
     /// How far the living went, by year (24 November 2026, the brain in
     /// walking time).
     pub reach: BTreeMap<u64, ReachYear>,
-    /// Each parting with its couple's dawns before it (24 November 2026).
-    pub partings: Vec<Parting>,
     /// Each grown body's home changed between two dawns (24 November
     /// 2026).
     pub home_changes: Vec<HomeChange>,
@@ -2651,6 +2620,52 @@ pub struct Report {
     /// away at dawn, how far the looking days go ([`chain::Chain`]).
     pub chain: chain::Chain,
     // --- end of the scarcity chain ---
+}
+
+/// The pairs the founders' start plans (lot 3 C), the woman first: each
+/// body of the content's mating years not yet paired, the lowest place
+/// among the bodies first, with the nearest of the other sex of those
+/// years not yet paired within the content's reach
+/// (`life.mate_within_tiles`), the lower id between equals. A plan of
+/// the start, as the pyramid's: data for the start kit, written on no
+/// body (D49, amended 30 December 2026; before, the world's own daily
+/// rule made them and wrote each a spouse).
+fn founders_pairs(world: &World, content: &Content) -> Vec<(BodyId, BodyId)> {
+    let life = &content.needs.life;
+    let reach = i32::try_from(life.mate_within_tiles).unwrap_or(i32::MAX);
+    let mates = |b: &sim::Body| life.mates(world.age_milli(b));
+    let mut taken: BTreeSet<BodyId> = BTreeSet::new();
+    let mut pairs = Vec::new();
+    for seeker in world.bodies() {
+        if taken.contains(&seeker.id()) || !mates(seeker) {
+            continue;
+        }
+        let here = seeker.pos();
+        let nearest = world
+            .bodies()
+            .iter()
+            .filter(|o| {
+                o.id() != seeker.id()
+                    && o.sex() != seeker.sex()
+                    && !taken.contains(&o.id())
+                    && mates(o)
+            })
+            .map(|o| {
+                let at = o.pos();
+                ((at.x - here.x).abs().max((at.y - here.y).abs()), o.id())
+            })
+            .filter(|&(d, _)| d <= reach)
+            .min();
+        if let Some((_, other)) = nearest {
+            taken.extend([seeker.id(), other]);
+            pairs.push(if seeker.sex() == Sex::Female {
+                (seeker.id(), other)
+            } else {
+                (other, seeker.id())
+            });
+        }
+    }
+    pairs
 }
 
 /// Runs the vivarium with `settings` and reports.
@@ -3126,30 +3141,21 @@ pub fn run_watched(
         }
         bands.push((band, ids));
     }
-    // The departure paired. The founders (lot 3 C): the grown are coupled
-    // at once by the sim's own rule (the nearest of the other sex, kin
-    // barred), then each child and infant is given a mother and a father
-    // among its camp's couples, the infant's nurse being its mother. The
-    // band (the life lot): its planned couples are wed, each child given
-    // its planned mother and the man planned with her.
+    // The departure paired. The founders (lot 3 C): the grown are paired
+    // at once by the start's plan (the nearest of the other sex,
+    // [`founders_pairs`]), then each child and infant is given a mother
+    // and a father among its camp's pairs, the infant's nurse being its
+    // mother. The band (the life lot): its planned couples, each child
+    // given its planned mother and the man planned with her.
     //
     // The pairs of the start, the woman first, as data: what the start
     // kit is fed by (the kit fire, the fathers, the women with child, the
-    // nights lain before), never the world's marriage label (D49, amended
-    // 30 December 2026). The band's are its plan's; the founders have no
-    // plan, theirs are the pairs the departure's rule made.
+    // nights lain before). The world marries nobody (D49, amended 30
+    // December 2026): no body is given a spouse, here or later.
     let mut events = Vec::new();
     let mut pairs: Vec<(BodyId, BodyId)> = Vec::new();
     match settings.start {
-        Start::Founders => {
-            world.couple_all(content, &mut events);
-            for event in &events {
-                if let Event::Coupled { a, b } = *event {
-                    let woman = world.body(a).is_some_and(|x| x.sex() == Sex::Female);
-                    pairs.push(if woman { (a, b) } else { (b, a) });
-                }
-            }
-        }
+        Start::Founders => pairs = founders_pairs(&world, content),
         Start::Pyramid => {
             for (band, ids) in &bands {
                 for (w, m) in band.iter().enumerate() {
@@ -3158,7 +3164,6 @@ pub fn run_watched(
                         && let Some(b) = m.spouse.and_then(|s| ids[s])
                     {
                         pairs.push((a, b));
-                        world.wed_at_start(a, b, &mut events);
                     }
                 }
             }
@@ -3186,25 +3191,6 @@ pub fn run_watched(
     for &(a, b) in &pairs {
         people.entry(a).or_default().partners.push((1, b));
         people.entry(b).or_default().partners.push((1, a));
-    }
-    for event in &events {
-        if let Event::Coupled { a, b } = event {
-            let entry = Entry {
-                tick: 0,
-                day: 1,
-                what: format!(
-                    "{} and {} become spouses",
-                    name(&people, *a),
-                    name(&people, *b)
-                ),
-            };
-            chronicle.push(entry.clone());
-            for (who, other) in [(*a, *b), (*b, *a)] {
-                let person = people.entry(who).or_default();
-                person.couplings.push((1, other));
-                person.entries.push(entry.clone());
-            }
-        }
     }
     let mut parents: Vec<(BodyId, BodyId, Option<BodyId>)> = Vec::new();
     if settings.start == Start::Founders {
@@ -3468,7 +3454,7 @@ pub fn run_watched(
         events.clear();
         // The turn's glue, shared with a scene's fork ([`turn::Turn`]): a
         // couple undone, the homes and camps told before each dawn.
-        turn.open(&mut world, &mut brains, &mut events);
+        turn.open(&mut world, &brains);
         // --- the conceptions (25 November 2026) ---
         conception.before(&world, content);
         // --- end of the conceptions ---
@@ -3580,13 +3566,7 @@ pub fn run_watched(
                 hands.nightfall((&world, content), &brains, &people, age_year);
             }
             // The act for two, asked and ended (the appreciation's lot
-            // 4a, `sim::desire`): counted, shown nowhere. `wed` reads the
-            // world's register, to compare (to delete at lot 9's step 6).
-            let wed = |a: &BodyId, b: &BodyId| {
-                let spouse =
-                    |x: &BodyId, y: &BodyId| world.body(*x).and_then(sim::Body::spouse) == Some(*y);
-                u64::from(spouse(a, b) || spouse(b, a))
-            };
+            // 4a, `sim::desire`): counted, shown nowhere.
             match event {
                 Event::EmbraceAsked { body, of } => {
                     let felt = world
@@ -3596,7 +3576,6 @@ pub fn run_watched(
                         tick,
                         u64::from(body.0),
                         u64::from(of.0),
-                        wed(body, of),
                         u64::from(felt),
                     ]);
                 }
@@ -3606,7 +3585,6 @@ pub fn run_watched(
                     tick,
                     u64::from(body.0),
                     u64::from(with.0),
-                    wed(body, with),
                     u64::from(calmed.0),
                     u64::from(calmed.1),
                     u64::from(world.is_night(content)),
@@ -3890,41 +3868,6 @@ pub fn run_watched(
                     person.lost.push(day);
                     person.entries.push(entry);
                 }
-                Event::Coupled { a, b } => {
-                    let entry = Entry {
-                        tick,
-                        day,
-                        what: format!(
-                            "{} and {} become spouses",
-                            name(&people, *a),
-                            name(&people, *b)
-                        ),
-                    };
-                    chronicle.push(entry.clone());
-                    for (who, other) in [(*a, *b), (*b, *a)] {
-                        let person = people.entry(who).or_default();
-                        person.couplings.push((day, other));
-                        person.entries.push(entry.clone());
-                    }
-                }
-                Event::Parted { a, b } => {
-                    why.parted(&world, &brains, day, *a, *b);
-                    let entry = Entry {
-                        tick,
-                        day,
-                        what: format!(
-                            "{} holds {} as a spouse no more",
-                            name(&people, *a),
-                            name(&people, *b)
-                        ),
-                    };
-                    chronicle.push(entry.clone());
-                    for (who, other) in [(*a, *b), (*b, *a)] {
-                        let person = people.entry(who).or_default();
-                        person.partings.push((day, other));
-                        person.entries.push(entry.clone());
-                    }
-                }
                 _ => {}
             }
         }
@@ -4205,7 +4148,6 @@ pub fn run_watched(
                     gain,
                     stayers,
                     stayers_gathered,
-                    spouse,
                     ..
                 } => moving.surprised.push((
                     day,
@@ -4214,7 +4156,6 @@ pub fn run_watched(
                     *gain,
                     *stayers,
                     *stayers_gathered,
-                    spouse.is_some(),
                 )),
                 News::GoSee { body, from, .. } => {
                     moving
@@ -4910,7 +4851,6 @@ pub fn run_watched(
         settlements,
         settlement_reach: SETTLEMENT_TILES,
         reach,
-        partings: why.partings,
         home_changes: why.changes,
         nights_apart: why.nights,
         nights_out: why.out,
@@ -9070,15 +9010,15 @@ mod tests {
             .filter(|p| report.years_on(p, 1) < 16)
             .count();
         assert_eq!(under_16, 11);
-        let wed = founders
+        let paired = founders
             .iter()
-            .filter(|p| p.couplings.first().is_some_and(|c| c.0 == 1))
+            .filter(|p| p.partners.first().is_some_and(|c| c.0 == 1))
             .count();
-        assert_eq!(wed, 12, "six couples wed at the start");
+        assert_eq!(paired, 12, "six pairs planned at the start");
         for p in founders.iter().filter(|p| report.years_on(p, 1) < 16) {
             let mother = &report.people[&p.mother.expect("a mother")];
             assert_eq!(mother.sex, Some(Sex::Female));
-            assert_eq!(mother.couplings.first().map(|c| c.1), p.father);
+            assert_eq!(mother.partners.first().map(|c| c.1), p.father);
             if let Some(nurse) = p.carrier {
                 assert_eq!(Some(nurse), p.mother, "an infant in its mother's arms");
             }
@@ -9109,12 +9049,12 @@ mod tests {
         };
         let report = run_checked(&settings, content());
         assert_eq!(report.people.len(), 7);
-        let spouses = report
-            .chronicle
-            .iter()
-            .filter(|e| e.day == 1 && e.what.contains("become spouses"))
+        let paired = report
+            .people
+            .values()
+            .filter(|p| p.partners.first().is_some_and(|c| c.0 == 1))
             .count();
-        assert_eq!(spouses, 2, "two couples of the four grown");
+        assert_eq!(paired, 4, "two pairs of the four grown");
         let grown: Vec<_> = report
             .people
             .values()
@@ -9122,8 +9062,7 @@ mod tests {
             .collect();
         assert_eq!(grown.len(), 4);
         for person in &grown {
-            assert_eq!(person.couplings.len(), 1, "{person:?}");
-            assert_eq!(person.couplings[0].0, 1);
+            assert_eq!(person.partners.first().map(|c| c.0), Some(1), "{person:?}");
         }
         for (id, child) in report
             .people
@@ -9135,9 +9074,9 @@ mod tests {
             let she = &report.people[&mother];
             assert_eq!(she.sex, Some(Sex::Female));
             assert_eq!(
-                she.couplings.first().map(|c| c.1),
+                she.partners.first().map(|c| c.1),
                 Some(father),
-                "the father is her spouse"
+                "the father is the one the start paired her with"
             );
             assert!(she.children.contains(id) && report.people[&father].children.contains(id));
             if let Some(nurse) = child.carrier {
@@ -9152,7 +9091,7 @@ mod tests {
                 Some(Sex::Female),
                 "named by the mother"
             );
-            let husband = report.people[head].couplings[0].1;
+            let husband = report.people[head].partners[0].1;
             assert!(
                 family
                     .members
@@ -9175,7 +9114,7 @@ mod tests {
                     name(&report.people, BodyId(1))
                 ))
         );
-        assert!(html.contains("is the child of") && html.contains("become spouses"));
+        assert!(html.contains("is the child of"));
         assert!(html.contains("<h2>The tribes, year by year</h2>"));
     }
 
@@ -9188,7 +9127,7 @@ mod tests {
         // The families' bookkeeping, with its one unwed woman.
         let mut report = run_with(&small(), content()).unwrap();
         let per_day = report.ticks_per_day();
-        let (mother, father) = (BodyId(1), report.people[&BodyId(1)].couplings[0].1);
+        let (mother, father) = (BodyId(1), report.people[&BodyId(1)].partners[0].1);
         assert_eq!(report.people[&mother].sex, Some(Sex::Female));
         let child = |born_day: i64, sex: Sex, born_in_run: bool| Person {
             tribe: 0,
@@ -9361,7 +9300,7 @@ mod tests {
         }
         let (wife, husband) = (BodyId(1), BodyId(2));
         assert_eq!(
-            report.people[&wife].couplings.first().map(|c| c.1),
+            report.people[&wife].partners.first().map(|c| c.1),
             Some(husband)
         );
         let per_year = u64::from(report.calendar().days_per_age_year());
@@ -9398,17 +9337,6 @@ mod tests {
         );
         let weaned = weaned_at_two(&report, &children);
         let deaths = deaths_of_the_curve(&report);
-        for (id, p) in &report.people {
-            for &(day, spouse) in p.couplings.iter().filter(|(day, _)| *day > 1) {
-                let other = &report.people[&spouse];
-                assert!(
-                    !Report::kin((*id, p), (spouse, other)),
-                    "person {} and person {} are kin and became spouses on day {day}",
-                    id.0,
-                    spouse.0
-                );
-            }
-        }
         let alive = report.samples.last().map_or(0, |s| s.alive);
         assert!((1..=30).contains(&alive), "{alive} alive at the end");
         eprintln!(

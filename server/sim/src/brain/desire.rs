@@ -68,7 +68,7 @@
 //! Nothing is told at the fire: the head holds no counted belief of its
 //! own desire in this lot, and no news of the act.
 
-use super::circle::{Close, Kinship};
+use super::circle::Close;
 use super::page::{Cause, Need, Shown};
 use super::rank::Step;
 use super::shadow::{self, Piece, Rival};
@@ -156,9 +156,7 @@ pub(super) fn refused(mind: &mut Mind, who: BodyId, day: At) {
 
 /// Whether `mind` holds `who` as one it grew up with or raised.
 fn marked(mind: &Mind, who: BodyId) -> bool {
-    mind.known_kin
-        .iter()
-        .any(|&(k, kinship)| k == who && kinship != Kinship::Spouse)
+    mind.known_kin.iter().any(|&(k, _)| k == who)
 }
 
 /// Whether `other`, perceived, wakes the desire of `body`: its body's
