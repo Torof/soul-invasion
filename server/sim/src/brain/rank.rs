@@ -1030,7 +1030,7 @@ fn embrace(t: &mut Thought<'_>, mind: &mut Mind, who: BodyId) -> Option<Offer> {
             if mind.doing == Doing::Embracing(who) && t.body.turned_to() == Some(who) {
                 return Some(Offer::of(None));
             }
-            super::desire::left(mind, Some(who));
+            super::desire::left(mind, Some((who, Some(super::page::Shown::of(other)))));
             return Some(
                 Offer::of(decided(
                     Intention::Embrace {

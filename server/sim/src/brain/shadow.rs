@@ -4427,7 +4427,7 @@ mod tests {
             use super::super::Doing;
             let day = super::super::soi::At::of(&world, &rules);
             let chance = |b: &super::super::Brains| {
-                super::super::desire::chance(&rules, &b.minds[&woman], man, day)
+                super::super::desire::chance(&rules, &b.minds[&woman], (man, None), day)
             };
             let her = brains.minds.get_mut(&woman).unwrap();
             her.embrace.asked = Some(man);

@@ -225,7 +225,7 @@ pub use look::{How as LookHow, LookStep};
 pub use objective::{
     Means, Objective, ObjectiveEnd, ObjectiveStep, Origin, Quenched, Root, Spot, Thing, Want,
 };
-pub use page::{NEEDS as PAGE_NEEDS, Page, PagesHeld, Tally as PagesTally};
+pub use page::{NEEDS as PAGE_NEEDS, Page, PagesHeld, Shown, Tally as PagesTally};
 pub use pooling::FireMoves;
 pub use presence::{LACK_NEEDS, LackFed, LackNight};
 pub use problems::{Problem, ProblemAim, ProblemStep};

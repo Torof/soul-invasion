@@ -8210,7 +8210,13 @@ fn doubt_alike(world: &World, brains: &Brains, content: &Content) -> serde_json:
             })
         })
         .collect();
+    let shown: serde_json::Map<String, serde_json::Value> = sim::brain::Shown::ALL
+        .iter()
+        .zip(t.asks_shown)
+        .map(|(s, (asks, yes))| (s.name().to_string(), serde_json::json!([asks, yes])))
+        .collect();
     serde_json::json!({
+        "asks_by_state_seen": shown,
         "asks_new": t.asks_new,
         "asks_new_yes": t.asks_new_yes,
         "asks_new_none": t.asks_new_none,

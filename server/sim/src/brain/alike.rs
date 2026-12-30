@@ -29,7 +29,7 @@
 //! place is read standing there, and go to the measures: no choice
 //! reads them.
 
-use super::page::Pages;
+use super::page::{Pages, Shown};
 use super::soi::At;
 use super::{Mind, PlaceKey};
 use crate::{BodyId, Content, World};
@@ -80,6 +80,9 @@ pub struct Tally {
     pub asks_known: u64,
     /// Of those, answered.
     pub asks_known_yes: u64,
+    /// The asks ended and, of them, those answered, by the state the
+    /// asker saw the asked one in when it asked ([`Shown`], in its order).
+    pub asks_shown: [(u64, u64); 7],
     /// By kind of food.
     pub food: BTreeMap<u16, FoodAlike>,
     /// The place it last read standing there, and the journée.
@@ -95,6 +98,7 @@ impl Default for Tally {
             asks_new_prior: [0; STEPS],
             asks_known: 0,
             asks_known_yes: 0,
+            asks_shown: [(0, 0); 7],
             food: BTreeMap::new(),
             last_read: None,
         }
@@ -112,6 +116,10 @@ impl Tally {
         }
         self.asks_known += other.asks_known;
         self.asks_known_yes += other.asks_known_yes;
+        for (a, b) in self.asks_shown.iter_mut().zip(other.asks_shown) {
+            a.0 += b.0;
+            a.1 += b.1;
+        }
         for (&kind, f) in &other.food {
             let mine = self.food.entry(kind).or_default();
             mine.looks += f.looks;
@@ -133,10 +141,21 @@ fn clamped(prior: i64) -> u64 {
 
 /// An ask `mind` made of `who` ends, `answered` or not: counted before
 /// its page takes the occasion.
-pub(super) fn ask_ends(mind: &mut Mind, who: BodyId, answered: bool, day: At) {
+pub(super) fn ask_ends(
+    mind: &mut Mind,
+    who: BodyId,
+    shown: Option<Shown>,
+    answered: bool,
+    day: At,
+) {
     let (_, occasions) = mind.pages.answers_of(who, day);
     let prior = mind.pages.asks_alike(Some(who), day);
     let t = &mut mind.alike;
+    if let Some(shown) = shown {
+        let s = &mut t.asks_shown[shown as usize];
+        s.0 += 1;
+        s.1 += u64::from(answered);
+    }
     if occasions > 0 {
         t.asks_known += 1;
         t.asks_known_yes += u64::from(answered);
@@ -245,12 +264,24 @@ impl Pages {
     /// asks answered, per mille, each person's count weighing by the
     /// occasions it rests on now; `None` with no such occasion.
     pub(super) fn asks_alike(&self, but: Option<BodyId>, at: At) -> Option<i64> {
+        self.asks_alike_shown(but, None, at)
+    }
+
+    /// The same of its asks of those it saw in the state `shown` when
+    /// it asked (`None`: of all its asks): what it lived alike of an ask
+    /// made of one seen in that state.
+    pub(super) fn asks_alike_shown(
+        &self,
+        but: Option<BodyId>,
+        shown: Option<Shown>,
+        at: At,
+    ) -> Option<i64> {
         let (mut sum, mut all) = (0i128, 0i128);
         for who in self.asked_people() {
             if Some(who) == but {
                 continue;
             }
-            let (answered, occasions) = self.answers_of(who, at);
+            let (answered, occasions) = self.answers_shown(who, shown, at);
             sum += i128::from(answered) * i128::from(occasions);
             all += i128::from(occasions);
         }
@@ -307,7 +338,7 @@ impl super::Brains {
             };
             out.askers += 1;
             let stranger = mind.pages.asks_alike(None, day).unwrap_or(HALF);
-            if super::desire::chance(rules, mind, main, day) > stranger {
+            if super::desire::chance(rules, mind, (main, None), day) > stranger {
                 out.above_now += 1;
             }
             let (answered, occasions) = mind.pages.answers_of(main, day);
