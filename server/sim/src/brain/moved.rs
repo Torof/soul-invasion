@@ -164,9 +164,11 @@ pub struct MoveRead {
     /// What the place gives beside its food over home, a journée.
     pub rest: i64,
     /// The food term, a journée: the mouth's share there less at home,
-    /// raised by its urgency and its children's care.
+    /// and its children's eating with it at its care.
     pub food: i64,
-    /// Its urgency, per mille (its thinness and its fever).
+    /// Its urgency, per mille (its thinness and its fever): a measure,
+    /// read by its doubt of a tale; it raises the food no more (30
+    /// December 2026).
     pub urgency: i64,
     /// Its ties, a journée.
     pub ties: i64,
@@ -411,8 +413,8 @@ fn share(known: &Known, mouths: (u64, u64), missing: u64, feeds: Option<i64>) ->
 /// keeps ([`asks::asked`]), from its home and from the place alike
 /// ([`dwell::read`]); a need its own memory does not know from the place,
 /// by the tale's figure when another told one (food alone is told today);
-/// else unknown. The food's share served is raised by its urgency and its
-/// children's care as the weighing raises it (`raise`, per mille); the
+/// else unknown. The food's share served is raised by its children's care
+/// as the weighing raises it (`raise`, per mille); the
 /// belief's draw and the frame are the weighing's own.
 #[allow(
     clippy::too_many_lines,
@@ -667,7 +669,7 @@ pub(super) fn read(
         };
         let stays = share(h, mouths_home, missing_home, feeds).unwrap_or(1000);
         let d = share(t, mouths, missing, feeds).map_or(0, |there| there - stays);
-        let gain = w.told.rest + d * (1000 + urgency) / 1000 + d * care / 1000;
+        let gain = w.told.rest + d + d * care / 1000;
         let read = if s.mean { w.sure } else { w.drawn };
         frame
             .worth(gain * i64::from(read) / 1000)
@@ -704,7 +706,7 @@ pub(super) fn read(
             share: there,
         },
         rest: w.told.rest,
-        food: d * (1000 + urgency) / 1000 + d * care / 1000,
+        food: d + d * care / 1000,
         urgency,
         ties: ties.per_day,
         held: w.sure,
@@ -723,14 +725,7 @@ pub(super) fn read(
         unknown,
         reread,
         shadow,
-        place: place_read(
-            world,
-            rules,
-            (body, mind),
-            to,
-            w,
-            (1000 + urgency + care, takes),
-        ),
+        place: place_read(world, rules, (body, mind), to, w, (1000 + care, takes)),
         at: world.tick().0,
     }
 }

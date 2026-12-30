@@ -23917,15 +23917,20 @@ fn stay_share(rules: &Content, mind: &Mind, mouths: (u64, u64)) -> i64 {
 /// 2026): what it gives beside food over home (`told.rest`), and what a
 /// mouth would get there against what it gets staying
 /// ([`mouth_share`], [`stay_share`]) among the mouths `ties` sees in each
-/// world (those going, the hosts), raised by its urgency (B: hunger
-/// raises food; N9's reading of its thinness and fever), its children
-/// eating with it counted at its care (D's care). A journée, per mille of
-/// a day of need; with what a mouth gets there and staying. Nothing known
-/// of the food there: weighed as home's.
+/// world (those going, the hosts), its children eating with it counted at
+/// its care (D's care). A journée, per mille of a day of need; with what
+/// a mouth gets there and staying. Nothing known of the food there:
+/// weighed as home's. **The food of a place is weighed at its worth** (30
+/// December 2026): what a mouth gets, a day's need at most, in the unit
+/// of everything else a move weighs. Before, the difference was
+/// multiplied by « 1 + the journées of fat its body lacks » and its fever
+/// ([`urgency`]; « hunger raises food », 12 December 2026): a lever on
+/// food alone whose size grew with the fat reserve (model B, 23 December
+/// 2026) to 5 to 10 times, so that half a day of food outweighed every
+/// tie of a thin body.
 fn place_delta(
-    world: &World,
     rules: &Content,
-    (body, mind): (&Body, &Mind),
+    mind: &Mind,
     (to, told): (Pos, Told),
     ties: &worlds::Ties,
 ) -> (i64, i64, i64) {
@@ -23939,9 +23944,8 @@ fn place_delta(
         missing_near(rules, mind, to),
     );
     let d = there - stay;
-    let raise = 1000 + urgency(world, rules, (body.id(), &mind.soi));
     let care = i64::try_from(ties.care_going).unwrap_or(0);
-    (told.rest + d * raise / 1000 + d * care / 1000, there, stay)
+    (told.rest + d + d * care / 1000, there, stay)
 }
 
 /// The worth of a world it projects (lot 1 of the moves, 11 December
@@ -23964,7 +23968,7 @@ fn projected(
     seen: &[BodyId],
 ) -> (i64, i64) {
     let ties = projected_ties(world, rules, (body, mind), to, seen);
-    let (delta, ..) = place_delta(world, rules, (body, mind), (to, told), &ties);
+    let (delta, ..) = place_delta(rules, mind, (to, told), &ties);
     (
         frame
             .worth(delta * i64::from(drawn) / 1000)
@@ -24202,7 +24206,7 @@ fn weigh_move_read(
             alive: &|_| true,
         },
     );
-    let (gain, there, stay) = place_delta(world, rules, (body, mind), (to, told), &ties);
+    let (gain, there, stay) = place_delta(rules, mind, (to, told), &ties);
     let food = gain - told.rest;
     let believed = gain * i64::from(drawn) / 1000;
     let worth = frame.worth(believed);
@@ -39513,8 +39517,7 @@ mod tests {
         assert_eq!(calls(0, 4000), calls(100_000, 4000), "surprised or not");
         // The world « I stay »: a place holding a day's need a mouth, home
         // a mouth getting a full day, then 400 thousandths of it.
-        let w = field(256, 250, Pos::new(5, 5));
-        let body_id = w.bodies()[0].id();
+        let _w = field(256, 250, Pos::new(5, 5));
         let mut mind = Mind::new(Pos::new(5, 5));
         let to = Pos::new(200, 5);
         let ties = worlds::Ties {
@@ -39526,29 +39529,21 @@ mod tests {
             rest: 0,
             holds: Some(1000),
         };
-        let delta = |w: &World, mind: &Mind| {
-            place_delta(
-                w,
-                &rules,
-                (w.body(body_id).unwrap(), mind),
-                (to, told),
-                &ties,
-            )
-        };
+        let delta = |mind: &Mind| place_delta(&rules, mind, (to, told), &ties);
         mind.home_share = (1000 * 1000, 1000, mind.ways.home);
-        let (fed, there, stay) = delta(&w, &mind);
+        let (fed, there, stay) = delta(&mind);
         assert_eq!(
             (fed, there, stay),
             (0, 1000, 1000),
             "home feeds it: nothing to gain"
         );
         mind.home_share = (400 * 1000, 1000, mind.ways.home);
-        let (lacks, _, stay) = delta(&w, &mind);
+        let (lacks, _, stay) = delta(&mind);
         assert_eq!(stay, 400);
         assert_eq!(lacks, 600, "what home lacks, a journée");
         // A share heard at another home says nothing of this one.
         mind.home_share.2 = Pos::new(100, 100);
-        assert_ne!(delta(&w, &mind).2, 400);
+        assert_ne!(delta(&mind).2, 400);
     }
 
     /// Each of `days` (id, near, gathered, at the grove (0, 0) standing at
@@ -39620,8 +39615,6 @@ mod tests {
     #[test]
     fn home_and_the_place_proposed_are_read_by_one_measure() {
         let rules = moving_rules();
-        let w = field(256, 250, Pos::new(5, 5));
-        let body = w.bodies()[0].id();
         let side = place_side(&rules);
         let mut mind = Mind::new(Pos::new(5, 5));
         let home = mind.ways.home;
@@ -39636,8 +39629,7 @@ mod tests {
                 rest: 0,
                 holds: Some(1000),
             });
-            let (_, there, stay) =
-                place_delta(&w, &rules, (w.body(body).unwrap(), mind), (to, told), &ties);
+            let (_, there, stay) = place_delta(&rules, mind, (to, told), &ties);
             (there, stay)
         };
         mind.home_share = (400 * 1000, 1000, home);
@@ -40299,6 +40291,69 @@ mod tests {
         assert!(standing > 0, "seen back fed");
         mind.will = 20;
         assert!(mind.credit(&rules, (me, teller), 3) > mind.credit(&rules, (me, BodyId(3)), 3));
+    }
+
+    /// The food of a place is weighed at its worth (30 December 2026): a
+    /// thin body and a fat one weigh the same difference of food between
+    /// two places the same, what a mouth gets there less at home, a day's
+    /// need at most. Before, the difference was multiplied by « 1 + the
+    /// journées of fat it lacks » ([`urgency`]), on food alone.
+    #[test]
+    fn a_thin_body_and_a_fat_one_weigh_the_food_of_a_place_the_same() {
+        let rules = rules();
+        let mut world = field(64, 60, Pos::new(5, 5));
+        let year = u64::from(world.calendar().days_per_age_year());
+        let (me, caller) = (BodyId(1), world.spawn_body(Pos::new(6, 5)));
+        world.set_birth(me, 30 * year, crate::content::Sex::Female);
+        world.set_birth(caller, 30 * year, crate::content::Sex::Male);
+        let memory = Store::new();
+        let mut mind = Mind::new(Pos::new(5, 5));
+        // Home feeds a mouth 400 thousandths of its day, as it heard.
+        mind.home_share = (400 * 1000, 1000, mind.ways.home);
+        let present = [me, caller];
+        let weigh = |world: &World, mind: &Mind| {
+            weigh_move(
+                world,
+                &rules,
+                (&memory, 7, 3),
+                (me, mind),
+                (
+                    caller,
+                    Told {
+                        rest: 0,
+                        holds: Some(900),
+                    },
+                    Pos::new(40, 40),
+                    None,
+                ),
+                (
+                    &present,
+                    &going_to(
+                        world,
+                        me,
+                        (mind.ways.home, Pos::new(40, 40)),
+                        &present,
+                        (&|b| b == caller, &|_| None),
+                    ),
+                ),
+            )
+            .unwrap()
+        };
+        let fat = weigh(&world, &mind);
+        let lean = urgency(&world, &rules, (me, &mind.soi));
+        // The same body, its fat spent: it feels its thinness.
+        let at = world.index_of(me).unwrap();
+        let reserve = world.bodies[at].condition.reserve_j(&rules.needs);
+        world.bodies[at].condition.deficit_j = reserve * 9 / 10;
+        assert!(
+            urgency(&world, &rules, (me, &mind.soi)) > lean + 1000,
+            "it lacks more than a journée of fat"
+        );
+        let thin = weigh(&world, &mind);
+        let food = fat.lacks[4];
+        assert!(food > 0 && food <= 1000, "a day's need at most: {food}");
+        assert_eq!(thin.lacks[4], food, "the same food, the same weight");
+        assert_eq!(thin.gain, fat.gain);
     }
 
     #[test]
