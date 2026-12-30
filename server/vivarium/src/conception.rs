@@ -37,6 +37,8 @@ use sim::content::Content;
 use sim::time::{GameTime, Season, Tick};
 use sim::{Body, BodyId, Event, Sex, World};
 
+use crate::observed::Observed;
+
 /// What first barred a woman at a check, in the rule's order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Block {
@@ -208,14 +210,15 @@ pub struct ConceptionProbe {
     /// The dawns by (cycle, season).
     pub seasons: BTreeMap<(u64, Season), SeasonDawns>,
     /// The conceptions by who the father is to the mother that dawn
-    /// (29 December 2026): her written spouse, another man while she has
-    /// a written spouse, a man while she has none.
+    /// (29 December 2026): her partner ([`Observed::partner`], the other
+    /// of her latest observed pair; lot 9, step 2), another man while she
+    /// has a partner in the world, a man while she has none.
     pub fathers: [u64; 3],
     /// The children born in the run.
     pub born: Vec<BodyId>,
     /// The living children born in the run, at its end, by who holds
     /// them his in his own head (29 December 2026, the father is a
-    /// belief): the children; those their mother's written spouse holds
+    /// belief): the children; those their mother's partner holds
     /// his; those the register's father holds his; those another man
     /// holds his; those no man holds his.
     pub held: [u64; 5],
@@ -256,7 +259,11 @@ impl ConceptionProbe {
 
     /// The run's end: who holds each living child born in the run his
     /// ([`ConceptionProbe::held`]).
-    pub fn end(&mut self, world: &World, content: &Content, brains: &sim::brain::Brains) {
+    pub fn end(
+        &mut self,
+        (world, content, brains): (&World, &Content, &sim::brain::Brains),
+        observed: &Observed,
+    ) {
         for body in world.bodies() {
             let (length, gives) = brains.child_lore(world, content, body.id());
             let row = &mut self.lore[usize::from(self.born.contains(&body.id()))];
@@ -271,10 +278,7 @@ impl ConceptionProbe {
             .filter(|b| self.born.contains(&b.id()))
         {
             let men = brains.hold_theirs(world, child.id());
-            let spouse = child
-                .mother()
-                .and_then(|m| world.body(m))
-                .and_then(Body::spouse);
+            let spouse = child.mother().and_then(|m| observed.partner(m));
             let father = child.father();
             let another = men.iter().any(|&m| Some(m) != spouse && Some(m) != father);
             self.held[0] += 1;
@@ -343,7 +347,12 @@ impl ConceptionProbe {
     /// After each tick: whether the women who met every condition
     /// conceived (with child since today; one dead in that very tick counts
     /// as the draw's no), and the tick's losses and births.
-    pub fn after(&mut self, world: &World, content: &Content, events: &[Event]) {
+    pub fn after(
+        &mut self,
+        (world, content): (&World, &Content),
+        observed: &Observed,
+        events: &[Event],
+    ) {
         let today = world.today();
         for (_, woman, year, quarter, band) in std::mem::take(&mut self.pending) {
             let conceived = world
@@ -354,8 +363,10 @@ impl ConceptionProbe {
                 self.by_gain[band.index()].1 += 1;
                 if let Some(mother) = world.body(woman) {
                     let father = mother.pregnant().map(|p| p.father);
-                    // A dead one the register still writes is no spouse.
-                    let which = match mother.spouse().filter(|s| world.body(*s).is_some()) {
+                    // Her partner, the other of her latest observed pair,
+                    // while in the world.
+                    let partner = observed.partner(woman);
+                    let which = match partner.filter(|s| world.body(*s).is_some()) {
                         Some(s) if Some(s) == father => 0,
                         Some(_) => 1,
                         None => 2,
@@ -440,13 +451,13 @@ impl ConceptionProbe {
                 "reserve_percent": l.reserve_percent,
             })).collect::<Vec<_>>(),
             "fathers": json!({
-                "spouse": self.fathers[0],
+                "partner": self.fathers[0],
                 "other": self.fathers[1],
-                "unwed": self.fathers[2],
+                "no_partner": self.fathers[2],
             }),
             "held": json!({
                 "children": self.held[0],
-                "spouse": self.held[1],
+                "partner": self.held[1],
                 "register_father": self.held[2],
                 "another": self.held[3],
                 "nobody": self.held[4],
