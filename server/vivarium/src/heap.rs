@@ -46,6 +46,7 @@ use sim::content::Content;
 use sim::{BodyId, Event, ItemId, Pos, World};
 
 use crate::Person;
+use crate::observed::Observed;
 
 /// A hungry hour by the spouse's food, as [`cause`] reads it.
 #[derive(Debug, Clone, Copy)]
@@ -329,8 +330,8 @@ pub struct HeapProbe {
     /// Seasons closed: its number, its day, and what was read then.
     left: Vec<Value>,
     load: Vec<(u64, LoadWeighed)>,
-    /// The hours a married body was awake remembering food it saw its
-    /// spouse lay, still lying; of them, within a voice's reach of it;
+    /// The hours a body was awake remembering food it saw its partner
+    /// ([`Observed::partner`]) lay, still lying; of them, within a voice's reach of it;
     /// of those, feeling hunger.
     by_spouse_food: [u64; 3],
     /// Each of those last hours, a line ([`HeapProbe::hungry_hours`]),
@@ -528,18 +529,19 @@ impl HeapProbe {
         l.1 += kj;
     }
 
-    /// Once an hour, each married body awake by food it remembers seeing
-    /// its spouse lay, still lying; the hours it feels hunger within a
+    /// Once an hour, each body awake by food it remembers seeing its
+    /// partner ([`Observed::partner`], the other of its latest observed
+    /// pair; lot 9, step 2) lay, still lying; the hours it feels hunger within a
     /// voice of it are told one by one, with what could keep it from
     /// eating there.
-    fn hour(&mut self, (world, brains, content): (&World, &Brains, &Content)) {
+    fn hour(&mut self, (world, brains, content): (&World, &Brains, &Content), observed: &Observed) {
         let tick = world.tick().0;
         let per_day = world.calendar().ticks_per_day().max(1);
         let reach = i64::from(content.needs.trials.imitate_tiles);
         let night = world.is_night(content);
         for body in world.bodies() {
             let c = body.condition();
-            let Some(spouse) = body.spouse().filter(|_| !c.asleep) else {
+            let Some(spouse) = observed.partner(body.id()).filter(|_| !c.asleep) else {
                 continue;
             };
             let here = body.pos();
@@ -644,7 +646,7 @@ impl HeapProbe {
         &mut self,
         (world, brains, content): (&World, &Brains, &Content),
         events: &[Event],
-        people: &BTreeMap<BodyId, Person>,
+        (people, observed): (&BTreeMap<BodyId, Person>, &Observed),
     ) {
         let tick = world.tick().0;
         let per_day = world.calendar().ticks_per_day().max(1);
@@ -657,7 +659,7 @@ impl HeapProbe {
             }
         }
         if tick % (per_day / 24).max(1) == 0 {
-            self.hour((world, brains, content));
+            self.hour((world, brains, content), observed);
         }
         let ate: BTreeSet<(BodyId, ItemId)> = events
             .iter()
@@ -1357,7 +1359,7 @@ impl HeapProbe {
             "heaps_seen": self.seen_json(people),
             "carried": carried,
             "load_weighed": load,
-            "married_hours_by_food_the_spouse_laid": {
+            "hours_by_food_the_partner_laid": {
                 "awake_remembering": self.by_spouse_food[0],
                 "within_a_voice": self.by_spouse_food[1],
                 "and_hungry": self.by_spouse_food[2],

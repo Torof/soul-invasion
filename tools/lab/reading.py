@@ -1382,7 +1382,7 @@ def years_table(d):
                     f"<td class=n>{fmt(y.get('births'))}</td><td class=n>{fmt(y.get('deaths_total'))}</td>"
                     + "".join(f"<td class=n>{fmt((y.get('deaths') or {}).get(c, 0))}</td>" for c in cs)
                     + f"<td class=n>{fmt(ft.get('alive'))}/{fmt(ft.get('turned'))}</td>"
-                    f"<td class=n>{fmt(fw.get('without_spouse'))}/{fmt(fw.get('total'))}</td>"
+                    f"<td class=n>{fmt(fw.get('without_partner'))}/{fmt(fw.get('total'))}</td>"
                     f"<td class=n>{fmt(y.get('trials'))} / {fmt(y.get('kept'))} / {fmt(y.get('copied'))}</td>"
                     f"<td class=n>{fmt(y.get('homes_moved'))}</td><td>{camp}</td>"
                     f"<td class=n>{fmt(f.get('gathered_kj'))}</td><td class=n>{fmt(f.get('eaten_kj'))}</td>"
@@ -2702,7 +2702,7 @@ def couples_list(d):
     people = {p.get("id"): p for p in d.get("people", [])}
     weds = set()
     for p in d.get("people", []):
-        for sp in p.get("spouses") or []:
+        for sp in p.get("partners") or []:
             if sp.get("id") in people:
                 weds.add((tuple(sorted((p.get("id"), sp.get("id")))), sp.get("day") or 1))
     rows = []

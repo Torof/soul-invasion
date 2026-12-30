@@ -1442,7 +1442,7 @@ fn cast_words(
     (world, brains): (&World, &Brains),
     content: &Content,
     (names, hours): (&Names, Hours),
-    cast: &[BodyId],
+    (cast, partners): (&[BodyId], &BTreeMap<BodyId, BodyId>),
 ) -> String {
     let mut out = String::from("Les personnages\n");
     for &id in cast {
@@ -1462,8 +1462,11 @@ fn cast_words(
                 continue;
             };
             let name = names.de(other);
-            if body.spouse() == Some(other) {
-                ties.push(format!("{} {name}", if she { "épouse" } else { "époux" }));
+            if partners.get(&id) == Some(&other) {
+                ties.push(format!(
+                    "{} {name}",
+                    if she { "compagne" } else { "compagnon" }
+                ));
             } else if body.mother() == Some(other) || body.father() == Some(other) {
                 ties.push(format!("{} {name}", if she { "fille" } else { "fils" }));
             } else if o.mother() == Some(id) || o.father() == Some(id) {
@@ -1586,6 +1589,9 @@ pub struct Stage {
     cast: Vec<BodyId>,
     names: Names,
     instant: (World, Brains, Turn),
+    /// Each of the cast's partner at the instant
+    /// ([`crate::observed::Observed::partner`]).
+    partners: BTreeMap<BodyId, BodyId>,
     turns: u64,
     hours: Hours,
     origin: Record,
@@ -1607,7 +1613,7 @@ impl Stage {
         scene: &Scene,
         (seed, world_name): (u64, &str),
         (world, brains, turn): (&World, &Brains, &Turn),
-        content: &Content,
+        (content, observed): (&Content, &crate::observed::Observed),
         hours: Hours,
     ) -> Result<Self, RunError> {
         let names = Names::of(world, content);
@@ -1637,11 +1643,16 @@ impl Stage {
             scene.content,
             scene.sources,
         );
+        let partners = cast
+            .iter()
+            .filter_map(|&id| Some((id, observed.partner(id)?)))
+            .collect();
         let mut stage = Self {
             scene: scene.clone(),
             cast,
             names,
             instant: (world.clone(), brains.clone(), turn.clone()),
+            partners,
             turns: scene.turns(hours),
             hours,
             origin: Record::default(),
@@ -1911,7 +1922,7 @@ impl Stage {
             (world, brains),
             content,
             (&self.names, self.hours),
-            &self.cast,
+            (&self.cast, &self.partners),
         );
         let head = format!("{}\n{fidelity}\n", self.address);
         let mut texts = vec![Text {
