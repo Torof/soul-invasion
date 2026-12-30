@@ -6310,9 +6310,10 @@ fn figure_permille(world: &World, rules: &Content, (body, mind): (&Body, &Mind))
 /// nothing: a couple who lay together every night holds a full night a
 /// night (a simplification, said: alone the two of them, where in play
 /// a night among more is shared between them). Their years together are
-/// counted from the age the world weds at (`life.mate_years`' first) to
-/// the younger's age now: the world would have wed them then (a
-/// simplification, said: no spouse before, never a night apart). Nothing
+/// counted from the first age of a pair (`life.mate_years`' first) to
+/// the younger's age now (a simplification, said: together since then,
+/// nobody before, never a night apart; the world itself weds nobody,
+/// D49 amended 30 December 2026). Nothing
 /// without the law (no notebook, no fire). At two years together, a
 /// season of nights, it is half a refuge (`moving.help_half`; Hazan and
 /// Zeifman 1994: a partner of about two years becomes the adult's
@@ -35820,10 +35821,10 @@ mod tests {
     fn a_couple_weighs_a_call_in_rounds_each_knowing_the_others_answer() {
         // The caller bold, a couple 2 and 3 who need no company but hold to
         // each other, the others busy with trials of their own.
-        let (mut world, mut rules, mut brains, _, camp) = deciding(6);
+        let (world, mut rules, mut brains, _, camp) = deciding(6);
         rules.needs.company = crate::content::Company::placeholders();
         rules.needs.trials.idle_day_permille = 0;
-        wed(&mut world, BodyId(2), BodyId(3));
+        companions(&mut brains, &world, &rules, BodyId(2), BodyId(3));
         for (&id, mind) in &mut brains.minds {
             mind.sociable = 100;
             mind.will = if id == BodyId(1) { 90 } else { 10 };
@@ -35944,14 +35945,7 @@ mod tests {
             }
             brains.minds.get_mut(&BodyId(1)).unwrap().will = 90;
             if spouse {
-                for (a, b) in [(1, 2), (2, 1)] {
-                    let body = world
-                        .bodies
-                        .iter_mut()
-                        .find(|x| x.id() == BodyId(a))
-                        .unwrap();
-                    body.spouse = Some(BodyId(b));
-                }
+                companions(&mut brains, &world, &rules, BodyId(1), BodyId(2));
             }
             for k in 0..children {
                 let child = BodyId(7 + k);
@@ -36171,25 +36165,21 @@ mod tests {
                 let b = o.id();
                 let child = o.mother() == Some(id) || o.father() == Some(id);
                 let sibling = a.mother().is_some() && a.mother() == o.mother();
-                // The tests' pairs, set by hand on the stored field (the
-                // world writes none, D49 amended 30 December 2026): the
-                // companion is in the notebook as lived, named nothing.
-                let pair = a.spouse() == Some(b) || o.spouse() == Some(id);
-                let kin =
-                    child || sibling || a.mother() == Some(b) || a.father() == Some(b) || pair;
+                // A companion is no kin: the tests' pairs are written in
+                // the two heads by `companions`, nothing of them is read
+                // in the world (D49 amended 30 December 2026).
+                let kin = child || sibling || a.mother() == Some(b) || a.father() == Some(b);
                 if b == id || !kin || mind.close(b).is_some() {
                     continue;
                 }
-                if !pair {
-                    let kinship = if child {
-                        circle::Kinship::Child
-                    } else if sibling {
-                        circle::Kinship::Sibling
-                    } else {
-                        circle::Kinship::Parent
-                    };
-                    mind.known_kin.push((b, kinship));
-                }
+                let kinship = if child {
+                    circle::Kinship::Child
+                } else if sibling {
+                    circle::Kinship::Sibling
+                } else {
+                    circle::Kinship::Parent
+                };
+                mind.known_kin.push((b, kinship));
                 if child {
                     for p in [o.mother(), o.father()].into_iter().flatten() {
                         if p != id {
@@ -36288,7 +36278,7 @@ mod tests {
         let (mut world, rules, mut brains, mother, child) = attached(3);
         let father = BodyId(3);
         world.set_parents(child, Some(mother), Some(father));
-        wed(&mut world, mother, father);
+        companions(&mut brains, &world, &rules, mother, father);
         knows_kin(&mut brains, &world, &rules);
         // Their child of three is no refuge of theirs here: each holds
         // that of the other only.
@@ -36341,22 +36331,22 @@ mod tests {
     }
 
     #[test]
-    fn a_childs_care_follows_the_one_the_head_believes_its_other_parent_not_the_written_spouse() {
+    fn a_childs_care_follows_the_one_the_head_believes_its_other_parent() {
         // D49, amended 30 December 2026 (step 5 of the marriage label's
         // leaving): a mother, her child of eight who goes where she
         // goes (its figure fills six tenths of its care at that age, the
         // other parent the rest), the man she believes its father, and
-        // another the world writes her spouse, whom she holds nothing
-        // of. The other's part of the child's care is filled where the
-        // believed father lives; where the written spouse lives moves
-        // nothing.
+        // another man of the camp, whom she holds nothing of (until 30
+        // December 2026 the world wrote him her spouse: no body is
+        // written one now). The other's part of the child's care is
+        // filled where the believed father lives; where the other man
+        // lives moves nothing.
         let (mut world, rules, mut brains, mother, child) = attached(8);
         let believed = BodyId(3);
         let camp = brains.minds[&mother].ways.home;
-        let written = world.spawn_body(camp);
-        wed(&mut world, mother, written);
+        let another = world.spawn_body(camp);
         let to = Pos::new(camp.x + 5000, camp.y);
-        let mine = |brains: &Brains, father: Pos, spouse: Pos| {
+        let mine = |brains: &Brains, father: Pos, other: Pos| {
             worlds::ties(
                 &world,
                 &rules,
@@ -36370,8 +36360,8 @@ mod tests {
                             Some(Lives::With)
                         } else if b == believed {
                             Some(Lives::At(father))
-                        } else if b == written {
-                            Some(Lives::At(spouse))
+                        } else if b == another {
+                            Some(Lives::At(other))
                         } else {
                             None
                         }
@@ -36474,7 +36464,7 @@ mod tests {
         // The start kit (CLAUDE.md: memories, never rules; 16 December
         // 2026): a founder couple's years together are the help each saw
         // from the other, as a night lain against makes it in play, from
-        // the age the world weds at; and where the other lay, its home.
+        // the first age of a pair; and where the other lay, its home.
         use crate::content::Sex;
         let (mut world, mut rules, mut brains, _, _) = deciding(3);
         rules.needs.life.mate_years = (16, 50);
@@ -36483,7 +36473,6 @@ mod tests {
         world.set_birth(wife, 28 * per_year, Sex::Female);
         world.set_birth(husband, 31 * per_year, Sex::Male);
         world.set_birth(young, 16 * per_year, Sex::Male);
-        wed(&mut world, wife, husband);
         let homes = Pos::new(7, 9);
         brains.minds.get_mut(&husband).unwrap().ways.home = homes;
         brains.founders_raised(&world, &rules, &[(wife, husband)]);
@@ -36698,7 +36687,7 @@ mod tests {
         let (mut world, rules, mut brains, mother, child) = attached(4);
         let father = BodyId(3);
         world.set_parents(child, Some(mother), Some(father));
-        wed(&mut world, mother, father);
+        companions(&mut brains, &world, &rules, mother, father);
         knows_kin(&mut brains, &world, &rules);
         let camp = brains.minds[&father].ways.home;
         let present = [mother, child, father];
@@ -36922,15 +36911,29 @@ mod tests {
         assert_eq!(brains.minds[&id].tile_umin, REFERENCE_TILE_UMIN);
     }
 
-    /// Makes `a` and `b` spouses.
-    fn wed(world: &mut World, a: BodyId, b: BodyId) {
+    /// `a` and `b` each hold the other as its companion (the world
+    /// names no couple, D49 amended 30 December 2026): in its notebook,
+    /// living where its mind lives, with the memory of a cycle of
+    /// nights lain with it alone ([`Mind::lay_with`]), as the founders'
+    /// kit writes a pair.
+    fn companions(brains: &mut Brains, world: &World, rules: &Content, a: BodyId, b: BodyId) {
         for (x, y) in [(a, b), (b, a)] {
-            world
-                .bodies
-                .iter_mut()
-                .find(|body| body.id() == x)
-                .unwrap()
-                .spouse = Some(y);
+            let other = world.body(y).unwrap();
+            let at = brains.minds.get(&y).map_or(other.pos(), |m| m.ways.home);
+            let mind = brains.minds.get_mut(&x).unwrap();
+            mind.own.push(circle::Close {
+                peak: 50_000,
+                who: y,
+                weight: 50_000,
+                kin: true,
+                child: false,
+                born: other.born_day(),
+                at: Some(at),
+                seen: None,
+                gone_from: None,
+                seen_gone: false,
+            });
+            mind.lay_with(rules, y, 16_000);
         }
     }
 
@@ -36939,11 +36942,11 @@ mod tests {
         // Lot D1 of the moves (11 December 2026): no rule of the absent
         // spouse; before, a listener kept the call for its absent spouse,
         // and a caller with its spouse away kept its call, at no fire too.
-        let (mut world, mut rules, mut brains, _, camp) = deciding(4);
+        let (world, mut rules, mut brains, _, camp) = deciding(4);
         rules.needs.company = crate::content::Company::placeholders();
         rules.needs.trials.idle_day_permille = 0;
         let to = Pos::new(camp.x + 40, camp.y);
-        wed(&mut world, BodyId(2), BodyId(4));
+        companions(&mut brains, &world, &rules, BodyId(2), BodyId(4));
         for (&id, mind) in &mut brains.minds {
             mind.sociable = 100;
             mind.will = if id == BodyId(1) { 90 } else { 10 };
@@ -36972,7 +36975,7 @@ mod tests {
             assert!(brains.minds.values().all(|m| m.calling.is_none()));
         }
         // The caller's spouse away: it weighs its own going as anyone.
-        wed(&mut world, BodyId(1), BodyId(3));
+        companions(&mut brains, &world, &rules, BodyId(1), BodyId(3));
         calling_at(&world, &mut brains, BodyId(1), to, 300);
         let news = decide_evening(&world, &rules, &mut brains, camp, &[BodyId(1), BodyId(2)]);
         let own = news
@@ -36993,13 +36996,13 @@ mod tests {
         // caller is a loner (the gain outweighs what it would lack) or
         // most sociable (alone there, it would lack its spouse and all).
         let evening = |caller_sociable: u8| {
-            let (mut world, mut rules, mut brains, _, camp) = deciding(10);
+            let (world, mut rules, mut brains, _, camp) = deciding(10);
             rules.needs.company = crate::content::Company::placeholders();
             // The tale believed whole (a stranger's word sure): the draw in
             // a wide belief is lot 3c's own test.
             rules.needs.trust.stranger_percent = 100;
             let to = Pos::new(camp.x + 40, camp.y);
-            wed(&mut world, BodyId(1), BodyId(2));
+            companions(&mut brains, &world, &rules, BodyId(1), BodyId(2));
             for (&id, mind) in &mut brains.minds {
                 // E2 of the cell: its spouse its figure, weighed at its
                 // attachment: the loner is one of little attachment too.
@@ -37081,9 +37084,9 @@ mod tests {
 
     #[test]
     fn a_caller_who_stays_forgets_then_decides_afresh_on_a_new_call() {
-        let (mut world, mut rules, mut brains, _, camp) = deciding(10);
+        let (world, mut rules, mut brains, _, camp) = deciding(10);
         rules.needs.company = crate::content::Company::placeholders();
-        wed(&mut world, BodyId(1), BodyId(2));
+        companions(&mut brains, &world, &rules, BodyId(1), BodyId(2));
         for (&id, mind) in &mut brains.minds {
             (mind.will, mind.sociable) = match id.0 {
                 1 => (90, 100),
@@ -39767,8 +39770,8 @@ mod tests {
     #[test]
     fn a_surprise_is_against_the_stayers_of_the_same_day_and_a_spouse_only_hears_it() {
         let rules = moving_rules();
-        let (mut world, mut brains) = camp_of(4, &rules);
-        wed(&mut world, BodyId(1), BodyId(2));
+        let (world, mut brains) = camp_of(4, &rules);
+        companions(&mut brains, &world, &rules, BodyId(1), BodyId(2));
         let present: Vec<BodyId> = (1..=4).map(BodyId).collect();
         let day = u32::try_from(today(&world)).unwrap() - 1;
         let camp = Pos::new(5, 5);
@@ -41465,7 +41468,6 @@ mod tests {
             keeps_to_permille: 500,
             attachment_permille: 3000,
         };
-        wed(&mut world, BodyId(1), BodyId(2));
         world.set_parents(BodyId(3), Some(BodyId(2)), Some(BodyId(1)));
         let m = brains.minds.get_mut(&BodyId(1)).unwrap();
         m.sociable = 100;
@@ -41929,9 +41931,9 @@ mod tests {
         // she proposes to live where they live, the husband says
         // « je viens si tu viens »; the others have nobody there: the
         // couple goes, the others stay.
-        let (mut world, rules, mut brains, camp) = levels(6, 100);
+        let (world, rules, mut brains, camp) = levels(6, 100);
         let to = Pos::new(camp.x + 40, camp.y);
-        wed(&mut world, BodyId(2), BodyId(3));
+        companions(&mut brains, &world, &rules, BodyId(2), BodyId(3));
         let others: Vec<BodyId> = [1, 4, 5, 6].map(BodyId).to_vec();
         for b in [2, 3] {
             let mind = brains.minds.get_mut(&BodyId(b)).unwrap();
@@ -42041,9 +42043,9 @@ mod tests {
         // not without her husband; he, who would lose the others' company,
         // says no: she said « je viens si tu viens », and both stay. In D2
         // her hand, once up, pulled his by his tie (the circular count).
-        let (mut world, rules, mut brains, camp) = levels(6, 0);
+        let (world, rules, mut brains, camp) = levels(6, 0);
         let to = Pos::new(camp.x + 40, camp.y);
-        wed(&mut world, BodyId(2), BodyId(3));
+        companions(&mut brains, &world, &rules, BodyId(2), BodyId(3));
         // His campmates here, and his refuge among them (food per mouth
         // and belonging, 12 December 2026: the help seen from 4, his
         // brother who fed him through a famine, far more than from her).
@@ -42125,9 +42127,9 @@ mod tests {
         // Lot 1 of the moves: her husband away tonight, she cannot tell
         // him she comes if he comes; she weighs him where she saw him
         // live, at home, and stays for him.
-        let (mut world, rules, mut brains, camp) = levels(6, 0);
+        let (world, rules, mut brains, camp) = levels(6, 0);
         let to = Pos::new(camp.x + 40, camp.y);
-        wed(&mut world, BodyId(2), BodyId(3));
+        companions(&mut brains, &world, &rules, BodyId(2), BodyId(3));
         for b in [2, 3] {
             brains.minds.get_mut(&BodyId(b)).unwrap().sociable = 100;
         }

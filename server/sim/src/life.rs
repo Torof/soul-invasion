@@ -1222,7 +1222,7 @@ mod tests {
     }
 
     #[test]
-    fn with_life_off_nobody_is_born_couples_or_dies_of_anything_but_want() {
+    fn with_life_off_nobody_is_born_or_dies_of_anything_but_want() {
         let mut rules = deadly_rules();
         certain(&mut rules);
         rules.needs.life.childbirth_death_percent = 100;
@@ -1235,9 +1235,9 @@ mod tests {
             father_names: Names::default(),
         };
         set(&mut w, wife, |b| b.pregnant = Some(since));
-        let bachelor = person(&mut w, 20, 5, 30, Sex::Male);
-        let maid = person(&mut w, 21, 5, 25, Sex::Female);
-        let old = person(&mut w, 22, 5, 80, Sex::Male);
+        person(&mut w, 20, 5, 30, Sex::Male);
+        person(&mut w, 21, 5, 25, Sex::Female);
+        person(&mut w, 22, 5, 80, Sex::Male);
         let mut events = Vec::new();
         // Three years: every season's draw, a dozen due days, a thousand
         // death draws at a certain year's chance.
@@ -1260,9 +1260,6 @@ mod tests {
             w.body(wife).unwrap().condition.size_permille,
             "nor does the pregnancy weigh"
         );
-        for single in [bachelor, maid, old] {
-            assert_eq!(w.body(single).unwrap().spouse, None);
-        }
     }
 
     #[test]
@@ -1280,31 +1277,29 @@ mod tests {
                 father_names: Names::default(),
             });
         });
-        // The serialized field still travels (it waits for its clean-up).
-        set(&mut w, wife, |b| b.spouse = Some(husband));
         let json = serde_json::to_string(&w).unwrap();
         let back: World = serde_json::from_str(&json).unwrap();
         assert!(back.life());
         let kin = |w: &World, id: BodyId| {
             let b = w.body(id).unwrap();
-            (b.mother, b.father, b.spouse, b.pregnant)
+            (b.mother, b.father, b.pregnant)
         };
         for id in [wife, husband, child] {
             assert_eq!(kin(&back, id), kin(&w, id), "{id:?}");
         }
-        assert_eq!(kin(&back, wife).3.map(|p| p.since_day), Some(2));
+        assert_eq!(kin(&back, wife).2.map(|p| p.since_day), Some(2));
         // A world saved before the rule (format 15): no kin, the rule off.
         let mut old: serde_json::Value = serde_json::from_str(&json).unwrap();
         old.as_object_mut().unwrap().remove("life");
         for body in old["bodies"].as_array_mut().unwrap() {
             let body = body.as_object_mut().unwrap();
-            for field in ["mother", "father", "spouse", "pregnant"] {
+            for field in ["mother", "father", "pregnant"] {
                 body.remove(field);
             }
         }
         let before: World = serde_json::from_value(old).unwrap();
         assert!(!before.life());
-        assert_eq!(kin(&before, child), (None, None, None, None));
+        assert_eq!(kin(&before, child), (None, None, None));
     }
 
     /// The vivarium's departure (lot 3 C): `set_parents` gives a child

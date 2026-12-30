@@ -39,7 +39,7 @@ use sim::{CHUNK_SIZE, ChunkPos, Content, Pos, World};
 
 /// Version of the serialized `World` inside a snapshot. Bump on any change
 /// to `World`'s shape, and add a migration in `decode_world`.
-pub const SNAPSHOT_FORMAT_VERSION: u32 = 33;
+pub const SNAPSHOT_FORMAT_VERSION: u32 = 34;
 
 /// Version of a chunk's changes as stored (`encode_changes`). Bump on any
 /// change to their bytes, and read the old ones in `decode_changes`.
@@ -968,6 +968,7 @@ fn decode_world(format_version: u32, data: &str, content: &Content) -> Result<Wo
             30 => migrate_v30_to_v31(&data, content)?,
             31 => migrate_v31_to_v32(&data, content)?,
             32 => migrate_v32_to_v33(data),
+            33 => migrate_v33_to_v34(data),
             _ => return Err(unsupported()),
         };
         version += 1;
@@ -1338,6 +1339,16 @@ fn migrate_v26_to_v27(data: String) -> String {
 /// left out when none. A world saved before loads with neither: every
 /// body with no calm left, no woman holding an act.
 fn migrate_v32_to_v33(data: String) -> String {
+    data
+}
+
+/// v34: the world marries nobody (the appreciation's lot 9, 30 December
+/// 2026; D49 amended; the project lead, to this change of the snapshot's
+/// shape: « Pour tes questions, je réponds oui, je te laisse gérer,
+/// vas-y. »): a body holds no `spouse` and no `courting` any more. A
+/// world saved before loads with those two keys ignored: who is with
+/// whom lives in the heads, which no snapshot holds.
+fn migrate_v33_to_v34(data: String) -> String {
     data
 }
 
@@ -2450,6 +2461,36 @@ mod tests {
     }
 
     #[test]
+    fn a_v33_world_loads_without_the_spouse_the_world_once_wrote() {
+        let content = content();
+        let mut world = World::with_valley(Calendar::default(), &content, 256);
+        for _ in 0..2 {
+            world.spawn_at_camp().expect("a body at the camp");
+        }
+        let mut old: serde_json::Value = serde_json::to_value(&world).unwrap();
+        for body in old["bodies"].as_array_mut().unwrap() {
+            let body = body.as_object_mut().unwrap();
+            body.insert("spouse".into(), serde_json::json!(1));
+            body.insert("courting".into(), serde_json::json!([1, 3]));
+        }
+        let mut storage = Sqlite::in_memory(content.clone()).unwrap();
+        storage
+            .conn
+            .execute(
+                "INSERT INTO snapshots (tick, format_version, data) VALUES (0, 33, ?1)",
+                [old.to_string()],
+            )
+            .unwrap();
+        let back = storage.latest_world().unwrap().unwrap();
+        let again = serde_json::to_value(&back).unwrap();
+        for body in again["bodies"].as_array().unwrap() {
+            let body = body.as_object().unwrap();
+            assert!(!body.contains_key("spouse"), "no spouse on a body");
+            assert!(!body.contains_key("courting"), "no courting on a body");
+        }
+    }
+
+    #[test]
     fn a_v15_world_has_no_kin_no_pregnancy_and_the_life_rule_off() {
         let content = content();
         let mut world = World::with_valley(Calendar::default(), &content, 256);
@@ -2460,7 +2501,7 @@ mod tests {
         assert!(old.as_object_mut().unwrap().remove("life").is_some());
         for body in old["bodies"].as_array_mut().unwrap() {
             let body = body.as_object_mut().unwrap();
-            for field in ["mother", "father", "spouse", "pregnant"] {
+            for field in ["mother", "father", "pregnant"] {
                 assert!(body.remove(field).is_none(), "{field}: absent when none");
             }
         }
@@ -2478,7 +2519,6 @@ mod tests {
             let body = back.body(id).unwrap();
             assert_eq!(body.mother(), None);
             assert_eq!(body.father(), None);
-            assert_eq!(body.spouse(), None);
             assert_eq!(body.pregnant(), None);
         }
         // Saved again, the world is v16 and keeps the rule's switch.

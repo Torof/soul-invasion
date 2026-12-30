@@ -556,16 +556,12 @@ fn a_burn_leaves_roasted_seeds_and_nuts_and_the_small_animals_it_killed_and_soft
     assert_eq!(w.fire_log().fires[0].animals, 1);
 }
 
-/// A wed couple on grass, the wife at (5, 5) and her husband two tiles
+/// A couple on grass, the wife at (5, 5) and her husband two tiles
 /// east, holding their kit fire (block 2, lot L3).
 fn a_couple_with_its_kit(rules: &Content) -> (World, BodyId, BodyId) {
     let mut w = world_of(Terrain::Grass, 24);
     let wife = w.spawn_body(Pos::new(5, 5));
     let husband = w.spawn_body(Pos::new(7, 5));
-    for (me, other) in [(wife, husband), (husband, wife)] {
-        let index = w.index_of(me).unwrap();
-        w.bodies[index].spouse = Some(other);
-    }
     w.give_kit_fire((wife, husband), rules);
     (w, wife, husband)
 }

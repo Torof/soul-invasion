@@ -1519,17 +1519,6 @@ pub struct Body {
     /// Its father, as its mother.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     father: Option<BodyId>,
-    /// The spouse the world once wrote it (D49). Nothing writes it since
-    /// 30 December 2026 (the world no longer marries) and no rule reads
-    /// it: the field waits for the storage's clean-up.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    spouse: Option<BodyId>,
-    /// The unmarried body it courted and the dawns in a row it slept near
-    /// it (D49, amended 24 November 2026). Nothing writes it since 30
-    /// December 2026 (the world no longer marries): the field waits for
-    /// the storage's clean-up.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    courting: Option<(BodyId, u32)>,
     /// The child a woman carries, not yet born (D49).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pregnant: Option<Pregnancy>,
@@ -1890,13 +1879,6 @@ impl Body {
     /// first (D72).
     pub fn name_side(&self) -> NameSide {
         self.name_side
-    }
-
-    /// The spouse the world once wrote it, in a world saved before 30
-    /// December 2026 (D49: the world no longer marries); a plain reader
-    /// of the stored field, read by no rule.
-    pub fn spouse(&self) -> Option<BodyId> {
-        self.spouse
     }
 
     /// Whom it is turned to for the act for two ([`desire`]): seen by
@@ -4490,7 +4472,7 @@ impl World {
     }
 
     /// A body lately dead, as it was when it died: its parents, its
-    /// spouse, its birth ([`FALLEN_KEPT`] of the latest, never persisted).
+    /// birth ([`FALLEN_KEPT`] of the latest, never persisted).
     /// Its kin know who it was to them after it left the world (D59,
     /// amended 30 November 2026).
     pub fn fallen(&self, id: BodyId) -> Option<&Body> {
@@ -5062,8 +5044,6 @@ impl World {
             carrying_g: 0,
             mother: None,
             father: None,
-            spouse: None,
-            courting: None,
             pregnant: None,
             reserve_dawns: Vec::new(),
             asks: None,

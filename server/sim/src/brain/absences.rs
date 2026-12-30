@@ -176,23 +176,24 @@ pub(super) fn close_one_dead(mind: &mut Mind, dead: BodyId, day: u32) {
 
 /// Whether `a`, with `mind`, lived `b`'s absence itself: it holds a
 /// record of it as a close one (its refuge, its parent, its child: lot
-/// 9, step 4, 30 December 2026; before, `a`'s spouse in the world), or
+/// 9, step 4, 30 December 2026; before, `a`'s spouse in the world),
 /// knows it its parent or its child (the father is a belief, 29
-/// December 2026: before, read in the world's register). **Stays of the
-/// world's label, reading nothing in a run** (D49, amended 30 December
-/// 2026: the world no longer marries, so no body is written a spouse):
-/// the dead read as they were, whose spouse `a` was. A head keeps
-/// nothing of a dead refuge once its record is freed and its notebook
-/// has dropped it, so the tale of its own dead is told to it and
-/// counted twice; this reader leaves when a head holds its dead, with
-/// the stored field's clean-up.
-fn close(world: &World, (a, mind): (BodyId, Option<&Mind>), b: BodyId) -> bool {
-    mind.is_some_and(|m| m.kin.contains_key(&b) || m.knows_lineage(b))
-        || world
-            .body(b)
-            .filter(|y| y.condition().vitality.points() == 0)
-            .or_else(|| world.fallen(b))
-            .is_some_and(|y| y.spouse() == Some(a))
+/// December 2026: before, read in the world's register), or holds it as
+/// its refuge by its own notebook ([`Mind::refuge_is`], as the mourning
+/// reads the dead: its record is freed the day it learns the death, its
+/// notebook still holds the one it lay with). Read in the head only
+/// (lot 9, step 6b, 30 December 2026: until then the dead body's
+/// written spouse was read here, and since the world married nobody a
+/// widowed one was told the tale of its own dead and counted it
+/// twice).
+fn close(world: &World, rules: &Content, (a, mind): (BodyId, Option<&Mind>), b: BodyId) -> bool {
+    mind.is_some_and(|m| {
+        m.kin.contains_key(&b)
+            || m.knows_lineage(b)
+            || world
+                .body(a)
+                .is_some_and(|me| m.refuge_is(world, rules, me, b))
+    })
 }
 
 /// A close one `p` now believes dead: who, its tie, the nights since it
@@ -308,7 +309,7 @@ impl Brains {
     /// lowest id); who hears it counts it, save the absent and its close
     /// ones, who lived it. With nobody else to hear it, it waits for
     /// another fire.
-    pub(super) fn tell_tales(&mut self, world: &World, present: &[BodyId]) {
+    pub(super) fn tell_tales(&mut self, world: &World, rules: &Content, present: &[BodyId]) {
         if present.len() < 2 {
             return;
         }
@@ -334,7 +335,7 @@ impl Brains {
                     self.ears.hears(l, teller)
                         && l != tale.who
                         && self.minds.contains_key(&l)
-                        && !close(world, (l, self.minds.get(&l)), tale.who)
+                        && !close(world, rules, (l, self.minds.get(&l)), tale.who)
                 })
                 .collect();
             if hearers.is_empty() {

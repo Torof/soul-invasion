@@ -6061,9 +6061,13 @@ pub enum Sex {
 pub struct Life {
     /// A woman conceives from the first age to the last, both included.
     pub fertile_years: (u32, u32),
-    /// A body takes a spouse within this many tiles (until 29 December
-    /// 2026 a woman also conceived only with her spouse alive within as
-    /// many: the child comes from the act since).
+    /// The reach of a pair, in tiles, read by the vivarium only: its
+    /// plan of the founders' start pairs a founder with the nearest of
+    /// the other sex within it, and its measures count a man and a woman
+    /// within it as near each other. No rule of the world reads it (D49,
+    /// amended 30 December 2026: the world no longer marries; until 29
+    /// December a body took a spouse within it and a woman conceived only
+    /// with her spouse alive within it).
     pub mate_within_tiles: u32,
     /// The journées a man's act leaves in a woman's body what can give a
     /// child (D49, amended 29 December 2026: the child comes from the
@@ -6099,22 +6103,6 @@ pub struct Life {
     /// conceives.
     #[serde(default)]
     pub conceive_percent_by_gain: Vec<(i32, u32)>,
-    /// Two unmarried become spouses once one has slept within
-    /// `mate_within_tiles` of the other this many dawns in a row (D49,
-    /// amended 24 November 2026): couples form over time, among those who
-    /// live together. 0: at once, the nearest at the body's hour. No
-    /// courtship, no wedding: nights lived side by side (the project lead,
-    /// 24 November 2026; named `court_days` before).
-    #[serde(default, alias = "court_days")]
-    pub together_nights: u32,
-    /// Two unmarried of one hearth wed at dawn, at once (D49, amended 25
-    /// November 2026; the project lead, choice A): both homes in one
-    /// camp's place (`thought.place_tiles`, the hearth's key, D55, D58),
-    /// the seeker taking the one nearest in age, the lower id between
-    /// equals; the bodies of no hearth, or none to wed at theirs, court as
-    /// `together_nights` says. False: courting alone.
-    #[serde(default)]
-    pub wed_at_hearth: bool,
     /// A pregnancy lasts this many quarters of an age-year, in whole days
     /// (`quarters × days_per_age_year / 4`; D09, amended 24 November 2026:
     /// seasons while the age-year was the cycle).
@@ -6139,8 +6127,12 @@ pub struct Life {
     pub death_by_age: Vec<(u32, u32)>,
     /// From this age a background death is of old age; before, of illness.
     pub old_age_from_years: u32,
-    /// A body takes a spouse from the first age to the last, both
-    /// included, and is taken as one between them.
+    /// The ages of a pair, both included: the vivarium's plan of the
+    /// founders' start pairs the founders of these ages, their nights
+    /// together counted from the first; from the first a body is grown
+    /// for the carers' and the pooling's readers. The world weds nobody
+    /// (D49, amended 30 December 2026: before, a body took a spouse
+    /// between them).
     pub mate_years: (u32, u32),
 }
 
@@ -6155,8 +6147,6 @@ impl Default for Life {
             act_gives_permille: 0,
             conceive_gain_days: 1,
             conceive_percent_by_gain: Vec::new(),
-            together_nights: 0,
-            wed_at_hearth: false,
             pregnancy_quarters: 1,
             pregnant_percent: 100,
             lose_when_weak: false,
@@ -6197,7 +6187,7 @@ impl Life {
         (u64::from(self.fertile_years.0)..=u64::from(self.fertile_years.1)).contains(&years)
     }
 
-    /// Whether a body that old takes, and is taken as, a spouse.
+    /// Whether a body that old is of the ages of a pair (`mate_years`).
     #[must_use]
     pub fn mates(&self, age_milli: u64) -> bool {
         let years = age_milli / 1000;
@@ -7658,7 +7648,6 @@ impl Content {
             ("life.mate_years", life.mate_years.1),
             ("life.old_age_from_years", life.old_age_from_years),
             ("life.pregnancy_quarters", life.pregnancy_quarters),
-            ("life.together_nights", life.together_nights),
             ("life.conceive_window_days", life.conceive_window_days),
             ("life.shows_after_permille", life.shows_after_permille),
             ("life.act_gives_permille", life.act_gives_permille),
