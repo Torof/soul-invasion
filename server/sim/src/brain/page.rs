@@ -348,6 +348,14 @@ impl Pages {
         self.of.entry(who).or_default().answers.occasion(seen, day);
     }
 
+    /// The people it holds a count of asks of.
+    pub(super) fn asked_people(&self) -> impl Iterator<Item = BodyId> + '_ {
+        self.of
+            .iter()
+            .filter(|(_, p)| p.answers.count != 0)
+            .map(|(&who, _)| who)
+    }
+
     /// What it expects of `who` when asked: the asks answered per mille,
     /// and the occasions that rests on now (thousandths). Never asked:
     /// no occasion.

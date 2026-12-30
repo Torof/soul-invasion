@@ -108,6 +108,7 @@ pub(super) fn left(mind: &mut Mind, to: Option<BodyId>, day: At) {
     if let Some(who) = mind.embrace.asked
         && (to != Some(who) || mind.doing != super::Doing::Embracing(who))
     {
+        super::alike::ask_ends(mind, who, false, day);
         mind.pages.asked(who, false, day);
     }
     mind.embrace.asked = to;
@@ -305,6 +306,7 @@ impl Brains {
                         // Asked and answered: one success; an ask it had
                         // made of anyone else ended unanswered.
                         left(mind, Some(other), day);
+                        super::alike::ask_ends(mind, other, true, day);
                         mind.pages.asked(other, true, day);
                         mind.pages.act(other, world.today());
                         let gain = i64::from(desire.worth_permille) * i64::from(felt);

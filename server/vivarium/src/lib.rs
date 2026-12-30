@@ -2464,6 +2464,9 @@ pub struct Report {
     /// The one weighing in shadow (lot 3.0, `--pesee`): written beside the
     /// JSON, not in it.
     pub pesee: Option<serde_json::Value>,
+    /// What is doubted read from what was lived alike, in shadow (30
+    /// December 2026, `sim::brain::alike`): the JSON's `doubt_alike`.
+    pub doubt_alike: serde_json::Value,
     /// The scene of the theatre played, if one was asked (D74).
     pub scene: Option<theatre::Played>,
     /// Gathering by patch, step 0 (7 December 2026): each body's rates
@@ -4819,6 +4822,7 @@ pub fn run_watched(
         place: place_probe,
         night_classes: nights_probe,
         pesee: settings.pesee.then(|| pesee_probe.json()),
+        doubt_alike: doubt_alike(&world, &brains, content),
         scene,
         walks: {
             walks_probe.finish(&world);
@@ -8183,6 +8187,43 @@ fn ties_deaths_json(brains: &Brains, ticks_per_day: u64) -> serde_json::Value {
         })).collect::<Vec<_>>(),
     })
 }
+/// The JSON's `doubt_alike`: the shadow's counters (`sim::brain::alike`),
+/// the asks of the act for two and each kind of food, and each asker's
+/// main partner against a stranger at the run's end.
+fn doubt_alike(world: &World, brains: &Brains, content: &Content) -> serde_json::Value {
+    let t = brains.alike_tally();
+    let p = brains.alike_partners(world, content);
+    let food: Vec<serde_json::Value> = t
+        .food
+        .iter()
+        .map(|(&kind, f)| {
+            serde_json::json!({
+                "kind": brains.kind_name(kind).unwrap_or("?"),
+                "looks": f.looks,
+                "bore": f.bore,
+                "held_sum": f.held,
+                "shadow_sum": f.shadow,
+                "new_looks": f.new_looks,
+                "new_bore": f.new_bore,
+                "new_prior_sum": f.new_prior,
+                "new_none": f.new_none,
+            })
+        })
+        .collect();
+    serde_json::json!({
+        "asks_new": t.asks_new,
+        "asks_new_yes": t.asks_new_yes,
+        "asks_new_none": t.asks_new_none,
+        "asks_new_prior_by_10": t.asks_new_prior.to_vec(),
+        "asks_known": t.asks_known,
+        "asks_known_yes": t.asks_known_yes,
+        "askers": p.askers,
+        "partner_above_stranger_now": p.above_now,
+        "partner_above_stranger_shadow": p.above_shadow,
+        "food": food,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::OnceLock;
