@@ -389,7 +389,13 @@ impl NightsProbe {
             .into_iter()
             .filter_map(|(id, figure, _)| Some((id, figure?)))
             .collect();
-        self.observed.dawn(day + 1, &lain, &figures);
+        for b in world.bodies() {
+            if let (Some(mother), Some(father)) = (b.mother(), b.father()) {
+                self.observed.child(b.id(), mother, father);
+            }
+        }
+        self.observed
+            .dawn(day + 1, &lain, &figures, |a, b| world.direct_kin(a, b));
         let observed = &self.observed;
         self.lived
             .dawn(day, scales, &lain, |id| observed.partner(id));

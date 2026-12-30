@@ -632,6 +632,7 @@ clock, the only field no seed decides.
 | `conception.woman_quarters.*` | The same by woman-quarter (a woman's quarter of an age-year, checked on every dawn, each with its own draw since O63, so the checks over-count): `conceived` when she conceived on one check; else the condition that barred every check of the quarter, under the same keys; `mixed` otherwise; `total`, the woman-quarters checked | woman-quarters |
 | `conception.lost[]` | Every pregnancy lost (D49: she grew weak), in order: `day` (from 1), `mother` (the body's id), `reserve_percent` (her reserve left then, in per cent of the whole, read at the loss's tick) | day, id, % |
 | `conception.fathers.*` | The conceptions by who the father is to the mother at that dawn (29 December 2026, the child comes from the act; before, `conception.spouse_far[]`, the checks barred by her spouse being far): `partner` (her partner, the other of her latest observed pair, `couples_observed`), `other` (another man while she has a partner in the world), `no_partner` (a man while she has none, or only one gone from the world). Lot 9 step 2, 30 December 2026: before, `spouse` / `other` / `unwed`, by the world's register | conceptions |
+| `conception.fathers_first_act.*` | The same conceptions against the second reading of the observed pairs (`couples_observed.first_act`, 30 December 2026): `partner` (the father one of her first act partners at the latest dawn she was in such a pair), `other` (another man while one of them is in the world), `no_partner` (a man while she has none, or only ones gone from the world) | conceptions |
 | `conception.held.*` | The living children born in the run, at its end, by who holds them his in his own head (29 December 2026, the father is a belief; the register is read here by the measure only): `children` (how many), `partner` (their mother's partner at the run's end, the other of her latest observed pair, holds it his; lot 9 step 2, 30 December 2026: before, `spouse`, her written one), `register_father` (the man of the act holds it his), `another` (a man who is neither does), `nobody` (no living man does). A child may count in several | children |
 | `conception.lore.*` | The living heads at the run's end, by what each holds of a child to come (29 December 2026, `sim::brain::child`; a measure, the source of no decision): `founders` and `born` (the heads of each kind, the infants among them), `founders_length` and `born_length` (those who hold a length a child takes to come: lived by a mother, told at the fire, or the start kit's word), `founders_act_gives` and `born_act_gives` (those who hold that a child comes of an act between a man and a woman), `expecting_begun` (the times, over the run, a man began to believe a child to come his: he saw her belly when her body showed it, held an act made with her, and held that a child comes of an act) | heads, times |
 | `conception.births` | Children born in the run | count |
@@ -1930,6 +1931,19 @@ hours by the partner's food, the moves' `partner`, `couples_lived.pairs`' upper 
 read. Two bodies may each hold a different partner (one observed since with another); a pair
 is then counted once for each who holds it.
 
+**Two readings, told apart** (30 December 2026, a measuring tool; the run is the same to the
+bit). The reading above is the **« mutual refuge »** pairs: it keeps its keys and stays what a
+body's partner stands on. A study of a long run showed it both adds and hides (parent and
+child, two with no act; pairs with many acts together never counted), so each of its pairs now
+says its kind (`kin`, `acts`, `neither`; the kin are read from the world's register, the
+vivarium being the observer) and is written on its own line (`pairs[]`). A second reading
+stands beside it under `first_act`, the **« mutual first act partner »** pairs: at each dawn,
+two living grown bodies (the nights' own measure) neither of whom held more acts for two with
+anyone else than with the other over the last 16 journées (one season: a measure's window, no
+law of the world), with 2 acts together in that window at least. On a tie a body is in a pair
+with each of its equal firsts. `conception.fathers_first_act` is `conception.fathers` against
+this second reading.
+
 | Key | Meaning | Unit |
 |---|---|---|
 | `couples_observed.dawns` | The dawns counted | dawns |
@@ -1939,6 +1953,19 @@ is then counted once for each who holds it.
 | `couples_observed.median_dawns` | Their median length: the dawns each was observed, in a row or not (the lower of the two middle ones with an even count; 0 with none) | dawns |
 | `couples_observed.births` | The births of the run | births |
 | `couples_observed.births_of_observed` | Of them, those whose mother and the register's father were an observed pair at the last dawn before the birth | births |
+| `couples_observed.kinds_last_dawn.kin`, `.acts`, `.neither` | The « mutual refuge » pairs of the last dawn by kind: `kin` (direct kin by the world's register, `World::direct_kin`: parent, child, sibling, grandparent, grandchild), else `acts` (the two held one act for two together at least in the run, `Event::Embraced`), else `neither` | pairs |
+| `couples_observed.kinds_ever.kin`, `.acts`, `.neither` | The same over every pair ever observed (`pairs_ever`) | pairs |
+| `couples_observed.pairs[].a`, `.b` | Each « mutual refuge » pair ever observed, one line each: its two ids, the lower first | ids |
+| `couples_observed.pairs[].kind` | Its kind: `kin`, `acts` or `neither`, as above | |
+| `couples_observed.pairs[].first_dawn`, `.last_dawn`, `.dawns` | The day (from 1) the first dawn it was observed at opened, the same for the last, and the dawns it was observed at, in a row or not | day, day, dawns |
+| `couples_observed.pairs[].acts` | The acts for two the two held together in the whole run, observed then or not | acts |
+| `couples_observed.pairs[].children` | Their children by the register (one the mother, the other the father): those alive at a dawn of the run or born in it | children |
+| `couples_observed.pairs[].nights_one_campement` | The nights of the whole run both were grown and alive at the dawn and their last lays were in one campement by the chain | nights |
+| `couples_observed.pairs[].nights_within_2` | Of the nights both lay, those with the last lays within 2 tiles (a measure's reach) | nights |
+| `couples_observed.first_act.window_dawns`, `.least_acts` | The second reading's window (the acts ended since the sixteenth dawn before: sixteen journées, one season) and its floor of acts together in it. A measure's window and floor, no law of the world | dawns, acts |
+| `couples_observed.first_act.pairs_last_dawn`, `.pair_dawns`, `.pairs_ever`, `.median_dawns` | The same totals as above for the « mutual first act partner » pairs | pairs, pair-dawns, pairs, dawns |
+| `couples_observed.first_act.births_of_observed` | Of `births`, those whose mother and the register's father were a « mutual first act partner » pair at the last dawn before the birth | births |
+| `couples_observed.first_act.pairs[].a`, `.b`, `.first_dawn`, `.last_dawn`, `.dawns`, `.acts`, `.children`, `.nights_one_campement`, `.nights_within_2` | Each « mutual first act partner » pair ever seen, one line each, as `couples_observed.pairs[]` (no kind: the acts are their reading) | |
 
 ## The doubt read from what was lived alike
 
