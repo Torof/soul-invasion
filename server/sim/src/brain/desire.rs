@@ -29,10 +29,13 @@
 //! other** (the project lead, 22 December 2026: « à chaque fois qu'il y a
 //! une déception, l'espoir baisse… un succès le fait monter », « un fait
 //! vérifié est un fait avéré »): the asks that person answered over the
-//! asks it made of it, on its page ([`super::page::Page::answers`], the
-//! body's own counted belief, [`super::soi::Known`], worn as it is). An
-//! ask left unanswered, its wait ended by anything but the act, is one
-//! disappointment; an act, one success. A short count is doubted as
+//! asks it made of it that it saw answered, on its page
+//! ([`super::page::Page::answers`], the body's own counted belief,
+//! [`super::soi::Known`], worn as it is). A refusal seen (the one asked
+//! going on with its own in the asker's sight) is one disappointment; an
+//! act, one success; **an ask left without an answer the asker could
+//! perceive is no occasion at all** (D66 amended 30 December 2026: only
+//! what the other showed is counted). A short count is doubted as
 //! D66's short counts are (under `each_side` occasions, the content's),
 //! and what is doubted is believed from what it lived alike (D66 amended
 //! 30 December 2026, [`super::alike`]): a person never asked, and one
@@ -96,27 +99,33 @@ pub(super) fn chance(rules: &Content, mind: &Mind, who: BodyId, day: At) -> i64 
 }
 
 /// `mind`'s ask ended without the act (it waits turned to that person no
-/// more): one disappointment in what it expects of that person.
-pub(super) fn settle(mind: &mut Mind, day: At) {
+/// more) and without an answer it saw: nothing is counted of that person.
+pub(super) fn settle(mind: &mut Mind) {
     if let Some(who) = mind.embrace.asked
         && mind.doing != super::Doing::Embracing(who)
     {
-        left(mind, None, day);
+        left(mind, None);
     }
 }
 
 /// `mind` turns to `to` (or, `None`, to nobody): the ask it had made
-/// ends there, unanswered, unless it still waits turned to that same
-/// person (one it stopped waiting for, walked after and asks again was
-/// not answered the first time).
-pub(super) fn left(mind: &mut Mind, to: Option<BodyId>, day: At) {
-    if let Some(who) = mind.embrace.asked
-        && (to != Some(who) || mind.doing != super::Doing::Embracing(who))
-    {
-        super::alike::ask_ends(mind, who, false, day);
-        mind.pages.asked(who, false, day);
-    }
+/// ends there. **Left without an answer it perceived, it teaches nothing
+/// of that person** (D66 amended 30 December 2026): the one asked slept,
+/// did not perceive it, was not seen answering, or the asker itself
+/// went to something else first. Only what the other showed is counted:
+/// the act ([`Brains::note_embraces`]) and the refusal seen
+/// ([`refused`]).
+pub(super) fn left(mind: &mut Mind, to: Option<BodyId>) {
     mind.embrace.asked = to;
+}
+
+/// `mind` saw `who`, asked, go on with its own: the answer it showed,
+/// one disappointment in what it expects of that person, and the ask
+/// ends.
+pub(super) fn refused(mind: &mut Mind, who: BodyId, day: At) {
+    super::alike::ask_ends(mind, who, false, day);
+    mind.pages.asked(who, false, day);
+    left(mind, None);
 }
 
 /// Whether `mind` holds `who` as one it grew up with or raised.
@@ -271,7 +280,7 @@ impl Brains {
                 continue;
             }
             if let Some(mind) = self.minds.get_mut(&asker) {
-                left(mind, None, day);
+                refused(mind, of, day);
                 mind.course.unanswered(of);
                 mind.embrace.kept = None;
                 mind.doing = super::Doing::Nothing;
@@ -309,8 +318,8 @@ impl Brains {
                             continue;
                         };
                         // Asked and answered: one success; an ask it had
-                        // made of anyone else ended unanswered.
-                        left(mind, Some(other), day);
+                        // made of anyone else ended with no answer seen.
+                        left(mind, Some(other));
                         super::alike::ask_ends(mind, other, true, day);
                         mind.pages.asked(other, true, day);
                         mind.pages.act(other, world.today());
@@ -342,7 +351,7 @@ mod tests {
     use super::*;
 
     /// What a person is expected to give, counted: never asked, as
-    /// likely as not; each ask left unanswered lowers it, an act raises
+    /// likely as not; each refusal seen lowers it, an act raises
     /// it, each its share of all; and a count left to wear goes back to
     /// as likely as not, as every memory does.
     #[test]
@@ -357,7 +366,7 @@ mod tests {
         let mut last = 500;
         for _ in 0..each_side {
             mind.embrace.asked = Some(who);
-            settle(&mut mind, At::on((day, season), 0));
+            refused(&mut mind, who, At::on((day, season), 0));
             assert!(mind.embrace.asked.is_none());
             let now = chance(&mind, day);
             assert!(now < last, "a disappointment: {last} -> {now}");
@@ -387,8 +396,36 @@ mod tests {
         mind.embrace.asked = Some(who);
         mind.doing = super::super::Doing::Embracing(who);
         let before = chance(&mind, day);
-        settle(&mut mind, At::on((day, season), 0));
+        settle(&mut mind);
         assert_eq!(mind.embrace.asked, Some(who));
         assert_eq!(chance(&mind, day), before);
+    }
+
+    /// Only what the other showed is counted: an ask left without an
+    /// answer seen (the asker went to something else, or turned to
+    /// another) teaches nothing of that person; a refusal seen does.
+    #[test]
+    fn an_ask_left_without_an_answer_seen_teaches_nothing_of_that_person() {
+        let rules = Content::sample();
+        let (who, at) = (BodyId(7), At::on((10, 16), 0));
+        let mut mind = Mind::new(Pos::new(0, 0));
+        for to in [None, Some(BodyId(8)), None] {
+            mind.embrace.asked = Some(who);
+            mind.doing = super::super::Doing::Nothing;
+            settle(&mut mind);
+            assert!(mind.embrace.asked.is_none());
+            mind.embrace.asked = Some(who);
+            left(&mut mind, to);
+            assert_eq!(mind.embrace.asked, to);
+        }
+        mind.embrace.asked = None;
+        assert_eq!(mind.pages.answers_of(who, at), (0, 0), "no occasion");
+        assert_eq!(super::chance(&rules, &mind, who, at), 500);
+        assert_eq!(mind.alike.asks_new, 0);
+        mind.embrace.asked = Some(who);
+        refused(&mut mind, who, at);
+        assert!(mind.pages.answers_of(who, at).1 > 0, "a refusal seen");
+        assert!(super::chance(&rules, &mind, who, at) < 500);
+        assert_eq!(mind.alike.asks_new, 1);
     }
 }
