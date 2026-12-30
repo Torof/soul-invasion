@@ -47,7 +47,7 @@ use super::noted::{Noted, Source};
 use super::{Brains, Mind, News, SearchStep, Tie, today_u32};
 use crate::content::Content;
 use crate::r#gen::scatter::{self, purpose};
-use crate::{Body, BodyId, World};
+use crate::{BodyId, World};
 
 /// The lengths a mind tells apart: 1, 2, 3 to 4, 5 to 8, 9 to 16, 17 to
 /// 32, 33 to 64, 65 nights and more.
@@ -178,15 +178,22 @@ pub(super) fn close_one_dead(mind: &mut Mind, dead: BodyId, day: u32) {
     }
 }
 
-/// Whether `b` is `a`'s spouse (the dead read as they were), or one
-/// `a`, with `mind`, knows its parent or its child (the father is a
-/// belief, 29 December 2026: before, read in the world's register).
+/// Whether `a`, with `mind`, lived `b`'s absence itself: it holds a
+/// record of it as a close one (its refuge, its parent, its child: lot
+/// 9, step 4, 30 December 2026; before, `a`'s spouse in the world), or
+/// knows it its parent or its child (the father is a belief, 29
+/// December 2026: before, read in the world's register). **Stays of the
+/// world's label**: the dead read as they were, whose spouse `a` was;
+/// a head keeps nothing of a dead refuge once its record is freed and
+/// its notebook has dropped it, so the tale of its own dead would be
+/// told to it and counted twice (leaves with the label, step 6).
 fn close(world: &World, (a, mind): (BodyId, Option<&Mind>), b: BodyId) -> bool {
-    let of = |id: BodyId| world.body(id).or_else(|| world.fallen(id));
-    let holds = |x: &Body, y: BodyId| x.spouse() == Some(y);
-    of(a).is_some_and(|x| holds(x, b))
-        || of(b).is_some_and(|y| holds(y, a))
-        || mind.is_some_and(|m| m.knows_lineage(b))
+    mind.is_some_and(|m| m.kin.contains_key(&b) || m.knows_lineage(b))
+        || world
+            .body(b)
+            .filter(|y| y.condition().vitality.points() == 0)
+            .or_else(|| world.fallen(b))
+            .is_some_and(|y| y.spouse() == Some(a))
 }
 
 /// A close one `p` now believes dead: who, its tie, the nights since it

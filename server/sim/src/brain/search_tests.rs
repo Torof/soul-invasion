@@ -34,10 +34,52 @@ pub(super) fn couple() -> (World, Content, Brains, BodyId, BodyId) {
         ..Search::placeholders()
     });
     let mut brains = Brains::new(7);
-    for id in [husband, wife] {
+    // Each holds the other as its refuge (lot 9, step 4, 30 December
+    // 2026: the tie is read in the head, no longer on the world's label).
+    for (id, other) in [(husband, wife), (wife, husband)] {
         brains.adopt_at(&world, &rules, id, CAMP);
+        brains
+            .minds
+            .get_mut(&id)
+            .unwrap()
+            .holds_as_refuge(&rules, other);
     }
     (world, rules, brains, husband, wife)
+}
+
+/// Lot 9, step 4 (30 December 2026): the one missed is the one the head
+/// holds as its refuge, whoever the world wrote as its spouse.
+#[test]
+fn a_head_misses_the_one_it_holds_as_its_refuge_not_its_written_spouse() {
+    let (mut world, rules, mut brains, husband, wife) = couple();
+    let other = world.spawn_body(Pos::new(5, 6));
+    let per_year = u64::from(world.calendar().days_per_age_year());
+    world.set_birth(other, 30 * per_year, Sex::Female);
+    brains.adopt_at(&world, &rules, other, CAMP);
+    // The world writes the husband's spouse as the wife; his head holds
+    // the other as its refuge, and nothing of the wife.
+    let mind = brains.minds.get_mut(&husband).unwrap();
+    mind.own.clear();
+    mind.pages = super::page::Pages::default();
+    mind.holds_as_refuge(&rules, other);
+    let all = [(CAMP, vec![husband, wife, other])];
+    brains.sit_among(&all);
+    brains.fire_absent(&world, &rules, &all);
+    let kin = &brains.minds[&husband].kin;
+    assert!(kin.contains_key(&other), "its refuge is noted");
+    assert!(!kin.contains_key(&wife), "its written spouse is not");
+    // Both gone the next day: it misses the one it holds.
+    put(&mut world, &rules, wife, Pos::new(200, 200));
+    put(&mut world, &rules, other, Pos::new(200, 100));
+    next_day(&mut world);
+    brains.sit_among(&[(CAMP, vec![husband])]);
+    brains.fire_absent(&world, &rules, &[(CAMP, vec![husband])]);
+    let missed: Vec<BodyId> = steps(&mut brains)
+        .into_iter()
+        .filter(|(p, _, step)| *p == husband && matches!(step, SearchStep::Noticed { .. }))
+        .map(|(_, who, _)| who)
+        .collect();
+    assert_eq!(missed, [other]);
 }
 
 pub(super) fn put(world: &mut World, rules: &Content, id: BodyId, at: Pos) {

@@ -360,22 +360,35 @@ impl Brains {
     /// (amended 29 November 2026): a kin grieves when it learns the death,
     /// by seeing the body lying, by finding it, or by being told it at
     /// the fire ([`Brains::mourn_known`]); until then it is only noted.
-    pub(super) fn mourn(&mut self, world: &World, learning: &Learning, dead: BodyId, kind: u8) {
+    pub(super) fn mourn(
+        &mut self,
+        world: &World,
+        (rules, learning): (&Content, &Learning),
+        dead: BodyId,
+        kind: u8,
+    ) {
         if learning.acting.is_none() {
             return;
         }
         // Its kin read on the body as it was when it died (amended 30
         // November 2026): the world has already taken it when its death
-        // is learnt, and its parents and its spouse went unmourned.
+        // is learnt, and its parents and its spouse went unmourned. The
+        // body gone, by what the head holds alone: its refuge (lot 9,
+        // step 4, 30 December 2026: before, the world's spouse) or its
+        // parent.
         let dead_body = world.body(dead).or_else(|| world.fallen(dead));
         for (&id, mind) in &self.minds {
             if id == dead {
                 continue;
             }
             let kin = match dead_body {
-                Some(b) => super::learning::kin_times(world, learning, b, (id, mind, None)) > 0,
+                Some(b) => {
+                    super::learning::kin_times(world, (rules, learning), b, (id, mind, None)) > 0
+                }
                 None => {
-                    world.body(id).is_some_and(|me| me.spouse() == Some(dead))
+                    world
+                        .body(id)
+                        .is_some_and(|me| mind.refuge_is(world, rules, me, dead))
                         || mind.knows_kin(dead, super::circle::Kinship::Parent)
                 }
             };
@@ -1330,7 +1343,7 @@ mod tests {
         );
         let _ = brains.news();
         let learning = rules.needs.learning.clone().unwrap();
-        brains.mourn(&world, &learning, child, kind);
+        brains.mourn(&world, (&rules, &learning), child, kind);
         // No telepathy (29 November 2026): nobody knows it yet.
         brains.mourn_known(&world, &rules);
         assert_eq!(steps(&mut brains), [], "not known yet");
@@ -1371,7 +1384,7 @@ mod tests {
             });
         let _ = brains.news();
         let learning = rules.needs.learning.clone().unwrap();
-        brains.mourn(&world, &learning, child, kind);
+        brains.mourn(&world, (&rules, &learning), child, kind);
         // The mother away, out of sight; the child dies where it stands.
         let at = world.body(child).unwrap().pos();
         let sight = super::super::sight_at(&world, &rules, at);
@@ -1428,7 +1441,7 @@ mod tests {
         );
         let learning = rules.needs.learning.clone().unwrap();
         brains.search_events(&events, &rules);
-        brains.mourn(&world, &learning, child, kind);
+        brains.mourn(&world, (&rules, &learning), child, kind);
         brains.told_dead.push((mother, child));
         brains.told_dead.push((stranger, child));
         brains.mourn_known(&world, &rules);

@@ -49,7 +49,10 @@ use crate::{Body, BodyId, Event, Intention, World};
 /// What a close one is to the mind that remembers it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Tie {
-    /// Its spouse.
+    /// The one it holds as its refuge, its figure by its own notebook
+    /// (lot 9, step 4, 30 December 2026: before, the world's spouse; the
+    /// name stays while the vivarium's measures read the world's label
+    /// under it, until the label leaves).
     Spouse,
     /// Its child.
     Child,
@@ -684,7 +687,14 @@ impl Brains {
                     }
                 }
             }
-            if let Some(k) = body.spouse().filter(|k| self.ears.hears(p, *k)) {
+            // The one it holds as its refuge, by its own notebook (lot
+            // 9, step 4, 30 December 2026: before, the world's spouse),
+            // when not noted already as its parent or its child.
+            if let Some(mind) = self.minds.get(&p)
+                && let Some(k) = mind.attachment(world, rules, body, &|_| true).figure
+                && self.ears.hears(p, k)
+                && !mind.knows_lineage(k)
+            {
                 ties.push((p, k, Tie::Spouse));
             }
         }
