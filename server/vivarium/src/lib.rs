@@ -90,6 +90,7 @@ pub mod lands;
 pub mod couples;
 mod hunger_signals;
 pub mod nights;
+pub mod observed;
 pub mod place;
 mod thirst_spells;
 // --- the walks as they were (4 December 2026) ---
@@ -3806,6 +3807,7 @@ pub fn run_watched(
                         ),
                     };
                     chronicle.push(entry.clone());
+                    nights_probe.observed.born(*mother, *father);
                     turn.born(&world, &mut brains, content, event);
                     let child = people.entry(*body).or_default();
                     child.tribe = tribe;

@@ -846,6 +846,9 @@ impl Report {
         // --- the couples as they live (24 December 2026): last ---
         out.push_str(",\n  \"couples_lived\": ");
         layout(&self.night_classes.lived.json(), 1, &mut out);
+        // --- the couples as we observe them (30 December 2026) ---
+        out.push_str(",\n  \"couples_observed\": ");
+        layout(&self.night_classes.observed.json(), 1, &mut out);
         // --- trust counted (9 December 2026): last, with --count-trust ---
         if self.trust.on {
             out.push_str(",\n  \"trust\": ");

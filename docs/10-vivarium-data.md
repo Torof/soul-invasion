@@ -1921,6 +1921,33 @@ nights in a row, each woman of fertile years' nights with no spouse lying near, 
 of each written couple (hours, refuge, rank, figure), the partings and reunions read from the
 nights, and those with two written spouses.
 
+## The couples as we observe them
+
+`couples_observed`, after `couples_lived` and before `trust` (30 December 2026, a measuring
+tool; the decision of 29 December 2026: no « married » box in any head, a couple is what we
+observe). An observed couple at a dawn is two grown bodies (sixteen and more, the nights' own
+measure, `night_classes`), each the one the other turns to (the figure of
+`couples_lived.standings`, `Brains::standings_held`: the greatest refuge of `Mind::attachment`,
+nobody held dead, read here at every dawn), whose last lays of the night were in one campement
+by the chain (`Campements::fire_by_chain`, `camps.chain_tiles`, D64: the `h` of
+`couples_lived.pairs` or nearer at the same fire). Written by `vivarium/src/observed.rs` from
+the nights probe's lays; the world's register (`Body::spouse`, either's naming the other) is
+read only to compare. A measure: no rule and no brain reads it, and the run is the same to the
+bit.
+
+| Key | Meaning | Unit |
+|---|---|---|
+| `couples_observed.dawns` | The dawns counted | dawns |
+| `couples_observed.pairs_last_dawn` | The pairs observed at the last dawn | pairs |
+| `couples_observed.pair_dawns` | The pairs observed, summed over every dawn | pair-dawns |
+| `couples_observed.pairs_ever` | The distinct pairs observed at one dawn at least | pairs |
+| `couples_observed.median_dawns` | Their median length: the dawns each was observed, in a row or not (the lower of the two middle ones with an even count; 0 with none) | dawns |
+| `couples_observed.last_dawn_also_written` | Of `pairs_last_dawn`, those the register writes spouses | pairs |
+| `couples_observed.written_last_dawn` | The register's couples at the last dawn, both alive and grown | pairs |
+| `couples_observed.written_not_observed` | Of `written_last_dawn`, those not observed | pairs |
+| `couples_observed.births` | The births of the run | births |
+| `couples_observed.births_of_observed` | Of them, those whose mother and the register's father were an observed pair at the last dawn before the birth | births |
+
 ## Trust counted (`--count-trust`)
 
 `trust`, last in the file and only with `--count-trust` (trust's lot 0, 9 December 2026; the

@@ -131,6 +131,9 @@ pub struct NightsProbe {
     couples: Couples,
     /// The couples as they live ([`crate::couples`], 24 December 2026).
     pub lived: crate::couples::Lived,
+    /// The couples as we observe them ([`crate::observed`], 30 December
+    /// 2026).
+    pub observed: crate::observed::Observed,
 }
 
 /// The straight distance's square between two tiles.
@@ -381,6 +384,12 @@ impl NightsProbe {
             .collect();
         let day = world.tick().0 / world.calendar().ticks_per_day().max(1);
         self.lived.dawn(day, scales, &lain);
+        let figures = brains
+            .standings_held(world, content)
+            .into_iter()
+            .filter_map(|(id, figure, _)| Some((id, figure?)))
+            .collect();
+        self.observed.dawn(&lain, &figures);
     }
 
     /// The JSON block.
