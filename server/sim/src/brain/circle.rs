@@ -252,8 +252,6 @@ pub(super) struct Shared {
 /// 2026): by what it lived or was told, never by the world's register.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Kinship {
-    /// Its spouse: its own wedding, lived.
-    Spouse,
     /// One of its parents: born of her, or told by the parent.
     Parent,
     /// A child of its own: borne, seen newborn in its mother's arms when
@@ -433,13 +431,10 @@ impl Mind {
         &mut self,
         world: &World,
         rules: &Content,
-        (spouse, man): (Option<BodyId>, bool),
+        man: bool,
         lived: &[Shared],
         (window, at): (i64, super::soi::At),
     ) -> u64 {
-        if let Some(s) = spouse {
-            self.learn_kin(s, Kinship::Spouse, world.body(s).map_or(0, Body::born_day));
-        }
         let mut expected = 0;
         let pregnancy = self.child.length(at);
         for s in lived {
@@ -1050,16 +1045,14 @@ mod tests {
     #[test]
     fn a_companion_is_held_by_what_was_lived_fed_it_holds_unfed_it_fades() {
         // The appreciation's lot 7 (29 December 2026): a tie that is no
-        // longer fed fades, the spouse's as anyone's. A wedding writes
-        // nothing in the notebook; it is known, that is all.
+        // longer fed fades, the companion's as anyone's. Nothing names
+        // it a spouse (30 December 2026: the world no longer marries).
         let mut rules = rules();
         rules.needs.company = crate::content::Company::placeholders();
         let (spouse, friend, sister) = (BodyId(1), BodyId(2), BodyId(3));
         let mut mind = Mind::new(Pos::new(0, 0));
         mind.sociable = 60;
-        mind.learn_kin(spouse, Kinship::Spouse, 0);
         mind.learn_kin(sister, Kinship::Sibling, 0);
-        assert!(mind.knows_kin(spouse, Kinship::Spouse));
         assert!(mind.close(spouse).is_none(), "nothing lived, not held");
         assert!(mind.close(sister).is_some_and(|c| c.kin));
         // The founders' nights: its page, and one it lay near, no hour
@@ -1110,7 +1103,6 @@ mod tests {
         assert!(mind.close(spouse).is_none() && mind.close(friend).is_none());
         assert!(mind.close(sister).is_some());
         assert_eq!(mind.refuge(&rules, spouse), 0);
-        assert!(mind.knows_kin(spouse, Kinship::Spouse), "still known");
     }
 
     #[test]

@@ -1519,11 +1519,15 @@ pub struct Body {
     /// Its father, as its mother.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     father: Option<BodyId>,
-    /// Its spouse, alive: cleared when the spouse dies (D49).
+    /// The spouse the world once wrote it (D49). Nothing writes it since
+    /// 30 December 2026 (the world no longer marries) and no rule reads
+    /// it: the field waits for the storage's clean-up.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     spouse: Option<BodyId>,
-    /// The unmarried body it courts and the dawns in a row it slept near
-    /// it (D49, amended 24 November 2026): at `together_nights` they wed.
+    /// The unmarried body it courted and the dawns in a row it slept near
+    /// it (D49, amended 24 November 2026). Nothing writes it since 30
+    /// December 2026 (the world no longer marries): the field waits for
+    /// the storage's clean-up.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     courting: Option<(BodyId, u32)>,
     /// The child a woman carries, not yet born (D49).
@@ -1888,7 +1892,9 @@ impl Body {
         self.name_side
     }
 
-    /// Its living spouse, if any (D49).
+    /// The spouse the world once wrote it, in a world saved before 30
+    /// December 2026 (D49: the world no longer marries); a plain reader
+    /// of the stored field, read by no rule.
     pub fn spouse(&self) -> Option<BodyId> {
         self.spouse
     }
@@ -3072,23 +3078,6 @@ pub enum Event {
         mother: BodyId,
         /// Where she stood.
         at: Pos,
-    },
-    /// Two bodies became spouses (D49).
-    Coupled {
-        /// The one whose daily hour it was.
-        a: BodyId,
-        /// The nearest it could take.
-        b: BodyId,
-    },
-    /// A spouse believes the other dead, or, back, finds the other holds
-    /// it no more (D49, amended 7 December 2026; before, two spouses apart
-    /// too long parted): its link undone ([`World::unlink`]). Sent by the
-    /// driver that undoes it, never by the world's tick.
-    Parted {
-        /// Whose link was undone.
-        a: BodyId,
-        /// The spouse it held.
-        b: BodyId,
     },
     /// A body fell ill (D49, amended 26 November 2026).
     FellIll {
@@ -6115,10 +6104,7 @@ impl World {
         self.leave_chunk(id, at.chunk());
         self.orphan(id);
         // The dead leaves the world and keeps nothing of it; its children
-        // keep its id as their parent. The register keeps it as its
-        // spouse's spouse (D49, amended 29 December 2026: the written
-        // widowhood left); one who believes it dead after a long absence
-        // has its link undone ([`World::unlink`]).
+        // keep its id as their parent.
         for item in body.inventory().collect::<Vec<_>>() {
             // The water it carried runs out (amended 29 November 2026).
             if self.is_liquid(item, rules) {

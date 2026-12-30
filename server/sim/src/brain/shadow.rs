@@ -4379,7 +4379,7 @@ mod tests {
         morning(&mut world, &rules, &mut brains, man);
         let felt = |w: &World, id| w.desire_permille(&rules, w.body(id).expect("alive"));
         assert!(felt(&world, woman) > 0 && felt(&world, man) > 0);
-        // Kin marked from childhood wakes nothing, a spouse does.
+        // Kin marked from childhood wakes nothing.
         {
             let (her, him) = (world.body(woman).unwrap(), world.body(man).unwrap());
             let mind = brains.minds.get_mut(&woman).unwrap();
@@ -4391,14 +4391,6 @@ mod tests {
             ));
             mind.known_kin.push((man, Kinship::Sibling));
             assert!(!super::super::desire::wakes(
-                &world,
-                &rules,
-                (her, mind),
-                him
-            ));
-            mind.known_kin.pop();
-            mind.known_kin.push((man, Kinship::Spouse));
-            assert!(super::super::desire::wakes(
                 &world,
                 &rules,
                 (her, mind),

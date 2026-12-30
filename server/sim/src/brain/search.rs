@@ -50,10 +50,8 @@ use crate::{Body, BodyId, Event, Intention, World};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Tie {
     /// The one it holds as its refuge, its figure by its own notebook
-    /// (lot 9, step 4, 30 December 2026: before, the world's spouse; the
-    /// name stays while the vivarium's measures read the world's label
-    /// under it, until the label leaves).
-    Spouse,
+    /// (lot 9, step 4, 30 December 2026: before, the world's spouse).
+    Refuge,
     /// Its child.
     Child,
     /// Its mother or father.
@@ -282,8 +280,6 @@ pub enum SearchStep {
         tie: Tie,
         /// The nights since it last saw it.
         nights: u32,
-        /// Its spouse: its link is undone.
-        widowed: bool,
     },
     /// One it believed dead sat at its fire again, alive.
     CameBack {
@@ -695,7 +691,7 @@ impl Brains {
                 && self.ears.hears(p, k)
                 && !mind.knows_lineage(k)
             {
-                ties.push((p, k, Tie::Spouse));
+                ties.push((p, k, Tie::Refuge));
             }
         }
         // The companion's record follows the reading it comes from (lot
@@ -709,12 +705,12 @@ impl Brains {
             let Some(mind) = self.minds.get_mut(&p) else {
                 continue;
             };
-            if !mind.kin.values().any(|seen| seen.tie == Tie::Spouse) {
+            if !mind.kin.values().any(|seen| seen.tie == Tie::Refuge) {
                 continue;
             }
             let figure = mind.attachment(world, rules, body, &|_| true).figure;
             mind.kin
-                .retain(|&k, seen| seen.tie != Tie::Spouse || figure == Some(k));
+                .retain(|&k, seen| seen.tie != Tie::Refuge || figure == Some(k));
         }
         for (p, k, tie) in ties {
             let (Some(kin), Some(theirs)) = (world.body(k), self.minds.get(&k)) else {

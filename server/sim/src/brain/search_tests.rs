@@ -260,7 +260,7 @@ fn one_last_seen_at_the_camp_with_no_place_said_is_noticed_but_not_searched() {
             husband,
             wife,
             SearchStep::Noticed {
-                tie: super::Tie::Spouse,
+                tie: super::Tie::Refuge,
                 nights: 1,
                 said: false,
                 kin: 1,

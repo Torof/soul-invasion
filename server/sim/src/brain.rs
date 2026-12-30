@@ -2789,9 +2789,7 @@ pub enum News {
     /// `body` lived a surprise at the grove `place` on `day` (amended 24
     /// November 2026): it gathered there `gain` (per mille of a day of
     /// need) more than the camp-mates who stayed near home gathered that
-    /// day, as heard at the fire; told there. `spouse`: its spouse at the
-    /// fire, who hears it as any listener (no telepathy, amended 1 December
-    /// 2026: before, its notes took the day as lived).
+    /// day, as heard at the fire; told there.
     Surprised {
         /// Who.
         body: BodyId,
@@ -2804,8 +2802,6 @@ pub enum News {
         /// What they gathered that day, their mean, per mille of a day of
         /// need.
         stayers_gathered: u64,
-        /// Its spouse at the fire, who took the day.
-        spouse: Option<BodyId>,
         /// The day lived.
         day: u32,
         /// The tick.
@@ -8022,9 +8018,6 @@ pub struct Brains {
     /// The infants lying alone, and the tick each was first seen so by
     /// the brain (a measure of how long they lay).
     left_lying: BTreeMap<BodyId, u64>,
-    /// The links undone this turn, for the world to undo
-    /// ([`Brains::take_unlinked`]): (who, the spouse it held).
-    unlinked: Vec<(BodyId, BodyId)>,
     /// The minds on a search.
     searching: BTreeSet<BodyId>,
     /// The wall time the search took, in nanoseconds: a measure.
@@ -9189,7 +9182,6 @@ impl Brains {
             copied: Vec::new(),
             deaths: deaths::Deaths::default(),
             left_lying: BTreeMap::new(),
-            unlinked: Vec::new(),
             searching: BTreeSet::new(),
             search_nanos: 0,
             cost: Cost::default(),
@@ -11236,9 +11228,7 @@ impl Brains {
                 let Some(b) = world.body(o) else {
                     continue;
                 };
-                let kinship = if paired(id, o) {
-                    Some(Kinship::Spouse)
-                } else if parents(a).contains(&Some(o)) {
+                let kinship = if parents(a).contains(&Some(o)) {
                     Some(Kinship::Parent)
                 } else if parents(b).contains(&Some(id)) {
                     Some(Kinship::Child)
@@ -11270,14 +11260,19 @@ impl Brains {
                             mind.others.hold(o, p);
                         }
                     }
-                    if k == Kinship::Spouse {
-                        let nights = founders_nights(world, rules, (a, b));
-                        mind.nights_before(rules, (o, b.born_day()), nights, lives);
-                        // The same nights, each an occasion it lay in
-                        // its night (D79, in shadow).
-                        let nights = u64::try_from(nights).unwrap_or(0);
-                        mind.presence.kit(o, nights, soi::At::of(world, rules));
-                    }
+                }
+                // The other of its pair: the nights they lay together,
+                // lived; nothing names it a spouse (D49, amended 30
+                // December 2026: the world no longer marries).
+                if paired(id, o)
+                    && let Some(mind) = self.minds.get_mut(&id)
+                {
+                    let nights = founders_nights(world, rules, (a, b));
+                    mind.nights_before(rules, (o, b.born_day()), nights, lives);
+                    // The same nights, each an occasion it lay in
+                    // its night (D79, in shadow).
+                    let nights = u64::try_from(nights).unwrap_or(0);
+                    mind.presence.kit(o, nights, soi::At::of(world, rules));
                 }
             }
         }
@@ -11808,7 +11803,6 @@ impl Brains {
             };
             let alive = |b: BodyId| deaths.believed_alive(world, id, b);
             let me = world.body(id);
-            let spouse = me.and_then(Body::spouse);
             let man = me.is_some_and(|b| b.sex() == crate::Sex::Male);
             let with_man = |w: BodyId| {
                 me.zip(world.body(w))
@@ -11857,7 +11851,7 @@ impl Brains {
                     mind.child.act(false, at);
                 }
             }
-            begun += mind.note_kin(world, rules, (spouse, man), &shared, (window, at));
+            begun += mind.note_kin(world, rules, man, &shared, (window, at));
             mind.circle_dawn(rules, &shared, &alive);
             mind.pages
                 .dawn(i64::from(moving.circle_keep_permille.min(1000)), &|who| {
@@ -12521,18 +12515,6 @@ impl Brains {
         let threshold = u64::from(moving.surprise_permille);
         let season = season_of_day(world, u64::from(day));
         let side = place_side(rules);
-        // Grown: one that lives by its own voice (D69, step 3).
-        let grown_ones: BTreeSet<BodyId> = present
-            .iter()
-            .copied()
-            .filter(|&id| {
-                world
-                    .body(id)
-                    .zip(self.minds.get(&id))
-                    .is_some_and(|(b, m)| !voiced_by_other(world, rules, (b, m), 1000, 16_000))
-            })
-            .collect();
-        let grown = |id: BodyId| grown_ones.contains(&id);
         let lived: Vec<(BodyId, Yesterday)> = present
             .iter()
             .filter_map(|&id| {
@@ -12570,17 +12552,12 @@ impl Brains {
                 let l = mind.lived_slot(grove, true, (season, side));
                 l.surprise_max = l.surprise_max.max(gain);
             }
-            let spouse = world
-                .body(id)
-                .and_then(Body::spouse)
-                .filter(|s| self.ears.hears(id, *s) && grown(*s));
             self.news.push(News::Surprised {
                 body: id,
                 place: grove,
                 gain,
                 stayers: u32::try_from(n).unwrap_or(u32::MAX),
                 stayers_gathered: mean,
-                spouse,
                 day,
                 at: now,
             });
@@ -12729,7 +12706,6 @@ impl Brains {
                 gain,
                 stayers: 0,
                 stayers_gathered: mean,
-                spouse: None,
                 day,
                 at: now,
             });
@@ -36195,25 +36171,25 @@ mod tests {
                 let b = o.id();
                 let child = o.mother() == Some(id) || o.father() == Some(id);
                 let sibling = a.mother().is_some() && a.mother() == o.mother();
-                let kin = child
-                    || sibling
-                    || a.mother() == Some(b)
-                    || a.father() == Some(b)
-                    || a.spouse() == Some(b)
-                    || o.spouse() == Some(id);
+                // The tests' pairs, set by hand on the stored field (the
+                // world writes none, D49 amended 30 December 2026): the
+                // companion is in the notebook as lived, named nothing.
+                let pair = a.spouse() == Some(b) || o.spouse() == Some(id);
+                let kin =
+                    child || sibling || a.mother() == Some(b) || a.father() == Some(b) || pair;
                 if b == id || !kin || mind.close(b).is_some() {
                     continue;
                 }
-                let kinship = if a.spouse() == Some(b) || o.spouse() == Some(id) {
-                    circle::Kinship::Spouse
-                } else if child {
-                    circle::Kinship::Child
-                } else if sibling {
-                    circle::Kinship::Sibling
-                } else {
-                    circle::Kinship::Parent
-                };
-                mind.known_kin.push((b, kinship));
+                if !pair {
+                    let kinship = if child {
+                        circle::Kinship::Child
+                    } else if sibling {
+                        circle::Kinship::Sibling
+                    } else {
+                        circle::Kinship::Parent
+                    };
+                    mind.known_kin.push((b, kinship));
+                }
                 if child {
                     for p in [o.mother(), o.father()].into_iter().flatten() {
                         if p != id {
@@ -39818,7 +39794,6 @@ mod tests {
                     body: BodyId(1),
                     gain: 700,
                     stayers: 2,
-                    spouse: Some(BodyId(2)),
                     ..
                 }
             )),
@@ -41549,7 +41524,7 @@ mod tests {
         let mind = brains.minds.get_mut(&BodyId(1)).unwrap();
         mind.kin.insert(
             BodyId(2),
-            search::KinSeen::sat_with(search::Tie::Spouse, today, camp),
+            search::KinSeen::sat_with(search::Tie::Refuge, today, camp),
         );
         mind.own[0].gone_from = mind.own[0].at;
         assert_eq!(mind.own[0].believed_at(), None, "not there now");

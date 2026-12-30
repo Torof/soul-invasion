@@ -439,12 +439,65 @@ mod tests {
             .collect()
     }
 
+    /// The world marries nobody (D49, amended 30 December 2026: a couple
+    /// is what is observed), in a small world: two founder pairs and
+    /// their grown children, all of one hearth and sleeping side by side
+    /// (what wed them at the first dawn before, and courted them wed in
+    /// `together_nights`), live past those dawns and a pregnancy; nobody
+    /// is ever written a spouse nor a courting, and the grown children's
+    /// act still gives its child.
+    #[test]
+    fn the_world_marries_nobody_and_acts_and_births_still_happen() {
+        let mut rules = rules();
+        rules.needs.life.conceive_percent_by_gain = vec![(0, 100)];
+        rules.needs.life.death_by_age = vec![(0, 0)];
+        rules.needs.life.childbirth_death_percent = 0;
+        assert!(rules.needs.life.wed_at_hearth && rules.needs.life.together_nights > 0);
+        let mut w = world();
+        w.set_life(true);
+        let (mother, father) = (
+            person(&mut w, 4, 40, Sex::Female),
+            person(&mut w, 5, 42, Sex::Male),
+        );
+        let (her_mother, her_father) = (
+            person(&mut w, 8, 41, Sex::Female),
+            person(&mut w, 9, 43, Sex::Male),
+        );
+        let son = person(&mut w, 6, 20, Sex::Male);
+        let daughter = person(&mut w, 7, 19, Sex::Female);
+        w.set_parents(son, Some(mother), Some(father));
+        w.set_parents(daughter, Some(her_mother), Some(her_father));
+        let all = [mother, father, her_mother, her_father, son, daughter];
+        w.set_homes(all.map(|id| (id, Pos::new(6, 4))));
+        let minutes = u64::from(rules.needs.desire.as_ref().unwrap().act_minutes) + 2;
+        let mut events = both_ask(&mut w, &rules, (daughter, son), minutes);
+        assert_eq!(acts(&events).len(), 1, "{events:?}");
+        let days = (u64::from(rules.needs.life.pregnancy_quarters) * 2 + 2)
+            .max(u64::from(rules.needs.life.together_nights) + 2);
+        for _ in 0..days {
+            for _ in 0..1_440 {
+                w.step(&rules, &mut events);
+            }
+            for b in w.bodies() {
+                assert_eq!((b.spouse, b.courting), (None, None), "{:?}", b.id());
+            }
+        }
+        let born: Vec<(BodyId, BodyId)> = events
+            .iter()
+            .filter_map(|e| match *e {
+                Event::BodyBorn { mother, father, .. } => Some((mother, father)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(born, vec![(daughter, son)], "one child, the act's");
+        assert_eq!(w.bodies().len(), 7);
+    }
+
     /// The child comes from the act (the appreciation's lot 3, 29
     /// December 2026), the law in a small world: a woman who made the act
     /// with a man conceives at a dawn of her body's window and bears his
-    /// child, whoever the world wrote her spouse; one whose written
-    /// spouse stands beside her with no act bears none; an act of two
-    /// women leaves nothing.
+    /// child, whoever else stands by her; one beside whom a man stands
+    /// with no act bears none; an act of two women leaves nothing.
     #[test]
     fn the_child_comes_from_the_act_and_its_father_is_the_man_of_the_act() {
         let mut rules = rules();
@@ -457,18 +510,14 @@ mod tests {
             person(&mut w, 5, 25, Sex::Female),
             person(&mut w, 4, 30, Sex::Male),
         );
-        let husband = person(&mut w, 7, 27, Sex::Male);
-        let (wife, her_husband) = (
-            person(&mut w, 30, 25, Sex::Female),
-            person(&mut w, 31, 27, Sex::Male),
-        );
+        person(&mut w, 7, 27, Sex::Male);
+        let wife = person(&mut w, 30, 25, Sex::Female);
+        person(&mut w, 31, 27, Sex::Male);
         let (first, second) = (
             person(&mut w, 40, 25, Sex::Female),
             person(&mut w, 41, 25, Sex::Female),
         );
         let mut events = Vec::new();
-        assert!(w.wed_at_start(woman, husband, &mut events));
-        assert!(w.wed_at_start(wife, her_husband, &mut events));
         let minutes = u64::from(rules.needs.desire.as_ref().unwrap().act_minutes) + 2;
         events.extend(both_ask(&mut w, &rules, (woman, man), minutes));
         events.extend(both_ask(&mut w, &rules, (first, second), minutes));
@@ -493,7 +542,6 @@ mod tests {
         assert_eq!(born, vec![(woman, man)], "one child, the act's");
         let child = w.bodies().iter().find(|b| b.mother() == Some(woman));
         assert_eq!(child.and_then(Body::father), Some(man));
-        assert_eq!(w.body(woman).unwrap().spouse(), Some(husband));
         assert!(
             w.body(wife).unwrap().pregnant().is_none(),
             "no act, no child"

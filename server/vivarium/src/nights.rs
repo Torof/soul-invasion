@@ -370,7 +370,7 @@ impl NightsProbe {
             .open
             .iter()
             .filter_map(|(&id, n)| {
-                let b = world
+                world
                     .body(id)
                     .filter(|b| b.condition().vitality.points() > 0)?;
                 let last = n.lays.last();
@@ -380,7 +380,6 @@ impl NightsProbe {
                     at: last.map(|l| l.at),
                     fire,
                     own: last.is_some_and(|l| l.spot == Spot::Camp),
-                    spouse: b.spouse(),
                 })
             })
             .collect();
