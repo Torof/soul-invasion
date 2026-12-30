@@ -1119,7 +1119,7 @@ impl Brains {
             self.sit_with_kin(world, rules, present);
             self.came_back(world, present);
             self.tell_findings(world, rules, present);
-            self.tell_tales(world, present);
+            self.tell_tales(world, rules, present);
             for (who, mut by) in self.missed_at(world, rules, present) {
                 // The most moved first (O53): its care for a close one
                 // against its hunger today.

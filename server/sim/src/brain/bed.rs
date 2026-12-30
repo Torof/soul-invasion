@@ -1026,10 +1026,11 @@ mod tests {
     }
 
     #[test]
-    fn at_night_it_is_bound_to_the_one_it_holds_as_its_refuge_not_to_its_written_spouse() {
-        // Lot 9 step 3 (30 December 2026): the world's register says Y,
-        // its notebook holds X as its refuge; its alarm whole in the
-        // dark, it is bound to X, and to nobody while it holds no one.
+    fn at_night_it_is_bound_to_the_one_it_holds_as_its_refuge() {
+        // Lot 9 step 3 (30 December 2026): another stands as near as X,
+        // its notebook holds X as its refuge; its alarm whole in the dark,
+        // it is bound to X, and to nobody while it holds no one (until
+        // that day the world's register named its spouse: none now).
         let rules = rules_lived();
         let home = Pos::new(8, 8);
         let mut w = World::empty(
@@ -1038,9 +1039,7 @@ mod tests {
         );
         let me = w.spawn_body(home);
         let x = w.spawn_body(Pos::new(11, 8));
-        let y = w.spawn_body(Pos::new(8, 11));
-        w.bodies[0].spouse = Some(y);
-        w.bodies[2].spouse = Some(me);
+        w.spawn_body(Pos::new(8, 11));
         let per_day = w.calendar().ticks_per_day();
         w.tick.0 = per_day - per_day / 50;
         assert!(super::super::too_dark(&w, &rules, home), "night");
@@ -1062,8 +1061,6 @@ mod tests {
         let me = w.spawn_body(home);
         let spouse = w.spawn_body(Pos::new(11, 8));
         let other = w.spawn_body(Pos::new(8, 9));
-        w.bodies[0].spouse = Some(spouse);
-        w.bodies[1].spouse = Some(me);
         w.bodies[1].lying = true;
         w.bodies[2].lying = true;
         let per_day = w.calendar().ticks_per_day();
@@ -1133,8 +1130,6 @@ mod tests {
         assert!(sight < HOME_TILES, "the dark: {sight}");
         let at = Pos::new(home.x + sight, home.y);
         let spouse = w.spawn_body(at);
-        w.bodies[0].spouse = Some(spouse);
-        w.bodies[1].spouse = Some(me);
         w.bodies[1].lying = true;
         let mut mind = Mind::new(home);
         refuge(&rules, &mut mind, spouse);
@@ -1271,8 +1266,6 @@ mod tests {
         w.tick.0 = w.calendar().ticks_per_day() / 2;
         let me = w.spawn_body(home);
         let spouse = w.spawn_body(there);
-        w.bodies[0].spouse = Some(spouse);
-        w.bodies[1].spouse = Some(me);
         let mut mind = Mind::new(home);
         mind.attach = 100;
         mind.own.push(super::super::circle::Close {

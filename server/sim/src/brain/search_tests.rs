@@ -23,10 +23,6 @@ pub(super) fn couple() -> (World, Content, Brains, BodyId, BodyId) {
     let per_year = u64::from(world.calendar().days_per_age_year());
     world.set_birth(husband, 30 * per_year, Sex::Male);
     world.set_birth(wife, 30 * per_year, Sex::Female);
-    for (a, b) in [(husband, wife), (wife, husband)] {
-        let index = world.index_of(a).unwrap();
-        world.bodies[index].spouse = Some(b);
-    }
     // The content's own needs: its ages make an infant.
     let mut rules = Content::sample();
     rules.needs = ron::from_str(include_str!("../../../../content/needs.ron")).unwrap();
@@ -48,16 +44,16 @@ pub(super) fn couple() -> (World, Content, Brains, BodyId, BodyId) {
 }
 
 /// Lot 9, step 4 (30 December 2026): the one missed is the one the head
-/// holds as its refuge, whoever the world wrote as its spouse.
+/// holds as its refuge (before, the one the world wrote as its spouse).
 #[test]
-fn a_head_misses_the_one_it_holds_as_its_refuge_not_its_written_spouse() {
+fn a_head_misses_the_one_it_holds_as_its_refuge() {
     let (mut world, rules, mut brains, husband, wife) = couple();
     let other = world.spawn_body(Pos::new(5, 6));
     let per_year = u64::from(world.calendar().days_per_age_year());
     world.set_birth(other, 30 * per_year, Sex::Female);
     brains.adopt_at(&world, &rules, other, CAMP);
-    // The world writes the husband's spouse as the wife; his head holds
-    // the other as its refuge, and nothing of the wife.
+    // The husband's head holds the other as its refuge, and nothing of
+    // the wife.
     let mind = brains.minds.get_mut(&husband).unwrap();
     mind.own.clear();
     mind.pages = super::page::Pages::default();
@@ -67,7 +63,7 @@ fn a_head_misses_the_one_it_holds_as_its_refuge_not_its_written_spouse() {
     brains.fire_absent(&world, &rules, &all);
     let kin = &brains.minds[&husband].kin;
     assert!(kin.contains_key(&other), "its refuge is noted");
-    assert!(!kin.contains_key(&wife), "its written spouse is not");
+    assert!(!kin.contains_key(&wife), "the wife, held no more, is not");
     // Both gone the next day: it misses the one it holds.
     put(&mut world, &rules, wife, Pos::new(200, 200));
     put(&mut world, &rules, other, Pos::new(200, 100));
