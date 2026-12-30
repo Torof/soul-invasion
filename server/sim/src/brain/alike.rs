@@ -14,14 +14,14 @@
 //!
 //! **Two kinds read:**
 //!
-//! - **a person asked** ([`super::desire::chance`]): alike is its other
+//! - **a person asked** (`super::desire::chance`): alike is its other
 //!   asks, of the other people, each count weighing by its occasions as
-//!   they are now ([`Pages::asks_alike`]). **In force** (D66 amended 30
+//!   they are now (`Pages::asks_alike`). **In force** (D66 amended 30
 //!   December 2026): the weighing reads it;
-//! - **a place it gathers at** ([`super::shadow::place_doubt`], the
+//! - **a place it gathers at** (`super::shadow::place_doubt`, the
 //!   doubt of a piece in the weighing): alike is its other places of
 //!   that kind, looked at since it saw this crop come on, bearing or
-//!   found bare ([`places_alike`]). **In shadow only**: this reading
+//!   found bare (`places_alike`). **In shadow only**: this reading
 //!   overshoots on the scarce kinds and is not sound yet; the weighing
 //!   still reads the half.
 //!
