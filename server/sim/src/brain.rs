@@ -11142,6 +11142,10 @@ impl Brains {
             if let Some(giver) = self.minds.get_mut(&carrier) {
                 giver.dependence.gave_to(dep, b.id(), need);
             }
+            // The journée carried and nursed fills the carrier's need of
+            // care, as a meal handed does ([`Brains::cared`]).
+            let relief = self.day_fed_worth(world, rules, b);
+            self.cared(carrier, b.id(), relief);
         }
         self.attach_figures(world, rules);
         self.see_dependent(world, rules);
@@ -32398,7 +32402,7 @@ mod tests {
             .map(|who| circle::Close {
                 peak: 0,
                 child: false,
-                born: 0,
+                born: GROWN,
                 who,
                 weight: 2000,
                 kin: false,
@@ -35844,7 +35848,7 @@ mod tests {
         mind.own.push(circle::Close {
             peak: 0,
             child: false,
-            born: 0,
+            born: GROWN,
             who: BodyId(4),
             weight: 50_000,
             kin: false,
@@ -36189,6 +36193,69 @@ mod tests {
         }
         knows_kin(&mut brains, &world, &rules);
         (world, rules, brains, mother, child)
+    }
+
+    #[test]
+    fn another_s_young_one_weighs_in_a_move_and_care_given_fills_the_carer() {
+        // The appreciation's lot 8 (30 December 2026): caring for a
+        // little one fills a need of the one who cares, at its care,
+        // whether it has a child or not; and a move weighs every young
+        // one of its notebook, no longer its own children only.
+        let (world, rules, mut brains, mother, child) = attached(3);
+        let neighbour = BodyId(3);
+        let born = world.body(child).unwrap().born_day();
+        let camp = brains.minds[&neighbour].ways.home;
+        let to = Pos::new(camp.x + 5000, camp.y);
+        // The neighbour has lived near the child: it is in its notebook,
+        // no kin of its.
+        let n = brains.minds.get_mut(&neighbour).unwrap();
+        n.own.retain(|c| c.who != child);
+        n.own
+            .push(circle::Close::new(child, 1, (false, false), born));
+        assert!(!n.knows_kin(child, circle::Kinship::Child));
+        let care_of = |brains: &Brains| {
+            let mind = &brains.minds[&neighbour];
+            worlds::ties(
+                &world,
+                &rules,
+                (world.body(neighbour).unwrap(), mind),
+                &Worlds {
+                    from: camp,
+                    to,
+                    seen: &[],
+                    lives: &|_| Some(Lives::At(camp)),
+                    alive: &|_| true,
+                },
+            )
+            .needs[3]
+        };
+        // Going away alone, it leaves the child one fewer near it: the
+        // child's safety, at its care.
+        assert!(care_of(&brains) < 0, "{}", care_of(&brains));
+        brains.minds.get_mut(&neighbour).unwrap().care = 0;
+        assert_eq!(care_of(&brains), 0, "one who cares for no young");
+        // Its hand relieves the child's hunger: its own need of care
+        // relieved, at its care, on the page it holds of the child.
+        let good = |brains: &Brains, who: BodyId| {
+            brains.minds[&who].pages.good_of(child, page::Need::Care)
+        };
+        brains.cared(neighbour, child, 1000);
+        assert_eq!(good(&brains, neighbour), 0, "at a care of nothing");
+        brains.minds.get_mut(&neighbour).unwrap().care = 60;
+        brains.cared(neighbour, child, 1000);
+        assert_eq!(good(&brains, neighbour), 600);
+        assert_eq!(
+            (
+                brains.pages_tally.care_other,
+                brains.pages_tally.care_other_given
+            ),
+            (1, 600)
+        );
+        // Her mother gains the same way, by the same law; no raise for
+        // one's own.
+        brains.cared(mother, child, 1000);
+        assert_eq!(good(&brains, mother), 1000);
+        assert_eq!(brains.pages_tally.care_other, 1);
     }
 
     #[test]
@@ -41151,7 +41218,7 @@ mod tests {
             .map(|(b, hours)| circle::Close {
                 peak: 0,
                 child: false,
-                born: 0,
+                born: GROWN,
                 who: BodyId(b),
                 weight: hours * 1000,
                 kin: kin && b == 2,
@@ -41256,6 +41323,10 @@ mod tests {
     /// moving and company and the law of attachment; 1 sociable, its
     /// reach ten tiles, its notebook holding its spouse at the camp. The
     /// place 5,000 tiles off.
+    /// The journée a grown one of a test's notebook was born on: long
+    /// before the world's first, so that it is nobody's young one.
+    const GROWN: i64 = -100_000;
+
     fn notebook_camp() -> (World, Content, Brains, Pos, Pos) {
         let (mut world, mut rules, mut brains, _, camp) = deciding(4);
         rules.needs.moving = crate::content::Moving::placeholders();
@@ -41282,7 +41353,7 @@ mod tests {
             weight: 50_000,
             kin: true,
             child: false,
-            born: 0,
+            born: GROWN,
             at: Some(camp),
             seen: None,
             gone_from: None,
@@ -41414,7 +41485,7 @@ mod tests {
             weight: 100_000,
             kin: false,
             child: false,
-            born: 0,
+            born: GROWN,
             at: Some(camp),
             seen: None,
             gone_from: None,
@@ -41597,7 +41668,7 @@ mod tests {
                     mind.own.push(circle::Close {
                         peak: 0,
                         child: false,
-                        born: 0,
+                        born: GROWN,
                         who: BodyId(b),
                         weight: hours * 1000,
                         kin: false,
@@ -41694,7 +41765,7 @@ mod tests {
             .map(|k| circle::Close {
                 peak: 0,
                 child: false,
-                born: 0,
+                born: GROWN,
                 who: BodyId(k),
                 weight: 500_000,
                 kin: false,
@@ -41754,7 +41825,7 @@ mod tests {
                 .map(|k| circle::Close {
                     peak: weight,
                     child: false,
-                    born: 0,
+                    born: GROWN,
                     who: BodyId(k),
                     weight,
                     kin,
@@ -41766,7 +41837,7 @@ mod tests {
                 .chain(std::iter::once(circle::Close {
                     peak: 900_000,
                     child: false,
-                    born: 0,
+                    born: GROWN,
                     who: BodyId(5 - b),
                     weight: 900_000,
                     kin: true,
@@ -41778,7 +41849,7 @@ mod tests {
                 .chain(others.iter().map(|&o| circle::Close {
                     peak: 0,
                     child: false,
-                    born: 0,
+                    born: GROWN,
                     who: o,
                     weight: 2000,
                     kin: false,
@@ -41887,7 +41958,7 @@ mod tests {
         brains.minds.get_mut(&BodyId(2)).unwrap().own = vec![circle::Close {
             peak: 900_000,
             child: false,
-            born: 0,
+            born: GROWN,
             who: BodyId(1),
             weight: 900_000,
             kin: true,

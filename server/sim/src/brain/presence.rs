@@ -586,13 +586,13 @@ mod tests {
             &|_: BodyId| true,
         );
         mind.night_let_down(&rules, 1, &seen.fed, &mut tally);
-        assert_eq!(tally.downs, [0; 5], "it came");
+        assert_eq!(tally.downs, [0; 6], "it came");
         // A night it did not count on (an absence no longer than those it
         // lived of that one): nothing is lowered.
         let mut usual = seen.fed.clone();
         (usual[0].came, usual[0].counted) = (false, false);
         mind.night_let_down(&rules, 0, &usual, &mut tally);
-        assert_eq!(tally.downs, [0; 5], "not counted on");
+        assert_eq!(tally.downs, [0; 6], "not counted on");
         // It comes no more.
         let whole = mind.pages.good(other);
         let mut faded = whole;

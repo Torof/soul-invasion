@@ -541,7 +541,8 @@ fn need_name(need: Need) -> &'static str {
 }
 
 /// A page's need in words ([`PAGE_NEEDS`]'s order: hunger, cold,
-/// company, a thing of its own): what was gained or lost.
+/// company, a thing of its own, its desire, its care): what was gained
+/// or lost.
 fn page_words(need: usize, good: bool) -> &'static str {
     match (PAGE_NEEDS.get(need).copied().unwrap_or(""), good) {
         ("hunger", true) => "sa faim calmée",
@@ -553,6 +554,7 @@ fn page_words(need: usize, good: bool) -> &'static str {
         ("own", true) => "une chose à soi retrouvée",
         ("own", false) => "une chose à soi perdue",
         ("desire", true) => "son désir calmé",
+        ("care", true) => "un petit dont il s'est occupé",
         (_, true) => "un besoin calmé",
         (_, false) => "un besoin laissé sans réponse",
     }

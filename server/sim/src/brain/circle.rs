@@ -136,7 +136,7 @@ impl Close {
     }
 
     /// One newly in its notebook: `hours` lived, nothing else.
-    fn new(who: BodyId, hours: i32, (kin, child): (bool, bool), born: i64) -> Self {
+    pub(super) fn new(who: BodyId, hours: i32, (kin, child): (bool, bool), born: i64) -> Self {
         Self {
             who,
             weight: hours,
