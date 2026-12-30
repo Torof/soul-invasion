@@ -566,7 +566,7 @@ fn a_couple_with_its_kit(rules: &Content) -> (World, BodyId, BodyId) {
         let index = w.index_of(me).unwrap();
         w.bodies[index].spouse = Some(other);
     }
-    w.give_kit_fire(wife, rules);
+    w.give_kit_fire((wife, husband), rules);
     (w, wife, husband)
 }
 

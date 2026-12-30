@@ -11197,11 +11197,11 @@ impl Brains {
     /// adoption does when the link is already made (`raised_by_mother`).
     /// Before, such founders began as ones that fed themselves, with no
     /// figure.
-    pub fn founders_raised(&mut self, world: &World, rules: &Content) {
+    pub fn founders_raised(&mut self, world: &World, rules: &Content, pairs: &[(BodyId, BodyId)]) {
         for (&id, mind) in &mut self.minds {
             raised_by_mother(world, rules, id, mind);
         }
-        self.founders_kin(world, rules);
+        self.founders_kin(world, rules, pairs);
         self.founders_lore(world, rules);
         self.see_dependent(world, rules);
     }
@@ -11213,9 +11213,12 @@ impl Brains {
     /// drawn as the nights each lay with the other ([`founders_nights`], the
     /// start kit: memories, never rules; amended 16 December 2026); the
     /// rest of the hours they lived together before is not drawn yet (a
-    /// prehistory, later): those ties grow from now.
-    fn founders_kin(&mut self, world: &World, rules: &Content) {
+    /// prehistory, later): those ties grow from now. The couples are
+    /// `pairs`, as the start planned them, given as data: no marriage
+    /// label of the world is read (D49, amended 30 December 2026).
+    fn founders_kin(&mut self, world: &World, rules: &Content, pairs: &[(BodyId, BodyId)]) {
         use circle::Kinship;
+        let paired = |a: BodyId, b: BodyId| pairs.contains(&(a, b)) || pairs.contains(&(b, a));
         let ids: Vec<BodyId> = self.minds.keys().copied().collect();
         let parents = |b: &Body| [b.mother(), b.father()];
         for &id in &ids {
@@ -11226,7 +11229,7 @@ impl Brains {
                 let Some(b) = world.body(o) else {
                     continue;
                 };
-                let kinship = if a.spouse() == Some(o) {
+                let kinship = if paired(id, o) {
                     Some(Kinship::Spouse)
                 } else if parents(a).contains(&Some(o)) {
                     Some(Kinship::Parent)
@@ -36425,7 +36428,7 @@ mod tests {
         wed(&mut world, wife, husband);
         let homes = Pos::new(7, 9);
         brains.minds.get_mut(&husband).unwrap().ways.home = homes;
-        brains.founders_raised(&world, &rules);
+        brains.founders_raised(&world, &rules, &[(wife, husband)]);
         // Twelve years from sixteen, a night together each night of
         // them: the company of each on the page held of the other.
         let nights = 12 * i64::try_from(per_year).unwrap();
@@ -36477,13 +36480,13 @@ mod tests {
         world.set_birth(child, 5 * per_year, Sex::Female);
         world.set_parents(child, Some(mother), None);
         assert_eq!(brains.minds[&child].figure, None);
-        brains.founders_raised(&world, &rules);
+        brains.founders_raised(&world, &rules, &[]);
         let dep = rules.needs.dependence.clone();
         assert_eq!(brains.minds[&child].figure, Some(mother));
         assert!(brains.minds[&child].dependence.depends(&dep));
         assert_eq!(brains.minds[&mother].figure, None, "grown: none");
         let count = brains.minds[&child].dependence.clone();
-        brains.founders_raised(&world, &rules);
+        brains.founders_raised(&world, &rules, &[]);
         assert_eq!(brains.minds[&child].dependence, count, "once only");
     }
 

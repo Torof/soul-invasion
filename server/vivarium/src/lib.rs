@@ -3122,10 +3122,25 @@ pub fn run_watched(
     // barred), then each child and infant is given a mother and a father
     // among its camp's couples, the infant's nurse being its mother. The
     // band (the life lot): its planned couples are wed, each child given
-    // its planned mother and her spouse.
+    // its planned mother and the man planned with her.
+    //
+    // The pairs of the start, the woman first, as data: what the start
+    // kit is fed by (the kit fire, the fathers, the women with child, the
+    // nights lain before), never the world's marriage label (D49, amended
+    // 30 December 2026). The band's are its plan's; the founders have no
+    // plan, theirs are the pairs the departure's rule made.
     let mut events = Vec::new();
+    let mut pairs: Vec<(BodyId, BodyId)> = Vec::new();
     match settings.start {
-        Start::Founders => world.couple_all(content, &mut events),
+        Start::Founders => {
+            world.couple_all(content, &mut events);
+            for event in &events {
+                if let Event::Coupled { a, b } = *event {
+                    let woman = world.body(a).is_some_and(|x| x.sex() == Sex::Female);
+                    pairs.push(if woman { (a, b) } else { (b, a) });
+                }
+            }
+        }
         Start::Pyramid => {
             for (band, ids) in &bands {
                 for (w, m) in band.iter().enumerate() {
@@ -3133,20 +3148,34 @@ pub fn run_watched(
                         && let Some(a) = ids[w]
                         && let Some(b) = m.spouse.and_then(|s| ids[s])
                     {
+                        pairs.push((a, b));
                         world.wed_at_start(a, b, &mut events);
                     }
                 }
             }
         }
     }
+    // Whom the start paired `id` with.
+    let paired = |id: BodyId| {
+        pairs.iter().find_map(|&(w, m)| {
+            if w == id {
+                Some(m)
+            } else if m == id {
+                Some(w)
+            } else {
+                None
+            }
+        })
+    };
+    for &(a, b) in &pairs {
+        // Each pair of the founders, its fire in its kit, lit the first
+        // evening where the first of the two lies down (block 2, lot L3).
+        world.give_kit_fire((a, b), content);
+        brains.kit_fire_known(&world, a);
+        brains.kit_fire_known(&world, b);
+    }
     for event in &events {
         if let Event::Coupled { a, b } = event {
-            // Each wed couple of the founders, its fire in its kit, lit
-            // the first evening where the first of the two lies down
-            // (block 2, lot L3).
-            world.give_kit_fire(*a, content);
-            brains.kit_fire_known(&world, *a);
-            brains.kit_fire_known(&world, *b);
             let entry = Entry {
                 tick: 0,
                 day: 1,
@@ -3173,7 +3202,11 @@ pub fn run_watched(
                 .filter(|&&(_, t, grown)| t == tribe && grown)
                 .filter_map(|&(id, ..)| {
                     let body = world.body(id)?;
-                    (body.sex() == Sex::Female).then_some((id, body.spouse()?))
+                    if body.sex() == Sex::Female {
+                        Some((id, paired(id)?))
+                    } else {
+                        None
+                    }
                 })
                 .collect();
             let young: Vec<BodyId> = departure
@@ -3183,7 +3216,7 @@ pub fn run_watched(
                 .collect();
             for (k, id) in young.into_iter().enumerate() {
                 let found = match world.body(id).and_then(sim::Body::carried_by) {
-                    Some(nurse) => Some((nurse, world.body(nurse).and_then(sim::Body::spouse))),
+                    Some(nurse) => Some((nurse, paired(nurse))),
                     None if couples.is_empty() => None,
                     None => couples
                         .get(k % couples.len())
@@ -3200,8 +3233,7 @@ pub fn run_watched(
                 if let Some(id) = ids[c]
                     && let Some(mother) = m.mother.and_then(|w| ids[w])
                 {
-                    let father = world.body(mother).and_then(sim::Body::spouse);
-                    parents.push((id, mother, father));
+                    parents.push((id, mother, paired(mother)));
                 }
             }
         }
@@ -3238,7 +3270,7 @@ pub fn run_watched(
     // step 3, amended 8 December 2026: before, the link came after the
     // adoption and the world's start never applied).
     if settings.brain {
-        brains.founders_raised(&world, content);
+        brains.founders_raised(&world, content, &pairs);
     }
     // The band's reserves, unequal (full when fed: the reserve is never
     // drawn on then), and its women with child (the life lot).
@@ -3249,7 +3281,7 @@ pub fn run_watched(
                 world.set_reserve_percent(id, m.reserve_percent, content);
             }
             if let Some(days) = m.with_child_days
-                && let Some(father) = world.body(id).and_then(sim::Body::spouse)
+                && let Some(father) = paired(id)
                 && world.set_pregnant(id, world.today() - i64::from(days), father)
             {
                 let entry = Entry {
