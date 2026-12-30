@@ -2496,6 +2496,16 @@ pub enum Intention {
 }
 
 impl Intention {
+    /// Whether a body lying down stays so at this order: to sleep, to be
+    /// woken, or to turn to another for the act for two, held lying (D73,
+    /// 30 December 2026). Any other gets it on its feet.
+    fn keeps_lying(&self) -> bool {
+        matches!(
+            self,
+            Intention::Sleep { .. } | Intention::Wake { .. } | Intention::Embrace { .. }
+        )
+    }
+
     /// A walk of `body` to `target` that heeds nothing burning
     /// ([`Intention::MoveTo`]'s `heed` 0): a player's, or one whose mind
     /// knows nothing of the burn, until the brain's weighing sets it.
@@ -3053,6 +3063,15 @@ pub enum Event {
         calmed: (u32, u32),
         /// Where.
         at: Pos,
+    },
+    /// The act for two was cut by the sleep of one of the two, lying
+    /// ([`desire`], 30 December 2026): it gave nothing. Never sent to a
+    /// client; the vivarium counts it.
+    EmbraceCut {
+        /// Who turned first.
+        body: BodyId,
+        /// Who answered.
+        with: BodyId,
     },
     /// A pregnant woman grew weak and lost the child (D49).
     PregnancyLost {
@@ -5444,9 +5463,9 @@ impl World {
             let infant = self
                 .body(intention.body())
                 .is_some_and(|b| self.is_infant(b, rules));
-            // Any order but to sleep or to be woken gets a body lying down
-            // on its feet (amended 3 December 2026).
-            if !matches!(intention, Intention::Sleep { .. } | Intention::Wake { .. })
+            // Any order but to sleep, to be woken or to turn to another (the
+            // act is held lying, D73) gets a body lying down on its feet.
+            if !intention.keeps_lying()
                 && let Some(index) = self.index_of(intention.body())
                 && self.bodies[index].lying
             {
@@ -5505,6 +5524,7 @@ impl World {
         self.make(rules, events);
         self.burn(rules, events);
         self.fare(rules, night, now.is_day_start(), events);
+        self.embraces_cut_by_sleep(events);
         self.live(rules, now.tick_of_day, events);
     }
 

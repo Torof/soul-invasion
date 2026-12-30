@@ -139,10 +139,12 @@ impl Shown {
     pub fn of(body: &crate::Body) -> Shown {
         if body.condition().asleep {
             Shown::Asleep
+        } else if body.turned_to().is_some() {
+            // Turned to someone it reads so, lying too: the act for two
+            // is held lying (30 December 2026, D73).
+            Shown::Turned
         } else if body.is_lying() {
             Shown::Lying
-        } else if body.turned_to().is_some() {
-            Shown::Turned
         } else if body.work().is_some() {
             Shown::Gathering
         } else if body.making().is_some() {

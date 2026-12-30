@@ -590,6 +590,7 @@ fn publish(shared: &Shared, world: &World, rules: &Content, event: &Event) {
         // The act for two is never on the wire (D73): nothing shown,
         // nothing said.
         | Event::EmbraceAsked { .. }
+        | Event::EmbraceCut { .. }
         | Event::Embraced { .. } => {}
         Event::DrinkRefused { body, at, reason } => {
             shared.tell_pilot(*body, drink_refused_view(*body, *at, *reason));
