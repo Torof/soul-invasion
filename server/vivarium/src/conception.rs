@@ -214,6 +214,11 @@ pub struct ConceptionProbe {
     /// of her latest observed pair; lot 9, step 2), another man while she
     /// has a partner in the world, a man while she has none.
     pub fathers: [u64; 3],
+    /// The same split against the second reading of the observed pairs
+    /// ([`Observed::act_partners`], the « mutual first act partner »
+    /// pairs): the father one of her first act partners, another man
+    /// while one of them is in the world, a man while she has none.
+    pub fathers_first_act: [u64; 3],
     /// The children born in the run.
     pub born: Vec<BodyId>,
     /// The living children born in the run, at its end, by who holds
@@ -372,6 +377,15 @@ impl ConceptionProbe {
                         None => 2,
                     };
                     self.fathers[which] += 1;
+                    let firsts = observed.act_partners(woman);
+                    let which = if father.is_some_and(|f| firsts.contains(&f)) {
+                        0
+                    } else if firsts.iter().any(|s| world.body(*s).is_some()) {
+                        1
+                    } else {
+                        2
+                    };
+                    self.fathers_first_act[which] += 1;
                 }
                 Block::Conceived
             } else {
@@ -454,6 +468,11 @@ impl ConceptionProbe {
                 "partner": self.fathers[0],
                 "other": self.fathers[1],
                 "no_partner": self.fathers[2],
+            }),
+            "fathers_first_act": json!({
+                "partner": self.fathers_first_act[0],
+                "other": self.fathers_first_act[1],
+                "no_partner": self.fathers_first_act[2],
             }),
             "held": json!({
                 "children": self.held[0],

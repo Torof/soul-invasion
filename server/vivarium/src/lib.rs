@@ -3581,14 +3581,17 @@ pub fn run_watched(
                 }
                 Event::Embraced {
                     body, with, calmed, ..
-                } => nights_probe.lived.embraced([
-                    tick,
-                    u64::from(body.0),
-                    u64::from(with.0),
-                    u64::from(calmed.0),
-                    u64::from(calmed.1),
-                    u64::from(world.is_night(content)),
-                ]),
+                } => {
+                    nights_probe.observed.embraced(*body, *with);
+                    nights_probe.lived.embraced([
+                        tick,
+                        u64::from(body.0),
+                        u64::from(with.0),
+                        u64::from(calmed.0),
+                        u64::from(calmed.1),
+                        u64::from(world.is_night(content)),
+                    ]);
+                }
                 _ => {}
             }
             match event {
@@ -3834,7 +3837,7 @@ pub fn run_watched(
                         ),
                     };
                     chronicle.push(entry.clone());
-                    nights_probe.observed.born(*mother, *father);
+                    nights_probe.observed.born(*body, *mother, *father);
                     turn.born(&world, &mut brains, content, event);
                     let child = people.entry(*body).or_default();
                     child.tribe = tribe;
