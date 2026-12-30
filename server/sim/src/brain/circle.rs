@@ -791,6 +791,28 @@ impl Mind {
         self.pages.before(who, good);
     }
 
+    /// Whether `who` is the one it holds as its refuge: its figure by
+    /// its own notebook ([`Mind::attachment`]), never the world's label
+    /// (lot 9, step 4, 30 December 2026: before, its readers read the
+    /// world's spouse).
+    pub(super) fn refuge_is(
+        &self,
+        world: &World,
+        rules: &Content,
+        body: &Body,
+        who: BodyId,
+    ) -> bool {
+        self.attachment(world, rules, body, &|_| true).figure == Some(who)
+    }
+
+    /// The tests' refuge: `who` in its notebook, with the memory of a
+    /// cycle of nights lain with it alone ([`Mind::lay_with`]).
+    #[cfg(test)]
+    pub(super) fn holds_as_refuge(&mut self, rules: &Content, who: BodyId) {
+        self.own.push(Close::new(who, 50_000, (false, false), 0));
+        self.lay_with(rules, who, 16_000);
+    }
+
     /// One of its own by who it is, as its notebook keeps it.
     pub(super) fn close(&self, who: BodyId) -> Option<&Close> {
         self.own.iter().find(|c| c.who == who)

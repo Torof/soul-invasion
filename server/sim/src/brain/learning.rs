@@ -1309,11 +1309,12 @@ fn believes_as_child(
 /// The kin relation of the sick `sick` to `seer` (D59): its weight in
 /// the draw, 0 when not a kin. A young child of the seer's weighs
 /// `child_times`: `young`, one that depends on others by its dependence
-/// count (D69, step 3), else under sixteen; its spouse and its parent,
-/// once.
+/// count (D69, step 3), else under sixteen; the one the seer holds as
+/// its refuge (lot 9, step 4, 30 December 2026: before, the world's
+/// spouse) and its parent, once.
 pub(super) fn kin_times(
     world: &World,
-    learning: &Learning,
+    (rules, learning): (&Content, &Learning),
     sick: &Body,
     (seer, mind, young): (BodyId, &Mind, Option<bool>),
 ) -> u32 {
@@ -1322,7 +1323,10 @@ pub(super) fn kin_times(
     if parent_of_sick && young.unwrap_or_else(|| world.age_milli(sick) < 16_000) {
         return learning.child_times.max(1);
     }
-    if sick.spouse() == Some(seer) {
+    if world
+        .body(seer)
+        .is_some_and(|me| mind.refuge_is(world, rules, me, sick.id()))
+    {
         return 1;
     }
     u32::from(mind.knows_kin(sick.id(), Kinship::Parent))
@@ -1416,7 +1420,7 @@ impl Brains {
                     ..
                 } => {
                     if let Some(kind) = kind_of(rules, learning, *ailment) {
-                        self.mourn(world, learning, *body, kind);
+                        self.mourn(world, (rules, learning), *body, kind);
                     }
                 }
                 _ => {}
@@ -1793,7 +1797,7 @@ impl Brains {
                 let (Some(mind), Some(body)) = (self.minds.get_mut(&seer), world.body(seer)) else {
                     continue;
                 };
-                let times = kin_times(world, learning, sick_body, (seer, mind, young));
+                let times = kin_times(world, (rules, learning), sick_body, (seer, mind, young));
                 // The sick's illness seen: one ill perceived, however many
                 // dawns it is seen.
                 acting::perceived(learning, mind, (kind, dawn, episode));
@@ -2920,9 +2924,15 @@ pub(super) mod tests {
         let (sick, spouse, stranger) = (ids[0], ids[1], ids[2]);
         ill(&mut world, &mut brains, &rules, sick, 1);
         let _ = brains.news();
+        // The seer holds the sick as its refuge (lot 9, step 4, 30
+        // December 2026: before, the world's spouse).
+        brains
+            .minds
+            .get_mut(&spouse)
+            .unwrap()
+            .holds_as_refuge(&rules, sick);
         for b in &mut world.bodies {
             if b.id == sick {
-                b.spouse = Some(spouse);
                 b.condition.sick = Some(Sickness::showing(Ailment::Gut, 10));
             }
         }
@@ -3005,7 +3015,7 @@ pub(super) mod tests {
             assert_eq!(
                 kin_times(
                     &world,
-                    &learning,
+                    (&rules, &learning),
                     body,
                     (parent, &brains.minds[&parent], None)
                 ),
@@ -3015,7 +3025,7 @@ pub(super) mod tests {
         assert_eq!(
             kin_times(
                 &world,
-                &learning,
+                (&rules, &learning),
                 body,
                 (stranger, &brains.minds[&stranger], None)
             ),
