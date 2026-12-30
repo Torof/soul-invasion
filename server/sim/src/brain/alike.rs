@@ -276,6 +276,18 @@ impl Pages {
         shown: Option<Shown>,
         at: At,
     ) -> Option<i64> {
+        self.asks_alike_counted(but, shown, at)
+            .map(|(rate, _)| rate)
+    }
+
+    /// The same, with the occasions it rests on now (thousandths), all
+    /// the people together.
+    pub(super) fn asks_alike_counted(
+        &self,
+        but: Option<BodyId>,
+        shown: Option<Shown>,
+        at: At,
+    ) -> Option<(i64, u64)> {
         let (mut sum, mut all) = (0i128, 0i128);
         for who in self.asked_people() {
             if Some(who) == but {
@@ -288,7 +300,7 @@ impl Pages {
         if all == 0 {
             return None;
         }
-        i64::try_from(sum / all).ok()
+        Some((i64::try_from(sum / all).ok()?, u64::try_from(all).ok()?))
     }
 }
 

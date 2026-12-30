@@ -111,8 +111,11 @@ pub(super) struct Held {
 ///   rate over all its asks.
 ///
 /// The chance is the person's reading corrected by the moment's (the
-/// ratio of its two rates), within 0..1000. A state it asked nobody in
-/// corrects nothing, and one it does not see (`None`) shows nothing: the
+/// ratio of its two rates), within 0..1000. **The moment's count is
+/// doubted when short as the person's is**: under `each_side` occasions
+/// in that state, what it lacks is believed from all its asks, so a state
+/// lived once corrects little and a state lived much corrects fully. A
+/// state it asked nobody in corrects nothing, and one it does not see (`None`) shows nothing: the
 /// person's reading alone. No state is named good or bad here: each
 /// head's counts say it.
 pub(super) fn chance(
@@ -128,14 +131,20 @@ pub(super) fn chance(
     let alike = mind.pages.asks_alike(Some(who), day);
     let person = (answered * held + alike.unwrap_or(super::alike::HALF) * (need - held)) / need;
     // The moment: its asks of those seen in that state, against all its
-    // asks. With every ask refused there is no ratio to read, and the
-    // person's reading already says it.
+    // asks. The count of the state is doubted as the person's is: its
+    // short side is believed from all its asks, the ordinary moment, and
+    // then corrects nothing. With every ask refused there is no ratio to
+    // read, and the person's reading already says it.
     let moment = shown
-        .and_then(|s| mind.pages.asks_alike_shown(None, Some(s), day))
+        .and_then(|s| mind.pages.asks_alike_counted(None, Some(s), day))
         .zip(mind.pages.asks_alike(None, day))
         .filter(|&(_, all)| all > 0);
     match moment {
-        Some((in_state, all)) => (person * in_state / all).clamp(0, 1000),
+        Some(((in_state, occasions), all)) => {
+            let held = i64::try_from(occasions).unwrap_or(i64::MAX).min(need);
+            let in_state = (in_state * held + all * (need - held)) / need;
+            (person * in_state / all).clamp(0, 1000)
+        }
         None => person,
     }
 }
@@ -578,5 +587,13 @@ mod tests {
         // Nothing lived in that state: the person's reading alone.
         assert_eq!(chance(&mind, partner, Some(Shown::Walking)), person);
         assert!(chance(&mind, partner, still) <= 1000);
+        // A state with one refusal lived: a short count, doubted; it
+        // lowers the partner's chance and does not send it to 0.
+        mind.pages.asked(other, Some(Shown::Lying), false, at);
+        let (lying, unseen) = (
+            chance(&mind, partner, Some(Shown::Lying)),
+            chance(&mind, partner, None),
+        );
+        assert!(lying > unseen / 2 && lying < unseen, "{lying} of {unseen}");
     }
 }
