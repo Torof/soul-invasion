@@ -43,8 +43,11 @@
 //! as not only for one who has asked nobody else. **Each ask is counted
 //! with what the asker saw that person doing when it turned to it**
 //! ([`super::page::Shown`]; D66 amended 30 December 2026, the coherence
-//! of an ask), and the chance of asking one in its sight is read from the
-//! asks made of one seen in that state. No threshold, no count of
+//! of an ask), and the chance of asking one in its sight is the person's
+//! reading (its asks of that person, whatever it showed) corrected by the
+//! moment's (its asks of everyone seen in that state against all its
+//! asks; D66 amended 30 December 2026, the person and the moment read
+//! together). No threshold, no count of
 //! refusals, no term to the wait: the chance prices the piece, and the
 //! weighing does the rest.
 //!
@@ -90,28 +93,60 @@ pub(super) struct Held {
 }
 
 /// The chance, per mille, that `who` answers `mind`'s ask, seen in the
-/// state `shown`: **what an ask will bring, it expects from what it lived
-/// when it asked one it saw in that state** (D66 amended 30 December 2026,
-/// the coherence of an ask). Its count of that person asked in that state
-/// (asks answered over asks made), as far as the count is not short; the
-/// short of it by what it lived alike, its asks of the other people seen
-/// in that state ([`super::page::Pages::asks_alike_shown`]), as likely as
-/// not with none (D66: a side under `each_side` occasions is doubted by
-/// what it lacks). One it does not see (`None`) shows nothing: all its
-/// asks of it, and of the others, whatever they showed. No state is named
-/// good or bad here: each head's counts say it.
+/// state `shown`: **an ask succeeds if the person is willing and the
+/// moment lends itself, and the head reads each of the two from what it
+/// lived** (D66 amended 30 December 2026, the person and the moment read
+/// together).
+///
+/// - **The person**: what that person answered to its asks, whatever the
+///   state it saw it in (asks answered over asks made), as far as the
+///   count is not short; the short of it by what it lived alike, its asks
+///   of the other people ([`super::page::Pages::asks_alike`]), as likely
+///   as not with none (D66: a side under `each_side` occasions is doubted
+///   by what it lacks).
+/// - **The moment**: what an ask made of one seen in that state is worth
+///   against an ask made at an ordinary moment: its lived rate over
+///   everyone it asked seen in that state
+///   ([`super::page::Pages::asks_alike_shown`]), set against its lived
+///   rate over all its asks.
+///
+/// The chance is the person's reading corrected by the moment's (the
+/// ratio of its two rates), within 0..1000. **The moment's count is
+/// doubted when short as the person's is**: under `each_side` occasions
+/// in that state, what it lacks is believed from all its asks, so a state
+/// lived once corrects little and a state lived much corrects fully. A
+/// state it asked nobody in corrects nothing, and one it does not see (`None`) shows nothing: the
+/// person's reading alone. No state is named good or bad here: each
+/// head's counts say it.
 pub(super) fn chance(
     rules: &Content,
     mind: &Mind,
     (who, shown): (BodyId, Option<Shown>),
     day: At,
 ) -> i64 {
-    let (answered, occasions) = mind.pages.answers_shown(who, shown, day);
+    let (answered, occasions) = mind.pages.answers_of(who, day);
     let each_side = rules.needs.causes.as_ref().map_or(3, |c| c.each_side);
     let need = i64::from(each_side.max(1)) * 1000;
     let held = i64::try_from(occasions).unwrap_or(i64::MAX).min(need);
-    let alike = mind.pages.asks_alike_shown(Some(who), shown, day);
-    (answered * held + alike.unwrap_or(super::alike::HALF) * (need - held)) / need
+    let alike = mind.pages.asks_alike(Some(who), day);
+    let person = (answered * held + alike.unwrap_or(super::alike::HALF) * (need - held)) / need;
+    // The moment: its asks of those seen in that state, against all its
+    // asks. The count of the state is doubted as the person's is: its
+    // short side is believed from all its asks, the ordinary moment, and
+    // then corrects nothing. With every ask refused there is no ratio to
+    // read, and the person's reading already says it.
+    let moment = shown
+        .and_then(|s| mind.pages.asks_alike_counted(None, Some(s), day))
+        .zip(mind.pages.asks_alike(None, day))
+        .filter(|&(_, all)| all > 0);
+    match moment {
+        Some(((in_state, occasions), all)) => {
+            let held = i64::try_from(occasions).unwrap_or(i64::MAX).min(need);
+            let in_state = (in_state * held + all * (need - held)) / need;
+            (person * in_state / all).clamp(0, 1000)
+        }
+        None => person,
+    }
 }
 
 /// `mind`'s ask ended without the act (it waits turned to that person no
@@ -191,8 +226,8 @@ fn piece(
     (felt, day): (u32, At),
 ) -> Option<Piece> {
     let desire = rules.needs.desire.as_ref()?;
-    // At the chance that person answers, by what was lived when one seen
-    // in that state was asked.
+    // At the chance that person answers: what was lived of it, corrected
+    // by what was lived of asking one seen in that state.
     let gain =
         i64::from(desire.worth_permille) * i64::from(felt) * chance(rules, mind, (who, shown), day)
             / 1000;
@@ -507,5 +542,58 @@ mod tests {
         assert_eq!(chance(&mind, BodyId(9), Shown::Still), 1000);
         // Not seen, it shows nothing: all its asks of that person.
         assert_eq!(super::chance(&rules, &mind, (who, None), at), 500);
+    }
+    /// The person and the moment are read together: in the same state,
+    /// the partner who answers stands above one never asked; the same
+    /// person stands higher seen at rest than seen gathering; and a state
+    /// it asked nobody in leaves the person's reading alone.
+    #[test]
+    fn an_ask_reads_the_person_and_the_moment_together() {
+        let rules = Content::sample();
+        let (partner, other, new) = (BodyId(7), BodyId(8), BodyId(9));
+        let at = At::on((10, 16), 0);
+        let mut mind = Mind::new(Pos::new(0, 0));
+        let chance = |mind: &Mind, who, shown| super::chance(&rules, mind, (who, shown), at);
+        // The partner: yes at rest, the one ask made of it gathering
+        // refused. Another: mostly no, with one yes in each state.
+        for _ in 0..5 {
+            mind.pages.asked(partner, Some(Shown::Still), true, at);
+        }
+        mind.pages.asked(partner, Some(Shown::Gathering), false, at);
+        for (shown, yes) in [
+            (Shown::Still, true),
+            (Shown::Still, false),
+            (Shown::Still, false),
+            (Shown::Gathering, true),
+            (Shown::Gathering, false),
+        ] {
+            mind.pages.asked(other, Some(shown), yes, at);
+        }
+        let person = chance(&mind, partner, None);
+        let (gathering, still) = (Some(Shown::Gathering), Some(Shown::Still));
+        // Same state: the partner above one never asked, above the other.
+        for state in [gathering, still] {
+            assert!(chance(&mind, partner, state) > chance(&mind, new, state));
+            assert!(chance(&mind, partner, state) > chance(&mind, other, state));
+        }
+        // Same person: at rest above gathering, the reading of the
+        // person between the two.
+        for who in [partner, other, new] {
+            let unseen = chance(&mind, who, None);
+            assert!(chance(&mind, who, still) > unseen);
+            assert!(chance(&mind, who, gathering) < unseen);
+        }
+        assert!(chance(&mind, partner, gathering) > 0, "it is still her");
+        // Nothing lived in that state: the person's reading alone.
+        assert_eq!(chance(&mind, partner, Some(Shown::Walking)), person);
+        assert!(chance(&mind, partner, still) <= 1000);
+        // A state with one refusal lived: a short count, doubted; it
+        // lowers the partner's chance and does not send it to 0.
+        mind.pages.asked(other, Some(Shown::Lying), false, at);
+        let (lying, unseen) = (
+            chance(&mind, partner, Some(Shown::Lying)),
+            chance(&mind, partner, None),
+        );
+        assert!(lying > unseen / 2 && lying < unseen, "{lying} of {unseen}");
     }
 }

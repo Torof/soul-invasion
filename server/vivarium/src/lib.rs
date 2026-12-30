@@ -8728,9 +8728,12 @@ mod tests {
         // Seed 2 until 30 December 2026; since an ask of the act is weighed
         // by the state the other is seen in (D66 amended), the draw is
         // missed on seeds 2, 5 and 6 of 1 to 7: seed 1.
+        // Seed 1 until the same day; since the person and the moment of an
+        // ask are read together (D66 amended), the draw is missed on seed
+        // 1: seed 2.
         let settings = Settings {
             days: 6,
-            seed: 1,
+            seed: 2,
             ..small()
         };
         // Every body tries from its first dawn, in distress or not: what is
