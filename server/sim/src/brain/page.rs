@@ -395,22 +395,24 @@ impl Pages {
 
     /// The acts it holds made with one `with` lets through, on the
     /// journées `from` to `to`, are held no more: a child came of them,
-    /// none can tell of which. Whether there was one.
+    /// none can tell of which. With whom they were made, each once.
     pub(super) fn acts_gave(
         &mut self,
         (from, to): (i64, i64),
         with: &dyn Fn(BodyId) -> bool,
-    ) -> bool {
-        let mut any = false;
+    ) -> Vec<BodyId> {
+        let mut whom = Vec::new();
         self.acts.retain(|&who, days| {
             if with(who) {
                 let before = days.len();
                 days.retain(|d| !(from..=to).contains(d));
-                any |= days.len() < before;
+                if days.len() < before {
+                    whom.push(who);
+                }
             }
             !days.is_empty()
         });
-        any
+        whom
     }
 
     /// An ask made of `who` ended, `answered` or not: one occasion more

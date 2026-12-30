@@ -322,6 +322,11 @@ fn the_father_is_a_belief_each_man_counts_back_at_the_birth_and_none_reads_the_r
     // The belief of the child to come is dropped at the birth, yes or no.
     assert_eq!([waits(&brains, early), waits(&brains, late)], [0, 0]);
     assert_eq!(brains.hold_theirs(&world, born), vec![early]);
+    // Its other parent, to him: the one he saw carrying it.
+    let other =
+        |brains: &Brains, id| -> Vec<BodyId> { brains.mind(id).unwrap().others.of(born).collect() };
+    assert_eq!(other(&brains, early), vec![mother]);
+    assert_eq!(other(&brains, late), vec![]);
     // The child holds its father the man who tells it so at the talk,
     // never the register's.
     brains.sit_among_ids(&[born, early, late, written]);
@@ -329,6 +334,46 @@ fn the_father_is_a_belief_each_man_counts_back_at_the_birth_and_none_reads_the_r
     let child = brains.mind(born).unwrap();
     assert!(child.knows_kin(early, Kinship::Parent));
     assert!(!child.knows_kin(written, Kinship::Parent) && !child.knows_kin(late, Kinship::Parent));
+}
+
+#[test]
+fn the_mother_believes_the_father_the_men_of_her_acts_in_the_window_before_her_body_told_her() {
+    // D49, amended 30 December 2026 (the mirror of the father's belief;
+    // the project lead: « je suis d'accord pour toi pour l'étape 5 avec
+    // ta suggestion que la mère est un miroir du père pour sa
+    // croyance »). One mother, three men: two whose acts fall in her
+    // body's window before the dawn it told her a child had begun, one
+    // whose act is older, whom the world's register writes the father.
+    let (mut world, mut rules, ids) = camp(4);
+    rules.needs.life.conceive_window_days = 5;
+    // The dawn of the notebooks is lived (`feel_own`).
+    rules.needs.fire = crate::content::Fire::placeholders();
+    rules.needs.moving.circle_size = 40;
+    let (mother, near, edge, before) = (ids[0], ids[1], ids[2], ids[3]);
+    let per_year = u64::from(world.calendar().days_per_age_year());
+    for &man in &[near, edge, before] {
+        world.set_birth(man, 30 * per_year, Sex::Male);
+    }
+    let mut brains = Brains::new(7);
+    for &id in &ids {
+        brains.adopt_at(&world, &rules, id, CAMP);
+    }
+    let today = world.today();
+    let m = mind(&mut brains, mother);
+    m.pages.act(near, today - 1);
+    m.pages.act(edge, today - 5);
+    m.pages.act(before, today - 6);
+    // Her body tells her at the dawn: she holds the two, not the third.
+    assert!(world.set_pregnant(mother, today, before));
+    brains.feel_own(&world, &rules, &[]);
+    // The birth she lives: they are its father to her, none to tell of
+    // which; the register's father is read by no head.
+    let born = world.spawn_body(CAMP);
+    world.set_birth(born, 0, Sex::Male);
+    world.set_parents(born, Some(mother), Some(before));
+    brains.adopt_born(&world, &rules, born, mother);
+    let held: Vec<BodyId> = brains.mind(mother).unwrap().others.of(born).collect();
+    assert_eq!(held, vec![near, edge]);
 }
 
 #[test]

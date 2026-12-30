@@ -4512,6 +4512,9 @@ pub struct Mind {
     /// What it holds of a child to come ([`child`]): how long one takes,
     /// what an act gives.
     child: child::Lore,
+    /// Who it believes the other parent of each child of its own
+    /// ([`child::Others`]).
+    others: child::Others,
     /// The good and the harm it saw of each person (the appreciation's
     /// law 2, [`page`]): the good makes the refuge each is to it
     /// ([`Mind::refuge`]).
@@ -4893,6 +4896,7 @@ impl Mind {
             hands_seen: Vec::new(),
             expecting: Vec::new(),
             child: child::Lore::default(),
+            others: child::Others::default(),
             pages: page::Pages::default(),
             home_share: (0, 0, Pos::new(0, 0)),
             known_kin: Vec::new(),
@@ -9230,6 +9234,9 @@ impl Brains {
             let mother_born = world.body(mother).map_or(0, Body::born_day);
             if let Some(m) = self.minds.get_mut(&mother) {
                 m.learn_kin(body, circle::Kinship::Child, day);
+                // Its father to her: the men she believed the father of
+                // the child to come ([`child::Others`]).
+                m.others.bore(body);
             }
             if let Some(m) = self.minds.get_mut(&body) {
                 m.learn_kin(mother, circle::Kinship::Parent, mother_born);
@@ -11256,6 +11263,13 @@ impl Brains {
                 let lives = self.minds.get(&o).map(|m| m.ways.home);
                 if let (Some(k), Some(mind)) = (kinship, self.minds.get_mut(&id)) {
                     mind.learn_kin(o, k, b.born_day());
+                    // Its child's other parent, as the same past gave
+                    // it ([`child::Others`]).
+                    if k == Kinship::Child {
+                        for p in parents(b).into_iter().flatten().filter(|&p| p != id) {
+                            mind.others.hold(o, p);
+                        }
+                    }
                     if k == Kinship::Spouse {
                         let nights = founders_nights(world, rules, (a, b));
                         mind.nights_before(rules, (o, b.born_day()), nights, lives);
@@ -11806,10 +11820,13 @@ impl Brains {
             match me.and_then(Body::pregnant) {
                 Some(p) => {
                     if mind.child.began(p.since_day) {
-                        mind.pages.acts_gave(
+                        // The men of those acts: each the father of the
+                        // child to come, as she believes ([`child::Others`]).
+                        let men = mind.pages.acts_gave(
                             (p.since_day.saturating_sub(window), p.since_day),
                             &with_man,
                         );
+                        mind.others.began(men);
                         mind.child.act(true, at);
                     }
                 }
@@ -36197,6 +36214,13 @@ mod tests {
                     circle::Kinship::Parent
                 };
                 mind.known_kin.push((b, kinship));
+                if child {
+                    for p in [o.mother(), o.father()].into_iter().flatten() {
+                        if p != id {
+                            mind.others.hold(b, p);
+                        }
+                    }
+                }
                 mind.own.push(circle::Close {
                     peak: 50_000,
                     who: b,
@@ -36338,6 +36362,64 @@ mod tests {
         });
         assert!(she.there.intimate > she.here.intimate, "{she:?}");
         assert!(she.mine < 0, "{she:?}");
+    }
+
+    #[test]
+    fn a_childs_care_follows_the_one_the_head_believes_its_other_parent_not_the_written_spouse() {
+        // D49, amended 30 December 2026 (step 5 of the marriage label's
+        // leaving): a mother, her child of eight who goes where she
+        // goes (its figure fills six tenths of its care at that age, the
+        // other parent the rest), the man she believes its father, and
+        // another the world writes her spouse, whom she holds nothing
+        // of. The other's part of the child's care is filled where the
+        // believed father lives; where the written spouse lives moves
+        // nothing.
+        let (mut world, rules, mut brains, mother, child) = attached(8);
+        let believed = BodyId(3);
+        let camp = brains.minds[&mother].ways.home;
+        let written = world.spawn_body(camp);
+        wed(&mut world, mother, written);
+        let to = Pos::new(camp.x + 5000, camp.y);
+        let mine = |brains: &Brains, father: Pos, spouse: Pos| {
+            worlds::ties(
+                &world,
+                &rules,
+                (world.body(mother).unwrap(), &brains.minds[&mother]),
+                &Worlds {
+                    from: camp,
+                    to,
+                    seen: &[],
+                    lives: &|b| {
+                        if b == child {
+                            Some(Lives::With)
+                        } else if b == believed {
+                            Some(Lives::At(father))
+                        } else if b == written {
+                            Some(Lives::At(spouse))
+                        } else {
+                            None
+                        }
+                    },
+                    alive: &|_| true,
+                },
+            )
+            .mine
+        };
+        // She believes no one its father: nobody fills that part,
+        // wherever the two men live.
+        let none = mine(&brains, to, camp);
+        assert_eq!(none, mine(&brains, camp, to));
+        brains
+            .minds
+            .get_mut(&mother)
+            .unwrap()
+            .others
+            .hold(child, believed);
+        let there = mine(&brains, to, camp);
+        let here = mine(&brains, camp, camp);
+        assert!(there > none && none > here, "{there} {none} {here}");
+        assert_eq!(there, mine(&brains, to, to));
+        assert_eq!(here, mine(&brains, camp, to));
     }
 
     #[test]
