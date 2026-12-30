@@ -1379,7 +1379,7 @@ clock, the only field no seed decides.
 | `place.mother_small_child.*.*` | The same, between a child under five not carried and its mother, both lying | dm, ‰ |
 | `place.shared_tiles` | Tile-dawns holding two sleepers or more | count |
 | `place.most_on_a_tile` | The most sleepers seen on one tile | count |
-| `place.woken_by_neighbour.*` | Sleepers woken when a body lay down or got up `one_tile` or `two_tiles` from them (`farther` if the content reaches farther) | count |
+| `place.woken_by_neighbour.*` | Sleepers woken when a body lay down, got up or took a step `one_tile` or `two_tiles` from them (`farther` if the content reaches farther) | count |
 | `place.place_taken` | Bodies the world refused a tile another lay on (the brain looks first: only two choosing one tile in one tick) | count |
 | `place.couples_last_16.*` | Over the last 16 journées, each couple with at least four nights both lying: `couples`, `together` (within 2 m on half its nights or more), `apart` (under a tenth), `between`, and each couple's share `within_2m_permille_by_couple` (amended D70, 4 December 2026) | count, ‰ |
 | `night_classes.grown_nights` | The nights counted (15 December 2026, the project lead's seven classes, beside the older `nights_out`): each living body of sixteen and more when the light ends (`night_from_percent` of the season), one night to the next dawn; a body dead before the dawn is not counted | nights |
