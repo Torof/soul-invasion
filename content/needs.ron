@@ -2966,12 +2966,13 @@
     doubt: (),
     // Where one lies (D70, step b of the campement): a body does not lie
     // on a tile where another lies (a carried infant lies with its
-    // carrier); a sleeper near one who lies down or gets up may wake; each
+    // carrier); a sleeper near one who lies down, gets up or takes a step
+    // may wake; each
     // mind keeps the spot that serves it by its count (D66). D30
     // placeholders beside the real they stand for.
     // wake_permille_by_tiles: [(1, 150), (2, 50)] — the chance a sleeper
-    //              wakes when a body lies down or gets up within 1 tile
-    //              (side by side) or 2. The real: in one bed, about a
+    //              wakes when a body lies down, gets up or takes a step
+    //              within 1 tile (side by side) or 2. The real: in one bed, about a
     //              third of one partner's movements in sleep come within
     //              the same 30 s as the other's (Pankhurst and Horne
     //              1994, wrist actigraphy, 46 couples); a movement is not

@@ -168,7 +168,7 @@ pub(crate) mod purpose {
     pub(crate) const ILLNESS_DEATH: u64 = 0x11fe_1dea;
     /// See `ILLNESS_FALL`: the journées from catching to the signs (D68).
     pub(crate) const ILLNESS_INCUBATION: u64 = 0x11fe_1bca;
-    /// A sleeper woken by a neighbour lying down or getting up (D70).
+    /// A sleeper woken by a neighbour lying down, getting up or stepping by (D70).
     pub(crate) const WOKEN_BY_NEIGHBOUR: u64 = 0x11fe_ab1e;
     /// The names (D72): a tribe's habit of side at its founding, a
     /// founder's names, a newborn's name made of its family's syllables.
