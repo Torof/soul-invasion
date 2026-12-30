@@ -90,6 +90,7 @@ pub mod lands;
 pub mod couples;
 mod hunger_signals;
 pub mod nights;
+pub mod observed;
 pub mod place;
 mod thirst_spells;
 // --- the walks as they were (4 December 2026) ---
@@ -3809,6 +3810,7 @@ pub fn run_watched(
                         ),
                     };
                     chronicle.push(entry.clone());
+                    nights_probe.observed.born(*mother, *father);
                     turn.born(&world, &mut brains, content, event);
                     let child = people.entry(*body).or_default();
                     child.tribe = tribe;
@@ -8210,10 +8212,10 @@ fn doubt_alike(world: &World, brains: &Brains, content: &Content) -> serde_json:
             })
         })
         .collect();
-    let shown: serde_json::Map<String, serde_json::Value> = sim::brain::Shown::ALL
+    let shown: Vec<serde_json::Value> = sim::brain::Shown::ALL
         .iter()
         .zip(t.asks_shown)
-        .map(|(s, (asks, yes))| (s.name().to_string(), serde_json::json!([asks, yes])))
+        .map(|(s, (asks, yes))| serde_json::json!({"state": s.name(), "asks": asks, "yes": yes}))
         .collect();
     serde_json::json!({
         "asks_by_state_seen": shown,
@@ -8723,9 +8725,12 @@ mod tests {
         // Seed 1 until 27 December 2026; since its body's signals wake a
         // thought (D84), the draw is missed on seeds 1, 3 and 4 of 1 to 7:
         // seed 2.
+        // Seed 2 until 30 December 2026; since an ask of the act is weighed
+        // by the state the other is seen in (D66 amended), the draw is
+        // missed on seeds 2, 5 and 6 of 1 to 7: seed 1.
         let settings = Settings {
             days: 6,
-            seed: 2,
+            seed: 1,
             ..small()
         };
         // Every body tries from its first dawn, in distress or not: what is

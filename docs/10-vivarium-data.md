@@ -1921,6 +1921,33 @@ nights in a row, each woman of fertile years' nights with no spouse lying near, 
 of each written couple (hours, refuge, rank, figure), the partings and reunions read from the
 nights, and those with two written spouses.
 
+## The couples as we observe them
+
+`couples_observed`, after `couples_lived` and before `trust` (30 December 2026, a measuring
+tool; the decision of 29 December 2026: no « married » box in any head, a couple is what we
+observe). An observed couple at a dawn is two grown bodies (sixteen and more, the nights' own
+measure, `night_classes`), each the one the other turns to (the figure of
+`couples_lived.standings`, `Brains::standings_held`: the greatest refuge of `Mind::attachment`,
+nobody held dead, read here at every dawn), whose last lays of the night were in one campement
+by the chain (`Campements::fire_by_chain`, `camps.chain_tiles`, D64: the `h` of
+`couples_lived.pairs` or nearer at the same fire). Written by `vivarium/src/observed.rs` from
+the nights probe's lays; the world's register (`Body::spouse`, either's naming the other) is
+read only to compare. A measure: no rule and no brain reads it, and the run is the same to the
+bit.
+
+| Key | Meaning | Unit |
+|---|---|---|
+| `couples_observed.dawns` | The dawns counted | dawns |
+| `couples_observed.pairs_last_dawn` | The pairs observed at the last dawn | pairs |
+| `couples_observed.pair_dawns` | The pairs observed, summed over every dawn | pair-dawns |
+| `couples_observed.pairs_ever` | The distinct pairs observed at one dawn at least | pairs |
+| `couples_observed.median_dawns` | Their median length: the dawns each was observed, in a row or not (the lower of the two middle ones with an even count; 0 with none) | dawns |
+| `couples_observed.last_dawn_also_written` | Of `pairs_last_dawn`, those the register writes spouses | pairs |
+| `couples_observed.written_last_dawn` | The register's couples at the last dawn, both alive and grown | pairs |
+| `couples_observed.written_not_observed` | Of `written_last_dawn`, those not observed | pairs |
+| `couples_observed.births` | The births of the run | births |
+| `couples_observed.births_of_observed` | Of them, those whose mother and the register's father were an observed pair at the last dawn before the birth | births |
+
 ## The doubt read from what was lived alike
 
 `doubt_alike`, after `couples_lived` (30 December 2026, `sim::brain::alike`, D66's amendment of
@@ -1930,13 +1957,14 @@ asks of the act for two; counted in shadow, read by no choice, for the places it
 
 | Field | Meaning | Unit |
 |---|---|---|
-| `asks_new`, `asks_new_yes` | The asks of the act for two ended that were made of a person never asked, and those answered | counts |
-| `asks_new_none` | Of `asks_new`, those made by a head with no other ask lived: 500 stays | count |
-| `asks_new_prior_by_10[]` | What it believed at those asks (the head's asks of the other people, answered per mille, each person's count weighing by its occasions now), by steps of 10 per mille, 0 to 1,000 | counts |
-| `asks_known`, `asks_known_yes` | The asks ended made of a person asked before, and those answered | counts |
-| `askers` | At the run's end, the minds holding an act with someone | count |
-| `partner_above_stranger_now`, `partner_above_stranger_half` | Of them, those whose partner of the most acts is believed likelier to answer than a person never asked: as the weighing reads it (both from its other asks), and as the half read it before (against 500) | counts |
-| `food[]` | By kind: `looks` (the places read standing there, once a place and a journée in a row, believed bearing this kind, the read ending bearing or found bare; mates at it or a crop still coming tell neither) and `bore`; `held_sum` (what the weighing believed, its doubt of the place read at a half) and `shadow_sum` (the doubt read from its other places of the kind looked at since it saw the crop come on, bearing over all), per mille, summed over the looks; `new_looks`, `new_bore`, `new_prior_sum`, `new_none`: the same for the places wholly doubted (never gathered at), the shadow's prior alone, and the looks with nothing lived alike | counts, per mille summed |
+| `doubt_alike.asks_by_state_seen[].state`, `.asks`, `.yes` | The asks of the act for two ended, by the state the asked one was seen in when the asker turned to it (one entry a state of `sim::brain::Shown`), and those answered | name, counts |
+| `doubt_alike.asks_new`, `asks_new_yes` | The asks of the act for two ended that were made of a person never asked, and those answered | counts |
+| `doubt_alike.asks_new_none` | Of `asks_new`, those made by a head with no other ask lived: 500 stays | count |
+| `doubt_alike.asks_new_prior_by_10[]` | What it believed at those asks (the head's asks of the other people, answered per mille, each person's count weighing by its occasions now), by steps of 10 per mille, 0 to 1,000 | counts |
+| `doubt_alike.asks_known`, `asks_known_yes` | The asks ended made of a person asked before, and those answered | counts |
+| `doubt_alike.askers` | At the run's end, the minds holding an act with someone | count |
+| `doubt_alike.partner_above_stranger_now`, `partner_above_stranger_half` | Of them, those whose partner of the most acts is believed likelier to answer than a person never asked: as the weighing reads it (both from its other asks), and as the half read it before (against 500) | counts |
+| `doubt_alike.food[].kind`, `.looks`, `.bore`, `.held_sum`, `.shadow_sum`, `.new_looks`, `.new_bore`, `.new_prior_sum`, `.new_none` | By kind: `looks` (the places read standing there, once a place and a journée in a row, believed bearing this kind, the read ending bearing or found bare; mates at it or a crop still coming tell neither) and `bore`; `held_sum` (what the weighing believed, its doubt of the place read at a half) and `shadow_sum` (the doubt read from its other places of the kind looked at since it saw the crop come on, bearing over all), per mille, summed over the looks; `new_looks`, `new_bore`, `new_prior_sum`, `new_none`: the same for the places wholly doubted (never gathered at), the shadow's prior alone, and the looks with nothing lived alike | counts, per mille summed |
 
 ## Trust counted (`--count-trust`)
 
