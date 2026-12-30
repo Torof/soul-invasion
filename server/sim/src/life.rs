@@ -1,6 +1,6 @@
 //! Births, background deaths and kinship (lot 3 C, D49): a woman
 //! conceives, carries and gives birth; bodies die of illness and of old
-//! age besides want; a body takes a spouse. Every number is the content's
+//! age besides want. Every number is the content's
 //! (`needs.ron`, `life`; D30 placeholders), every draw is fixed by the
 //! world's seed, a body's id and the date (D24: no random state beyond the
 //! seed). The whole rule plays only in a world whose `life` is on: the
@@ -13,13 +13,11 @@
 //! is counted in days follows the day (the daily death draw, the day a
 //! child is due).
 
-use std::collections::BTreeMap;
-
 use serde::{Deserialize, Serialize};
 
 use crate::content::{Content, Sex};
 use crate::r#gen::scatter::{self, purpose};
-use crate::{Body, BodyId, Death, Event, Names, Pos, World};
+use crate::{Body, BodyId, Death, Event, Names, World};
 
 /// The child a woman carries unborn (D49).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -57,13 +55,8 @@ pub struct Seed {
     pub names: Names,
 }
 
-/// Tiles between two positions, the longer way (as a square reach).
-fn tiles_apart(a: Pos, b: Pos) -> i32 {
-    (a.x - b.x).abs().max((a.y - b.y).abs())
-}
-
 impl World {
-    /// Whether bodies are born, couple and die of illness and old age
+    /// Whether bodies are born and die of illness and old age
     /// (D49): off in the game, on in the vivarium alone.
     #[must_use]
     pub fn life(&self) -> bool {
@@ -121,15 +114,6 @@ impl World {
         }
         self.hours[index] = Some((id, dice, per_day, hour));
         hour
-    }
-
-    /// Whether `a` and `b` are kin too near to couple (D49): parent and
-    /// child, or siblings, half-siblings included (same mother or same
-    /// father). Ids are never reused, so a dead parent still bars.
-    fn are_kin(a: &Body, b: &Body) -> bool {
-        let parent_of = |p: &Body, c: &Body| c.mother == Some(p.id) || c.father == Some(p.id);
-        let share = |x: Option<BodyId>, y: Option<BodyId>| x.is_some() && x == y;
-        parent_of(a, b) || parent_of(b, a) || share(a.mother, b.mother) || share(a.father, b.father)
     }
 
     /// What a man's act left in `woman`'s body, while her body's window
@@ -255,11 +239,10 @@ impl World {
     }
 
     /// The life rule's tick (D49), when `life` is on. At the start of a
-    /// day: the unmarried of one hearth wed,
-    /// the others court, a weak pregnant woman loses her
-    /// child, a woman at her due day gives birth. At each body's own hour
-    /// of the day: a body without a spouse takes one, and the body draws
-    /// its death of the day.
+    /// day: a weak pregnant woman loses her child, a woman at her due day
+    /// gives birth. At each body's own hour of the day: the body draws
+    /// its death of the day. The world marries nobody (D49, amended 30
+    /// December 2026: a couple is what is observed).
     pub(crate) fn live(&mut self, rules: &Content, tick_of_day: u64, events: &mut Vec<Event>) {
         if !self.life {
             return;
@@ -271,11 +254,9 @@ impl World {
         }
         if tick_of_day == 0 {
             self.illness_dawn(rules);
-            self.wed_at_hearths(rules, events);
-            self.court(rules, events);
             self.lose_or_bear(rules, events);
         }
-        self.couple_and_die(rules, tick_of_day, events);
+        self.die_of_the_day(rules, tick_of_day, events);
     }
 
     /// The pregnancies at a day's start: lost by a weak woman, when the
@@ -368,11 +349,10 @@ impl World {
         }
     }
 
-    /// At each body's own hour: it takes a spouse if it has none, then
-    /// draws its death of the day, the age-year's chance at its age shared
+    /// At each body's own hour: it draws its death of the day, the age-year's chance at its age shared
     /// over the age-year's days, of illness under the content's old age
     /// and of old age from it.
-    fn couple_and_die(&mut self, rules: &Content, tick_of_day: u64, events: &mut Vec<Event>) {
+    fn die_of_the_day(&mut self, rules: &Content, tick_of_day: u64, events: &mut Vec<Event>) {
         let life = &rules.needs.life;
         let seed = self.life_dice();
         let day = u64::try_from(self.today()).unwrap_or(0);
@@ -386,9 +366,6 @@ impl World {
             let id = self.bodies[index].id;
             if self.own_hour_at(index, seed, per_day) != tick_of_day {
                 continue;
-            }
-            if life.together_nights == 0 {
-                self.couple(index, rules, events);
             }
             let age = self.age_milli(&self.bodies[index]);
             let old = age / 1000 >= u64::from(life.old_age_from_years);
@@ -419,42 +396,6 @@ impl World {
         }
     }
 
-    /// Couples now every body of the mating years without a spouse, by the
-    /// daily rule (`World::couple`), the lowest id first: the vivarium's
-    /// departure pairs its adults on day one rather than at their own hours
-    /// (lot 3 C), so its children can be given parents among the couples.
-    /// Nothing when `life` is off; `Event::Coupled` for each pair made.
-    pub fn couple_all(&mut self, rules: &Content, events: &mut Vec<Event>) {
-        if !self.life {
-            return;
-        }
-        for index in 0..self.bodies.len() {
-            self.couple(index, rules, events);
-        }
-    }
-
-    /// Weds `a` and `b` now, whatever their ages and wherever they stand:
-    /// the vivarium's start with an age pyramid (the life lot, 25 November
-    /// 2026) weds the couples it planned, the old among them, rather than
-    /// the nearest by the daily rule. False, nothing done, when either is
-    /// unknown, they are the same, of one sex, kin, or either is wed.
-    /// `Event::Coupled` for the pair.
-    pub fn wed_at_start(&mut self, a: BodyId, b: BodyId, events: &mut Vec<Event>) -> bool {
-        let (Some(x), Some(y)) = (self.body(a), self.body(b)) else {
-            return false;
-        };
-        if a == b
-            || x.sex == y.sex
-            || x.spouse.is_some()
-            || y.spouse.is_some()
-            || Self::are_kin(x, y)
-        {
-            return false;
-        }
-        self.wed(a, b, events);
-        true
-    }
-
     /// `woman` is with child by `father` since `since_day` (counted from
     /// the world's first, before it for a pregnancy begun before the
     /// world): the vivarium's start with an age pyramid (the life lot)
@@ -479,172 +420,6 @@ impl World {
         });
         self.grow_due = true;
         true
-    }
-
-    /// A body of the content's mating years without a spouse takes the
-    /// nearest body of the other sex within the content's reach, of those
-    /// years, without a spouse, that is not its kin (`are_kin`); the
-    /// nearer first, the lower id between equals.
-    fn couple(&mut self, index: usize, rules: &Content, events: &mut Vec<Event>) {
-        let life = &rules.needs.life;
-        let seeker = &self.bodies[index];
-        if seeker.spouse.is_some() || !life.mates(self.age_milli(seeker)) {
-            return;
-        }
-        let Some(spouse) = self.nearest_mate(seeker, rules) else {
-            return;
-        };
-        self.wed(seeker.id, spouse, events);
-    }
-
-    /// Whether `other` may become `seeker`'s spouse: of the other sex, of
-    /// the mating years, without a spouse, not its kin.
-    fn may_wed(&self, seeker: &Body, other: &Body, rules: &Content) -> bool {
-        other.id != seeker.id
-            && other.sex != seeker.sex
-            && other.spouse.is_none()
-            && rules.needs.life.mates(self.age_milli(other))
-            && !Self::are_kin(seeker, other)
-    }
-
-    /// The nearest body `seeker` may wed within the content's reach, the
-    /// lower id between equals.
-    fn nearest_mate(&self, seeker: &Body, rules: &Content) -> Option<BodyId> {
-        let reach = i32::try_from(rules.needs.life.mate_within_tiles).unwrap_or(i32::MAX);
-        let here = seeker.pos();
-        self.bodies
-            .iter()
-            .filter(|other| self.may_wed(seeker, other, rules))
-            .map(|other| (tiles_apart(other.pos(), here), other.id))
-            .filter(|&(d, _)| d <= reach)
-            .min()
-            .map(|(_, id)| id)
-    }
-
-    /// `a` and `b` become spouses, their courting over.
-    fn wed(&mut self, a: BodyId, b: BodyId, events: &mut Vec<Event>) {
-        for (me, other) in [(a, b), (b, a)] {
-            if let Some(index) = self.index_of(me) {
-                self.bodies[index].spouse = Some(other);
-                self.bodies[index].courting = None;
-            }
-        }
-        events.push(Event::Coupled { a, b });
-    }
-
-    /// `id` believes its spouse `spouse` dead after a long absence, or,
-    /// back, finds its spouse no longer holds it (D49, amended 7 December
-    /// 2026: the learnt version of « lost long and assumed dead »): its
-    /// link is undone. The other's link is its own: it may live on, far away,
-    /// holding a spouse who holds it no more. Whether `id`'s link was
-    /// undone (it held `spouse`).
-    pub fn unlink(&mut self, id: BodyId, spouse: BodyId) -> bool {
-        let Some(index) = self.index_of(id) else {
-            return false;
-        };
-        if self.bodies[index].spouse != Some(spouse) {
-            return false;
-        }
-        self.bodies[index].spouse = None;
-        true
-    }
-
-    /// The weddings of a day's start at the hearths (D49, amended 25
-    /// November 2026; the project lead's choice A), when the content's
-    /// `wed_at_hearth` is on: an unmarried body of the mating years whose
-    /// home lies in one campement (the hearth's key, D55, D58, D64: the
-    /// campements the brains told, [`World::set_camps`]; for a home of
-    /// none, its place) weds at once one of
-    /// that hearth it may wed (`may_wed`), the nearest in age, the lower id
-    /// between equals; the seekers the lower id first, one taken no longer
-    /// free. A body with no home is of no hearth: it courts as before.
-    fn wed_at_hearths(&mut self, rules: &Content, events: &mut Vec<Event>) {
-        let life = &rules.needs.life;
-        if !life.wed_at_hearth {
-            return;
-        }
-        let mut hearths: BTreeMap<crate::illness::Hearth, Vec<usize>> = BTreeMap::new();
-        for (index, body) in self.bodies.iter().enumerate() {
-            if body.spouse.is_some() || !life.mates(self.age_milli(body)) {
-                continue;
-            }
-            if self.homes.contains_key(&body.id) {
-                hearths
-                    .entry(self.hearth_of(body, rules))
-                    .or_default()
-                    .push(index);
-            }
-        }
-        let mut weds = Vec::new();
-        for mut free in hearths.into_values() {
-            free.sort_by_key(|&i| self.bodies[i].id);
-            while let Some(seeker) = free.first().copied() {
-                free.remove(0);
-                let me = &self.bodies[seeker];
-                let pick = free
-                    .iter()
-                    .enumerate()
-                    .filter(|&(_, &i)| self.may_wed(me, &self.bodies[i], rules))
-                    .min_by_key(|&(_, &i)| {
-                        let other = &self.bodies[i];
-                        (other.born_day.abs_diff(me.born_day), other.id)
-                    })
-                    .map(|(at, _)| at);
-                if let Some(at) = pick {
-                    let other = free.remove(at);
-                    weds.push((me.id, self.bodies[other].id));
-                }
-            }
-        }
-        for (a, b) in weds {
-            self.wed(a, b, events);
-        }
-    }
-
-    /// The courting at a day's start (D49, amended 24 November 2026),
-    /// when `together_nights` is not 0: an unmarried body of the mating years
-    /// keeps the one it courts while that one may still wed it and slept
-    /// within `mate_within_tiles`, one dawn more; else it courts the
-    /// nearest it may wed there, from one dawn, or none. At `together_nights`
-    /// dawns the two wed, the lower id first; one taken that dawn is no
-    /// longer free for another.
-    fn court(&mut self, rules: &Content, events: &mut Vec<Event>) {
-        let life = &rules.needs.life;
-        if life.together_nights == 0 {
-            return;
-        }
-        let reach = i32::try_from(life.mate_within_tiles).unwrap_or(i32::MAX);
-        let mut courts = Vec::new();
-        for body in &self.bodies {
-            if body.spouse.is_some() || !life.mates(self.age_milli(body)) {
-                courts.push((body.id, None));
-                continue;
-            }
-            let kept = body.courting.and_then(|(id, days)| {
-                let other = self.body(id)?;
-                (self.may_wed(body, other, rules) && tiles_apart(other.pos(), body.pos()) <= reach)
-                    .then_some((id, days + 1))
-            });
-            let now = kept.or_else(|| self.nearest_mate(body, rules).map(|id| (id, 1)));
-            courts.push((body.id, now));
-        }
-        let mut weds = Vec::new();
-        for (id, now) in courts {
-            if let Some(index) = self.index_of(id) {
-                self.bodies[index].courting = now;
-            }
-            if let Some((other, days)) = now
-                && days >= life.together_nights
-            {
-                weds.push((id, other));
-            }
-        }
-        for (a, b) in weds {
-            let free = |w: &World, id| w.body(id).is_some_and(|x| x.spouse.is_none());
-            if free(self, a) && free(self, b) {
-                self.wed(a, b, events);
-            }
-        }
     }
 }
 
@@ -707,6 +482,7 @@ mod tests {
     use std::collections::BTreeSet;
 
     use super::*;
+    use crate::Pos;
     use crate::content::Life;
     use crate::map::{Map, Terrain};
     use crate::time::Calendar;
@@ -790,11 +566,6 @@ mod tests {
         w.grow_due = true;
     }
 
-    fn wed(w: &mut World, a: BodyId, b: BodyId) {
-        set(w, a, |body| body.spouse = Some(b));
-        set(w, b, |body| body.spouse = Some(a));
-    }
-
     /// What an act of `man` with `woman` ended now leaves in her body
     /// (the act itself is the desire's: [`crate::desire`]).
     fn acted(w: &mut World, woman: BodyId, man: BodyId) {
@@ -812,7 +583,6 @@ mod tests {
     fn couple_of(w: &mut World) -> (BodyId, BodyId) {
         let wife = person(w, 10, 5, 25, Sex::Female);
         let husband = person(w, 12, 5, 27, Sex::Male);
-        wed(w, wife, husband);
         (wife, husband)
     }
 
@@ -864,11 +634,10 @@ mod tests {
         let mut rules = fed_rules();
         certain(&mut rules);
         let mut w = world();
-        let (wife, husband) = couple_of(&mut w);
+        let (wife, _) = couple_of(&mut w);
         let other = person(&mut w, 40, 5, 30, Sex::Male);
         let lone = person(&mut w, 60, 5, 25, Sex::Female);
-        let lone_husband = person(&mut w, 61, 5, 27, Sex::Male);
-        wed(&mut w, lone, lone_husband);
+        person(&mut w, 61, 5, 27, Sex::Male);
         acted(&mut w, wife, other);
         let mut events = Vec::new();
         to_season_start(&mut w, &rules, &mut events);
@@ -885,7 +654,6 @@ mod tests {
                 father_names: Names::default(),
             })
         );
-        assert_eq!(w.body(wife).unwrap().spouse, Some(husband));
         assert_eq!(pregnancy(&w, lone), None, "no act, no child");
         assert_eq!(pregnancy(&w, other), None, "a man does not");
         to_season_start(&mut w, &rules, &mut events);
@@ -1039,7 +807,6 @@ mod tests {
             let y = i / 100 * 6 + 2;
             let wife = person(&mut w, x, y, 25, Sex::Female);
             let husband = person(&mut w, x, y + 1, 27, Sex::Male);
-            wed(&mut w, wife, husband);
             acted(&mut w, wife, husband);
             wives.push(wife);
         }
@@ -1171,7 +938,6 @@ mod tests {
                 let y = i / 100 * 6 + 2;
                 let wife = person(&mut w, x, y, 25, Sex::Female);
                 let husband = person(&mut w, x, y + 1, 27, Sex::Male);
-                wed(&mut w, wife, husband);
                 acted(&mut w, wife, husband);
             }
             let mut events = Vec::new();
@@ -1252,196 +1018,6 @@ mod tests {
 
     fn w_day() -> u64 {
         calendar().ticks_per_day()
-    }
-
-    #[test]
-    fn two_unwed_wed_after_sleeping_near_each_other_dawns_in_a_row() {
-        let mut rules = fed_rules();
-        rules.needs.life.together_nights = 3;
-        rules.needs.life.death_by_age = vec![(0, 0)];
-        let mut w = world();
-        let her = person(&mut w, 10, 5, 25, Sex::Female);
-        let passer = person(&mut w, 12, 5, 27, Sex::Male);
-        let neighbour = person(&mut w, 30, 5, 27, Sex::Male);
-        let stand = |w: &mut World, id: BodyId, x: i32| {
-            set(w, id, |b| b.at = Pos::new(x, 5).centre());
-        };
-        let mut events = Vec::new();
-        // A passer-by near her one dawn, then gone: no spouse of a day.
-        w.advance(w_day(), &rules, &mut events);
-        assert_eq!(w.body(her).unwrap().courting, Some((passer, 1)));
-        stand(&mut w, passer, 110);
-        w.advance(w_day(), &rules, &mut events);
-        assert_eq!(
-            w.body(her).unwrap().courting,
-            Some((neighbour, 1)),
-            "the next nearest"
-        );
-        // He has slept near her since the first dawn, the passer-by back
-        // nearer or not: at the third they wed, by his three dawns.
-        stand(&mut w, passer, 11);
-        w.advance(w_day(), &rules, &mut events);
-        assert_eq!(w.body(her).unwrap().spouse, Some(neighbour));
-        assert_eq!(w.body(neighbour).unwrap().spouse, Some(her));
-        assert_eq!(w.body(her).unwrap().courting, None);
-        assert_eq!(w.body(passer).unwrap().spouse, None);
-    }
-
-    #[test]
-    fn two_unwed_of_one_hearth_wed_at_the_first_dawn_the_nearest_in_age() {
-        let mut rules = fed_rules();
-        assert!(rules.needs.life.wed_at_hearth, "the content's rule");
-        rules.needs.life.death_by_age = vec![(0, 0)];
-        let mut w = world();
-        let side = i32::try_from(rules.needs.thought.place_tiles).unwrap();
-        let camp = Pos::new(side * 2, 5);
-        let other_camp = Pos::new(side * 4, 5);
-        // At one hearth: a woman of 20, men of 30, 22 and 18 (the last
-        // her brother), and a man of 21 whose home is at another hearth,
-        // standing beside her. A woman of 24 with no home, beside him.
-        let her = person(&mut w, 10, 5, 20, Sex::Female);
-        let older = person(&mut w, 110, 5, 30, Sex::Male);
-        let near_in_age = person(&mut w, 120, 5, 22, Sex::Male);
-        let brother = person(&mut w, 11, 5, 18, Sex::Male);
-        set(&mut w, brother, |b| b.mother = Some(BodyId(900)));
-        set(&mut w, her, |b| b.mother = Some(BodyId(900)));
-        let beside = person(&mut w, 12, 5, 21, Sex::Male);
-        let homeless = person(&mut w, 13, 5, 24, Sex::Female);
-        w.set_homes([
-            (her, camp),
-            (older, camp),
-            (near_in_age, camp),
-            (brother, camp),
-            (beside, other_camp),
-        ]);
-        let mut events = Vec::new();
-        w.advance(w_day(), &rules, &mut events);
-        // One dawn: she weds the man of 22, a hundred tiles off, the
-        // nearest in age that is not her brother; the man beside her is of
-        // another hearth.
-        assert_eq!(w.body(her).unwrap().spouse, Some(near_in_age));
-        assert_eq!(w.body(near_in_age).unwrap().spouse, Some(her));
-        for id in [older, brother, beside, homeless] {
-            assert_eq!(w.body(id).unwrap().spouse, None);
-        }
-        // The one of no hearth courts as before, the man beside her too.
-        assert_eq!(w.body(homeless).unwrap().courting, Some((beside, 1)));
-        // Off, nobody of that hearth weds at once.
-        rules.needs.life.wed_at_hearth = false;
-        let mut w2 = world();
-        let a = person(&mut w2, 10, 5, 20, Sex::Female);
-        let b = person(&mut w2, 120, 5, 22, Sex::Male);
-        w2.set_homes([(a, camp), (b, camp)]);
-        w2.advance(w_day(), &rules, &mut events);
-        assert_eq!(w2.body(a).unwrap().spouse, None);
-    }
-
-    /// The hearth is the campement (D64): two unwed whose homes lie in
-    /// two places of `place_tiles` but one campement wed at the first
-    /// dawn; two of the same places in two campements do not.
-    #[test]
-    fn two_unwed_of_one_campement_wed_whatever_place_their_homes_lie_in() {
-        let mut rules = fed_rules();
-        rules.needs.life.death_by_age = vec![(0, 0)];
-        let side = i32::try_from(rules.needs.thought.place_tiles).unwrap();
-        // Either side of a place's edge, 12 tiles apart.
-        let (west, east) = (Pos::new(side * 2 - 6, 5), Pos::new(side * 2 + 6, 5));
-        for (camps, wed) in [((7, 7), true), ((7, 8), false)] {
-            let mut w = world();
-            let her = person(&mut w, 10, 5, 20, Sex::Female);
-            let him = person(&mut w, 12, 5, 22, Sex::Male);
-            w.set_homes([(her, west), (him, east)]);
-            w.set_camps([(her, camps.0, west), (him, camps.1, west)]);
-            w.advance(w_day(), &rules, &mut Vec::new());
-            assert_eq!(w.body(her).unwrap().spouse == Some(him), wed, "{camps:?}");
-        }
-    }
-
-    #[test]
-    fn a_woman_left_unwed_at_a_hearth_stays_unwed_until_a_man_is_free() {
-        // The second wife left (D49, amended 29 December 2026): the world
-        // gives her no married man.
-        let mut rules = fed_rules();
-        rules.needs.life.death_by_age = vec![(0, 0)];
-        let mut w = world();
-        let side = i32::try_from(rules.needs.thought.place_tiles).unwrap();
-        let camp = Pos::new(side * 2, 5);
-        let (man, wife) = (
-            person(&mut w, 10, 5, 30, Sex::Male),
-            person(&mut w, 11, 5, 28, Sex::Female),
-        );
-        wed(&mut w, man, wife);
-        let lone = person(&mut w, 12, 5, 27, Sex::Female);
-        w.set_homes([(man, camp), (wife, camp), (lone, camp)]);
-        let mut events = Vec::new();
-        w.advance(w_day(), &rules, &mut events);
-        assert_eq!(w.body(lone).unwrap().spouse, None);
-        assert_eq!(w.body(man).unwrap().spouse, Some(wife));
-        // His wife dies: the register keeps her, whatever he knows (the
-        // written widowhood left, 29 December 2026). Lost long and
-        // believed dead, his link is undone: free, he weds as any two.
-        w.die(wife, Death::Illness, &rules, &mut events);
-        w.advance(w_day(), &rules, &mut events);
-        assert_eq!(w.body(man).unwrap().spouse, Some(wife));
-        assert_eq!(w.body(lone).unwrap().spouse, None);
-        assert!(w.unlink(man, wife));
-        w.advance(w_day(), &rules, &mut events);
-        assert_eq!(w.body(lone).unwrap().spouse, Some(man));
-        assert_eq!(w.body(man).unwrap().spouse, Some(lone));
-    }
-
-    #[test]
-    fn the_hearths_weddings_are_the_same_every_run() {
-        let mut rules = fed_rules();
-        rules.needs.life.death_by_age = vec![(0, 0)];
-        let run = || {
-            let mut w = world();
-            let camp = Pos::new(40, 5);
-            let mut homes = Vec::new();
-            for (n, sex) in [Sex::Female, Sex::Male]
-                .into_iter()
-                .cycle()
-                .take(9)
-                .enumerate()
-            {
-                let years = 16 + u64::try_from(n * 7 % 30).unwrap();
-                let id = person(&mut w, i32::try_from(n).unwrap() * 3, 5, years, sex);
-                homes.push((id, camp));
-            }
-            w.set_homes(homes);
-            let mut events = Vec::new();
-            w.advance(w_day(), &rules, &mut events);
-            w.bodies()
-                .iter()
-                .map(|b| (b.id(), b.spouse()))
-                .collect::<Vec<_>>()
-        };
-        let first = run();
-        // Four couples; the fifth woman stays unwed.
-        assert_eq!(first.iter().filter(|(_, s)| s.is_some()).count(), 8);
-        assert_eq!(first, run());
-    }
-
-    #[test]
-    fn a_spouse_who_believes_the_other_dead_is_free_and_may_take_another() {
-        // Lost long and assumed dead (D49, amended 7 December 2026): her
-        // link is undone, his is his own; by the next day she has taken
-        // the man near her, at her hour.
-        let mut rules = fed_rules();
-        rules.needs.life.together_nights = 0;
-        rules.needs.life.death_by_age = vec![(0, 0)];
-        let mut w = world();
-        let (wife, husband) = couple_of(&mut w);
-        let suitor = person(&mut w, 14, 5, 30, Sex::Male);
-        set(&mut w, husband, |b| b.at = Pos::new(110, 5).centre());
-        assert!(!w.unlink(wife, suitor), "not her spouse");
-        assert!(w.unlink(wife, husband));
-        assert!(!w.unlink(wife, husband), "undone once");
-        assert_eq!(w.body(wife).unwrap().spouse, None);
-        assert_eq!(w.body(husband).unwrap().spouse, Some(wife), "his own");
-        let mut events = Vec::new();
-        w.advance(w_day(), &rules, &mut events);
-        assert_eq!(w.body(wife).unwrap().spouse, Some(suitor));
     }
 
     #[test]
@@ -1561,11 +1137,6 @@ mod tests {
             Some(wife),
             "the dead mother is still its mother"
         );
-        assert_eq!(
-            w.body(husband).unwrap().spouse,
-            Some(wife),
-            "the register keeps her"
-        );
     }
 
     #[test]
@@ -1651,65 +1222,7 @@ mod tests {
     }
 
     #[test]
-    fn a_body_takes_the_nearest_unwed_body_of_the_other_sex_barring_its_kin() {
-        let mut rules = fed_rules();
-        // At once, at the body's hour: the courting is the next test's.
-        rules.needs.life.together_nights = 0;
-        let mut w = world();
-        let her = person(&mut w, 10, 5, 25, Sex::Female);
-        let brother = person(&mut w, 11, 5, 23, Sex::Male);
-        let father = person(&mut w, 12, 5, 55, Sex::Male);
-        let son = person(&mut w, 13, 5, 16, Sex::Male);
-        let married = person(&mut w, 14, 5, 30, Sex::Male);
-        let boy = person(&mut w, 15, 5, 15, Sex::Male);
-        let half_brother = person(&mut w, 16, 5, 20, Sex::Male);
-        let old = person(&mut w, 17, 5, 51, Sex::Male);
-        let near = person(&mut w, 20, 5, 30, Sex::Male);
-        let far = person(&mut w, 30, 5, 30, Sex::Male);
-        let too_far = person(&mut w, 110, 5, 30, Sex::Male);
-        let mother = BodyId(900);
-        set(&mut w, her, |b| {
-            (b.mother, b.father) = (Some(mother), Some(father));
-        });
-        set(&mut w, brother, |b| {
-            (b.mother, b.father) = (Some(mother), Some(father));
-        });
-        set(&mut w, half_brother, |b| b.father = Some(father));
-        set(&mut w, son, |b| b.mother = Some(her));
-        set(&mut w, married, |b| b.spouse = Some(BodyId(901)));
-        let mut events = Vec::new();
-        w.advance(w_day(), &rules, &mut events);
-        let coupled: Vec<(BodyId, BodyId)> = events
-            .iter()
-            .filter_map(|e| match e {
-                Event::Coupled { a, b } => Some((*a, *b)),
-                _ => None,
-            })
-            .collect();
-        assert_eq!(coupled.len(), 1, "{coupled:?}");
-        let (a, b) = coupled[0];
-        assert_eq!(BTreeSet::from([a, b]), BTreeSet::from([her, near]));
-        assert_eq!(w.body(her).unwrap().spouse, Some(near));
-        assert_eq!(w.body(near).unwrap().spouse, Some(her));
-        for single in [brother, father, son, boy, half_brother, old, far, too_far] {
-            assert_eq!(w.body(single).unwrap().spouse, None, "{single:?}");
-        }
-        assert_eq!(w.body(married).unwrap().spouse, Some(BodyId(901)));
-        // Her link undone (she believes him dead, `unlink`), she takes
-        // the next nearest; a hundred tiles is too far.
-        w.die(near, Death::Starved, &rules, &mut events);
-        assert_eq!(w.body(her).unwrap().spouse, Some(near), "the register");
-        assert!(w.unlink(her, near));
-        w.advance(w_day(), &rules, &mut events);
-        assert_eq!(w.body(her).unwrap().spouse, Some(far));
-        w.die(far, Death::Starved, &rules, &mut events);
-        assert!(w.unlink(her, far));
-        w.advance(w_day(), &rules, &mut events);
-        assert_eq!(w.body(her).unwrap().spouse, None, "{too_far:?} is too far");
-    }
-
-    #[test]
-    fn with_life_off_nobody_is_born_couples_or_dies_of_anything_but_want() {
+    fn with_life_off_nobody_is_born_or_dies_of_anything_but_want() {
         let mut rules = deadly_rules();
         certain(&mut rules);
         rules.needs.life.childbirth_death_percent = 100;
@@ -1722,18 +1235,17 @@ mod tests {
             father_names: Names::default(),
         };
         set(&mut w, wife, |b| b.pregnant = Some(since));
-        let bachelor = person(&mut w, 20, 5, 30, Sex::Male);
-        let maid = person(&mut w, 21, 5, 25, Sex::Female);
-        let old = person(&mut w, 22, 5, 80, Sex::Male);
+        person(&mut w, 20, 5, 30, Sex::Male);
+        person(&mut w, 21, 5, 25, Sex::Female);
+        person(&mut w, 22, 5, 80, Sex::Male);
         let mut events = Vec::new();
         // Three years: every season's draw, a dozen due days, a thousand
         // death draws at a certain year's chance.
         w.advance(24 * w_day(), &rules, &mut events);
         assert!(
-            !events.iter().any(|e| matches!(
-                e,
-                Event::BodyBorn { .. } | Event::PregnancyLost { .. } | Event::Coupled { .. }
-            )),
+            !events
+                .iter()
+                .any(|e| matches!(e, Event::BodyBorn { .. } | Event::PregnancyLost { .. })),
             "{events:?}"
         );
         assert_eq!(deaths(&events), Vec::new());
@@ -1748,9 +1260,6 @@ mod tests {
             w.body(wife).unwrap().condition.size_permille,
             "nor does the pregnancy weigh"
         );
-        for single in [bachelor, maid, old] {
-            assert_eq!(w.body(single).unwrap().spouse, None);
-        }
     }
 
     #[test]
@@ -1773,53 +1282,34 @@ mod tests {
         assert!(back.life());
         let kin = |w: &World, id: BodyId| {
             let b = w.body(id).unwrap();
-            (b.mother, b.father, b.spouse, b.pregnant)
+            (b.mother, b.father, b.pregnant)
         };
         for id in [wife, husband, child] {
             assert_eq!(kin(&back, id), kin(&w, id), "{id:?}");
         }
-        assert_eq!(kin(&back, wife).3.map(|p| p.since_day), Some(2));
+        assert_eq!(kin(&back, wife).2.map(|p| p.since_day), Some(2));
         // A world saved before the rule (format 15): no kin, the rule off.
         let mut old: serde_json::Value = serde_json::from_str(&json).unwrap();
         old.as_object_mut().unwrap().remove("life");
         for body in old["bodies"].as_array_mut().unwrap() {
             let body = body.as_object_mut().unwrap();
-            for field in ["mother", "father", "spouse", "pregnant"] {
+            for field in ["mother", "father", "pregnant"] {
                 body.remove(field);
             }
         }
         let before: World = serde_json::from_value(old).unwrap();
         assert!(!before.life());
-        assert_eq!(kin(&before, child), (None, None, None, None));
+        assert_eq!(kin(&before, child), (None, None, None));
     }
 
-    /// The vivarium's departure (lot 3 C): `couple_all` pairs every unwed
-    /// body of the mating years at once by the daily rule, kin barred, and
-    /// `set_parents` gives a child its mother and father; a body is never
-    /// its own parent. With life off, nobody is coupled.
+    /// The vivarium's departure (lot 3 C): `set_parents` gives a child
+    /// its mother and father; a body is never its own parent.
     #[test]
-    fn the_departure_couples_everyone_at_once_and_gives_children_parents() {
-        let rules = fed_rules();
+    fn the_departure_gives_children_parents() {
         let mut w = world();
         let wife = person(&mut w, 10, 5, 25, Sex::Female);
         let husband = person(&mut w, 12, 5, 27, Sex::Male);
-        let maid = person(&mut w, 20, 5, 19, Sex::Female);
         let boy = person(&mut w, 11, 5, 7, Sex::Male);
-        let mut events = Vec::new();
-        w.couple_all(&rules, &mut events);
-        let coupled: Vec<(BodyId, BodyId)> = events
-            .iter()
-            .filter_map(|e| match e {
-                Event::Coupled { a, b } => Some((*a, *b)),
-                _ => None,
-            })
-            .collect();
-        assert_eq!(
-            coupled,
-            vec![(wife, husband)],
-            "one pair, the nearest; the boy too young, the maid left alone"
-        );
-        assert_eq!(w.body(maid).unwrap().spouse(), None);
         w.set_parents(boy, Some(wife), Some(husband));
         let child = w.body(boy).unwrap();
         assert_eq!(
@@ -1828,54 +1318,18 @@ mod tests {
         );
         w.set_parents(boy, Some(boy), None);
         assert_eq!(w.body(boy).unwrap().mother(), None, "never its own parent");
-        let mut off = world_with(false);
-        let a = person(&mut off, 10, 5, 25, Sex::Female);
-        person(&mut off, 12, 5, 27, Sex::Male);
-        let mut events = Vec::new();
-        off.couple_all(&rules, &mut events);
-        assert!(events.is_empty() && off.body(a).unwrap().spouse().is_none());
     }
 
     /// The start with an age pyramid (the life lot, 25 November 2026):
-    /// `wed_at_start` weds a planned couple whatever their ages and
-    /// distance, never two of one sex, kin or one already wed;
     /// `set_pregnant` sets a woman with child, born at her due day.
     #[test]
-    fn the_pyramid_start_weds_its_couples_and_sets_women_with_child() {
+    fn the_pyramid_start_sets_women_with_child() {
         let rules = fed_rules();
         let mut w = world();
-        let old_wife = person(&mut w, 10, 5, 63, Sex::Female);
-        let old_man = person(&mut w, 100, 5, 67, Sex::Male);
         let daughter = person(&mut w, 11, 5, 30, Sex::Female);
         let man = person(&mut w, 12, 5, 33, Sex::Male);
-        w.set_parents(daughter, Some(old_wife), Some(old_man));
-        let mut events = Vec::new();
-        assert!(
-            w.wed_at_start(old_wife, old_man, &mut events),
-            "past fifty, far apart"
-        );
-        assert!(
-            !w.wed_at_start(daughter, old_man, &mut events),
-            "kin, and he is wed"
-        );
-        assert!(!w.wed_at_start(daughter, daughter, &mut events));
-        assert!(!w.wed_at_start(daughter, old_wife, &mut events), "one sex");
-        assert!(w.wed_at_start(man, daughter, &mut events));
-        assert_eq!(
-            events,
-            vec![
-                Event::Coupled {
-                    a: old_wife,
-                    b: old_man
-                },
-                Event::Coupled {
-                    a: man,
-                    b: daughter
-                }
-            ]
-        );
         // With child since two days before the world: due on day 4 of a
-        // six-day pregnancy, the father her husband.
+        // six-day pregnancy, the father the man named.
         assert!(!w.set_pregnant(man, -2, daughter), "not a woman");
         assert!(w.set_pregnant(daughter, -2, man));
         assert!(!w.set_pregnant(daughter, 0, man), "already with child");

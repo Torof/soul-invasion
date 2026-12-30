@@ -153,13 +153,12 @@ clock, the only field no seed decides.
 | `years[].fifteen.turned` | Children born in the run who turned fifteen by the year's end | count |
 | `years[].fifteen.alive` | How many of them were alive to | count |
 | `years[].fertile_women.total` | Women of 16 to 42 alive at the year's end | count |
-| `years[].fertile_women.without_spouse` | Of them, without a living spouse and without a man of the tribe they could take | count |
+| `years[].fertile_women.without_partner` | Of them, without a living partner (`people[].partners`) and without a man of the tribe, himself without one and no near kin, they could take (lot 9 step 2, 30 December 2026: before, `without_spouse`, by the world's register) | count |
 | `years[].trials` | Trials started in the year (D50) | count |
 | `years[].kept` | Trials judged in the year and kept | count |
 | `years[].copied` | Ways copied from camp-mates in the year | count |
 | `years[].homes_moved` | Homes moved in the year: each project of a home set (decision lot 4: before, by a trial or a copy) | count |
-| `years[].couples.parted` | The tribe's couples parted in the year, apart too long, each counted once (D49, amended 24 November 2026) | count |
-| `years[].couples.taken_again` | The spouses its members took in the year after their first, widowed or parted | count |
+| `years[].couples.taken_again` | The partners its members had in the year after their first (`people[].partners`: each change of the observed partner; lot 9 step 2, before the register's spouses taken) | count |
 | `years[].home_moves[].day` | A home moved in the year (from the brain's news): the day | day |
 | `years[].home_moves[].body` | Whose | integer |
 | `years[].home_moves[].from` | The home before | `[x, y]` |
@@ -282,10 +281,8 @@ clock, the only field no seed decides.
 | `people[].died.at` | Where | `[x, y]` |
 | `people[].mother` | Its mother's id; `null` when unknown | integer |
 | `people[].father` | Its father's id; `null` when unknown | integer |
-| `people[].spouses[].day` | The day a spouse was taken | day |
-| `people[].spouses[].id` | That spouse | integer |
-| `people[].parted[].day` | The day it parted from a spouse, apart too long (D49, amended 24 November 2026) | day |
-| `people[].parted[].id` | That spouse | integer |
+| `people[].partners[].day` | The day a partner became so: 1 for the one the start paired it with (the start kit's pairs), then the day of the dawn its observed partner changed (the other of its latest observed pair, `couples_observed`). Lot 9 step 2, 30 December 2026: before, `people[].spouses[]`, the world's register; the families and the years' tables stand on it | day |
+| `people[].partners[].id` | That partner | integer |
 | `people[].children` | Children whose mother or father it is | count |
 | `people[].lost` | The days it lost an unborn child | `[day, …]` |
 | `people[].will` | Its will (D50), once its mind was read; `null` before | 0 to 100 |
@@ -380,7 +377,7 @@ clock, the only field no seed decides.
 | `bilan.groups.members_two_days` | How many such member-days | count |
 | `bilan.groups.same_caller` | Of the followers two days running, those who followed the same caller | count |
 | `bilan.groups.followers_two_days` | Followers two days running | count |
-| `bilan.couples.*` | At each dawn (each a dawn of conception since O63, 4 December 2026; before, life's `conceive_nights` first days of a quarter of an age-year), each fertile woman with a living spouse, not with child from before and carrying no infant: `met` (spouse within reach, reserve enough), `apart` (spouse too far only), `thin` (her reserve leaves her no chance only: weak, since fertility follows the gain, 25 November 2026), `apart_and_thin` | count |
+| `bilan.couples.*` | At each dawn (each a dawn of conception since O63, 4 December 2026; before, life's `conceive_nights` first days of a quarter of an age-year), each fertile woman with a partner in the world, a man (the other of her latest observed pair, `couples_observed`; lot 9 step 2, 30 December 2026: before, her written spouse), not with child from before and carrying no infant: `met` (he within reach, reserve enough), `apart` (he too far only), `thin` (her reserve leaves her no chance only: weak, since fertility follows the gain, 25 November 2026), `apart_and_thin` | count |
 | `bilan.confidence.everyone_x10` | The confidence in gathering (D56, 0 to 100) at every noon of a living body past infancy, × 10, on average | integer |
 | `bilan.confidence.set_aside_before_x10` | That of the set aside at the noon before the fire that set them aside | integer |
 | `bilan.confidence.named_before_x10` | That of the named, likewise | integer |
@@ -423,11 +420,11 @@ clock, the only field no seed decides.
 | `walks.grown_walked_m` | What the grown walked along their turning points (straight from point to point), summed; `/ grown_days` is metres a grown body a journée | metres |
 | `walks.trace_points` | The turning points written in `NAME.walks.jsonl` | count |
 | `move_calls[]` | Each move called at a fire (D56, amended 24 November 2026), in order | list |
-| `move_calls[].day`, `.tribe`, `.caller`, `.caller_spouse` | The day (from 1), the caller's tribe, the caller, its spouse then | |
+| `move_calls[].day`, `.tribe`, `.caller`, `.caller_partner` | The day (from 1), the caller's tribe, the caller, its partner (the other of its latest observed pair, `couples_observed`; lot 9 step 2, 30 December 2026: before, the world's written spouse) | |
 | `move_calls[].camp`, `.to`, `.tiles` | The fire, the new home, the distance between | `[x, y]`, tiles |
 | `move_calls[].gain_permille`, `.caller_home_fare_permille` | The gain the caller told, and how it fared at its old home, by its own notes | per mille of a day of need |
 | `move_calls[].weighed[]` | Each listener who weighed it, in its last round (D56, amended 25 November 2026: the call weighed in rounds; lot D1 of the moves, 11 December 2026: one weighing for all, the proposer's own in `caller_weighed`): `body`, `spouse`, `balance_permille` (the place's worth plus its ties over its stay), `trust` (0 to 100), `home_fare_permille` (its own home's grade, `null` if it never slept there), `joined` (its hand up at the end), `worth_permille` (the place alone, `place::Frame::worth`: the gain believed against its push over the stay it expects, discounted, less the departure's cost once, its place lived, fears and dead, and what it leaves of its own; decision lot 2, 19 December 2026: only what it leaves weighs its fear of losing, before every loss `moving.loss_percent`), `gain_permille`, `push_permille`, `cost_permille`, `left_permille`, `ties_permille`, `belief` (below) | |
-| `move_calls[].weighed[].body`, `.spouse`, `.balance_permille`, `.trust`, `.home_fare_permille`, `.joined`, `.worth_permille` | The listener, its spouse, its balance, its trust in the caller, its home's grade, whether it joined, the new home's worth to it (above) | |
+| `move_calls[].weighed[].body`, `.partner`, `.balance_permille`, `.trust`, `.home_fare_permille`, `.joined`, `.worth_permille` | The listener, its partner (as `caller_partner`), its balance, its trust in the caller, its home's grade, whether it joined, the new home's worth to it (above) | |
 | `move_calls[].weighed[].doubt` | Its doubt of the tale (D67, 3 December 2026): the chance the place is no better than home (decision lot 3c: a hundred less `held_permille` / 10; before, a hundred less `trust`); 0 when it knows the place itself | 0 to 100 |
 | `move_calls[].weighed[].held_permille` | Decision lot 3c (21 December 2026): the chance its belief of the place holds as noted or told rather than no better than home, by its evidence: its own journées there, aged (half at a season), against `moving.known_days`; a tale alone, its credit; a tale beside its notes, the word's share | 0 to 1000 |
 | `move_calls[].weighed[].drawn_permille` | Decision lot 3c: the share of what it believes that its one draw of the belief read (its rank, moved by its tolerance of the unknown, at the belief's width √(p (1 − p))); `gain_permille` is the gain at that share | 0 to 1000 |
@@ -445,10 +442,10 @@ clock, the only field no seed decides.
 | `move_calls[].weighed[].fills_here`, `.fills_there` | Belonging (12 December 2026): its three needs filled staying and going, `[intimate, relational, collective]`, each by the union law of its inputs (the help seen and its figure; its ties' strength over 15; « us » near at the company's enough). Also in `caller_weighed` | per mille of each need |
 | `move_calls[].weighed[].lacks_permille` | Belonging: its five accounts of going against staying, weighed (a loss counted twice), `[intimate, relational, collective, care, food]`; the food is the place's food per mouth against « I stay », raised by its urgency. Also in `caller_weighed` | per mille of a day of need, a journée |
 | `move_calls[].caller_weighed` | How the one who proposed weighed its own going, trusting itself (lot D1 of the moves, 11 December 2026: a hand among the others, weighed in the same rounds; before, only when its spouse said no): `balance_permille`, `joined`, `worth_permille`, `gain_permille`, `push_permille`, `cost_permille`, `ties_permille`, `belief`, as `weighed[]`; `null` for a check told back | |
-| `move_calls[].unheard[]` | Each present grown who did not weigh it: `body`, `spouse`, `why` (`before`: its day was said before (it went with an earlier proposal, or told a check); `child`: under sixteen where a child does not decide, or carried; decision lot 4: `trial` is gone, everyone hears). Lot D1: `spouse_away` and `child_away` are gone (no call is kept for one away) | |
+| `move_calls[].unheard[]` | Each present grown who did not weigh it: `body`, `partner`, `why` (`before`: its day was said before (it went with an earlier proposal, or told a check); `child`: under sixteen where a child does not decide, or carried; decision lot 4: `trial` is gone, everyone hears). Lot D1: `spouse_away` and `child_away` are gone (no call is kept for one away) | |
 | `move_calls[].caller_weighed.balance_permille`, `.joined`, `.worth_permille`, `.gain_permille`, `.push_permille`, `.cost_permille`, `.left_permille`, `.ties_permille`, `.safety_permille`, `.mine_permille`, `.food_share_permille`, `.stay_share_permille`, `.fills_here`, `.fills_there`, `.lacks_permille`, `.belief`, `.with` | The caller's own weighing, key for key as `weighed[]` (above) | |
 | `move_calls[].weighed[].reread_permille`, `move_calls[].caller_weighed.reread_permille` | The balance re-read, in shadow, deciding nothing (D79, 26 December 2026, the model's step 1): `[ties once, ties once and no deaths]`. The first is the place's worth plus its ties a journée read once (the night to come in each world), never times its stay; the second leaves out of the place the deaths of its own it saw (a sum over journées to come too). `balance_permille` is the reading that decides. Also in `caller_weighed` | per mille of a day of need |
-| `move_calls[].unheard[].body`, `.spouse`, `.why` | Who did not weigh it, its spouse, why (above) | |
+| `move_calls[].unheard[].body`, `.partner`, `.why` | Who did not weigh it, its partner (as `caller_partner`), why (above) | |
 | `moving.felt[]` | Each move felt at nightfall, then proposed at the dawn's fire (amended 24 November 2026: a move is a consequence; lot D1, 11 December 2026: the best place it lived whose worth alone is above nothing, pushed or not), in order | list |
 | `moving.felt[].day`, `.body`, `.tribe` | The day, who, its tribe | |
 | `moving.felt[].gain_permille`, `.push_permille`, `.surprise_permille` | The new home's grade less the old one's, season against season; how much worse its recent days were than its usual days of the season; its greatest surprise there | per mille of a day of need |
@@ -459,7 +456,6 @@ clock, the only field no seed decides.
 | `moving.surprised[]` | Each surprise lived: a day gathering at a grove away from home that gave clearly more than the present who stayed near home and gathered that day, in order; or, for a day that ended away from any fire (out on a trip, amended 25 November 2026), more than its own usual days of the season (`stayers` 0, never told) | list |
 | `moving.surprised[].day`, `.body`, `.tribe`, `.stayers` | The day it was told, who, its tribe, how many stayers it was compared with (0: none stayed near home that day, it was compared with its own usual days of the season, amended 25 November 2026) | |
 | `moving.surprised[].gain_permille`, `.stayers_gathered_permille` | How much more it gathered there; the stayers' mean that day, or its own usual day's when `stayers` is 0 | per mille of a day of need |
-| `moving.surprised[].spouse_took_it` | Its spouse at the fire took the day into its own notes | boolean |
 | `moving.go_see[]` | Each day gone to see a surprise told at the fire, in order | list |
 | `moving.go_see[].day`, `.body`, `.tribe`, `.from` | The day, who, its tribe, the teller | |
 | `moving.verified[]` | Each verification (D67, 3 December 2026), in order | list |
@@ -573,14 +569,6 @@ clock, the only field no seed decides.
 | `settlements[].groups[].at` | The mean of its homes | `[x, y]` tiles |
 | `settlements[].groups[].people` | The living there | count |
 | `settlements[].groups[].by_tribe` | Of them, the first and the second tribe's | `[count, count]` |
-| `partings[]` | Each parting (24 November 2026, why couples part; since 7 December 2026 a spouse who believes the other dead after a long absence, or one back who finds itself so, `search.assumed_dead`), with the couple's dawns before it; distances in tiles on the longer axis | list |
-| `partings[].day` | The day it parted | day |
-| `partings[].pair` | The two, the lower id first | `[id, id]` |
-| `partings[].dawns[]` | Their dawns as spouses over the 12 days before, up to the parting's own, the oldest first | list |
-| `partings[].dawns[].day` | The day | day |
-| `partings[].dawns[].apart` | The spouses apart where they woke | tiles |
-| `partings[].dawns[].from_home` | Each one from its own home, the lower id first | `[tiles, tiles]` |
-| `partings[].dawns[].homes_apart` | Their two homes apart | tiles |
 | `home_changes[]` | Each grown body's home changed between two dawns, whatever moved it (24 November 2026, why daughter villages); since D70 (3 December 2026) only a change of more than `HOME_TILES` (6) tiles on an axis: the spot one lies on shifting within its home's reach is no move, against the settlements of the dawn before: the others' homes linked within `SETTLEMENT_TILES` (64) on each axis, link by link; a village is such a settlement of 10 or more that does not reach the old home | list |
 | `home_changes[].day` | The dawn it was seen | day |
 | `home_changes[].body` | Who | id |
@@ -596,7 +584,7 @@ clock, the only field no seed decides.
 | `home_changes[].known_places` | The places the mover knew of | count |
 | `home_changes[].camp_from` | The campement (D64's number) the old home was of at the dawn before (2 December 2026, the lab's thread of departures); null without any | id or null |
 | `home_changes[].camp_to` | The campement the new home is of at this dawn; null without any | id or null |
-| `nights_apart[]` | The fertile couples' dawns, by age-year from the first (24 November 2026, the project lead: births need couples together at night): every dawn of a fertile wife not with child whose spouse lives; apart is farther than `mate_within_tiles` on either axis. Each dawn apart has one cause, the first that holds for a spouse away from its home | list, one per year |
+| `nights_apart[]` | The fertile couples' dawns, by age-year from the first (24 November 2026, the project lead: births need couples together at night): every dawn of a fertile woman not with child whose partner, a man, is in the world (the other of her latest observed pair, `couples_observed`; lot 9 step 2, 30 December 2026: before, her written spouse); apart is farther than `mate_within_tiles` on either axis. Each dawn apart has one cause, the first that holds for one of the two away from its home | list, one per year |
 | `nights_apart[].dawns` | The fertile couples' dawns | dawns |
 | `nights_apart[].together` | Those spent together | dawns |
 | `nights_apart[].homes_apart` | Apart: their homes farther apart than `mate_within_tiles` | dawns |
@@ -643,8 +631,9 @@ clock, the only field no seed decides.
 | `conception.checks.*` | Every check of a fertile woman (16 to 42) at a dawn the world's conception rule runs (every dawn since O63, 4 December 2026; before, the quarter's first `conceive_nights` days), by the first condition that barred her, in the rule's order: `pregnant` (with child already); `weak` (under the content's `weak_percent` of her reserve: no chance; until 25 November 2026 `reserve_0_25`, `reserve_25_50`, `reserve_50_80`, under the old gate); `infant` (an infant in her arms); `no_act` (no act of a man held in her body's window, `life.conceive_window_days`, `World::seed_held`; since 29 December 2026, the child comes from the act, D49 amended: before, `never_wed`, `widowed`, `parted` for no spouse and `spouse_far` for her spouse beyond `mate_within_tiles`); `draw_no` (every condition met, the quarter's draw said no; also one who died in that very tick); `conceived`. Read on the world just before the tick that runs the rule (what runs before it in that tick touches no body), whether she conceived read just after it from her pregnancy | checks |
 | `conception.woman_quarters.*` | The same by woman-quarter (a woman's quarter of an age-year, checked on every dawn, each with its own draw since O63, so the checks over-count): `conceived` when she conceived on one check; else the condition that barred every check of the quarter, under the same keys; `mixed` otherwise; `total`, the woman-quarters checked | woman-quarters |
 | `conception.lost[]` | Every pregnancy lost (D49: she grew weak), in order: `day` (from 1), `mother` (the body's id), `reserve_percent` (her reserve left then, in per cent of the whole, read at the loss's tick) | day, id, % |
-| `conception.fathers.*` | The conceptions by who the father is to the mother at that dawn (29 December 2026, the child comes from the act; before, `conception.spouse_far[]`, the checks barred by her spouse being far): `spouse` (her written spouse), `other` (another man while the world writes her a spouse), `unwed` (a man while she has none, or only a dead one the register still writes: since 29 December 2026 the written widowhood left) | conceptions |
-| `conception.held.*` | The living children born in the run, at its end, by who holds them his in his own head (29 December 2026, the father is a belief; the register is read here by the measure only): `children` (how many), `spouse` (their mother's written spouse holds it his), `register_father` (the man of the act holds it his), `another` (a man who is neither does), `nobody` (no living man does). A child may count in several | children |
+| `conception.fathers.*` | The conceptions by who the father is to the mother at that dawn (29 December 2026, the child comes from the act; before, `conception.spouse_far[]`, the checks barred by her spouse being far): `partner` (her partner, the other of her latest observed pair, `couples_observed`), `other` (another man while she has a partner in the world), `no_partner` (a man while she has none, or only one gone from the world). Lot 9 step 2, 30 December 2026: before, `spouse` / `other` / `unwed`, by the world's register | conceptions |
+| `conception.fathers_first_act.*` | The same conceptions against the second reading of the observed pairs (`couples_observed.first_act`, 30 December 2026): `partner` (the father one of her first act partners at the latest dawn she was in such a pair), `other` (another man while one of them is in the world), `no_partner` (a man while she has none, or only ones gone from the world) | conceptions |
+| `conception.held.*` | The living children born in the run, at its end, by who holds them his in his own head (29 December 2026, the father is a belief; the register is read here by the measure only): `children` (how many), `partner` (their mother's partner at the run's end, the other of her latest observed pair, holds it his; lot 9 step 2, 30 December 2026: before, `spouse`, her written one), `register_father` (the man of the act holds it his), `another` (a man who is neither does), `nobody` (no living man does). A child may count in several | children |
 | `conception.lore.*` | The living heads at the run's end, by what each holds of a child to come (29 December 2026, `sim::brain::child`; a measure, the source of no decision): `founders` and `born` (the heads of each kind, the infants among them), `founders_length` and `born_length` (those who hold a length a child takes to come: lived by a mother, told at the fire, or the start kit's word), `founders_act_gives` and `born_act_gives` (those who hold that a child comes of an act between a man and a woman), `expecting_begun` (the times, over the run, a man began to believe a child to come his: he saw her belly when her body showed it, held an act made with her, and held that a child comes of an act) | heads, times |
 | `conception.births` | Children born in the run | count |
 | `conception.birth_days` | Their days, in order | days from 1 |
@@ -922,7 +911,7 @@ clock, the only field no seed decides.
 | `search.records[].kin.id` | The kin who went; with no search, the first kin who noticed, the most moved (its care against its hunger; before O53, spouse, then parent, then child) | id |
 | `search.records[].kin.age_years` | Its age, as the absent's | years |
 | `search.records[].kin.sex` | Its sex | `female`, `male` |
-| `search.records[].absent_is_kin_s` | What the absent is to that kin; with `told_by_child`, to the child; null when `told_dead` | `spouse`, `child`, `parent` |
+| `search.records[].absent_is_kin_s` | What the absent is to that kin; with `told_by_child`, to the child; null when `told_dead`. `refuge`: the one the head holds as its refuge (named `spouse` until 30 December 2026, lot 9 step 6a) | `refuge`, `child`, `parent` |
 | `search.records[].noticed` | Whether the absence was noticed; `false`: a record of `not_noticed`, its search fields null | boolean |
 | `search.records[].not_noticed_because` | Not noticed, the cause: `within_usual_absence`, `known_to_live_elsewhere`, `seen_at_camp`, `told_dead`; null when noticed | name |
 | `search.records[].told_by_child` | The child who told the fire, when the searcher (`kin`) is a grown one who is no kin of the absent's; null otherwise | id |
@@ -946,14 +935,12 @@ clock, the only field no seed decides.
 | `search.assumed_dead.count` | Lost long, believed dead (7 December 2026): close ones a mind believed dead by its own reading of a long absence (D49, amended 7 December 2026): once a mind and an absent | count |
 | `search.assumed_dead.truly_dead` | Of them, the absent was dead then: the vivarium's knowledge, no body's | count |
 | `search.assumed_dead.alive` | Of them, the absent was alive then | count |
-| `search.assumed_dead.widowed` | Of them, its spouse: the mind's link undone | count |
 | `search.assumed_dead.records[]` | One record a belief | list |
 | `search.assumed_dead.records[].day` | The day | day |
 | `search.assumed_dead.records[].body` | Who believed | id |
 | `search.assumed_dead.records[].absent` | The absent believed dead | id |
-| `search.assumed_dead.records[].absent_is_kin_s` | What the absent was to it | `spouse`, `child`, `parent` |
+| `search.assumed_dead.records[].absent_is_kin_s` | What the absent was to it | `refuge`, `child`, `parent` |
 | `search.assumed_dead.records[].nights` | The nights since it last saw the absent | nights |
-| `search.assumed_dead.records[].widowed` | Its spouse: its link undone | boolean |
 | `search.assumed_dead.records[].truly_dead` | Whether the absent was dead then (the vivarium's knowledge) | boolean |
 | `search.came_back.count` | Close ones believed dead who sat at their kin's fire again, alive | count |
 | `search.came_back.records[]` | One record a return | list |
@@ -1375,7 +1362,7 @@ clock, the only field no seed decides.
 | `place.carried` | Carried infants at those hours (not among the sleepers) | person-dawns |
 | `place.nearest_sleeper.*.*` | Each sleeper's distance to the nearest other: `run` and `last_16`, each `n`, `p25_dm`, `median_dm`, `p75_dm`, `within_1m_permille`, `within_2m_permille`, `within_8m_permille` (absent but `n` when none) | dm, ‰ |
 | `place.nearest_other_family.*.*` | The same, to the nearest sleeper of another family: a child under sixteen is its living mother's family, a married body its couple's, any other its own (the measure's definition, no rule) | dm, ‰ |
-| `place.spouses.*.*` | The same, between two spouses both lying, once a couple | dm, ‰ |
+| `place.partners.*.*` | The same, between a body and its partner both lying, once a couple (the other of its latest observed pair, `couples_observed`; lot 9 step 2, 30 December 2026: before, `place.spouses`, the written spouses. The families of `other_family` and the couples of `couples_last_16` stand on the same partner) | dm, ‰ |
 | `place.mother_small_child.*.*` | The same, between a child under five not carried and its mother, both lying | dm, ‰ |
 | `place.shared_tiles` | Tile-dawns holding two sleepers or more | count |
 | `place.most_on_a_tile` | The most sleepers seen on one tile | count |
@@ -1389,8 +1376,8 @@ clock, the only field no seed decides.
 | `night_classes.classes.out_all_night.caught_by_night`, `chosen_in_light` | As `several_places`'s | nights |
 | `night_classes.classes.never_lain.caught_by_night`, `chosen_in_light` | As `several_places`'s | nights |
 | `night_classes.classes.out_all_night.alone_no_fire`, `alone_fire`, `company_no_fire`, `company_fire` | Company: another body lain within `camps.chain_tiles` of its last lay (the young asleep where they are); fire: a fire's warmth felt (`World::warmth_permille` above 0) when it lay down | nights |
-| `night_classes.classes.at_another_campement.spouse_s`, `parent_s`, `other_s` | Whose campement: its spouse's a member, else a parent's, else another's | nights |
-| `night_classes.couples.*` | Each couple's night, both counted: `side_by_side` (last lays within `place.bond_felt_tiles`), else `apart_at_camp` (both at camp; of them `apart_at_camp_two_homes`, their homes at the light's end apart), `she_left` / `he_left` (that one not at camp), `both_away`; `nights` all of them | nights |
+| `night_classes.classes.at_another_campement.partner_s`, `parent_s`, `other_s` | Whose campement: its partner (the other of its latest observed pair, `couples_observed`; lot 9 step 2, 30 December 2026: before, the world's written spouse) a member, else a parent's, else another's | nights |
+| `night_classes.couples.*` | Each couple's night, both counted, a couple being a body and its partner as the dawns before observed them (the other of its latest observed pair, `couples_observed`; lot 9 step 2, 30 December 2026: before, the written spouses): `side_by_side` (last lays within `place.bond_felt_tiles`), else `apart_at_camp` (both at camp; of them `apart_at_camp_two_homes`, their homes at the light's end apart), `she_left` / `he_left` (that one not at camp), `both_away`; `nights` all of them | nights |
 | `thirst_spells.felt_from`, `samples_a_journee` | The thirst spells (15 December 2026, the thought's thirst gate), read from each person's gauges sampled 24 times a journée: a spell from the first sample at or above 29 points (`worth.thirst_felt_from`, about 1 % of body mass; the same line for a content without it) to the first under it | points, samples |
 | `thirst_spells.grown.spells`, `thirst_spells.grown.open_at_death_or_end`, `thirst_spells.grown.past_3_percent`, `thirst_spells.grown.peak_points.*`, `thirst_spells.grown.peak_body_hundredths_percent.*`, `thirst_spells.grown.hours.*`, `thirst_spells.young.spells`, `thirst_spells.young.open_at_death_or_end`, `thirst_spells.young.past_3_percent`, `thirst_spells.young.peak_points.*`, `thirst_spells.young.peak_body_hundredths_percent.*`, `thirst_spells.young.hours.*` | Grown (16 and more at the spell's start) and young: `spells`, `open_at_death_or_end` (counted, its peak kept), `peak_points` and `peak_body_hundredths_percent` (`median`, `p90`, `max`; a point 3.5 hundredths of a per cent, D57), `past_3_percent` (spells whose peak passes 3 % of body mass), `hours` (`median`, `p90`, `max` of a spell's length) | spells, points, hundredths of a per cent, hours |
 | `thirst_spells.past_3_percent_spells` | Each spell past 3 %, grown or young: `[person, start tick, peak's tick, end tick, peak points]` | ticks, points |
@@ -1694,8 +1681,8 @@ At each season's end (D77, lot 2 of the perception, 25 December 2026): what each
 | `belonging.end.laid`, `.named` | **the world's truth**: the things lying at the run's end that a hand laid, and those of them some living mind holds a name for (the rest are « someone's ») | count |
 | `belonging.heaps.of_many_hands`, `.layings_onto_another_s` | **the world's truth** (D80 amended 27 December 2026: a heap takes what any hand lays on it): the heaps of food two hands or more laid into, over the run; the layings that joined a heap another hand had fed | count |
 | `belonging.layings_near_another_s.food_layings`, `.same_tile`, `.within_1`, `.within_3` | **the world's truth**: every laying of food by a body; those with a heap of the same food another hand fed lying on the very tile (the heap it joined, if so), within one tile, within three (each counted in the wider ones too) | count |
-| `belonging.bites_off_spouse_fed.bites`, `.grams`, `.of_a_heap_it_fed_too` | **the world's truth**: the bites a married body ate off a lying heap its spouse laid into, their grams, and those of them off a heap it laid into too | count, grams, count |
-| `belonging.rows[].day`, `.body`, `.spouse` | at each dawn, one row for each living body with a living spouse: the journée beginning, the body, its spouse | ids |
+| `belonging.bites_off_partner_fed.bites`, `.grams`, `.of_a_heap_it_fed_too` | **the world's truth**: the bites a body ate off a lying heap its partner laid into (the other of its latest observed pair, `couples_observed`; lot 9 step 2, 30 December 2026: before, `bites_off_spouse_fed`, the written spouse), their grams, and those of them off a heap it laid into too | count, grams, count |
+| `belonging.rows[].day`, `.body`, `.partner` | at each dawn, one row for each living body with a living partner (as above; before, `.spouse`): the journée beginning, the body, its partner | ids |
 | `belonging.rows[].near` | **the world's truth**: the living bodies within 30 tiles of it at that dawn | ids |
 | `belonging.rows[].things[].kind`, `.mine`, `.others` | each thing its mind holds: the thing's material, or `fire` for what burns on a tile; its own effort in it; `[who, effort]` for each other it saw put effort into it, `null` when it cannot judge the size | |
 | `belonging.rows[].expects` | `[who, chance]` for each one of whose things it lived something: the chance it expects the next thing that one brings to serve it | per mille |
@@ -1759,8 +1746,8 @@ At each season's end (D77, lot 2 of the perception, 25 December 2026): what each
 | `heap.load_weighed[].winner_as_counted_millionths`, `.winner_under_its_load_millionths` | Over those carrying: their winning lists as counted (every walk at load zero), and read again with the walks under the body's load | millionths of a day of need |
 | `heap.load_weighed[].another_list_wins_under_its_load` | Those whose winner another list beats under the load (counted; no choice changed) | count |
 | `heap.load_weighed[].an_owner_s_loss_weighed`, `.an_owner_s_loss_decided` | D82 (27 December 2026): the weighings where the loss of those the head believes a thing of weighed against a list (law 3 of the belonging, a meal of food it saw another lay), and those of them it decided: without it another list won | counts |
-| `heap.married_hours_by_food_the_spouse_laid.awake_remembering`, `.within_a_voice`, `.and_hungry` | Read once an hour for each married body awake: it remembers food it saw its spouse lay, still lying; of those hours, within a voice's reach of it (`trials.imitate_tiles`); of those, feeling hunger | hours |
-| `heap.married_hours_by_food_the_spouse_laid.hungry_by_cause.*` | The `and_hungry` hours by the first cause that holds, each hour a line of `NAME.hungry-hours.jsonl` (below, « Beside the data: the hungry hours », where the causes are listed) | hours |
+| `heap.hours_by_food_the_partner_laid.awake_remembering`, `.within_a_voice`, `.and_hungry` | Read once an hour for each body awake that has a partner (the other of its latest observed pair, `couples_observed`; lot 9 step 2, 30 December 2026: before, `heap.married_hours_by_food_the_spouse_laid`, the written spouse): it remembers food it saw its partner lay, still lying; of those hours, within a voice's reach of it (`trials.imitate_tiles`); of those, feeling hunger | hours |
+| `heap.hours_by_food_the_partner_laid.hungry_by_cause.*` | The `and_hungry` hours by the first cause that holds, each hour a line of `NAME.hungry-hours.jsonl` (below, « Beside the data: the hungry hours », where the causes are listed) | hours |
 | `heap.layers[].id`, `.name`, `.tribe` | The twelve who laid the most | id; text; 0 or 1 |
 | `heap.layers[].layings`, `.laid_kj` | This layer's heaps over the run: the layings of food where its layer sleeps, and what they held; what is taken up from a heap and laid again is no new laying | count; kilojoules |
 | `heap.layers[].eaten_kj`, `.rotted_kj`, `.gone_otherwise_kj` | Of it, eaten (off the heap, or from the arms that took it up), rotted, and gone by the world's own | kilojoules |
@@ -1835,7 +1822,7 @@ bit. All values in per mille of a day of need unless said.
 |---|---|---|
 | `move_read_switches[]` | The names of the twelve balances of `move_reads[].shadow`, in order: `main` the weighing's own; `a` one measure (a place it has a note of read by that note wherever it stands, home and elsewhere alike); `b1` a mouth's food counts up to a day of its need, `b2` up to what its body can still take a journée (`takes_a_day`), the walk to the groves that feed it still counted; `c` the belief at its mean instead of its draw; joined by `+` | list of strings |
 | `move_reads[]` | One a weighing, in order, one a line | list of objects |
-| `move_reads[].day`, `.body`, `.age_milli`, `.spouse` | The day, who weighed, its age in thousandths of a year, its spouse then | day from 1; id; thousandths; id or null |
+| `move_reads[].day`, `.body`, `.age_milli`, `.partner` | The day, who weighed, its age in thousandths of a year, its partner (the other of its latest observed pair, `couples_observed`; lot 9 step 2, 30 December 2026: before, the world's written spouse) then | day from 1; id; thousandths; id or null |
 | `move_reads[].caller`, `.home[]`, `.to[]` | Who told the place (itself for its own thought or proposal), its home, the place weighed | id; tile; tile |
 | `move_reads[].thought`, `.alone`, `.joined` | Its nightfall's thought of a move (else a hand at a fire); weighed alone at no fire; its hand up for the place at the end (a thought: worth proposing) | booleans |
 | `move_reads[].balance` | Its balance over its stay, the weighing's own | per mille |
@@ -1843,7 +1830,7 @@ bit. All values in per mille of a day of need unless said.
 | `move_reads[].there_read` | The same for the place: `notes_now`, `notes_other_season`, `tale`, `notes_and_tale`, `unknown_as_home` (nothing known of its food: weighed as home's) | string |
 | `move_reads[].here.raw`, `.heads`, `.young`, `.missing_permille`, `.share` | Home as read: the figure (what one gathers there a journée; what a mouth got, when heard; null unknown), the mouths counted there, those too young to gather, the share of the land around seen bare, what a mouth gets as the weighing counted it | per mille; counts; per mille |
 | `move_reads[].there.raw`, `.heads`, `.young`, `.missing_permille`, `.share` | The same for the place weighed | as above |
-| `move_reads[].rest`, `.food`, `.urgency`, `.ties` | A journée: what the place gives beside its food over home (its water); the food term (the mouth's share there less at home, raised by its urgency and its children's care); its urgency (thinness and fever); its ties | per mille |
+| `move_reads[].rest`, `.food`, `.urgency`, `.ties` | A journée: what the place gives beside its food over home (its water); the food term (the mouth's share there less at home, and its children's eating with it at its care; since 30 December 2026 no longer raised by its urgency); its urgency (thinness and fever: a measure, read by its doubt of a tale alone); its ties | per mille |
 | `move_reads[].held`, `.drawn` | The chance its belief of the place holds, and the share its draw read | per mille |
 | `move_reads[].stay`, `.attach` | The journées it expects to stay, discounted; the place lived, there less here, a journée | thousandths of a journée; per mille |
 | `move_reads[].once`, `.cost`, `.left` | What counts once, going against staying; of it the walk and settling; of it what it leaves of its own, weighed | per mille |
@@ -1882,8 +1869,8 @@ night, where each grown body (sixteen and more, the nights' own measure, `night_
 last, and for each pair of them how near; at each season's end, each mind's figure and its own
 by the rank of their ties, to read beside `circles` where each of a couple stands on the
 other's page. Written by `vivarium/src/couples.rs` from the nights probe's lays; a measure, no
-rule reads it and the run is the same to the bit. The couples the world wrote (`Body::spouse`)
-are marked, never used to choose what is counted.
+rule reads it and the run is the same to the bit. The partners (the observed pairs,
+`couples_observed`) are marked, never used to choose what is counted.
 
 | Key | Meaning | Unit |
 |---|---|---|
@@ -1892,7 +1879,7 @@ are marked, never used to choose what is counted.
 | `couples_lived.tiles.voice` | Within voice (`trials.imitate_tiles`) | tiles |
 | `couples_lived.days[]` | The journées elapsed at each counted night's dawn (the journée that night closes), in order: the index of every letter below | journées |
 | `couples_lived.bodies[]` | Each grown body, `[id, nights]`: one letter a night of `days`, by its last lay: `c` in its own campement (by the chain, `camps.chain_tiles`, D64), `o` in another's, `x` beyond every campement, `-` never lain down, `_` not in the measure that night (not grown yet, dead) | list of pairs |
-| `couples_lived.pairs[]` | Each pair of grown bodies ever written spouses or ever lain within voice, `[a, b, nights]`, the lower id first: one letter a night of `days`, the nearest scale that holds between their last lays: `s` side by side, `n` near, `v` within voice, `h` in one campement by the chain, `a` apart, `z` one of them never lay down, `_` one of them not in the measure. **Upper case when the world wrote them spouses that night** (either's `spouse` names the other: a man's first wife keeps naming him after he took a second). The pairs never written and never within voice are left out | list of triples |
+| `couples_lived.pairs[]` | Each pair of grown bodies ever partners or ever lain within voice, `[a, b, nights]`, the lower id first: one letter a night of `days`, the nearest scale that holds between their last lays: `s` side by side, `n` near, `v` within voice, `h` in one campement by the chain, `a` apart, `z` one of them never lay down, `_` one of them not in the measure. **Upper case when one is the other's partner that night** (the other of its latest observed pair, this dawn's included, `couples_observed`; lot 9 step 2, 30 December 2026: before, when the world wrote them spouses). The pairs never partners and never within voice are left out | list of triples |
 | `couples_lived.standings[]` | One a season's end, as `circles[]` | list of objects |
 | `couples_lived.standings[].day` | Journées elapsed by then; the hours and the refuge of each page are `circles[]`'s at the same `day` | journées |
 | `couples_lived.standings[].minds[]` | Each mind, `[body, figure, own]`: the one it turns to (`Mind::attachment`, the greatest refuge; `null` with none) and its own from the heaviest tie (`Mind::ranks`, nobody held dead, as the night's reading does) | list of triples |
@@ -1900,8 +1887,8 @@ are marked, never used to choose what is counted.
 | `couples_lived.pages[].day` | Journées elapsed by then | journées |
 | `couples_lived.pages[].minds[]` | Each mind holding a page, `[body, loss, of]`: its fear of losing in percent of a gain (`Mind::loss_percent`), and each person's page `[who, good, harm]`, `good` and `harm` one figure a need of `page_needs`. A gain or a loss of a need of its body, priced as its weighing prices it, written when it saw who caused it (through a thing: whoever it saw lay it or take it; through a body within reach: the hand that feeds it, those of its night), split among every cause, the share of a cause not seen written on nobody; faded as the notebook's hours on a dawn apart, kin as anyone. The harm is unweighed: read it times `loss` percent | thousandths of a per mille of a day of the mind's need |
 | `couples_lived.page_needs[]` | The needs a page is written in, in order: `hunger` (a meal, `shadow::FoodLaw`), `cold` (the night's cold a fire spares, read once an hour, split among the things burning within its warmth, each alike), `company` (the night's company, D53, split among those present), `own` (food it laid, eaten or taken by another's hand: its kilojoules as days of its need), `desire` (the act for two, D73: the desire it calmed, on the page of the person it was made with), `care` (a little one's need relieved by its hand, at its care, on the page of that little one: D69 amended 30 December 2026) | names |
-| `couples_lived.asks[]` | Each time a body turned to another for the act for two and that one had not turned to it (D73, the appreciation's lot 4a, 24 December 2026), `[tick, by, of, wed, felt]`: `wed` 1 when the world wrote them spouses then, `felt` the asker's desire then | ticks, ids, 0/1, per mille |
-| `couples_lived.acts[]` | Each act made to its end, `[tick, a, b, wed, calmed_a, calmed_b, night]`: the desire each body had that the act calmed (0: a body the other does not wake), `night` 1 in the dark hours. An ask with no act after it was not answered, or the act was cut | ticks, ids, 0/1, per mille, 0/1 |
+| `couples_lived.asks[]` | Each time a body turned to another for the act for two and that one had not turned to it (D73, the appreciation's lot 4a, 24 December 2026), `[tick, by, of, felt]`: `felt` the asker's desire then (until 30 December 2026 a fourth figure `wed`, the world's register, stood before `felt`: lot 9 step 6a, the world no longer marries) | ticks, ids, per mille |
+| `couples_lived.acts[]` | Each act made to its end, `[tick, a, b, calmed_a, calmed_b, night]`: the desire each body had that the act calmed (0: a body the other does not wake), `night` 1 in the dark hours (until 30 December 2026 a fourth figure `wed` stood before `calmed_a`). An ask with no act after it was not answered, or the act was cut | ticks, ids, per mille, 0/1 |
 | `couples_lived.page_moves.seen[]` | The door's counter since the start, by need of `page_needs`: the moves written, a person seen as a cause | counts |
 | `couples_lived.page_moves.several[]` | Of those, the moves with more than one person seen | counts |
 | `couples_lived.page_moves.own[]` | The moves of its own deed alone (what it gathered or laid itself) | counts |
@@ -1920,6 +1907,83 @@ runs): the written couples' nights by nearness against the other grown pairs not
 nights in a row, each woman of fertile years' nights with no spouse lying near, the two pages
 of each written couple (hours, refuge, rank, figure), the partings and reunions read from the
 nights, and those with two written spouses.
+
+## The couples as we observe them
+
+`couples_observed`, after `couples_lived` and before `trust` (30 December 2026, a measuring
+tool; the decision of 29 December 2026: no « married » box in any head, a couple is what we
+observe). An observed couple at a dawn is two grown bodies (sixteen and more, the nights' own
+measure, `night_classes`), each the one the other turns to (the figure of
+`couples_lived.standings`, `Brains::standings_held`: the greatest refuge of `Mind::attachment`,
+nobody held dead, read here at every dawn), whose last lays of the night were in one campement
+by the chain (`Campements::fire_by_chain`, `camps.chain_tiles`, D64: the `h` of
+`couples_lived.pairs` or nearer at the same fire). Written by `vivarium/src/observed.rs` from
+the nights probe's lays; no register is read (the world marries nobody since 30 December 2026,
+lot 9 step 6a: `last_dawn_also_written`, `written_last_dawn` and `written_not_observed` left
+with it). A measure: no rule and no brain reads it, and the run is the same to the bit.
+
+**A body's partner** (lot 9, step 2, 30 December 2026): the other of its latest observed pair,
+none while it was never observed in one. Every measure that means « the two of a couple »
+stands on it and no longer on the register: `night_classes.couples`, `place.partners`,
+`nights_apart`, `bilan.couples`, `conception.fathers` and `.held`, `belonging`, `heap`'s
+hours by the partner's food, the moves' `partner`, `couples_lived.pairs`' upper case, and
+`people[].partners` (after the start's own pairs), which the families and the years' tables
+read. Two bodies may each hold a different partner (one observed since with another); a pair
+is then counted once for each who holds it.
+
+**Two readings, told apart** (30 December 2026, a measuring tool; the run is the same to the
+bit). The reading above is the **« mutual refuge »** pairs: it keeps its keys and stays what a
+body's partner stands on. A study of a long run showed it both adds and hides (parent and
+child, two with no act; pairs with many acts together never counted), so each of its pairs now
+says its kind (`kin`, `acts`, `neither`; the kin are read from the world's register, the
+vivarium being the observer) and is written on its own line (`pairs[]`). A second reading
+stands beside it under `first_act`, the **« mutual first act partner »** pairs: at each dawn,
+two living grown bodies (the nights' own measure) neither of whom held more acts for two with
+anyone else than with the other over the last 16 journées (one season: a measure's window, no
+law of the world), with 2 acts together in that window at least. On a tie a body is in a pair
+with each of its equal firsts. `conception.fathers_first_act` is `conception.fathers` against
+this second reading.
+
+| Key | Meaning | Unit |
+|---|---|---|
+| `couples_observed.dawns` | The dawns counted | dawns |
+| `couples_observed.pairs_last_dawn` | The pairs observed at the last dawn | pairs |
+| `couples_observed.pair_dawns` | The pairs observed, summed over every dawn | pair-dawns |
+| `couples_observed.pairs_ever` | The distinct pairs observed at one dawn at least | pairs |
+| `couples_observed.median_dawns` | Their median length: the dawns each was observed, in a row or not (the lower of the two middle ones with an even count; 0 with none) | dawns |
+| `couples_observed.births` | The births of the run | births |
+| `couples_observed.births_of_observed` | Of them, those whose mother and the register's father were an observed pair at the last dawn before the birth | births |
+| `couples_observed.kinds_last_dawn.kin`, `.acts`, `.neither` | The « mutual refuge » pairs of the last dawn by kind: `kin` (direct kin by the world's register, `World::direct_kin`: parent, child, sibling, grandparent, grandchild), else `acts` (the two held one act for two together at least in the run, `Event::Embraced`), else `neither` | pairs |
+| `couples_observed.kinds_ever.kin`, `.acts`, `.neither` | The same over every pair ever observed (`pairs_ever`) | pairs |
+| `couples_observed.pairs[].a`, `.b` | Each « mutual refuge » pair ever observed, one line each: its two ids, the lower first | ids |
+| `couples_observed.pairs[].kind` | Its kind: `kin`, `acts` or `neither`, as above | |
+| `couples_observed.pairs[].first_dawn`, `.last_dawn`, `.dawns` | The day (from 1) the first dawn it was observed at opened, the same for the last, and the dawns it was observed at, in a row or not | day, day, dawns |
+| `couples_observed.pairs[].acts` | The acts for two the two held together in the whole run, observed then or not | acts |
+| `couples_observed.pairs[].children` | Their children by the register (one the mother, the other the father): those alive at a dawn of the run or born in it | children |
+| `couples_observed.pairs[].nights_one_campement` | The nights of the whole run both were grown and alive at the dawn and their last lays were in one campement by the chain | nights |
+| `couples_observed.pairs[].nights_within_2` | Of the nights both lay, those with the last lays within 2 tiles (a measure's reach) | nights |
+| `couples_observed.first_act.window_dawns`, `.least_acts` | The second reading's window (the acts ended since the sixteenth dawn before: sixteen journées, one season) and its floor of acts together in it. A measure's window and floor, no law of the world | dawns, acts |
+| `couples_observed.first_act.pairs_last_dawn`, `.pair_dawns`, `.pairs_ever`, `.median_dawns` | The same totals as above for the « mutual first act partner » pairs | pairs, pair-dawns, pairs, dawns |
+| `couples_observed.first_act.births_of_observed` | Of `births`, those whose mother and the register's father were a « mutual first act partner » pair at the last dawn before the birth | births |
+| `couples_observed.first_act.pairs[].a`, `.b`, `.first_dawn`, `.last_dawn`, `.dawns`, `.acts`, `.children`, `.nights_one_campement`, `.nights_within_2` | Each « mutual first act partner » pair ever seen, one line each, as `couples_observed.pairs[]` (no kind: the acts are their reading) | |
+
+## The doubt read from what was lived alike
+
+`doubt_alike`, after `couples_lived` (30 December 2026, `sim::brain::alike`, D66's amendment of
+that day). What a head doubts, it believes from its own lived rate over the other things of the
+same kind, « as likely as not » (500 per mille) only with nothing lived alike: in force for the
+asks of the act for two; counted in shadow, read by no choice, for the places it gathers at.
+
+| Field | Meaning | Unit |
+|---|---|---|
+| `doubt_alike.asks_by_state_seen[].state`, `.asks`, `.yes` | The asks of the act for two ended, by the state the asked one was seen in when the asker turned to it (one entry a state of `sim::brain::Shown`), and those answered | name, counts |
+| `doubt_alike.asks_new`, `asks_new_yes` | The asks of the act for two ended that were made of a person never asked, and those answered | counts |
+| `doubt_alike.asks_new_none` | Of `asks_new`, those made by a head with no other ask lived: 500 stays | count |
+| `doubt_alike.asks_new_prior_by_10[]` | What it believed at those asks (the head's asks of the other people, answered per mille, each person's count weighing by its occasions now), by steps of 10 per mille, 0 to 1,000 | counts |
+| `doubt_alike.asks_known`, `asks_known_yes` | The asks ended made of a person asked before, and those answered | counts |
+| `doubt_alike.askers` | At the run's end, the minds holding an act with someone | count |
+| `doubt_alike.partner_above_stranger_now`, `partner_above_stranger_half` | Of them, those whose partner of the most acts is believed likelier to answer than a person never asked: as the weighing reads it (both from its other asks), and as the half read it before (against 500) | counts |
+| `doubt_alike.food[].kind`, `.looks`, `.bore`, `.held_sum`, `.shadow_sum`, `.new_looks`, `.new_bore`, `.new_prior_sum`, `.new_none` | By kind: `looks` (the places read standing there, once a place and a journée in a row, believed bearing this kind, the read ending bearing or found bare; mates at it or a crop still coming tell neither) and `bore`; `held_sum` (what the weighing believed, its doubt of the place read at a half) and `shadow_sum` (the doubt read from its other places of the kind looked at since it saw the crop come on, bearing over all), per mille, summed over the looks; `new_looks`, `new_bore`, `new_prior_sum`, `new_none`: the same for the places wholly doubted (never gathered at), the shadow's prior alone, and the looks with nothing lived alike | counts, per mille summed |
 
 ## Trust counted (`--count-trust`)
 
@@ -1978,9 +2042,9 @@ a point of the same tick and tile as the one before replaces it.
 ## Beside the data: the hungry hours
 
 `NAME.hungry-hours.jsonl`, written beside `NAME.json` (27 December 2026), one JSON object a line:
-each hour a married body, awake, showed some hunger (`Condition::hunger_shown`) within a voice
-(`trials.imitate_tiles`) of food it remembers seeing its spouse lay, still lying; the hours
-`heap.married_hours_by_food_the_spouse_laid.and_hungry` counts. A measure read by no choice: it
+each hour a body with a partner, awake, showed some hunger (`Condition::hunger_shown`) within a voice
+(`trials.imitate_tiles`) of food it remembers seeing its partner lay, still lying; the hours
+`heap.hours_by_food_the_partner_laid.and_hungry` counts. A measure read by no choice: it
 tells why the body is not eating that food. The thing told is the nearest one still good to eat,
 else the nearest.
 
@@ -2055,7 +2119,7 @@ written before a key shows "—" in its column.
 ## Not in the file
 
 - The chronicle (on the full page, `--page full`), the map's picture, the families' pages (worked out from `people`:
-  mother, father, spouses, children), the ages table (worked out from `born_day` and `sex`).
+  mother, father, partners, children), the ages table (worked out from `born_day` and `sex`).
 - The camp's median position per day: the vivarium works it out once a year (`years[].camp`), not
   per day; the lab can take it from `positions` (the median of a tribe's bodies at noon). The
   presence grid (`presence`) and the positions (`positions`) are the two things sampled for the

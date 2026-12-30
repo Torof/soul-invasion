@@ -252,8 +252,6 @@ pub(super) struct Shared {
 /// 2026): by what it lived or was told, never by the world's register.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Kinship {
-    /// Its spouse: its own wedding, lived.
-    Spouse,
     /// One of its parents: born of her, or told by the parent.
     Parent,
     /// A child of its own: borne, seen newborn in its mother's arms when
@@ -301,6 +299,7 @@ impl Mind {
         let keep = i64::from(moving.circle_keep_permille.min(1000));
         self.own.retain(|c| alive(c.who));
         self.expecting.retain(|&(m, _)| alive(m));
+        self.others.forget(&alive);
         for c in self
             .own
             .iter_mut()
@@ -432,13 +431,10 @@ impl Mind {
         &mut self,
         world: &World,
         rules: &Content,
-        (spouse, man): (Option<BodyId>, bool),
+        man: bool,
         lived: &[Shared],
         (window, at): (i64, super::soi::At),
     ) -> u64 {
-        if let Some(s) = spouse {
-            self.learn_kin(s, Kinship::Spouse, world.body(s).map_or(0, Body::born_day));
-        }
         let mut expected = 0;
         let pregnancy = self.child.length(at);
         for s in lived {
@@ -471,7 +467,8 @@ impl Mind {
                     let began = born.saturating_sub(p);
                     (began.saturating_sub(window), began)
                 });
-            let his = span.is_some_and(|span| self.pages.acts_gave(span, &|w| w == carrier));
+            let his =
+                span.is_some_and(|span| !self.pages.acts_gave(span, &|w| w == carrier).is_empty());
             if let Some(at) = self
                 .expecting
                 .iter()
@@ -485,6 +482,9 @@ impl Mind {
             if his {
                 self.child.act(true, at);
                 self.learn_kin(s.who, Kinship::Child, born);
+                // The one he saw carrying it is its other parent to him
+                // ([`super::child::Others`]).
+                self.others.hold(s.who, carrier);
             }
         }
         expected
@@ -786,6 +786,28 @@ impl Mind {
         self.pages.before(who, good);
     }
 
+    /// Whether `who` is the one it holds as its refuge: its figure by
+    /// its own notebook ([`Mind::attachment`]), never the world's label
+    /// (lot 9, step 4, 30 December 2026: before, its readers read the
+    /// world's spouse).
+    pub(super) fn refuge_is(
+        &self,
+        world: &World,
+        rules: &Content,
+        body: &Body,
+        who: BodyId,
+    ) -> bool {
+        self.attachment(world, rules, body, &|_| true).figure == Some(who)
+    }
+
+    /// The tests' refuge: `who` in its notebook, with the memory of a
+    /// cycle of nights lain with it alone ([`Mind::lay_with`]).
+    #[cfg(test)]
+    pub(super) fn holds_as_refuge(&mut self, rules: &Content, who: BodyId) {
+        self.own.push(Close::new(who, 50_000, (false, false), 0));
+        self.lay_with(rules, who, 16_000);
+    }
+
     /// One of its own by who it is, as its notebook keeps it.
     pub(super) fn close(&self, who: BodyId) -> Option<&Close> {
         self.own.iter().find(|c| c.who == who)
@@ -1023,16 +1045,14 @@ mod tests {
     #[test]
     fn a_companion_is_held_by_what_was_lived_fed_it_holds_unfed_it_fades() {
         // The appreciation's lot 7 (29 December 2026): a tie that is no
-        // longer fed fades, the spouse's as anyone's. A wedding writes
-        // nothing in the notebook; it is known, that is all.
+        // longer fed fades, the companion's as anyone's. Nothing names
+        // it a spouse (30 December 2026: the world no longer marries).
         let mut rules = rules();
         rules.needs.company = crate::content::Company::placeholders();
         let (spouse, friend, sister) = (BodyId(1), BodyId(2), BodyId(3));
         let mut mind = Mind::new(Pos::new(0, 0));
         mind.sociable = 60;
-        mind.learn_kin(spouse, Kinship::Spouse, 0);
         mind.learn_kin(sister, Kinship::Sibling, 0);
-        assert!(mind.knows_kin(spouse, Kinship::Spouse));
         assert!(mind.close(spouse).is_none(), "nothing lived, not held");
         assert!(mind.close(sister).is_some_and(|c| c.kin));
         // The founders' nights: its page, and one it lay near, no hour
@@ -1083,7 +1103,6 @@ mod tests {
         assert!(mind.close(spouse).is_none() && mind.close(friend).is_none());
         assert!(mind.close(sister).is_some());
         assert_eq!(mind.refuge(&rules, spouse), 0);
-        assert!(mind.knows_kin(spouse, Kinship::Spouse), "still known");
     }
 
     #[test]

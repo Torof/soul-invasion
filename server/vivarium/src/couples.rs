@@ -2,14 +2,15 @@
 //! the measuring tool, before any law changes). The JSON's
 //! `couples_lived` block: each night, where each grown body lay last
 //! ([`crate::nights::NightsProbe`]'s lays, sixteen and more), and for
-//! each pair of them how near they lay, whether the world wrote them
-//! spouses that night ([`sim::Body::spouse`], either's) or not; and at
+//! each pair of them how near they lay, whether one is the other's
+//! partner that night ([`crate::observed::Observed::partner`]: the other
+//! of its latest observed pair; lot 9, step 2) or not; and at
 //! each season's end, each mind's figure and its own in the order of
 //! their ties ([`sim::brain::Brains::standings_held`]), to read beside
 //! `circles` where each stands on the other's page.
 //!
 //! How near, by the scales the code already has, the nearest that holds:
-//! side by side (`place.bond_felt_tiles`, the spouse's presence felt),
+//! side by side (`place.bond_felt_tiles`, the other's presence felt),
 //! near (`moving.circle_near_tiles`, the night that counts on a page),
 //! within voice (`trials.imitate_tiles`), at one hearth (their lays in
 //! one campement by the chain, `camps.chain_tiles`, D64), else apart. A
@@ -44,8 +45,6 @@ pub struct Lain {
     pub fire: Option<Pos>,
     /// That campement is its own.
     pub own: bool,
-    /// Whom the world wrote its spouse.
-    pub spouse: Option<BodyId>,
 }
 
 /// The couples as they live ([`crate::Report::night_classes`] holds it).
@@ -66,13 +65,12 @@ pub struct Lived {
     /// The counter of the pages' door, since the start.
     tally: PagesTally,
     /// Each turning to another for the act for two (the appreciation's
-    /// lot 4a, `sim::desire`): the tick, who, to whom, whether the world
-    /// wrote them spouses then, and the desire of who turned, per mille.
-    asks: Vec<[u64; 5]>,
+    /// lot 4a, `sim::desire`): the tick, who, to whom, and the desire of
+    /// who turned, per mille.
+    asks: Vec<[u64; 4]>,
     /// Each act for two ended: the tick, who turned first, who answered,
-    /// whether the world wrote them spouses then, what it calmed of each
-    /// (per mille), and whether it was night.
-    acts: Vec<[u64; 7]>,
+    /// what it calmed of each (per mille), and whether it was night.
+    acts: Vec<[u64; 6]>,
 }
 
 /// A body's night: at its own campement, at another's, out, never lain.
@@ -86,8 +84,9 @@ fn body_letter(l: &Lain) -> u8 {
 }
 
 /// A pair's night, the nearest scale that holds, `a` apart, `z` when one
-/// never lay down; upper case when the world wrote them spouses.
-fn pair_letter(one: &Lain, other: &Lain, scales: Scales) -> u8 {
+/// never lay down; upper case when `partners`: one is the other's partner
+/// ([`crate::observed::Observed::partner`]).
+fn pair_letter(one: &Lain, other: &Lain, scales: Scales, partners: bool) -> u8 {
     let letter = match (one.at, other.at) {
         (Some(here), Some(there)) => {
             let (dx, dy) = (i64::from(here.x - there.x), i64::from(here.y - there.y));
@@ -106,7 +105,7 @@ fn pair_letter(one: &Lain, other: &Lain, scales: Scales) -> u8 {
         }
         _ => b'z',
     };
-    if one.spouse == Some(other.id) || other.spouse == Some(one.id) {
+    if partners {
         letter.to_ascii_uppercase()
     } else {
         letter
@@ -115,8 +114,15 @@ fn pair_letter(one: &Lain, other: &Lain, scales: Scales) -> u8 {
 
 impl Lived {
     /// A dawn, `day` journées elapsed: the night counted, from where each
-    /// grown body lay last (`lain`, by id).
-    pub fn dawn(&mut self, day: u64, scales: Scales, lain: &[Lain]) {
+    /// grown body lay last (`lain`, by id), `partner` naming each body's
+    /// partner after this dawn ([`crate::observed::Observed::partner`]).
+    pub fn dawn(
+        &mut self,
+        day: u64,
+        scales: Scales,
+        lain: &[Lain],
+        partner: impl Fn(BodyId) -> Option<BodyId>,
+    ) {
         self.scales = scales;
         let night = self.days.len();
         self.days.push(day);
@@ -127,7 +133,8 @@ impl Lived {
             for b in &lain[i + 1..] {
                 let ours = self.pairs.entry((a.id, b.id)).or_default();
                 ours.resize(night, b'_');
-                ours.push(pair_letter(a, b, scales));
+                let partners = partner(a.id) == Some(b.id) || partner(b.id) == Some(a.id);
+                ours.push(pair_letter(a, b, scales, partners));
             }
         }
     }
@@ -145,16 +152,16 @@ impl Lived {
     }
 
     /// One turned to another for the act for two (`sim::desire`).
-    pub fn asked(&mut self, row: [u64; 5]) {
+    pub fn asked(&mut self, row: [u64; 4]) {
         self.asks.push(row);
     }
 
     /// An act for two ended (`sim::desire`).
-    pub fn embraced(&mut self, row: [u64; 7]) {
+    pub fn embraced(&mut self, row: [u64; 6]) {
         self.acts.push(row);
     }
 
-    /// The JSON block: the pairs ever written spouses or ever lain within
+    /// The JSON block: the pairs ever partners or ever lain within
     /// voice, the others left out.
     #[must_use]
     pub fn json(&self) -> Value {
@@ -246,24 +253,23 @@ impl Lived {
 mod tests {
     use super::*;
 
-    fn lain(id: u32, x: Option<i32>, fire: Option<i32>, spouse: Option<u32>) -> Lain {
+    fn lain(id: u32, x: Option<i32>, fire: Option<i32>) -> Lain {
         Lain {
             id: BodyId(id),
             at: x.map(|x| Pos::new(x, 0)),
             fire: fire.map(|f| Pos::new(f, 0)),
             own: fire == Some(0),
-            spouse: spouse.map(BodyId),
         }
     }
 
     #[test]
-    fn a_pair_s_night_is_the_nearest_scale_and_written_spouses_in_upper_case() {
+    fn a_pair_s_night_is_the_nearest_scale_and_partners_in_upper_case() {
         let s = Scales {
             side: 1,
             near: 4,
             voice: 12,
         };
-        let a = lain(1, Some(0), Some(0), Some(2));
+        let a = lain(1, Some(0), Some(0));
         let cases = [
             (Some(1), Some(0), b'S'),
             (Some(4), Some(0), b'N'),
@@ -274,10 +280,9 @@ mod tests {
             (None, None, b'Z'),
         ];
         for (x, fire, letter) in cases {
-            let b = lain(2, x, fire, None);
-            assert_eq!(pair_letter(&a, &b, s), letter, "{x:?} {fire:?}");
-            let c = lain(3, x, fire, None);
-            assert_eq!(pair_letter(&a, &c, s), letter.to_ascii_lowercase());
+            let b = lain(2, x, fire);
+            assert_eq!(pair_letter(&a, &b, s, true), letter, "{x:?} {fire:?}");
+            assert_eq!(pair_letter(&a, &b, s, false), letter.to_ascii_lowercase());
         }
     }
 
@@ -289,12 +294,9 @@ mod tests {
             voice: 12,
         };
         let mut lived = Lived::default();
-        let (a, b) = (
-            lain(1, Some(0), Some(0), None),
-            lain(2, Some(3), Some(0), None),
-        );
-        lived.dawn(1, s, &[a, b]);
-        lived.dawn(2, s, &[a, b, lain(3, Some(500), None, None)]);
+        let (a, b) = (lain(1, Some(0), Some(0)), lain(2, Some(3), Some(0)));
+        lived.dawn(1, s, &[a, b], |_| None);
+        lived.dawn(2, s, &[a, b, lain(3, Some(500), None)], |_| None);
         let v = lived.json();
         assert_eq!(v["days"], json!([1, 2]));
         assert_eq!(v["bodies"], json!([[1, "cc"], [2, "cc"], [3, "_x"]]));

@@ -66,7 +66,7 @@ struct Record {
 /// What the absent is to its kin, as the JSON says it.
 fn tie_name(tie: Tie) -> &'static str {
     match tie {
-        Tie::Spouse => "spouse",
+        Tie::Refuge => "refuge",
         Tie::Child => "child",
         Tie::Parent => "parent",
     }
@@ -112,7 +112,7 @@ pub struct SearchProbe {
     /// Lost long, believed dead (7 December 2026): the day, who believed,
     /// the absent, what it was to it, the nights since seen, whether a
     /// spouse's link was undone, and whether it was dead indeed.
-    assumed: Vec<(u64, BodyId, BodyId, Tie, u32, bool, bool)>,
+    assumed: Vec<(u64, BodyId, BodyId, Tie, u32, bool)>,
     /// Believed dead, back at the fire: the day, who saw, who came back,
     /// the nights.
     came_back: Vec<(u64, BodyId, BodyId, u32)>,
@@ -183,7 +183,7 @@ impl SearchProbe {
                     // record says the listener and the dead.
                     let record = Record {
                         quiet: Some("told_dead"),
-                        ..self.record(world, brains, (*who, *body), Tie::Spouse, 0)
+                        ..self.record(world, brains, (*who, *body), Tie::Refuge, 0)
                     };
                     self.records.push(record);
                 }
@@ -255,14 +255,9 @@ impl SearchProbe {
                     self.infants_seen += 1;
                     self.infants_seen_after += after;
                 }
-                SearchStep::AssumedDead {
-                    tie,
-                    nights,
-                    widowed,
-                } => {
+                SearchStep::AssumedDead { tie, nights } => {
                     let dead = world.body(*who).is_none();
-                    self.assumed
-                        .push((day, *body, *who, tie, nights, widowed, dead));
+                    self.assumed.push((day, *body, *who, tie, nights, dead));
                 }
                 SearchStep::CameBack { nights } => {
                     self.came_back.push((day, *body, *who, nights));
@@ -523,17 +518,15 @@ impl SearchProbe {
             "records": self.records.iter().map(|r| self.record_json(r)).collect::<Vec<_>>(),
             "assumed_dead": {
                 "count": self.assumed.len(),
-                "truly_dead": self.assumed.iter().filter(|a| a.6).count(),
-                "alive": self.assumed.iter().filter(|a| !a.6).count(),
-                "widowed": self.assumed.iter().filter(|a| a.5).count(),
+                "truly_dead": self.assumed.iter().filter(|a| a.5).count(),
+                "alive": self.assumed.iter().filter(|a| !a.5).count(),
                 "records": self.assumed.iter().map(|a| json!({
                     "day": a.0,
                     "body": a.1.0,
                     "absent": a.2.0,
                     "absent_is_kin_s": tie_name(a.3),
                     "nights": a.4,
-                    "widowed": a.5,
-                    "truly_dead": a.6,
+                    "truly_dead": a.5,
                 })).collect::<Vec<_>>(),
             },
             "came_back": {
@@ -587,7 +580,7 @@ mod tests {
             &brains,
             &[
                 told(SearchStep::Noticed {
-                    tie: Tie::Spouse,
+                    tie: Tie::Refuge,
                     nights: 2,
                     said: true,
                     kin: 3,
@@ -595,7 +588,7 @@ mod tests {
                 }),
                 told(SearchStep::Begun {
                     tiles: 40,
-                    tie: Tie::Spouse,
+                    tie: Tie::Refuge,
                     nights: 2,
                     said: true,
                     to: Pos::new(4, 4),
@@ -633,7 +626,7 @@ mod tests {
         assert_eq!(records[1]["not_noticed_because"], "within_usual_absence");
         assert_eq!(json["not_noticed"]["within_usual_absence"], 1);
         assert_eq!(records[0]["absent"]["id"], 2);
-        assert_eq!(records[0]["absent_is_kin_s"], "spouse");
+        assert_eq!(records[0]["absent_is_kin_s"], "refuge");
         assert_eq!(records[0]["noticers"], 3);
         assert_eq!(records[0]["nights_since_seen"], 2);
         assert_eq!(records[0]["said_where"], true);

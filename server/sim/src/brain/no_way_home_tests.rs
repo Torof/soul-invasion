@@ -81,10 +81,6 @@ fn no_way_home_known_is_weighed_as_such_and_hunger_is_heard_on_the_way_home() {
         .expect("open ground near");
     // Its spouse at their camp: home is where it sleeps tonight.
     let spouse = world.spawn_body(camp);
-    let index = |world: &World, b| world.bodies.iter().position(|x| x.id() == b).unwrap();
-    let (i, j) = (index(&world, id), index(&world, spouse));
-    world.bodies[i].spouse = Some(spouse);
-    world.bodies[j].spouse = Some(id);
     let mut brains = Brains::new(7);
     brains.adopt_at(&world, &rules, id, camp);
     brains.adopt_at(&world, &rules, spouse, camp);

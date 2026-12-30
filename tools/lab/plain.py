@@ -594,7 +594,7 @@ def couples_html(d):
     the mornings a woman could conceive, whether her husband was near."""
     seen, formed_start, formed_later = set(), 0, 0
     for p in d.get("people", []):
-        for sp in p.get("spouses") or []:
+        for sp in p.get("partners") or []:
             pair = tuple(sorted((p.get("id"), sp.get("id"))))
             if pair in seen:
                 continue

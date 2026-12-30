@@ -1,9 +1,10 @@
 //! Whose the things are by the effort seen, and what each expects of
 //! what another brings, in shadow (D80, 26 December 2026): the JSON's
-//! `belonging` block. At each dawn, for each living body the world wrote
-//! a living spouse to, what its mind holds ([`Brains::belonging`]): the
+//! `belonging` block. At each dawn, for each living body with a living
+//! partner ([`Observed::partner`], the other of its latest observed
+//! pair; lot 9, step 2), what its mind holds ([`Brains::belonging`]): the
 //! things it put effort into or saw effort put into, with its own
-//! effort, its spouse's and the others', and what it expects of what
+//! effort, its partner's and the others', and what it expects of what
 //! each one brings. Read by no choice; nothing here is recomputed.
 //!
 //! **The world's truth, read here only and named so**: who lies within
@@ -14,8 +15,8 @@
 //! that truly laid into each heap of food lying: the heaps two hands or
 //! more fed (`heaps`), each laying of food by how near a heap of the
 //! same food another hand fed lay (`layings_near_another_s`: whether
-//! the tile is what keeps two hands apart), and the bites a married
-//! body ate off a lying heap its spouse fed (`bites_off_spouse_fed`).
+//! the tile is what keeps two hands apart), and the bites a body
+//! ate off a lying heap its partner fed (`bites_off_partner_fed`).
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -24,6 +25,8 @@ use sim::brain::Brains;
 use sim::brain::belong::Thing;
 use sim::content::Content;
 use sim::{BodyId, Event, ItemId, Place, Pos, World};
+
+use crate::observed::Observed;
 
 /// How far a body lying counts as near at dawn, in tiles (the measure's
 /// own: the grain of a campement in the probes of the moves).
@@ -43,7 +46,7 @@ pub struct BelongProbe {
     /// food another hand fed on the very tile, within one tile, within
     /// three (each counted in the wider ones too).
     near: [u64; 4],
-    /// The bites a married body ate off a lying heap its spouse fed,
+    /// The bites a body ate off a lying heap its partner fed,
     /// their grams, and those of them off a heap it fed too.
     bites: [u64; 3],
 }
@@ -60,13 +63,14 @@ fn alive(world: &World, id: BodyId) -> bool {
 
 impl BelongProbe {
     /// A tick's events, after the brains thought: at dawn, one row a
-    /// married body.
+    /// body with a partner.
     pub fn tick(
         &mut self,
         (world, brains, content): (&World, &Brains, &Content),
+        observed: &Observed,
         events: &[Event],
     ) {
-        self.hands_of(world, content, events);
+        self.hands_of((world, content), observed, events);
         let Some(day) = events.iter().find_map(|e| match e {
             Event::DayStarted { day } => Some(*day),
             _ => None,
@@ -74,10 +78,10 @@ impl BelongProbe {
             return;
         };
         for body in world.bodies() {
-            let (id, Some(spouse)) = (body.id(), body.spouse()) else {
+            let (id, Some(partner)) = (body.id(), observed.partner(body.id())) else {
                 continue;
             };
-            if !alive(world, id) || !alive(world, spouse) {
+            if !alive(world, id) || !alive(world, partner) {
                 continue;
             }
             let Some(held) = brains.belonging(world, content, id) else {
@@ -114,7 +118,7 @@ impl BelongProbe {
             self.rows.push(json!({
                 "day": day,
                 "body": id.0,
-                "spouse": spouse.0,
+                "partner": partner.0,
                 "near": near,
                 "things": things,
                 "expects": held.expects.iter().map(|&(who, chance)| json!([who.0, chance])).collect::<Vec<_>>(),
@@ -126,7 +130,12 @@ impl BelongProbe {
     /// a thing set down is its layer's, a laying onto what lies there
     /// (a heap joined, a pile told gone and there again as it grew) one
     /// more hand of it; taken up or gone, it is no heap any more.
-    fn hands_of(&mut self, world: &World, content: &Content, events: &[Event]) {
+    fn hands_of(
+        &mut self,
+        (world, content): (&World, &Content),
+        observed: &Observed,
+        events: &[Event],
+    ) {
         let food = |material: &str| content.material(material).is_some_and(|m| m.food.is_some());
         let mut lifted: BTreeMap<(ItemId, BodyId), BTreeSet<BodyId>> = BTreeMap::new();
         for event in events {
@@ -176,9 +185,10 @@ impl BelongProbe {
                     let lying = world
                         .item(*item)
                         .is_none_or(|i| matches!(i.place(), Place::Ground { .. }));
-                    let spouse = world.body(*body).and_then(sim::Body::spouse);
-                    if let (true, Some(spouse), Some(hands)) = (lying, spouse, self.hands.get(item))
-                        && hands.contains(&spouse)
+                    let partner = observed.partner(*body);
+                    if let (true, Some(partner), Some(hands)) =
+                        (lying, partner, self.hands.get(item))
+                        && hands.contains(&partner)
                     {
                         self.bites[0] += 1;
                         self.bites[1] += u64::from(*grams);
@@ -271,7 +281,7 @@ impl BelongProbe {
                 "within_1": self.near[2],
                 "within_3": self.near[3],
             },
-            "bites_off_spouse_fed": {
+            "bites_off_partner_fed": {
                 "bites": self.bites[0],
                 "grams": self.bites[1],
                 "of_a_heap_it_fed_too": self.bites[2],

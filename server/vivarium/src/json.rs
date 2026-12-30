@@ -27,7 +27,7 @@ use crate::{
 };
 
 /// The top-level keys, in the order they are written.
-const ORDER: [&str; 28] = [
+const ORDER: [&str; 27] = [
     "meta",
     "years",
     "seasons",
@@ -44,7 +44,6 @@ const ORDER: [&str; 28] = [
     "moving",
     "hands",
     "settlements",
-    "partings",
     "home_changes",
     "nights_apart",
     "nights_out",
@@ -256,27 +255,6 @@ impl Report {
         )
     }
 
-    /// Each parting with its couple's dawns before it (24 November 2026).
-    fn partings_json(&self) -> Value {
-        Value::Array(
-            self.partings
-                .iter()
-                .map(|p| {
-                    json!({
-                        "day": p.day,
-                        "pair": [p.pair[0].0, p.pair[1].0],
-                        "dawns": p.dawns.iter().map(|d| json!({
-                            "day": d.day,
-                            "apart": d.apart,
-                            "from_home": d.from_home,
-                            "homes_apart": d.homes_apart,
-                        })).collect::<Vec<_>>(),
-                    })
-                })
-                .collect(),
-        )
-    }
-
     /// The fertile couples' dawns by age-year, together or apart and why
     /// (24 November 2026).
     fn nights_apart_json(&self) -> Value {
@@ -404,14 +382,13 @@ impl Report {
                 "water_permille": f.water,
                 "mine_permille": f.mine,
             })).collect::<Vec<_>>(),
-            "surprised": m.surprised.iter().map(|&(day, body, tribe, gain, stayers, gathered, spouse)| json!({
+            "surprised": m.surprised.iter().map(|&(day, body, tribe, gain, stayers, gathered)| json!({
                 "day": day,
                 "body": id(body),
                 "tribe": tribe_name(tribe).to_string(),
                 "gain_permille": gain,
                 "stayers": stayers,
                 "stayers_gathered_permille": gathered,
-                "spouse_took_it": spouse,
             })).collect::<Vec<_>>(),
             "pushed": m.pushed.iter().map(|(&(tribe, year), &(dawns, pushed))| json!({
                 "tribe": tribe_name(tribe).to_string(),
@@ -464,7 +441,7 @@ impl Report {
     }
 
     /// The moves called at the fire (D56, amended 24 November 2026): each
-    /// listener's balance, trust, home grade and spouse, and whether it
+    /// listener's balance, trust, home grade and partner, and whether it
     /// joined.
     fn move_calls_json(&self) -> Value {
         Value::Array(
@@ -475,7 +452,7 @@ impl Report {
                         "day": c.day,
                         "tribe": tribe_name(c.tribe).to_string(),
                         "caller": id(c.caller),
-                        "caller_spouse": c.caller_spouse.map(id),
+                        "caller_partner": c.caller_partner.map(id),
                         "caller_home_fare_permille": c.caller_home_fare,
                         "kept_from": c.from.map(id),
                         "camp": pos(c.camp),
@@ -483,9 +460,9 @@ impl Report {
                         "tiles": (i64::from(c.to.x - c.camp.x).pow(2) + i64::from(c.to.y - c.camp.y).pow(2)).isqrt(),
                         "gain_permille": c.gain,
                         "alone": c.alone,
-                        "weighed": c.weighed.iter().map(|(w, spouse)| json!({
+                        "weighed": c.weighed.iter().map(|(w, partner)| json!({
                             "body": id(w.body),
-                            "spouse": spouse.map(id),
+                            "partner": partner.map(id),
                             "balance_permille": w.balance,
                             "trust": w.trust,
                             "held_permille": w.held,
@@ -532,9 +509,9 @@ impl Report {
                             "with": w.with.map(id),
                             "reread_permille": w.reread,
                         })),
-                        "unheard": c.unheard.iter().map(|(b, why, spouse)| json!({
+                        "unheard": c.unheard.iter().map(|(b, why, partner)| json!({
                             "body": id(*b),
-                            "spouse": spouse.map(id),
+                            "partner": partner.map(id),
                             "why": match why {
                                 Unheard::Before => "before",
                                 Unheard::Child => "child",
@@ -597,7 +574,6 @@ impl Report {
             "land_food": self.land_food.json(),
             "relief": self.relief_json(),
         });
-        value["partings"] = self.partings_json();
         value["home_changes"] = self.home_changes_json();
         value["nights_apart"] = self.nights_apart_json();
         value["nights_out"] = self.nights_out_json();
@@ -846,6 +822,13 @@ impl Report {
         // --- the couples as they live (24 December 2026): last ---
         out.push_str(",\n  \"couples_lived\": ");
         layout(&self.night_classes.lived.json(), 1, &mut out);
+        // --- the couples as we observe them (30 December 2026) ---
+        out.push_str(",\n  \"couples_observed\": ");
+        layout(&self.night_classes.observed.json(), 1, &mut out);
+        // --- the doubt read from what was lived alike (30 December
+        // 2026): last ---
+        out.push_str(",\n  \"doubt_alike\": ");
+        layout(&self.doubt_alike, 1, &mut out);
         // --- trust counted (9 December 2026): last, with --count-trust ---
         if self.trust.on {
             out.push_str(",\n  \"trust\": ");
@@ -1074,17 +1057,11 @@ impl Report {
     fn couples_of_year(&self, tribe: u8, year: u64, per_year: u64) -> Value {
         let in_year = |day: u64| day > (year - 1) * per_year && day <= year * per_year;
         let of_tribe = self.people.iter().filter(|(_, p)| p.tribe == tribe);
-        // Each parting is the two's: counted by the lower id.
-        let parted = of_tribe
-            .clone()
-            .flat_map(|(&me, p)| p.partings.iter().map(move |&(day, other)| (me, day, other)))
-            .filter(|&(me, day, other)| in_year(day) && me < other)
-            .count();
         let taken_again = of_tribe
-            .flat_map(|(_, p)| p.couplings.iter().skip(1))
+            .flat_map(|(_, p)| p.partners.iter().skip(1))
             .filter(|&&(day, _)| in_year(day))
             .count();
-        json!({"parted": parted, "taken_again": taken_again})
+        json!({"taken_again": taken_again})
     }
 
     fn years_json(&self) -> Value {
@@ -1125,7 +1102,7 @@ impl Report {
                     "intervals_days": y.intervals_days,
                     "interval_days_mean": interval_days,
                     "fifteen": {"turned": y.fifteen.1, "alive": y.fifteen.0},
-                    "fertile_women": {"total": y.fertile.1, "without_spouse": y.fertile.0},
+                    "fertile_women": {"total": y.fertile.1, "without_partner": y.fertile.0},
                     "trials": y.trials,
                     "kept": y.kept,
                     "copied": y.copied,
@@ -1230,11 +1207,6 @@ impl Report {
             "nights": person.company.0,
             "alone": person.company.1,
         });
-        let parted: Vec<Value> = person
-            .partings
-            .iter()
-            .map(|(day, spouse)| json!({"day": day, "id": id(*spouse)}))
-            .collect();
         let mut row = json!({
             "id": id(body),
             "name": name(&self.people, body),
@@ -1250,7 +1222,7 @@ impl Report {
             "died": died,
             "mother": person.mother.map(id),
             "father": person.father.map(id),
-            "spouses": person.couplings.iter().map(|(day, spouse)| json!({"day": day, "id": id(*spouse)})).collect::<Vec<_>>(),
+            "partners": person.partners.iter().map(|(day, partner)| json!({"day": day, "id": id(*partner)})).collect::<Vec<_>>(),
             "children": person.children.len(),
             "lost": person.lost,
             "will": person.will,
@@ -1294,7 +1266,6 @@ impl Report {
             "lines": lines,
         });
         // Beside the macro: one more key passes its recursion limit.
-        row["parted"] = Value::Array(parted);
         row["fat_by_journee"] = self.fat_by_journee(person);
         row
     }

@@ -24,8 +24,10 @@
 //! trip it chose, [`sim::brain::Mind::on_trip`], when the light ended);
 //! 6 by alone or in company (another body lain within `camps.chain_tiles`)
 //! and with a fire or without (a fire's warmth felt when it lay down);
-//! 5 by whose campement it is (its spouse's, a parent's, another's).
-//! Separately, each couple's night: side by side (its last lays within
+//! 5 by whose campement it is (its partner's, a parent's, another's).
+//! Separately, each couple's night (a body and its partner, the other of
+//! its latest observed pair at the dawns before,
+//! [`crate::observed::Observed::partner`]; lot 9, step 2): side by side (its last lays within
 //! `place.bond_felt_tiles`), or apart, and then which one left its own
 //! campement. A measure: no rule reads it.
 
@@ -102,7 +104,8 @@ struct Tally {
     chosen: u64,
     /// Alone or in company, without or with a fire (6).
     company: [[u64; 2]; 2],
-    /// Whose campement (5): a spouse's, a parent's, another's.
+    /// Whose campement (5): its partner's
+    /// ([`crate::observed::Observed::partner`]), a parent's, another's.
     whose: [u64; 3],
 }
 
@@ -131,6 +134,9 @@ pub struct NightsProbe {
     couples: Couples,
     /// The couples as they live ([`crate::couples`], 24 December 2026).
     pub lived: crate::couples::Lived,
+    /// The couples as we observe them ([`crate::observed`], 30 December
+    /// 2026).
+    pub observed: crate::observed::Observed,
 }
 
 /// The straight distance's square between two tiles.
@@ -303,7 +309,7 @@ impl NightsProbe {
                 let has = |o: Option<BodyId>| {
                     o.is_some_and(|o| camp.is_some_and(|c| c.members.contains(&o)))
                 };
-                let i = if has(b.spouse()) {
+                let i = if has(self.observed.partner(id)) {
                     0
                 } else if has(b.mother()) || has(b.father()) {
                     1
@@ -313,9 +319,8 @@ impl NightsProbe {
                 t.whose[i] += 1;
             }
         }
-        for (&id, n) in &self.open {
-            let Some(b) = alive(id) else { continue };
-            let Some(s) = b.spouse().filter(|&s| s > id) else {
+        for (id, s) in self.observed.couples() {
+            let Some(n) = self.open.get(&id).filter(|_| alive(id).is_some()) else {
                 continue;
             };
             let Some(m) = self.open.get(&s).filter(|_| alive(s).is_some()) else {
@@ -365,7 +370,7 @@ impl NightsProbe {
             .open
             .iter()
             .filter_map(|(&id, n)| {
-                let b = world
+                world
                     .body(id)
                     .filter(|b| b.condition().vitality.points() > 0)?;
                 let last = n.lays.last();
@@ -375,12 +380,25 @@ impl NightsProbe {
                     at: last.map(|l| l.at),
                     fire,
                     own: last.is_some_and(|l| l.spot == Spot::Camp),
-                    spouse: b.spouse(),
                 })
             })
             .collect();
         let day = world.tick().0 / world.calendar().ticks_per_day().max(1);
-        self.lived.dawn(day, scales, &lain);
+        let figures = brains
+            .standings_held(world, content)
+            .into_iter()
+            .filter_map(|(id, figure, _)| Some((id, figure?)))
+            .collect();
+        for b in world.bodies() {
+            if let (Some(mother), Some(father)) = (b.mother(), b.father()) {
+                self.observed.child(b.id(), mother, father);
+            }
+        }
+        self.observed
+            .dawn(day + 1, &lain, &figures, |a, b| world.direct_kin(a, b));
+        let observed = &self.observed;
+        self.lived
+            .dawn(day, scales, &lain, |id| observed.partner(id));
     }
 
     /// The JSON block.
@@ -400,7 +418,7 @@ impl NightsProbe {
                 v["chosen_in_light"] = json!(t.chosen);
             }
             if i == 4 {
-                v["spouse_s"] = json!(t.whose[0]);
+                v["partner_s"] = json!(t.whose[0]);
                 v["parent_s"] = json!(t.whose[1]);
                 v["other_s"] = json!(t.whose[2]);
             }

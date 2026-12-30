@@ -467,7 +467,6 @@ mod tests {
         w.tick.0 = per_day / 2;
         let me = w.spawn_body(home);
         let other = w.spawn_body(there);
-        assert_eq!(w.body(me).unwrap().spouse(), None);
         let mut mind = Mind::new(home);
         mind.attach = 100;
         mind.own.push(Close {
@@ -553,7 +552,6 @@ mod tests {
         let per_day = w.calendar().ticks_per_day();
         let me = w.spawn_body(home);
         let other = w.spawn_body(there);
-        assert_eq!(w.body(me).unwrap().spouse(), None);
         let mut mind = Mind::new(home);
         mind.attach = 100;
         mind.own.push(Close {

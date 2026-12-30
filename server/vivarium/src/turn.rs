@@ -56,19 +56,11 @@ impl Turn {
         }
     }
 
-    /// Before the step: a spouse believed dead, or one back who finds
-    /// itself so (D49, amended 7 December 2026), its link undone and told
-    /// as a parting in `events`; and the homes the minds hold, told
-    /// before each dawn (D49, amended 24 November 2026: spouses part by
-    /// their homes, not by where they slept), with their campements and
+    /// Before the step: the homes the minds hold, told before each dawn
+    /// (D49, amended 24 November 2026), with their campements and
     /// fires (D64) and the things they remember (block 2, lot B1: a piece
     /// of dead wood none remembers goes back into the ground at dawn).
-    pub fn open(&mut self, world: &mut World, brains: &mut Brains, events: &mut Vec<Event>) {
-        for (a, b) in brains.take_unlinked() {
-            if world.unlink(a, b) {
-                events.push(Event::Parted { a, b });
-            }
-        }
+    pub fn open(&mut self, world: &mut World, brains: &Brains) {
         let first_camps = !self.camps_told && brains.campements().camps().next().is_some();
         if (world.tick().0 + 1).is_multiple_of(self.ticks_per_day) || first_camps {
             self.camps_told = true;
@@ -165,7 +157,7 @@ impl Turn {
         seen: &mut Seen<'_>,
     ) {
         events.clear();
-        self.open(world, brains, events);
+        self.open(world, brains);
         self.strike(world, brains, content);
         self.step(world, content, events);
         for event in events.iter() {

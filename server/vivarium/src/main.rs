@@ -29,7 +29,7 @@ vivarium [options]   runs a world of the simulation headless and accelerated,
                            with their mothers, couples close in age, some
                            unwed, reserves unequal, a few women with child;
                            or the founders of lot 3 C, grown of --ages all
-                           wed the first evening, reserves full. --ages,
+                           paired at the start, reserves full. --ages,
                            --children and --infants mean the founders
   --ages LO-HI             the founders' ages, spread from LO to HI years
                            (default 18-40; 20-20 for a couple of 20)

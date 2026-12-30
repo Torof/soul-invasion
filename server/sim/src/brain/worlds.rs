@@ -281,7 +281,7 @@ pub(super) fn ties_in(
     // to the unions here and there, in millionths.
     let mut people: Vec<Person> = Vec::new();
     let mut figure_near = (0i128, 0i128);
-    let mut children: Vec<(Lives, u64, u64)> = Vec::new();
+    let mut children: Vec<(BodyId, Lives, u64, u64)> = Vec::new();
     let mut seen_us: Vec<Lives> = Vec::new();
     for c in Close::circle(own, rules).filter(|c| c.who != id && (w.alive)(c.who)) {
         let Some(l) = lives(c.who) else {
@@ -307,7 +307,7 @@ pub(super) fn ties_in(
             let age = days * 1000 / u64::from(world.calendar().days_per_age_year().max(1));
             let care = super::care_permille(rules, mind, age);
             if care > 0 {
-                children.push((l, care, age));
+                children.push((c.who, l, care, age));
             }
         }
         people.push(Person {
@@ -363,13 +363,15 @@ pub(super) fn ties_in(
     // its care: its figure's part, the curve at its age, filled by it
     // alone as it believes (it holds its tie to it to be its own to it:
     // a simplification, said), the rest by its other parent as the mind
-    // knows it (its spouse) (E2 of the cell: before, a union of the two,
+    // believes it ([`super::child::Others`]: the one he saw carrying it
+    // at his count-back; the men of her acts in the window before her
+    // body told her; no marriage label of the world is read, D49 amended
+    // 30 December 2026). Of several believed, the best placed fills that
+    // part, per world (a choice of 30 December 2026, to be judged again);
+    // of none, nothing does (E2 of the cell: before, a union of the two,
     // so that one parent replaced the other); the safety of those it
     // holds « us » near the child (it among them where it lives); its
     // food with its own when it eats where it does.
-    let spouse = body
-        .spouse()
-        .and_then(|s| lives(s).filter(|_| (w.alive)(s)));
     let place = |l: Lives, going: bool| match l {
         Lives::With | Lives::Near(..) => {
             if going {
@@ -383,7 +385,7 @@ pub(super) fn ties_in(
     let mut care_going = 0u64;
     let mut d_care = 0i64;
     let mut care_plain = 0i64;
-    for &(l, care, age) in &children {
+    for &(child, l, care, age) in &children {
         if l == Lives::With {
             care_going += care;
         }
@@ -403,7 +405,14 @@ pub(super) fn ties_in(
             let at = place(l, going);
             let me = if going { w.to } else { w.from };
             let mine = i128::from(falls_at(me, at, reach));
-            let other = spouse.map_or(0, |s| i128::from(falls_at(place(s, going), at, reach)));
+            let other = mind
+                .others
+                .of(child)
+                .filter(|&o| (w.alive)(o))
+                .filter_map(lives)
+                .map(|o| i128::from(falls_at(place(o, going), at, reach)))
+                .max()
+                .unwrap_or(0);
             let figure = (its_part * mine + (1000 - its_part) * other) / 1000;
             let mut safe = Union::new();
             safe.add(mine * 100_000 / enough);

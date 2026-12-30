@@ -100,6 +100,75 @@ pub(super) enum Cause {
     Unseen,
 }
 
+/// What a body shows it is doing, to anyone who sees it: the state one
+/// is seen in (D66 amended 30 December 2026, the coherence of an ask). Only
+/// what the eyes get of a body, as coarse as the world gives it; never
+/// what it means to do, its objective or what it feels.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Shown {
+    /// Asleep.
+    Asleep,
+    /// Lying down, awake.
+    Lying,
+    /// Turned to someone for an act for two.
+    Turned,
+    /// Gathering ([`crate::Body::work`]).
+    Gathering,
+    /// Its hands at a gesture ([`crate::Body::making`]).
+    Making,
+    /// Walking.
+    Walking,
+    /// None of these: standing or sitting there.
+    Still,
+}
+
+impl Shown {
+    /// The states a body shows.
+    pub const ALL: [Shown; 7] = [
+        Shown::Asleep,
+        Shown::Lying,
+        Shown::Turned,
+        Shown::Gathering,
+        Shown::Making,
+        Shown::Walking,
+        Shown::Still,
+    ];
+
+    /// What `body` shows now.
+    #[must_use]
+    pub fn of(body: &crate::Body) -> Shown {
+        if body.condition().asleep {
+            Shown::Asleep
+        } else if body.is_lying() {
+            Shown::Lying
+        } else if body.turned_to().is_some() {
+            Shown::Turned
+        } else if body.work().is_some() {
+            Shown::Gathering
+        } else if body.making().is_some() {
+            Shown::Making
+        } else if body.is_walking() {
+            Shown::Walking
+        } else {
+            Shown::Still
+        }
+    }
+
+    /// Its name, for the measures.
+    #[must_use]
+    pub fn name(self) -> &'static str {
+        match self {
+            Shown::Asleep => "asleep",
+            Shown::Lying => "lying",
+            Shown::Turned => "turned",
+            Shown::Gathering => "gathering",
+            Shown::Making => "making",
+            Shown::Walking => "walking",
+            Shown::Still => "still",
+        }
+    }
+}
+
 /// What a mind holds of one person: the good and the harm seen of it, by
 /// need, in thousandths of a per mille of a day of its need.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -112,6 +181,10 @@ pub struct Page {
     /// belief of its body is (`soi::Known`): the asks answered, per mille of
     /// the asks it made, and the occasions it rests on, worn as they are.
     pub answers: Known,
+    /// The same asks by the state it saw that person in when it asked
+    /// ([`Shown`]): what an ask brings, expected from what was lived
+    /// when one seen in that state was asked.
+    pub shown: [Known; 7],
 }
 
 /// The door's counter, by need: the moves written (a cause seen), those
@@ -322,40 +395,63 @@ impl Pages {
 
     /// The acts it holds made with one `with` lets through, on the
     /// journées `from` to `to`, are held no more: a child came of them,
-    /// none can tell of which. Whether there was one.
+    /// none can tell of which. With whom they were made, each once.
     pub(super) fn acts_gave(
         &mut self,
         (from, to): (i64, i64),
         with: &dyn Fn(BodyId) -> bool,
-    ) -> bool {
-        let mut any = false;
+    ) -> Vec<BodyId> {
+        let mut whom = Vec::new();
         self.acts.retain(|&who, days| {
             if with(who) {
                 let before = days.len();
                 days.retain(|d| !(from..=to).contains(d));
-                any |= days.len() < before;
+                if days.len() < before {
+                    whom.push(who);
+                }
             }
             !days.is_empty()
         });
-        any
+        whom
     }
 
     /// An ask made of `who` ended, `answered` or not: one occasion more
     /// in what it expects of that person (a success raises it, a
     /// disappointment lowers it, each its share of all, [`Known::pool`]).
-    pub(super) fn asked(&mut self, who: BodyId, answered: bool, day: At) {
+    /// Counted too with the state it saw that person in when it asked,
+    /// `shown` (`None`: it did not see it).
+    pub(super) fn asked(&mut self, who: BodyId, shown: Option<Shown>, answered: bool, day: At) {
         let seen = if answered { 1000 } else { 0 };
-        self.of.entry(who).or_default().answers.occasion(seen, day);
+        let page = self.of.entry(who).or_default();
+        page.answers.occasion(seen, day);
+        if let Some(shown) = shown {
+            page.shown[shown as usize].occasion(seen, day);
+        }
+    }
+
+    /// The people it holds a count of asks of.
+    pub(super) fn asked_people(&self) -> impl Iterator<Item = BodyId> + '_ {
+        self.of
+            .iter()
+            .filter(|(_, p)| p.answers.count != 0)
+            .map(|(&who, _)| who)
     }
 
     /// What it expects of `who` when asked: the asks answered per mille,
     /// and the occasions that rests on now (thousandths). Never asked:
     /// no occasion.
     pub(super) fn answers_of(&self, who: BodyId, at: At) -> (i64, u64) {
+        self.answers_shown(who, None, at)
+    }
+
+    /// The same of its asks of `who` seen in the state `shown`; `None`,
+    /// of all its asks of it.
+    pub(super) fn answers_shown(&self, who: BodyId, shown: Option<Shown>, at: At) -> (i64, u64) {
         self.of.get(&who).map_or((0, 0), |p| {
+            let k = shown.map_or(&p.answers, |s| &p.shown[s as usize]);
             (
-                p.answers.read(at.milli, at.day.1).clamp(0, 1000),
-                p.answers.occasions(at.day),
+                k.read(at.milli, at.day.1).clamp(0, 1000),
+                k.occasions(at.day),
             )
         })
     }

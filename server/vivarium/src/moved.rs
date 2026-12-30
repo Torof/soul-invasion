@@ -17,8 +17,8 @@ pub struct Row {
     pub day: u64,
     /// Its age, in thousandths of a year.
     pub age_milli: u64,
-    /// Its spouse then.
-    pub spouse: Option<BodyId>,
+    /// Its partner then ([`crate::observed::Observed::partner`]).
+    pub partner: Option<BodyId>,
     /// The weighing.
     pub read: MoveRead,
 }
@@ -125,7 +125,7 @@ impl MoveReads {
                     "day": row.day,
                     "body": r.body.0,
                     "age_milli": row.age_milli,
-                    "spouse": row.spouse.map(|s| s.0),
+                    "partner": row.partner.map(|s| s.0),
                     "caller": r.caller.0,
                     "home": [r.home.x, r.home.y],
                     "to": [r.to.x, r.to.y],

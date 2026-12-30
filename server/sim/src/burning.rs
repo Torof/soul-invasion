@@ -726,9 +726,10 @@ pub struct Fires {
     natural: BTreeMap<ChunkPos, (u64, Vec<Lying>)>,
     /// What fire did.
     log: FireLog,
-    /// The wed founders whose couple's kit fire is not lit yet (block 2,
-    /// lot L3): both spouses, until the first of them lies down at night.
-    kit: BTreeSet<BodyId>,
+    /// The founders whose pair's kit fire is not lit yet (block 2, lot
+    /// L3): each of the two with the other of its planned pair, until the
+    /// first of them lies down at night.
+    kit: BTreeMap<BodyId, BodyId>,
     /// The tiles a kit fire was laid on, cleared of their grass and litter
     /// to bare earth first (block 2, lot L3): a hearth's ground carries no
     /// fire.
@@ -1422,33 +1423,30 @@ impl World {
             .map_or_else(|| "valley".to_owned(), |b| biome_key(b).to_owned())
     }
 
-    /// Gives the wed couple of `body` its kit fire, to be lit the first
-    /// time one of the two lies down at night (block 2, lot L3, 13
-    /// December 2026; the project lead, 12 December: each family starts
-    /// with its fire lit, as a kit object). A family is the wed couple of
-    /// D49, read from the spouse link the body holds: no list of
-    /// families. Nothing without the content's fire, or without a spouse.
-    pub fn give_kit_fire(&mut self, body: BodyId, rules: &Content) {
+    /// Gives the pair `a` and `b` its kit fire, to be lit the first time
+    /// one of the two lies down at night (block 2, lot L3, 13 December
+    /// 2026; the project lead, 12 December: each family starts with its
+    /// fire lit, as a kit object). A family is the pair the start planned,
+    /// given as it was made (D49, amended 30 December 2026: the start kit
+    /// reads no marriage label). Nothing without the content's fire.
+    pub fn give_kit_fire(&mut self, (a, b): (BodyId, BodyId), rules: &Content) {
         if rules.burning.is_none() {
             return;
         }
-        let Some(spouse) = self.body(body).and_then(crate::Body::spouse) else {
-            return;
-        };
-        self.fires.kit.insert(body);
-        self.fires.kit.insert(spouse);
+        self.fires.kit.insert(a, b);
+        self.fires.kit.insert(b, a);
     }
 
-    /// Whether `body`'s couple holds a kit fire not lit yet (block 2, lot
+    /// Whether `body`'s pair holds a kit fire not lit yet (block 2, lot
     /// L3).
     #[must_use]
     pub fn holds_kit_fire(&self, body: BodyId) -> bool {
-        self.fires.kit.contains(&body)
+        self.fires.kit.contains_key(&body)
     }
 
-    /// The body at `index` lay down: at night, the first of a wed couple
-    /// holding its kit fire lights it on the tile beside it nearest its
-    /// spouse (block 2, lot L3). Nobody chooses the place: beside the bed
+    /// The body at `index` lay down: at night, the first of a pair
+    /// holding its kit fire lights it on the tile beside it nearest the
+    /// other of the pair (block 2, lot L3). Nobody chooses the place: beside the bed
     /// (never on it, nor where another lies: one lying on what burns is
     /// burnt, D62), a metre from the sleeper, as the Hadza sleeping fire
     /// at a hut's door (Mallol et al. 2007). It burns as one branch of
@@ -1459,12 +1457,14 @@ impl World {
         };
         let body = &self.bodies[index];
         let id = body.id;
-        if !self.fires.kit.contains(&id) || !self.is_night(rules) {
+        if !self.is_night(rules) {
             return;
         }
+        let Some(&other) = self.fires.kit.get(&id) else {
+            return;
+        };
         let at = body.pos();
-        let spouse = body.spouse();
-        let toward = spouse
+        let toward = Some(other)
             .and_then(|s| self.body(s))
             .filter(|s| s.carried_by().is_none())
             .map_or(at, crate::Body::pos);
@@ -1488,9 +1488,7 @@ impl World {
         // ground it stands on.
         self.fires.hearths.insert(tile);
         self.fires.kit.remove(&id);
-        if let Some(s) = spouse {
-            self.fires.kit.remove(&s);
-        }
+        self.fires.kit.remove(&other);
         let item = self.spawn_item(&law.tree.drop_material, law.tree.drop_g, tile);
         // The world knows who laid it, as of every thing laid (N1): the
         // one who lit it (decision lot 2: its own fire, the link of the
