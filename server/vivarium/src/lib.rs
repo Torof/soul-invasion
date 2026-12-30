@@ -3591,6 +3591,18 @@ pub fn run_watched(
                         u64::from(calmed.1),
                         u64::from(world.is_night(content)),
                     ]);
+                    if world.is_night(content)
+                        && let (Some(a), Some(b)) = (world.body(*body), world.body(*with))
+                    {
+                        nights_probe
+                            .lived
+                            .embraced_in_the_dark([(*body, a.pos()), (*with, b.pos())]);
+                    }
+                }
+                Event::EmbraceCut { body, with } => {
+                    nights_probe
+                        .lived
+                        .cut_by_sleep([tick, u64::from(body.0), u64::from(with.0)]);
                 }
                 _ => {}
             }
@@ -8738,9 +8750,12 @@ mod tests {
         // Seed 2 until 30 December 2026; since an ask of the act is weighed
         // by the state the other is seen in (D66 amended), the draw is
         // missed on seeds 2, 5 and 6 of 1 to 7: seed 1.
+        // Seed 1 until 30 December 2026; since the act for two is held
+        // lying (D73 amended), the draw is missed on seeds 1, 2, 4, 6 and 7
+        // of 1 to 7: seed 3.
         let settings = Settings {
             days: 6,
-            seed: 1,
+            seed: 3,
             ..small()
         };
         // Every body tries from its first dawn, in distress or not: what is

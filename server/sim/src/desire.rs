@@ -50,7 +50,7 @@
 
 use crate::content::{Content, Sex};
 use crate::r#gen::scatter::{self, purpose};
-use crate::{Body, BodyId, Event, Intention, World};
+use crate::{Body, BodyId, Event, Intention, Pos, World};
 
 /// Which sexes wake a body's desire: a trait of its body, for life.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -278,6 +278,11 @@ impl World {
         }
         self.bodies[a].asks = Some(other);
         if self.bodies[b].asks == Some(id) {
+            // The act is held lying (30 December 2026): no tile for
+            // each, it does not begin, and `id` stays turned.
+            if !self.lie_for_the_act(b, a, rules, events) {
+                return;
+            }
             let ticks =
                 u64::from(desire.act_minutes) * (self.calendar.ticks_per_day() / 1_440).max(1);
             self.embracing.push((id, other, self.tick.0 + ticks));
@@ -287,6 +292,120 @@ impl World {
             events.push(Event::EmbraceAsked {
                 body: id,
                 of: other,
+            });
+        }
+    }
+
+    /// The act for two is held lying, each on its own tile, on the spot
+    /// where they are (a law of the world, 30 December 2026, D73; it
+    /// awaits the project lead's yes): where the act begins the two at
+    /// `first` and `second` lie down, as any lying down under the waking
+    /// law ([`World::stir`], D70), without the founders' kit fire of an
+    /// order to sleep. One already lying stays as it lies.
+    ///
+    /// One lying body a tile (D70) holds here too: a body whose tile is
+    /// taken by another who lies (a third, or the other of the two when
+    /// both stand on one tile) lies on the free tile nearest its own
+    /// among those within reach of the other (one tile, the reach the
+    /// act asks), a step of a metre the world makes for it (a
+    /// simplification, said). `first`, turned before, is laid first.
+    /// `false`, and nothing done, when one of the two has no such tile:
+    /// the act does not begin.
+    fn lie_for_the_act(
+        &mut self,
+        first: usize,
+        second: usize,
+        rules: &Content,
+        events: &mut Vec<Event>,
+    ) -> bool {
+        let one_a_tile = rules.needs.place.is_some();
+        let trunks = self.trunks();
+        let open = |w: &World, p: Pos| {
+            w.map
+                .get(p)
+                .is_some_and(|t| rules.movement.cost(t).is_some())
+                && !trunks.blocks(p)
+        };
+        // The tile `index` lies on, the other lying (or to lie) on `by`.
+        let tile = |w: &World, index: usize, by: Pos, held: Option<Pos>| {
+            let (body, at) = (&w.bodies[index], w.bodies[index].pos());
+            let free = |p: Pos| held != Some(p) && w.lying_on(p, body.id).is_none();
+            if body.lying || !one_a_tile || free(at) {
+                return Some(at);
+            }
+            (-1..=1)
+                .flat_map(|dy| (-1..=1).map(move |dx| Pos::new(by.x + dx, by.y + dy)))
+                .filter(|&p| p != by && open(w, p) && free(p))
+                .min_by_key(|p| (p.x.abs_diff(at.x).max(p.y.abs_diff(at.y)), p.y, p.x))
+        };
+        let other_at = self.bodies[second].pos();
+        let Some(one) = tile(self, first, other_at, None) else {
+            return false;
+        };
+        let Some(two) = tile(self, second, one, Some(one)) else {
+            return false;
+        };
+        for (index, to) in [(first, one), (second, two)] {
+            if self.bodies[index].lying {
+                continue;
+            }
+            let body = &mut self.bodies[index];
+            let (id, from) = (body.id, body.pos());
+            body.forget_way();
+            body.route.clear();
+            if to != from {
+                body.at = to.centre();
+                if to.chunk() != from.chunk() {
+                    self.leave_chunk(id, from.chunk());
+                    self.enter_chunk(id, to.chunk());
+                }
+                events.push(Event::BodyStopped {
+                    body: id,
+                    at: self.bodies[index].at,
+                });
+            }
+            // Lying down stirs those asleep near it (D70).
+            self.stir(index, from, rules, events);
+            self.bodies[index].lying = true;
+        }
+        true
+    }
+
+    /// Sleep cuts the act (30 December 2026): a body lying may fall
+    /// asleep during it ([`World::fare`]), and the world holds no act
+    /// with a sleeper. It ends there for both as an act cut by another
+    /// order ([`World::embrace_cut`]): neither turned any more, nothing
+    /// calmed, no seed, no [`Event::Embraced`]; told as
+    /// [`Event::EmbraceCut`], which the vivarium counts.
+    pub(crate) fn embraces_cut_by_sleep(&mut self, events: &mut Vec<Event>) {
+        let asleep = |w: &World, id: BodyId| w.body(id).is_none_or(|b| b.condition.asleep);
+        let cut: Vec<Embracing> = self
+            .embracing
+            .iter()
+            .copied()
+            .filter(|&(a, b, _)| asleep(self, a) || asleep(self, b))
+            .collect();
+        // A sleeper is turned to nobody: lying, it may now fall asleep
+        // turned to one who had not answered.
+        for body in &mut self.bodies {
+            if body.condition.asleep && body.asks.is_some() && !body.acting {
+                body.asks = None;
+            }
+        }
+        if cut.is_empty() {
+            return;
+        }
+        self.embracing.retain(|e| !cut.contains(e));
+        for (first, second, _) in cut {
+            for id in [first, second] {
+                if let Some(i) = self.index_of(id) {
+                    self.bodies[i].asks = None;
+                    self.bodies[i].acting = false;
+                }
+            }
+            events.push(Event::EmbraceCut {
+                body: first,
+                with: second,
             });
         }
     }
@@ -485,6 +604,145 @@ mod tests {
             .collect();
         assert_eq!(born, vec![(daughter, son)], "one child, the act's");
         assert_eq!(w.bodies().len(), 7);
+    }
+
+    /// The act for two is held lying (30 December 2026, D73), the law in
+    /// a small world: two who hold the act at dusk both lie during it,
+    /// each on its own tile, and read turned to someone; at its end both
+    /// lie on; ordered to sleep they stay side by side where they lay;
+    /// and of two others, one falling asleep ends the act for both,
+    /// which gives nothing.
+    #[test]
+    fn the_act_is_held_lying_and_sleep_cuts_it() {
+        use crate::brain::Shown;
+        let rules = rules();
+        let mut w = world();
+        let (woman, man) = (
+            person(&mut w, 5, 25, Sex::Female),
+            person(&mut w, 4, 30, Sex::Male),
+        );
+        let (she, he) = (
+            person(&mut w, 40, 25, Sex::Female),
+            person(&mut w, 41, 27, Sex::Male),
+        );
+        let mut events = Vec::new();
+        while !w.is_night(&rules) {
+            w.step(&rules, &mut events);
+        }
+        // Rested, so that the body's law of sleep leaves the first two
+        // awake through their act.
+        for body in &mut w.bodies {
+            body.condition.fatigue = crate::Gauge::at(0);
+        }
+        let minutes = u64::from(rules.needs.desire.as_ref().unwrap().act_minutes);
+        let lying = |w: &World, id: BodyId| w.body(id).unwrap().is_lying();
+        let at = |w: &World, id: BodyId| w.body(id).unwrap().pos();
+        assert!(!lying(&w, woman) && !lying(&w, man));
+        let began = both_ask(&mut w, &rules, (woman, man), 3);
+        assert!(acts(&began).is_empty(), "the act is under way");
+        for id in [woman, man] {
+            assert!(lying(&w, id), "{id:?} lies during the act");
+            assert_eq!(Shown::of(w.body(id).unwrap()), Shown::Turned);
+        }
+        assert_eq!(
+            (at(&w, woman), at(&w, man)),
+            (Pos::new(5, 4), Pos::new(4, 4))
+        );
+        // Turning to the other again, lying, gets neither up.
+        let more = both_ask(&mut w, &rules, (woman, man), minutes);
+        assert_eq!(acts(&more).len(), 1, "{more:?}");
+        for id in [woman, man] {
+            assert!(lying(&w, id), "{id:?} lies on at the act's end");
+            assert_eq!(w.body(id).unwrap().turned_to(), None);
+            assert!(!w.body(id).unwrap().condition().asleep);
+            assert_eq!(Shown::of(w.body(id).unwrap()), Shown::Lying);
+        }
+        // Ordered to sleep, each stays where it lies, side by side.
+        let mut events = Vec::new();
+        w.queue(Intention::Sleep { body: woman });
+        w.queue(Intention::Sleep { body: man });
+        w.step(&rules, &mut events);
+        assert!(lying(&w, woman) && lying(&w, man));
+        assert_eq!(
+            (at(&w, woman), at(&w, man)),
+            (Pos::new(5, 4), Pos::new(4, 4))
+        );
+        assert!(
+            !events
+                .iter()
+                .any(|e| matches!(e, Event::PlaceTaken { .. } | Event::BodyStopped { .. })),
+            "{events:?}"
+        );
+        // Two others: he falls asleep during the act, which ends there
+        // (exhausted, and the effort's part in the threshold of sleep
+        // taken off so that sleep surely comes within the act's minutes).
+        let mut rules = rules;
+        rules.needs.sleep.as_mut().unwrap().toil_points = 0;
+        let began = both_ask(&mut w, &rules, (she, he), 3);
+        assert!(lying(&w, she) && lying(&w, he));
+        assert!(acts(&began).is_empty(), "the act is under way");
+        let his = w.index_of(he).unwrap();
+        w.bodies[his].condition.fatigue = crate::Gauge::at(100);
+        let mut events = Vec::new();
+        for _ in 0..minutes + 2 {
+            w.step(&rules, &mut events);
+        }
+        assert!(w.body(he).unwrap().condition().asleep);
+        assert!(
+            events.iter().any(
+                |e| matches!(*e, Event::EmbraceCut { body, with } if (body, with) == (he, she))
+            ),
+            "the act is cut"
+        );
+        assert!(acts(&events).is_empty(), "a cut act is not an act held");
+        assert_eq!(w.body(she).unwrap().seed(), None);
+        assert_eq!(w.body(she).unwrap().turned_to(), None);
+        assert_eq!(w.body(he).unwrap().turned_to(), None);
+        assert!(lying(&w, she) && !w.body(she).unwrap().condition().asleep);
+    }
+
+    /// One lying body a tile holds for the act held lying (D70, 30
+    /// December 2026): one of the two standing on the tile of a third who
+    /// lies lies on the free tile nearest its own within reach of the
+    /// other; with no such tile the act does not begin.
+    #[test]
+    fn a_tile_taken_by_a_third_who_lies_moves_the_act_or_refuses_it() {
+        let rules = rules();
+        assert!(rules.needs.place.is_some());
+        let mut w = world();
+        let third = person(&mut w, 4, 40, Sex::Male);
+        let (woman, man) = (
+            person(&mut w, 4, 25, Sex::Female),
+            person(&mut w, 5, 30, Sex::Male),
+        );
+        let mut events = Vec::new();
+        w.queue(Intention::Sleep { body: third });
+        w.step(&rules, &mut events);
+        assert!(w.body(third).unwrap().is_lying());
+        both_ask(&mut w, &rules, (woman, man), 3);
+        let at = |w: &World, id: BodyId| w.body(id).unwrap().pos();
+        assert!(w.body(woman).unwrap().is_lying() && w.body(man).unwrap().is_lying());
+        assert_eq!(at(&w, man), Pos::new(5, 4), "he lies where he stood");
+        assert_eq!(at(&w, woman), Pos::new(4, 3), "a tile from hers, by him");
+        assert_eq!(at(&w, third), Pos::new(4, 4));
+
+        // Two tiles of ground, the third lying on one: no tile for her.
+        let calendar = Calendar::new(1, 1_440).unwrap().with_cycle(8, 1).unwrap();
+        let mut w = World::empty(calendar, Map::filled(2, 1, Terrain::Grass));
+        let year = u64::from(w.calendar().days_per_age_year());
+        let [third, woman, man] =
+            [(0, Sex::Male), (0, Sex::Female), (1, Sex::Male)].map(|(x, sex)| {
+                let id = w.spawn_body(Pos::new(x, 0));
+                w.set_birth(id, 30 * year, sex);
+                id
+            });
+        w.queue(Intention::Sleep { body: third });
+        w.step(&rules, &mut events);
+        let minutes = u64::from(rules.needs.desire.as_ref().unwrap().act_minutes) + 2;
+        let events = both_ask(&mut w, &rules, (woman, man), minutes);
+        assert!(acts(&events).is_empty(), "the act does not begin");
+        assert!(!w.body(woman).unwrap().is_lying() && !w.body(man).unwrap().is_lying());
+        assert_eq!(at(&w, woman), Pos::new(0, 0));
     }
 
     /// The child comes from the act (the appreciation's lot 3, 29

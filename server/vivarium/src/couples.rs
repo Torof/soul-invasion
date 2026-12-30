@@ -71,6 +71,15 @@ pub struct Lived {
     /// Each act for two ended: the tick, who turned first, who answered,
     /// what it calmed of each (per mille), and whether it was night.
     acts: Vec<[u64; 6]>,
+    /// Each act for two cut by the sleep of one (30 December 2026, the
+    /// act held lying): the tick, who turned first, who answered.
+    cuts: Vec<[u64; 3]>,
+    /// The acts ended in the dark since the last dawn: each of the two
+    /// and the tile it lay on at the act's end.
+    dark: Vec<[(BodyId, Pos); 2]>,
+    /// After an act ended in the dark, at the next dawn: both lay last
+    /// on the tile of the act, one did, neither did.
+    after_dark: [u64; 3],
 }
 
 /// A body's night: at its own campement, at another's, out, never lain.
@@ -124,6 +133,13 @@ impl Lived {
         partner: impl Fn(BodyId) -> Option<BodyId>,
     ) {
         self.scales = scales;
+        for pair in std::mem::take(&mut self.dark) {
+            let stayed = pair
+                .iter()
+                .filter(|(id, at)| lain.iter().any(|l| l.id == *id && l.at == Some(*at)))
+                .count();
+            self.after_dark[2 - stayed] += 1;
+        }
         let night = self.days.len();
         self.days.push(day);
         for (i, a) in lain.iter().enumerate() {
@@ -159,6 +175,16 @@ impl Lived {
     /// An act for two ended (`sim::desire`).
     pub fn embraced(&mut self, row: [u64; 6]) {
         self.acts.push(row);
+    }
+
+    /// An act for two ended in the dark, each of the two on its tile.
+    pub fn embraced_in_the_dark(&mut self, pair: [(BodyId, Pos); 2]) {
+        self.dark.push(pair);
+    }
+
+    /// An act for two was cut by the sleep of one (`sim::desire`).
+    pub fn cut_by_sleep(&mut self, row: [u64; 3]) {
+        self.cuts.push(row);
     }
 
     /// The JSON block: the pairs ever partners or ever lain within
@@ -245,6 +271,12 @@ impl Lived {
             "standings": standings,
             "asks": self.asks,
             "acts": self.acts,
+            "acts_cut_by_sleep": self.cuts,
+            "after_dark_act": {
+                "both_lie_there": self.after_dark[0],
+                "one_stays": self.after_dark[1],
+                "both_go": self.after_dark[2],
+            },
         })
     }
 }
