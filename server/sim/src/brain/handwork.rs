@@ -41,7 +41,7 @@
 //! hold beside the gesture's own things is laid at its feet, a thing a
 //! thought ([`act_on`]). Fifth round the same day: what it laid stays
 //! at its feet while it works there, at hand for its next gestures
-//! ([`at_hand`]); it takes up what it still wants of them, by what it
+//! ([`hand`]); it takes up what it still wants of them, by what it
 //! prefers, when it leaves the place ([`leave_with`]).
 //!
 //! Amended the same day, third round (the project lead: "one tries, and
@@ -3160,7 +3160,7 @@ fn remembers_food_in(rules: &Content, mind: &Mind, kind: u16) -> bool {
 }
 
 /// Whether `body`'s arms are full of loose food, what it laid at its
-/// feet here counted with what it carries (`have`, [`at_hand`]): laid
+/// feet here counted with what it carries (`have`, [`hand`]): laid
 /// down for a gesture, it is still its load.
 fn arms_full(world: &World, rules: &Content, body: &crate::Body, have: &[(ItemId, u16)]) -> bool {
     let laid: u32 = have
@@ -8615,6 +8615,11 @@ mod tests {
             way_now(&world, &rules, (eye, here), mind),
             Some((put, here))
         );
+        // Not hungry: its body eats none of what its arms hold (the outing
+        // as lived, 26 December 2026), and its arms stay full.
+        let index = world.bodies.iter().position(|b| b.id() == eye).unwrap();
+        world.bodies[index].condition.deficit_j = 0;
+        world.bodies[index].condition.hunger = crate::Gauge::at(0);
         let mut events = Vec::new();
         let mut put_in = None;
         for _ in 0..4 {

@@ -274,7 +274,7 @@ pub(super) fn wakes(
 }
 
 /// Whether water answers its thirst in its hands now. Read at each
-/// weighing and at each act's end ([`at_hand`]). Food in its hands is no
+/// weighing and at each act's end ([`hand`]). Food in its hands is no
 /// answer to weigh (D83, 27 December 2026): its body eats it
 /// ([`super::hand`]); before, (water, food it has room to eat).
 pub(super) fn in_hands(world: &World, rules: &Content, id: BodyId) -> bool {

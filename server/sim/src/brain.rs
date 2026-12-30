@@ -4128,9 +4128,6 @@ pub struct Mind {
     /// the trip's worth by its memory (the light brain, lot 3): what it
     /// sees there on arrival is judged against it.
     expected: Option<(PlaceKey, i64)>,
-    /// The food lying at its feet it is eating mouthful after mouthful
-    /// (the light brain, lot 4): seen as it eats, while it is still there.
-    eating: Option<ItemId>,
     /// Its body is at a meal its hand began ([`hand`], D83): it goes on
     /// until its body says enough.
     at_meal: bool,
@@ -4768,7 +4765,6 @@ impl Mind {
             foreseen_rang: false,
             in_hands: false,
             expected: None,
-            eating: None,
             at_meal: false,
             hand_refused: Vec::new(),
             past: (false, false, false, false),
@@ -7937,6 +7933,8 @@ pub struct Brains {
     /// turn (7 December 2026): a thing told and kept by nobody is freed
     /// once the vivarium has read the night's news.
     told_tonight: Vec<RecordId>,
+    /// The minds whose thought waited a turn for their body ([`hand`]).
+    waited: BTreeSet<BodyId>,
     /// Who lay down at each camp tonight, by the fire of their home's
     /// campement at dusk (D64, 2 December 2026; before, the 16-tile place
     /// of the home): the fire's circle, a campement's neighbours sharing
@@ -9158,6 +9156,7 @@ impl Brains {
             memory: Store::new(),
             nights: Vec::new(),
             told_tonight: Vec::new(),
+            waited: BTreeSet::new(),
             at_fire: BTreeMap::new(),
             lay_to_talk: BTreeMap::new(),
             ears: ears::Ears::default(),
@@ -9904,10 +9903,14 @@ impl Brains {
                 break;
             }
             // Its hand at its mouth, its thought comes after the mouthful
-            // ([`hand`], D83): it stays due. A danger does not wait.
-            if eats.contains_key(&id) && !urgent.contains(&id) {
+            // ([`hand`], D83): it stays due. A danger does not wait. One
+            // turn at most (the outing as lived, 30 December 2026): a body
+            // that takes turn after turn does not keep its mind from
+            // thinking.
+            if eats.contains_key(&id) && !urgent.contains(&id) && self.waited.insert(id) {
                 continue;
             }
+            self.waited.remove(&id);
             let (Some(mind), Some(body)) = (self.minds.get_mut(&id), world.body(id)) else {
                 continue;
             };
@@ -10263,26 +10266,28 @@ impl Brains {
             }
         }
         decisions.extend(pieces);
-        // The hands' mouthfuls, unless what the body is about eats
-        // already or uses that food this turn; each before what its body
-        // goes on with (the mouthful first: it would stop the handful
-        // begun after it).
+        // What the hands take, unless what the body is about eats or
+        // drinks already or uses that food this turn; each before what
+        // its body goes on with.
         let mut mouthfuls = Vec::new();
-        for (id, item) in eats {
-            let taken = decisions.iter().any(|(by, d)| {
+        for (id, taken) in eats {
+            let already = decisions.iter().any(|(by, d)| {
                 *by == id
-                    && (matches!(d.intention, Intention::Eat { .. })
-                        || d.intention.item_act().is_some_and(|(_, i)| i == item))
+                    && match taken {
+                        hand::Taken::Drink(_) => matches!(d.intention, Intention::Drink { .. }),
+                        hand::Taken::Eat(item) => {
+                            matches!(d.intention, Intention::Eat { .. })
+                                || d.intention.item_act().is_some_and(|(_, i)| i == item)
+                        }
+                    }
             });
-            if !taken {
+            if !already {
                 self.by_hand.insert(id);
-                mouthfuls.push((
-                    id,
-                    Decision {
-                        intention: Intention::Eat { body: id, item },
-                        why: Why::Hunger,
-                    },
-                ));
+                let (intention, why) = match taken {
+                    hand::Taken::Drink(at) => (Intention::Drink { body: id, at }, Why::Thirst),
+                    hand::Taken::Eat(item) => (Intention::Eat { body: id, item }, Why::Hunger),
+                };
+                mouthfuls.push((id, Decision { intention, why }));
             }
         }
         mouthfuls.append(&mut decisions);
@@ -10377,13 +10382,26 @@ impl Brains {
     /// The body's hand at its mouth ([`hand`], D83): each body hungry
     /// with room in its stomach, or at a meal its hand began, and the
     /// food under its hand it takes this turn. No thought, no weighing.
-    fn hands(&mut self, world: &World, rules: &Content) -> BTreeMap<BodyId, ItemId> {
+    fn hands(&mut self, world: &World, rules: &Content) -> BTreeMap<BodyId, hand::Taken> {
         let mut eats = BTreeMap::new();
         let now = world.tick().0;
         for (&id, mind) in &mut self.minds {
             let Some(body) = world.body(id) else {
                 continue;
             };
+            // Its thirst felt and water at its hand: it drinks (the outing
+            // as lived, 30 December 2026). One still nursed drinks at the
+            // breast.
+            if !world.is_infant(body, rules)
+                && let Some(at) = hand::drinks(world, rules, body)
+            {
+                if matches!(mind.doing, Doing::ToDrink(_)) {
+                    // What it walked for, its body did.
+                    mind.doing = Doing::Nothing;
+                }
+                eats.insert(id, hand::Taken::Drink(at));
+                continue;
+            }
             // An infant is nursed (lot 3 B).
             let taken = (hand::open(rules, body, mind) && !world.is_infant(body, rules))
                 .then(|| hand::takes(world, rules, (id, body), mind))
@@ -10400,7 +10418,7 @@ impl Brains {
                 }
                 hand::From::Lying | hand::From::Carried => {}
             }
-            eats.insert(id, item);
+            eats.insert(id, hand::Taken::Eat(item));
         }
         eats
     }
@@ -10574,7 +10592,6 @@ impl Brains {
                 };
                 match (going, corner_end) {
                     _ if came => {}
-                    (Some(going::Going::Meal), _) => done(mind, 0),
                     (Some(going::Going::Lay), _) => done(mind, 1),
                     (Some(going::Going::Feed), _) => done(mind, 2),
                     (Some(going::Going::Hands), _) => done(mind, 3),
@@ -14673,6 +14690,11 @@ impl Brains {
                 if let Some(mind) = self.minds.get_mut(&body) {
                     mind.food.remove(item);
                 }
+                continue;
+            }
+            if matches!(event, Event::BodyDrank { .. }) && by_hand.contains(&body) {
+                // A drink its hand took ([`hand`], the outing as lived):
+                // no thought of its own.
                 continue;
             }
             if echo(event, thought, &handed) {

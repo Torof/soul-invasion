@@ -13,7 +13,21 @@
 //! hand: what it carries, a heap it laid and food it knows lying within
 //! the reach the world gives the act of eating (the next tile). No
 //! weighing, no walk, no hour, no kin, no number of ours. Its hands at a
-//! handful or a gesture, the mouthful waits for its end ([`open`]).
+//! handful or a gesture, it eats all the same: the mouth is not the
+//! hands, for every act of the hands (amended 30 December 2026, the
+//! outing as lived; the project lead: « on mange en cueillant et on
+//! ramène les surplus »; before, the mouthful waited for the handful's
+//! end, the world stopping the work at any other act, D57).
+//!
+//! **The same law for its thirst** (amended 30 December 2026, the outing
+//! as lived; the project lead, 23 December 2026: « le corps, lui, il a
+//! ses signaux… les mêmes lois, qu'on peut écrire »): a signal of its
+//! body open and its answer within its hand's reach, the body takes it.
+//! Its thirst felt ([`crate::Condition::thirst_felt`]) and water on the
+//! tile it stands on or one beside it (the reach the world gives the act
+//! of drinking), it drinks its fill ([`drinks`]). Water farther is a
+//! walk, and a walk is its head's (D84's wake). Before, the drink at the
+//! bank it stood on was a rival of the weighing.
 //!
 //! **The one restraint** (the belonging's law 3, D82): of food it
 //! believes another's, its hand is held back while what it believes the
@@ -25,9 +39,28 @@
 //! ten points most of the day: a hungry body sat an arm from food (seed
 //! 829, 96 journées: 414 hungry hours within 1 m).
 
-use super::{Mind, carried_food, heap, pooling};
+use super::{Mind, carried_food, heap, pooling, water_by};
 use crate::content::Content;
-use crate::{Body, BodyId, ItemId, World};
+use crate::{Body, BodyId, ItemId, Pos, World};
+
+/// What the hand of a body takes this turn with no thought.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Taken {
+    /// A drink of the water at its hand, there.
+    Drink(Pos),
+    /// A mouthful of this food.
+    Eat(ItemId),
+}
+
+/// The water `body` drinks now with no thought (the module's law for its
+/// thirst): its thirst felt, awake, the water within its hand's reach.
+pub(super) fn drinks(world: &World, rules: &Content, body: &Body) -> Option<Pos> {
+    let c = body.condition();
+    if c.asleep || c.thirst_felt(&rules.needs) == 0 {
+        return None;
+    }
+    water_by(world.map(), body.pos())
+}
 
 /// Where the food its hand takes is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -44,9 +77,9 @@ pub(super) enum From {
 /// Whether the body of `mind` is at a mouthful: hungry with room in its
 /// stomach, or at a meal begun and not yet sated; and a mouthful would
 /// bring it something (what its fat misses is not all in its gut yet).
-/// Its hands free: at a handful or a gesture, the mouthful waits for its
-/// end (the world's law, D57: any other act of a body stops the work and
-/// the gesture its hands are at).
+/// Whatever its hands are at: the mouth is not the hands (amended 30
+/// December 2026; before, at a handful or a gesture, the mouthful waited
+/// for its end).
 pub(super) fn open(rules: &Content, body: &Body, mind: &Mind) -> bool {
     let c = body.condition();
     let needs = &rules.needs;
@@ -56,8 +89,6 @@ pub(super) fn open(rules: &Content, body: &Body, mind: &Mind) -> bool {
         0
     };
     !c.asleep
-        && body.work().is_none()
-        && body.making().is_none()
         && c.lack_j() > held
         && if mind.at_meal {
             c.can_eat(needs)

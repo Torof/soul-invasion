@@ -160,13 +160,9 @@ fn a_decision_of_the_cascade_as_written_enters_the_slot_with_its_root_and_its_so
         ),
         "born of the thirst felt, its means written by us"
     );
-    assert!(steps.contains(&(
-        0,
-        ObjectiveStep::Means {
-            means: Means::DrinkHere,
-            source: Origin::Reflex
-        }
-    )));
+    // Come to the water, its body drinks with no thought (the outing as
+    // lived, 26 December 2026, D79): no means is said for it. Before,
+    // this test asserted the thought's « drink here ».
     assert!(
         steps.iter().any(|(id, s)| *id == 0
             && matches!(

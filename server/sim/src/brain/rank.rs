@@ -792,7 +792,7 @@ fn weighed(t: &mut Thought<'_>, mind: &mut Mind) -> Option<Offer> {
         let felt = super::course_felt(t.world, t.rules, t.body, mind);
         let back = mind.course.recall(felt, today.0);
         let recall = back.map(|(e, strength)| shadow::Recall {
-            piece: e.piece_now(t.rules, t.body, mind),
+            piece: e.piece_now(mind),
             strength,
         });
         let Some(weighed) = weigh_now(t, mind, store, recall) else {
@@ -1516,7 +1516,7 @@ fn rivals(t: &mut Thought<'_>, mind: &mut Mind) -> (Vec<(i64, Rival)>, Option<i6
             } else {
                 None
             };
-            let want = shadow::want_kj(rules, body, mind, false, 0);
+            let want = shadow::want_kj(mind, false, 0);
             let burn_kj = mind.effort_j.1 / 1000;
             let piece = match goal {
                 Some(Goal::Plant(target)) => {
@@ -1586,7 +1586,7 @@ fn rivals(t: &mut Thought<'_>, mind: &mut Mind) -> (Vec<(i64, Rival)>, Option<i6
         Some(Goal::Plant(target)) => t.food.kinds.get(usize::from(target.aim.kind)).map(|kind| {
             let at = target.aim.at.tile();
             let keeps = shadow::keeps_of(rules, mind, kind, Some(target.gives));
-            let want = shadow::want_kj(rules, body, mind, true, keeps);
+            let want = shadow::want_kj(mind, true, keeps);
             shadow::gather(rules, mind, (kind, Some(target.gives)), (at, true, want))
                 .doubted(shadow::place_doubt(world, rules, mind, at))
         }),
@@ -1597,7 +1597,7 @@ fn rivals(t: &mut Thought<'_>, mind: &mut Mind) -> (Vec<(i64, Rival)>, Option<i6
             .map(|seen| {
                 let kind = t.food.kinds.get(usize::from(seen.kind));
                 let keeps = kind.map_or(0, |kind| shadow::keeps_of(rules, mind, kind, None));
-                let want = shadow::want_kj(rules, body, mind, true, keeps);
+                let want = shadow::want_kj(mind, true, keeps);
                 shadow::gather_at(mind, seen.best_kj, (stand, true, want))
                     .in_arms(
                         kind.map_or(0, |kind| shadow::kg_kj_of(rules, kind, None)),

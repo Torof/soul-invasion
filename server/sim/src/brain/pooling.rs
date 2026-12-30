@@ -799,7 +799,7 @@ pub(super) fn eat_at_hearth(
     if body.condition().full(&rules.needs) {
         return None;
     }
-    let (first, at, not_the_worlds) = heap_meal(world, rules, ties, (body, here), mind)?;
+    let (_, at, _) = heap_meal(world, rules, ties, (body, here), mind)?;
     let decision = |intention| {
         Some(Decision {
             intention,
@@ -807,13 +807,11 @@ pub(super) fn eat_at_hearth(
         })
     };
     if near(at, here) {
+        // Come to its heap, its body eats it with no thought
+        // ([`super::hand`], D83, which counts the meal); before, this
+        // step ate it.
         mind.doing = Doing::Nothing;
-        ties.counted_meal(not_the_worlds);
-        mind.slot.chooses(super::going::Going::Meal);
-        return decision(Intention::Eat {
-            body: id,
-            item: first.item,
-        });
+        return None;
     }
     if mind.doing == Doing::ToHeap(at) && mind.stopped {
         // Stopped short of it: what barred it is kept by its map (lot 2).
