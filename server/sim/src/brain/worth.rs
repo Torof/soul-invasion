@@ -80,7 +80,12 @@ pub(super) fn weighs_ties(rules: &Content) -> bool {
 /// its notebook it believes lives there ([`super::worlds::seen_at`]),
 /// unless it sees it dead; its deaths known are struck from its notebook
 /// at dawn (a death learnt today counts from tomorrow, a simplification,
-/// said).
+/// said). **One it sees asleep lies where it sees it** (D61 amended, 30
+/// December 2026): seen asleep out of the reach of `at`, it lies at no
+/// other bed tonight, whatever its notebook supposes; one seen awake, or
+/// not seen, is still supposed where it believes it lives. Before, a
+/// mother standing at another camp, her child asleep at her feet, counted
+/// it at her home's bed, 688 tiles away.
 /// The others are the company; what its own lying elsewhere lack it and it
 /// them is [`own_apart`] (E1 and E2 of the cell). Who its own are is its
 /// notebook (D6), never the world's register.
@@ -116,6 +121,10 @@ fn night_read(
     let lies = |who: BodyId| match world.body(who) {
         Some(b) if seen(b) && b.condition().vitality.points() == 0 => false,
         Some(b) if seen(b) && within(b.pos(), at, reach) => true,
+        // One it sees asleep lies where it sees it, and at no other bed:
+        // what its eyes give comes before what its notebook supposes
+        // (D61 amended, 30 December 2026).
+        Some(b) if seen(b) && b.condition().asleep => false,
         _ => {
             mind.close(who).is_some()
                 && super::worlds::seen_at(mind, who).is_some_and(|p| within(p, at, reach))
@@ -720,4 +729,61 @@ pub(super) fn sits_on(spent: Spent, ahead: &Ahead, left: u64) -> bool {
     ahead.rest(&mut sat, left);
     left * ahead.sat_percent + ahead.done_in(sat, full, ahead.cycle(sat.deep))
         < ahead.done_in(spent, full, ahead.cycle(spent.deep))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::night_here;
+    use crate::brain::Mind;
+    use crate::brain::circle::Close;
+    use crate::content::Content;
+    use crate::map::{Map, Terrain};
+    use crate::time::Calendar;
+    use crate::{Pos, World};
+
+    /// One seen asleep lies where it is seen (D61 amended, 30 December
+    /// 2026): a head stands away from its home, one of its notebook it
+    /// believes lives at its home by it. Awake, that one is supposed at
+    /// the home's bed and seen here; asleep, it lies here and at no
+    /// other bed; out of sight, the notebook supposes again.
+    #[test]
+    fn one_seen_asleep_lies_where_it_is_seen_and_at_no_other_bed() {
+        let mut rules = Content::sample();
+        rules.needs.company = crate::content::Company::placeholders();
+        rules.needs.moving = crate::content::Moving::placeholders();
+        let (home, here) = (Pos::new(10, 10), Pos::new(40, 10));
+        let mut w = World::empty(
+            Calendar::new(1, 2400).unwrap(),
+            Map::filled(64, 256, Terrain::Grass),
+        );
+        w.tick.0 = w.calendar().ticks_per_day() / 2;
+        let me = w.spawn_body(here);
+        let other = w.spawn_body(here);
+        let mut mind = Mind::new(home);
+        mind.own.push(Close {
+            who: other,
+            weight: 50_000,
+            peak: 50_000,
+            kin: false,
+            child: false,
+            born: 0,
+            at: Some(home),
+            seen: None,
+            gone_from: None,
+            seen_gone: false,
+        });
+        let others = |w: &World, at: Pos| night_here(w, &rules, (me, &mind), at).others;
+        // Awake: seen here, and supposed at the bed of its notebook.
+        assert_eq!((others(&w, here), others(&w, home)), (1, 1), "awake");
+        // Asleep in its sight: here, and at no other bed.
+        w.bodies[1].condition.asleep = true;
+        assert_eq!((others(&w, here), others(&w, home)), (1, 0), "asleep");
+        // Asleep out of its sight: the notebook supposes.
+        w.bodies[1].condition.asleep = false;
+        let far = w.spawn_body(Pos::new(40, 250));
+        w.bodies[2].condition.asleep = true;
+        mind.own[0].who = far;
+        let others = |w: &World, at: Pos| night_here(w, &rules, (me, &mind), at).others;
+        assert_eq!((others(&w, here), others(&w, home)), (1, 1), "unseen");
+    }
 }
