@@ -55,7 +55,7 @@ def fixture(seed=1, trials=True, fire=False):
                 "deaths": {"illness": 0, "old_age": 0, "childbirth": 0, "hunger": 0, "thirst": 0, "cold": 0, **deaths},
                 "deaths_total": total, "hunger_seasons": ["winter"] * deaths.get("hunger", 0),
                 "intervals_days": [], "interval_days_mean": None, "fifteen": {"turned": 0, "alive": 0},
-                "fertile_women": {"total": 1, "without_spouse": 0}, "trials": trials_n, "kept": kept, "copied": copied,
+                "fertile_women": {"total": 1, "without_partner": 0}, "trials": trials_n, "kept": kept, "copied": copied,
                 "homes_moved": 0, "home_moves": [],
                 "ways": {"minds": pop, "sleep_out": 1 if pop else 0, "median_worth_minutes": 30, "median_stock_kj": 15000} if pop else None,
                 "camp": camp,
@@ -65,7 +65,7 @@ def fixture(seed=1, trials=True, fire=False):
     def person(pid, tribe, sex, born, died=None, trials_=(), lines=()):
         return {"id": pid, "name": f"person {pid}", "tribe": tribe, "sex": sex, "born": born,
                 "born_day": 1 if born == "start" else born, "age_days_at_start": 7300 if born == "start" else None,
-                "born_at": [10, 10], "died": died, "mother": None, "father": None, "spouses": [], "children": 0,
+                "born_at": [10, 10], "died": died, "mother": None, "father": None, "partners": [], "children": 0,
                 "lost": [], "will": 50, "ways": {"worth_half_minutes": 30, "sleep_out": False, "stock_kj": 15000, "home": [10, 10]},
                 "trials": list(trials_), "copied": 0, "thin_hours": 24, "weak_hours": 0, "gathered_kj": 5000,
                 "meals": 10, "drinks": 20, "thoughts": 30,
@@ -1238,8 +1238,8 @@ class OnePage(unittest.TestCase):
 
     def test_the_couples_frieze_and_a_persons_family(self):
         d = {"meta": {"days_per_year": 64, "settings": {"days": 128}}, "years": [{"year": 1, "tribe": "A", "last_day": 64}],
-             "people": [{"id": 1, "sex": "woman", "tribe": "A", "born": "start", "spouses": [{"id": 2, "day": 1}], "parted": [{"id": 2, "day": 50}]},
-                        {"id": 2, "sex": "man", "tribe": "A", "born": "start", "spouses": [{"id": 1, "day": 1}], "parted": [{"id": 1, "day": 50}]},
+             "people": [{"id": 1, "sex": "woman", "tribe": "A", "born": "start", "partners": [{"id": 2, "day": 1}], "parted": [{"id": 2, "day": 50}]},
+                        {"id": 2, "sex": "man", "tribe": "A", "born": "start", "partners": [{"id": 1, "day": 1}], "parted": [{"id": 1, "day": 50}]},
                         {"id": 3, "sex": "man", "tribe": "A", "born": 20, "born_day": 20, "mother": 1, "father": 2, "died": {"day": 30, "cause": "illness"}},
                         {"id": 4, "sex": "woman", "tribe": "A", "born": 40, "born_day": 40, "mother": 1, "father": 2}]}
         rows = reading.couples_list(d)
@@ -1260,12 +1260,12 @@ class OnePage(unittest.TestCase):
     def test_a_couples_card_its_children_its_parting_and_a_death(self):
         d = {"meta": {"days_per_year": 64, "days_per_age_year": 8, "settings": {"days": 96}},
              "years": [{"year": 1, "tribe": "A", "last_day": 64}],
-             "people": [{"id": 1, "sex": "woman", "tribe": "A", "born": "start", "spouses": [{"id": 2, "day": 9}], "parted": [{"id": 2, "day": 31}]},
-                        {"id": 2, "sex": "man", "tribe": "A", "born": "start", "spouses": [{"id": 1, "day": 9}], "parted": [{"id": 1, "day": 31}]},
+             "people": [{"id": 1, "sex": "woman", "tribe": "A", "born": "start", "partners": [{"id": 2, "day": 9}], "parted": [{"id": 2, "day": 31}]},
+                        {"id": 2, "sex": "man", "tribe": "A", "born": "start", "partners": [{"id": 1, "day": 9}], "parted": [{"id": 1, "day": 31}]},
                         {"id": 3, "sex": "man", "tribe": "A", "born": 12, "born_day": 12, "mother": 1, "father": 2},
                         {"id": 4, "sex": "woman", "tribe": "A", "born": 27, "born_day": 27, "mother": 1, "father": 2, "died": {"day": 30, "cause": "cold"}},
-                        {"id": 5, "sex": "woman", "tribe": "A", "born": "start", "spouses": [{"id": 6, "day": 10}]},
-                        {"id": 6, "sex": "man", "tribe": "A", "born": "start", "age_days_at_start": 300, "spouses": [{"id": 5, "day": 10}],
+                        {"id": 5, "sex": "woman", "tribe": "A", "born": "start", "partners": [{"id": 6, "day": 10}]},
+                        {"id": 6, "sex": "man", "tribe": "A", "born": "start", "age_days_at_start": 300, "partners": [{"id": 5, "day": 10}],
                          "died": {"day": 40, "cause": "illness"}}],
              "home_changes": [{"day": 21, "body": 1, "tribe": 0, "from": [10, 10], "to": [90, 90], "with": 3, "camp_from": 0, "camp_to": 2}],
              "campements": {"cycles": [{"cycle": 1, "camps": [{"id": 0, "homes": [[10, 10]], "people": [2], "by_tribe": [1]},

@@ -2,7 +2,7 @@
 //! 2026). The JSON's `place` block: an hour before each dawn, every
 //! living body lying (a carried infant apart, with its carrier): the
 //! distance to the nearest other sleeper, to the nearest of another
-//! family, between spouses and between a mother and her small child; the
+//! family, between partners (the observed pairs, lot 9 step 2) and between a mother and her small child; the
 //! tiles holding more than one sleeper; and over the run the sleepers
 //! woken by a neighbour and the bodies refused a taken place. Each
 //! distance is straight, from tile to tile, in tenths of a metre; each is
@@ -15,6 +15,8 @@ use std::collections::BTreeMap;
 use serde_json::{Value, json};
 use sim::map::Pos;
 use sim::{Body, BodyId, Event, World};
+
+use crate::observed::Observed;
 
 /// The journées of the run's end measured apart.
 const LAST_DAYS: u64 = 16;
@@ -68,7 +70,7 @@ pub struct PlaceProbe {
     carried: u64,
     nearest: Distances,
     other_family: Distances,
-    spouses: Distances,
+    partners: Distances,
     mother_child: Distances,
     /// Tile-dawns holding two sleepers or more, and the most on a tile.
     shared_tiles: u64,
@@ -90,9 +92,10 @@ fn dm(a: Pos, b: Pos) -> u32 {
 }
 
 /// A body's family, for the measure: a child under sixteen is its
-/// mother's (her own family), a married body its couple's (the lower id),
-/// any other its own.
-fn family(world: &World, b: &Body) -> BodyId {
+/// mother's (her own family), a body with a partner in the world
+/// ([`Observed::partner`], the other of its latest observed pair; lot 9,
+/// step 2) its couple's (the lower id), any other its own.
+fn family(world: &World, observed: &Observed, b: &Body) -> BodyId {
     let head = if world.age_milli(b) < 16_000 {
         b.mother()
             .and_then(|m| world.body(m))
@@ -101,7 +104,8 @@ fn family(world: &World, b: &Body) -> BodyId {
     } else {
         b
     };
-    head.spouse()
+    observed
+        .partner(head.id())
         .filter(|s| world.body(*s).is_some())
         .map_or(head.id(), |s| s.min(head.id()))
 }
@@ -109,7 +113,7 @@ fn family(world: &World, b: &Body) -> BodyId {
 impl PlaceProbe {
     /// A tick: the wakings and the places refused; an hour before dawn,
     /// the sleepers.
-    pub fn tick(&mut self, world: &World, events: &[Event]) {
+    pub fn tick(&mut self, world: &World, observed: &Observed, events: &[Event]) {
         for e in events {
             match e {
                 Event::WokenBy { tiles, .. } => {
@@ -145,7 +149,7 @@ impl PlaceProbe {
                 .count(),
         )
         .unwrap_or(0);
-        let families: Vec<BodyId> = free.iter().map(|b| family(world, b)).collect();
+        let families: Vec<BodyId> = free.iter().map(|b| family(world, observed, b)).collect();
         for (i, b) in free.iter().enumerate() {
             self.sleepers += 1;
             *on_tile.entry(b.pos()).or_default() += 1;
@@ -167,13 +171,17 @@ impl PlaceProbe {
             if let Some(d) = other {
                 self.other_family.push(day, d);
             }
-            if let Some(s) = b.spouse().and_then(|s| free.iter().find(|o| o.id() == s))
-                && b.id() < s.id()
+            // Each couple once: by its lower id, or by the one who holds
+            // the other its partner when the other holds another.
+            if let Some(s) = observed
+                .partner(b.id())
+                .and_then(|s| free.iter().find(|o| o.id() == s))
+                && (b.id() < s.id() || observed.partner(s.id()) != Some(b.id()))
             {
                 let d = dm(b.pos(), s.pos());
-                self.spouses.push(day, d);
+                self.partners.push(day, d);
                 self.couples
-                    .entry((b.id(), s.id()))
+                    .entry((b.id().min(s.id()), b.id().max(s.id())))
                     .or_default()
                     .push((day, d));
             }
@@ -201,7 +209,7 @@ impl PlaceProbe {
             "carried": self.carried,
             "nearest_sleeper": both(&self.nearest),
             "nearest_other_family": both(&self.other_family),
-            "spouses": both(&self.spouses),
+            "partners": both(&self.partners),
             "mother_small_child": both(&self.mother_child),
             "shared_tiles": self.shared_tiles,
             "most_on_a_tile": self.most_on_a_tile,

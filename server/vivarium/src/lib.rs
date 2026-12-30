@@ -666,9 +666,16 @@ pub struct Person {
     pub mother: Option<BodyId>,
     /// See `mother`.
     pub father: Option<BodyId>,
-    /// Its spouses in order, with the day each was taken (from 1): the
-    /// last is its spouse, alive or dead.
+    /// Its spouses by the world's register in order, with the day each
+    /// was taken (from 1): the chronicle's, read by no measure (to delete
+    /// at lot 9's step 6).
     pub couplings: Vec<(u64, BodyId)>,
+    /// Its partners in order, with the day each became so (from 1): the
+    /// one the start paired it with (day 1, the start kit's pairs), then
+    /// each change of [`observed::Observed::partner`], the other of its
+    /// latest observed pair (lot 9, step 2). The last is its partner,
+    /// alive or dead: what the families and the years' tables stand on.
+    pub partners: Vec<(u64, BodyId)>,
     /// The spouses it parted from, apart too long, with the day (D49,
     /// amended 24 November 2026).
     pub partings: Vec<(u64, BodyId)>,
@@ -1547,7 +1554,13 @@ impl WhyProbe {
             {
                 continue;
             }
-            let Some(man) = woman.spouse().and_then(|s| world.body(s)) else {
+            // Her partner, the other of her latest observed pair, a man.
+            let Some(man) = nights
+                .observed
+                .partner(woman.id())
+                .and_then(|s| world.body(s))
+                .filter(|m| m.sex() == Sex::Male)
+            else {
                 continue;
             };
             night.dawns += 1;
@@ -1657,13 +1670,9 @@ impl WhyProbe {
         day: u64,
     ) {
         self.nights_at_dawn((world, brains, content), (chain, nights));
-        for b in world.bodies() {
-            let Some(spouse) = b.spouse() else { continue };
-            if b.id() >= spouse {
-                continue;
-            }
-            if let Some(d) = couple_dawn(world, brains, day, [b.id(), spouse]) {
-                let dawns = self.couples.entry((b.id(), spouse)).or_default();
+        for (a, b) in nights.observed.couples() {
+            if let Some(d) = couple_dawn(world, brains, day, [a, b]) {
+                let dawns = self.couples.entry((a, b)).or_default();
                 dawns.retain(|old| old.day + 13 > day);
                 dawns.push(d);
             }
@@ -2080,7 +2089,7 @@ impl Report {
 
 /// A move called at the fire (D56, amended 24 November 2026), for the
 /// data: who called, where to, the gain told, and each listener's balance
-/// with its spouse.
+/// with its partner (the observed pairs, lot 9 step 2).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct MoveCall {
     /// The day (from 1).
@@ -2097,8 +2106,8 @@ pub struct MoveCall {
     pub gain: i64,
     /// How the caller fared at its old home by its notes.
     pub caller_home_fare: Option<i64>,
-    /// The caller's spouse.
-    pub caller_spouse: Option<BodyId>,
+    /// The caller's partner ([`observed::Observed::partner`]).
+    pub caller_partner: Option<BodyId>,
     /// Who first called it, when the caller tells a call it kept for its
     /// spouse's presence.
     pub from: Option<BodyId>,
@@ -3174,6 +3183,10 @@ pub fn run_watched(
         brains.kit_fire_known(&world, a);
         brains.kit_fire_known(&world, b);
     }
+    for &(a, b) in &pairs {
+        people.entry(a).or_default().partners.push((1, b));
+        people.entry(b).or_default().partners.push((1, a));
+    }
     for event in &events {
         if let Event::Coupled { a, b } = event {
             let entry = Entry {
@@ -3465,7 +3478,7 @@ pub fn run_watched(
         turn.step(&mut world, content, &mut events);
         cost.step_ns += elapsed_ns(stepped);
         // --- the conceptions (25 November 2026) ---
-        conception.after(&world, content, &events);
+        conception.after((&world, content), &nights_probe.observed, &events);
         // --- end of the conceptions ---
         let tick = world.tick().0;
         // The fires alive at each dawn (block 2, lot L4): the tiles where
@@ -3503,7 +3516,7 @@ pub fn run_watched(
         illness_probe.tick((&world, content), &events);
         water_probe.tick((&world, &brains, content), &events);
         fatigue_probe.tick((&world, &brains, content), &events);
-        place_probe.tick(&world, &events);
+        place_probe.tick(&world, &nights_probe.observed, &events);
         walks_probe.events(&world, content, &events);
         gathering_probe.tick((&world, &brains, content), &events);
         gather_ends.events((&world, &brains, content), &events);
@@ -3567,7 +3580,8 @@ pub fn run_watched(
                 hands.nightfall((&world, content), &brains, &people, age_year);
             }
             // The act for two, asked and ended (the appreciation's lot
-            // 4a, `sim::desire`): counted, shown nowhere.
+            // 4a, `sim::desire`): counted, shown nowhere. `wed` reads the
+            // world's register, to compare (to delete at lot 9's step 6).
             let wed = |a: &BodyId, b: &BodyId| {
                 let spouse =
                     |x: &BodyId, y: &BodyId| world.body(*x).and_then(sim::Body::spouse) == Some(*y);
@@ -3685,7 +3699,7 @@ pub fn run_watched(
                         what: format!("day {day} begins"),
                     });
                     watch(&world, *day);
-                    couples_at_dawn(&world, content, &mut tally.bilan);
+                    couples_at_dawn(&world, content, &nights_probe.observed, &mut tally.bilan);
                     why.dawn(
                         (&world, &brains, content),
                         (&people, &chain, &nights_probe),
@@ -3967,9 +3981,13 @@ pub fn run_watched(
         // the chronicle, on the person's page and in the counters.
         journal.write((&world, content), (tick, day), &events, &batch);
         // --- the heap measured (25 December 2026) ---
-        heap_probe.tick((&world, &brains, content), &events, &people);
+        heap_probe.tick(
+            (&world, &brains, content),
+            &events,
+            (&people, &nights_probe.observed),
+        );
         // --- the belonging, in shadow (D80, 26 December 2026) ---
-        belong_probe.tick((&world, &brains, content), &events);
+        belong_probe.tick((&world, &brains, content), &nights_probe.observed, &events);
         // --- the food carried home (25 November 2026) ---
         carried.thoughts((&world, &brains, content), &decisions, &batch);
         // --- end of the food carried home ---
@@ -4122,7 +4140,7 @@ pub fn run_watched(
                     alone,
                     ..
                 } => {
-                    let spouse = |b: BodyId| world.body(b).and_then(sim::Body::spouse);
+                    let partner = |b: BodyId| nights_probe.observed.partner(b);
                     move_calls.push(MoveCall {
                         day,
                         caller: *caller,
@@ -4132,12 +4150,12 @@ pub fn run_watched(
                         gain: *gain,
                         caller_home_fare: *home_fare,
                         from: *from,
-                        caller_spouse: spouse(*caller),
-                        weighed: weighed.iter().map(|w| (*w, spouse(w.body))).collect(),
+                        caller_partner: partner(*caller),
+                        weighed: weighed.iter().map(|w| (*w, partner(w.body))).collect(),
                         own: *own,
                         unheard: unheard
                             .iter()
-                            .map(|&(b, why)| (b, why, spouse(b)))
+                            .map(|&(b, why)| (b, why, partner(b)))
                             .collect(),
                         alone: *alone,
                     });
@@ -4147,7 +4165,7 @@ pub fn run_watched(
                     move_reads.rows.push(moved::Row {
                         day,
                         age_milli: body.map_or(0, |b| world.age_milli(b)),
-                        spouse: body.and_then(sim::Body::spouse),
+                        partner: nights_probe.observed.partner(read.body),
                         read: (**read).clone(),
                     });
                 }
@@ -4660,7 +4678,7 @@ pub fn run_watched(
                     scene,
                     (settings.seed, &settings.world.key()),
                     (&world, &brains, &turn),
-                    content,
+                    (content, &nights_probe.observed),
                     hours,
                 )?);
             } else if let (Some(stage), Some(decisions)) = (stage.as_mut(), staged.as_ref()) {
@@ -4729,7 +4747,14 @@ pub fn run_watched(
     let wall_s = started.elapsed().as_secs_f64();
     cost.loop_ns = elapsed_ns(looping);
     brains.take_map_costs();
-    conception.end(&world, content, &brains);
+    conception.end((&world, content, &brains), &nights_probe.observed);
+    // Each one's partners after the start's: the changes observed.
+    for &(day, body, partner) in nights_probe.observed.changes() {
+        let partners = &mut people.entry(body).or_default().partners;
+        if partners.last().map(|p| p.1) != Some(partner) {
+            partners.push((day, partner));
+        }
+    }
     cost.brain = brains.cost().clone();
     cost.path_ns = world.path_nanos();
     // --- learning causes (27 November 2026) ---
@@ -5773,10 +5798,16 @@ fn group_bilan(tally: &mut FireTally, day: u64, (caller, member): (BodyId, BodyI
     tally.groups.entry(caller).or_default().insert(member);
 }
 
-/// The dawns of conception (lot 5b): each fertile woman with a living
-/// spouse, neither with child from before nor carrying an infant: her
-/// spouse near and her reserve enough, or what failed.
-fn couples_at_dawn(world: &World, content: &Content, b: &mut BilanProbe) {
+/// The dawns of conception (lot 5b): each fertile woman with a partner
+/// in the world, a man ([`observed::Observed::partner`], the other of her
+/// latest observed pair; lot 9, step 2), neither with child from before
+/// nor carrying an infant: he near and her reserve enough, or what failed.
+fn couples_at_dawn(
+    world: &World,
+    content: &Content,
+    observed: &observed::Observed,
+    b: &mut BilanProbe,
+) {
     let life = &content.needs.life;
     let today = world.today();
     let reach = i32::try_from(life.mate_within_tiles).unwrap_or(i32::MAX);
@@ -5794,10 +5825,14 @@ fn couples_at_dawn(world: &World, content: &Content, b: &mut BilanProbe) {
         {
             continue;
         }
-        let Some(spouse) = woman.spouse().and_then(|s| world.body(s)) else {
+        let Some(partner) = observed
+            .partner(woman.id())
+            .and_then(|s| world.body(s))
+            .filter(|m| m.sex() == Sex::Male)
+        else {
             continue;
         };
-        let (a, p) = (spouse.pos(), woman.pos());
+        let (a, p) = (partner.pos(), woman.pos());
         let apart = (a.x - p.x).abs().max((a.y - p.y).abs()) > reach;
         // Too thin: her reserve leaves her no chance, weak since fertility
         // follows the balance (D49, amended 23 December 2026).
@@ -7014,11 +7049,11 @@ table{{border-collapse:collapse}}td,th{{padding:2px 10px;text-align:left;border-
         u64::from(self.settings.days).max(1)
     }
 
-    /// A person's living spouse at the end of `day`, if any: its last
-    /// coupling by then, when that spouse is alive.
-    fn spouse_on(&self, person: &Person, day: u64) -> Option<BodyId> {
+    /// A person's living partner at the end of `day`, if any: its last
+    /// by then ([`Person::partners`]), when that one is alive.
+    fn partner_on(&self, person: &Person, day: u64) -> Option<BodyId> {
         person
-            .couplings
+            .partners
             .iter()
             .rev()
             .find(|(d, _)| *d <= day)
@@ -7069,7 +7104,7 @@ table{{border-collapse:collapse}}td,th{{padding:2px 10px;text-align:left;border-
                 (id, Arrival::Start)
             } else {
                 let wife = person
-                    .couplings
+                    .partners
                     .first()
                     .filter(|(day, _)| *day == start)
                     .map(|(_, s)| *s);
@@ -7081,7 +7116,7 @@ table{{border-collapse:collapse}}td,th{{padding:2px 10px;text-align:left;border-
             if sixteen > start && sixteen <= last {
                 moves.push((sixteen, None));
             }
-            for &(day, spouse) in &person.couplings {
+            for &(day, spouse) in &person.partners {
                 if day > start && day <= last {
                     moves.push((day, Some(spouse)));
                 }
@@ -7331,14 +7366,14 @@ table{{border-collapse:collapse}}td,th{{padding:2px 10px;text-align:left;border-
                         continue;
                     }
                     y.fertile.1 += 1;
-                    if self.spouse_on(w, end).is_some() {
+                    if self.partner_on(w, end).is_some() {
                         continue;
                     }
                     let possible = people(tribe).any(|(&m, man)| {
                         man.sex == Some(Sex::Male)
                             && self.alive_on(man, end)
                             && (16..=50).contains(&self.years_on(man, end))
-                            && self.spouse_on(man, end).is_none()
+                            && self.partner_on(man, end).is_none()
                             && !Self::kin((id, w), (m, man))
                     });
                     y.fertile.0 += u32::from(!possible);
@@ -7669,13 +7704,13 @@ table{{border-collapse:collapse}}td,th{{padding:2px 10px;text-align:left;border-
             } else {
                 "alone"
             }
-        } else if person.couplings.iter().any(|(_, s)| *s == head) {
+        } else if person.partners.iter().any(|(_, s)| *s == head) {
             "the father"
         } else if person.mother == Some(head)
             || person.father.is_some_and(|f| {
                 self.people
                     .get(&head)
-                    .is_some_and(|hd| hd.couplings.iter().any(|(_, s)| *s == f))
+                    .is_some_and(|hd| hd.partners.iter().any(|(_, s)| *s == f))
             })
         {
             if person.sex == Some(Sex::Male) {
@@ -9187,14 +9222,14 @@ mod tests {
         let single = *report
             .people
             .iter()
-            .find(|(_, p)| p.sex == Some(Sex::Female) && p.couplings.is_empty())
+            .find(|(_, p)| p.sex == Some(Sex::Female) && p.partners.is_empty())
             .map(|(id, _)| id)
             .expect("five people, three women, one unwed");
         let mut groom = Person {
             tribe: 0,
             sex: Some(Sex::Male),
             born_day: -30 * i64::from(Calendar::default().days_per_age_year()),
-            couplings: vec![(2, single)],
+            partners: vec![(2, single)],
             ..Person::default()
         };
         groom.entries.clear();
@@ -9203,7 +9238,7 @@ mod tests {
             .people
             .get_mut(&single)
             .unwrap()
-            .couplings
+            .partners
             .push((2, BodyId(103)));
         (report, mother, single)
     }
@@ -9282,7 +9317,7 @@ mod tests {
         assert_eq!(y.fifteen, (0, 0), "nobody is fifteen yet");
         // Three women of the fertile years; the single one married on day 2.
         assert_eq!(y.fertile, (0, 3));
-        report.people.get_mut(&single).unwrap().couplings.clear();
+        report.people.get_mut(&single).unwrap().partners.clear();
         report.people.remove(&BodyId(103));
         assert_eq!(
             report.years()[0].fertile,
@@ -9812,7 +9847,7 @@ mod tests {
             let kin = [person.mother, person.father]
                 .into_iter()
                 .flatten()
-                .chain(person.couplings.iter().map(|&(_, s)| s));
+                .chain(person.partners.iter().map(|&(_, s)| s));
             if moved(id) || kin.into_iter().any(moved) {
                 continue;
             }

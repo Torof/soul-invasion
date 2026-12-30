@@ -698,6 +698,24 @@ impl Brains {
                 ties.push((p, k, Tie::Spouse));
             }
         }
+        // The companion's record follows the reading it comes from (lot
+        // 9, step 4, 30 December 2026): the one who is no longer the
+        // head's refuge, become another or none, has its record freed,
+        // as when it is believed dead.
+        for &p in present {
+            let Some(body) = world.body(p) else {
+                continue;
+            };
+            let Some(mind) = self.minds.get_mut(&p) else {
+                continue;
+            };
+            if !mind.kin.values().any(|seen| seen.tie == Tie::Spouse) {
+                continue;
+            }
+            let figure = mind.attachment(world, rules, body, &|_| true).figure;
+            mind.kin
+                .retain(|&k, seen| seen.tie != Tie::Spouse || figure == Some(k));
+        }
         for (p, k, tie) in ties {
             let (Some(kin), Some(theirs)) = (world.body(k), self.minds.get(&k)) else {
                 continue;

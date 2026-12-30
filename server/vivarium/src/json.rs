@@ -464,7 +464,7 @@ impl Report {
     }
 
     /// The moves called at the fire (D56, amended 24 November 2026): each
-    /// listener's balance, trust, home grade and spouse, and whether it
+    /// listener's balance, trust, home grade and partner, and whether it
     /// joined.
     fn move_calls_json(&self) -> Value {
         Value::Array(
@@ -475,7 +475,7 @@ impl Report {
                         "day": c.day,
                         "tribe": tribe_name(c.tribe).to_string(),
                         "caller": id(c.caller),
-                        "caller_spouse": c.caller_spouse.map(id),
+                        "caller_partner": c.caller_partner.map(id),
                         "caller_home_fare_permille": c.caller_home_fare,
                         "kept_from": c.from.map(id),
                         "camp": pos(c.camp),
@@ -483,9 +483,9 @@ impl Report {
                         "tiles": (i64::from(c.to.x - c.camp.x).pow(2) + i64::from(c.to.y - c.camp.y).pow(2)).isqrt(),
                         "gain_permille": c.gain,
                         "alone": c.alone,
-                        "weighed": c.weighed.iter().map(|(w, spouse)| json!({
+                        "weighed": c.weighed.iter().map(|(w, partner)| json!({
                             "body": id(w.body),
-                            "spouse": spouse.map(id),
+                            "partner": partner.map(id),
                             "balance_permille": w.balance,
                             "trust": w.trust,
                             "held_permille": w.held,
@@ -532,9 +532,9 @@ impl Report {
                             "with": w.with.map(id),
                             "reread_permille": w.reread,
                         })),
-                        "unheard": c.unheard.iter().map(|(b, why, spouse)| json!({
+                        "unheard": c.unheard.iter().map(|(b, why, partner)| json!({
                             "body": id(*b),
-                            "spouse": spouse.map(id),
+                            "partner": partner.map(id),
                             "why": match why {
                                 Unheard::Before => "before",
                                 Unheard::Child => "child",
@@ -1088,7 +1088,7 @@ impl Report {
             .filter(|&(me, day, other)| in_year(day) && me < other)
             .count();
         let taken_again = of_tribe
-            .flat_map(|(_, p)| p.couplings.iter().skip(1))
+            .flat_map(|(_, p)| p.partners.iter().skip(1))
             .filter(|&&(day, _)| in_year(day))
             .count();
         json!({"parted": parted, "taken_again": taken_again})
@@ -1132,7 +1132,7 @@ impl Report {
                     "intervals_days": y.intervals_days,
                     "interval_days_mean": interval_days,
                     "fifteen": {"turned": y.fifteen.1, "alive": y.fifteen.0},
-                    "fertile_women": {"total": y.fertile.1, "without_spouse": y.fertile.0},
+                    "fertile_women": {"total": y.fertile.1, "without_partner": y.fertile.0},
                     "trials": y.trials,
                     "kept": y.kept,
                     "copied": y.copied,
@@ -1257,7 +1257,7 @@ impl Report {
             "died": died,
             "mother": person.mother.map(id),
             "father": person.father.map(id),
-            "spouses": person.couplings.iter().map(|(day, spouse)| json!({"day": day, "id": id(*spouse)})).collect::<Vec<_>>(),
+            "partners": person.partners.iter().map(|(day, partner)| json!({"day": day, "id": id(*partner)})).collect::<Vec<_>>(),
             "children": person.children.len(),
             "lost": person.lost,
             "will": person.will,

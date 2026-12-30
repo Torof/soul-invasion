@@ -9,8 +9,11 @@
 //! were in one campement by the chain
 //! ([`sim::campement::Campements::fire_by_chain`], `camps.chain_tiles`,
 //! D64: [`crate::couples::Lain::fire`]). The register
-//! ([`sim::Body::spouse`]) is read only to compare. A measure: no rule
-//! reads it.
+//! ([`sim::Body::spouse`]) is read only to compare (`last_dawn_also_written`,
+//! `written_last_dawn`, `written_not_observed`: to delete at lot 9's
+//! step 6). A body's partner ([`Observed::partner`]) is the other of its
+//! latest observed pair: what every measure of « the two of a couple »
+//! stands on (lot 9, step 2). A measure: no rule reads it.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -38,6 +41,11 @@ pub struct Observed {
     /// observed pair at the last dawn before.
     births: u64,
     births_of_pairs: u64,
+    /// Each body's partner: the other of its latest observed pair.
+    partners: BTreeMap<BodyId, BodyId>,
+    /// Each change of a body's partner: the day (from 1) of the dawn,
+    /// the body, its new partner.
+    changes: Vec<(u64, BodyId, BodyId)>,
 }
 
 /// A pair, the lower id first.
@@ -46,9 +54,33 @@ fn pair(a: BodyId, b: BodyId) -> (BodyId, BodyId) {
 }
 
 impl Observed {
-    /// A dawn: the pairs observed among `lain` (each living grown body's
-    /// last lay, by id), `figures` naming whom each mind turns to.
-    pub fn dawn(&mut self, lain: &[Lain], figures: &BTreeMap<BodyId, BodyId>) {
+    /// `id`'s partner, for every measure that means « the two of a
+    /// couple » (lot 9, step 2, 30 December 2026): the other of its
+    /// latest observed pair, alive or not; `None` when it was never
+    /// observed in a pair.
+    #[must_use]
+    pub fn partner(&self, id: BodyId) -> Option<BodyId> {
+        self.partners.get(&id).copied()
+    }
+
+    /// The couples of the measures: each body with its partner, once, the
+    /// lower id first.
+    #[must_use]
+    pub fn couples(&self) -> BTreeSet<(BodyId, BodyId)> {
+        self.partners.iter().map(|(&a, &b)| pair(a, b)).collect()
+    }
+
+    /// Each change of a body's partner, in order: the day (from 1) of
+    /// the dawn, the body, its new partner.
+    #[must_use]
+    pub fn changes(&self) -> &[(u64, BodyId, BodyId)] {
+        &self.changes
+    }
+
+    /// A dawn opening `day` (from 1): the pairs observed among `lain`
+    /// (each living grown body's last lay, by id), `figures` naming whom
+    /// each mind turns to.
+    pub fn dawn(&mut self, day: u64, lain: &[Lain], figures: &BTreeMap<BodyId, BodyId>) {
         self.dawns += 1;
         self.last.clear();
         self.last_written = 0;
@@ -65,6 +97,11 @@ impl Observed {
                     self.last.insert(pair(a.id, b.id));
                     *self.seen.entry(pair(a.id, b.id)).or_default() += 1;
                     self.last_written += u64::from(written);
+                    for (one, other) in [(a.id, b.id), (b.id, a.id)] {
+                        if self.partners.insert(one, other) != Some(other) {
+                            self.changes.push((day, one, other));
+                        }
+                    }
                 }
                 if written {
                     self.written += 1;
@@ -139,12 +176,12 @@ mod tests {
             lain(6, None, Some(7)),
             lain(7, None, None),
         ];
-        o.dawn(&night, &figures);
+        o.dawn(2, &night, &figures);
         o.born(BodyId(2), BodyId(1));
         o.born(BodyId(4), BodyId(3));
         let mut next = night;
         next[3] = lain(4, Some(0), Some(3));
-        o.dawn(&next, &figures);
+        o.dawn(3, &next, &figures);
         assert_eq!(
             o.json(),
             json!({
@@ -159,6 +196,21 @@ mod tests {
                 "births": 2,
                 "births_of_observed": 1,
             })
+        );
+        // A partner is the other of the latest observed pair; 3 and 4
+        // were one from the second dawn only.
+        assert_eq!(o.partner(BodyId(1)), Some(BodyId(2)));
+        assert_eq!(o.partner(BodyId(4)), Some(BodyId(3)));
+        assert_eq!(o.partner(BodyId(5)), None);
+        assert_eq!(o.partner(BodyId(6)), None);
+        assert_eq!(
+            o.changes(),
+            [
+                (2, BodyId(1), BodyId(2)),
+                (2, BodyId(2), BodyId(1)),
+                (3, BodyId(3), BodyId(4)),
+                (3, BodyId(4), BodyId(3)),
+            ]
         );
     }
 }

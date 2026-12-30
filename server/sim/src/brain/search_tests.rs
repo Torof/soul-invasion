@@ -80,6 +80,18 @@ fn a_head_misses_the_one_it_holds_as_its_refuge_not_its_written_spouse() {
         .map(|(_, who, _)| who)
         .collect();
     assert_eq!(missed, [other]);
+    // Its refuge become another (the wife), the record follows: the
+    // other's is freed, the wife's is made.
+    put(&mut world, &rules, wife, Pos::new(6, 5));
+    let mind = brains.minds.get_mut(&husband).unwrap();
+    mind.own.clear();
+    mind.pages = super::page::Pages::default();
+    mind.holds_as_refuge(&rules, wife);
+    brains.sit_among(&[(CAMP, vec![husband, wife])]);
+    brains.fire_absent(&world, &rules, &[(CAMP, vec![husband, wife])]);
+    let kin = &brains.minds[&husband].kin;
+    assert!(!kin.contains_key(&other), "no longer its refuge: freed");
+    assert!(kin.contains_key(&wife));
 }
 
 pub(super) fn put(world: &mut World, rules: &Content, id: BodyId, at: Pos) {
